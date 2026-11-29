@@ -108,31 +108,30 @@ struct GroupCallPicker: Equatable, Identifiable {
 }
 
 extension ZaloEngine {
+    /// The `gridInfoMap` entry of one group (keys may carry the `g` prefix), for the call picker only.
+    nonisolated static func groupCallDetail(cleanGrid: String, gridInfoMap: [String: Any]?) -> [String: Any]? {
+        guard !cleanGrid.isEmpty, let gridInfoMap else { return nil }
+        for (rawId, rawInfo) in gridInfoMap where ZaloWireParser.cleanGroupId(rawId) == cleanGrid {
+            if let info = rawInfo as? [String: Any] { return info }
+        }
+        return nil
+    }
+
     internal func loadGroupCallMembers(groupConvId: String) async -> [GroupCallPicker.Member] {
         let convId = ZaloWireParser.groupConvId(groupConvId)
         let cleanGrid = ZaloWireParser.cleanGroupId(convId)
         let myUid = profile?.userId ?? ""
 
-        if cachedGroupDetails[cleanGrid] == nil,
-           let gBox = try? await sessionClient.fetchGroupsList(),
-           let infoMap = gBox.dict["gridInfoMap"] as? [String: Any] {
-            var nextDetails = cachedGroupDetails
-            var detailsChanged = false
-            for (rawId, rawInfo) in infoMap {
-                guard let info = rawInfo as? [String: Any] else { continue }
-                let cid = ZaloWireParser.cleanGroupId(rawId)
-                if !cid.isEmpty {
-                    nextDetails[cid] = info
-                    detailsChanged = true
-                }
-            }
-            if detailsChanged {
-                cachedGroupDetails = nextDetails
-            }
+        // `cachedGroupDetails` mirrors core-owned `GroupsState` (U10). Writing it here would push the
+        // whole Swift mirror back through `SeedGroups` and overwrite newer core state, so a detail
+        // fetched for the picker stays local.
+        var groupInfo = cachedGroupDetails[cleanGrid]
+        if groupInfo == nil, let gBox = try? await sessionClient.fetchGroupsList() {
+            groupInfo = Self.groupCallDetail(cleanGrid: cleanGrid, gridInfoMap: gBox.dict["gridInfoMap"] as? [String: Any])
         }
 
         var memberIds: [String] = []
-        if let groupInfo = cachedGroupDetails[cleanGrid] {
+        if let groupInfo {
             if let verList = groupInfo["memVerList"] as? [String] {
                 memberIds.append(contentsOf: verList.compactMap { $0.split(separator: "_").first.map(String.init) })
             }
