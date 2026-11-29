@@ -6,6 +6,14 @@ import os
 
 /// Per-`op_id` Swift buffer for outgoing file bytes and video thumbnail data so zero media bytes
 /// cross the UniFFI boundary (ADR-031 §2).
+/// The core asked to upload an `op_id` whose file bytes are not staged. Uploading `Data()` instead
+/// would send a 0-byte file under the real size, so the upload fails.
+internal enum MediaHostError: LocalizedError {
+    case stagedFileMissing
+
+    var errorDescription: String? { "staged outgoing file missing" }
+}
+
 internal struct StagedOutgoingFile: @unchecked Sendable {
     var url: URL
     var scoped: Bool
@@ -560,7 +568,8 @@ extension ZaloEngine {
             ) {
                 res = hooked
             } else {
-                let data = mediaHostIO.entry(for: opId)?.data ?? Data()
+                guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
+                let data = entry.data
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEPhoto(
@@ -623,9 +632,9 @@ extension ZaloEngine {
             ) {
                 res = hooked
             } else {
-                let entry = mediaHostIO.entry(for: opId)
-                let data = entry?.data ?? Data()
-                let thumb = entry?.videoThumbData ?? Data()
+                guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
+                let data = entry.data
+                let thumb = entry.videoThumbData
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEVideo(
@@ -693,14 +702,14 @@ extension ZaloEngine {
             ) {
                 res = hooked
             } else {
-                let entry = mediaHostIO.entry(for: opId)
+                guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
                 let data: Data
-                if let existing = entry, !existing.data.isEmpty {
-                    data = existing.data
-                } else if let url = entry?.url, let loaded = try? Data(contentsOf: url) {
+                if !entry.data.isEmpty {
+                    data = entry.data
+                } else if let loaded = try? Data(contentsOf: entry.url) {
                     data = loaded
                 } else {
-                    data = Data()
+                    throw MediaHostError.stagedFileMissing
                 }
                 let cliInt = clientId.flatMap(Int64.init)
                 if isE2ee {

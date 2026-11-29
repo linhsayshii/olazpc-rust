@@ -1,0 +1,54 @@
+import Foundation
+import OlazCore
+import Testing
+
+@testable import Olaz
+
+/// U15 host staging: the core stages one outgoing file per `op_id`. An upload whose bytes are not
+/// staged must fail instead of sending a 0-byte file under the real size (PR #49 review).
+@MainActor @Suite struct MediaHostStagingTests {
+    @Test func uploadsWithoutAStagedFileFail() async {
+        let engine = ZaloEngine()
+        let file = await engine.hostMediaUploadFile(
+            opId: 9_001, convId: "3001005", fileName: "notes.pdf", size: 3, clientId: "5001", isE2ee: false
+        )
+        guard case .otherError = file else {
+            Issue.record("file upload without staged bytes: \(file)")
+            return
+        }
+        let photo = await engine.hostMediaUploadPhoto(
+            opId: 9_002, convId: "3001005", fileName: "a.jpg", size: 3, width: 1, height: 1, isE2ee: false
+        )
+        guard case .err = photo else {
+            Issue.record("photo upload without staged bytes: \(photo)")
+            return
+        }
+        let video = await engine.hostMediaUploadVideo(
+            opId: 9_003, convId: "3001005", fileName: "b.mp4", size: 3, durationMs: 1000,
+            width: 1, height: 1, hasThumb: false, isE2ee: false
+        )
+        guard case .err = video else {
+            Issue.record("video upload without staged bytes: \(video)")
+            return
+        }
+    }
+
+    @Test func readingTheNextFileReplacesTheStagedEntry() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("olaz-staging-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = dir.appendingPathComponent("first.pdf")
+        let second = dir.appendingPathComponent("second.pdf")
+        try Data("one".utf8).write(to: first)
+        try Data("second file".utf8).write(to: second)
+
+        let engine = ZaloEngine()
+        _ = await engine.hostMediaReadOutgoingFile(opId: 9_010, path: first.path, name: "first.pdf", mode: "file")
+        let probe = await engine.hostMediaReadOutgoingFile(opId: 9_010, path: second.path, name: "second.pdf", mode: "file")
+        #expect(probe.size == Int64("second file".utf8.count))
+        #expect(engine.mediaHostIO.entry(for: 9_010)?.data == Data("second file".utf8))
+        await engine.hostMediaReleaseOutgoingFile(opId: 9_010)
+        #expect(engine.mediaHostIO.entry(for: 9_010) == nil)
+    }
+}

@@ -443,12 +443,17 @@ fn on_e2ee_threads_loaded(
     }
 }
 
+// The host keeps one staged outgoing file per `op_id`; each `MediaReadOutgoingFile` replaces it.
+// Host effects run as separate spawned tasks, so a release emitted between two files of one op
+// could land after the next read and drop the next file's bytes. Release only when the op ends
+// (or on `reset_media`).
 fn advance_send_media(state: &mut CoreState, op_id: u64, out: &mut ReduceOutput) {
     let Some(pending) = state.media.pending_send_media.get_mut(&op_id) else {
         return;
     };
     if pending.idx >= pending.paths.len() {
         let finished = state.media.pending_send_media.remove(&op_id);
+        out.effects.push(Effect::MediaReleaseOutgoingFile { op_id });
         let sent_any = finished.as_ref().is_some_and(|p| p.sent_any);
         let outcome = if sent_any {
             ComposerOutcome::Done
@@ -486,6 +491,7 @@ fn advance_send_files(state: &mut CoreState, op_id: u64, out: &mut ReduceOutput)
         let Some(finished) = state.media.pending_send_files.remove(&op_id) else {
             return;
         };
+        out.effects.push(Effect::MediaReleaseOutgoingFile { op_id });
         if finished.sent_any {
             if let Some(failure) = finished.last_failure {
                 out.effects.push(Effect::Host(HostCall::ShowCard {
@@ -537,7 +543,6 @@ fn on_outgoing_file_read(
 ) {
     if let Some(pending) = state.media.pending_send_media.get_mut(&op_id) {
         if !probe.exists || probe.is_dir || !probe.readable {
-            out.effects.push(Effect::MediaReleaseOutgoingFile { op_id });
             advance_send_media(state, op_id, out);
             return;
         }
@@ -588,7 +593,6 @@ fn on_outgoing_file_read(
         let max_bytes = pending.max_bytes;
         if let Some(reason) = validate_outgoing_file_probe(&name, &probe, max_bytes) {
             pending.last_failure = Some(reason);
-            out.effects.push(Effect::MediaReleaseOutgoingFile { op_id });
             advance_send_files(state, op_id, out);
             return;
         }
@@ -646,7 +650,6 @@ fn on_upload_photo_done(
     result: Result<crate::media::UploadedPhotoResult, String>,
     out: &mut ReduceOutput,
 ) {
-    out.effects.push(Effect::MediaReleaseOutgoingFile { op_id });
     let Some((conv_id, is_e2ee, now_ms)) = state
         .media
         .pending_send_media
@@ -691,7 +694,6 @@ fn on_upload_video_done(
     result: Result<crate::media::UploadedVideoResult, String>,
     out: &mut ReduceOutput,
 ) {
-    out.effects.push(Effect::MediaReleaseOutgoingFile { op_id });
     let Some((conv_id, is_e2ee, now_ms)) = state
         .media
         .pending_send_media
@@ -810,8 +812,6 @@ fn on_upload_file_done(
     result: Result<crate::media::UploadedFileResult, crate::media::UploadFileError>,
     out: &mut ReduceOutput,
 ) {
-    out.effects.push(Effect::MediaReleaseOutgoingFile { op_id });
-
     // Branch 1: non-image/non-video fallback inside `send_media`.
     if let Some((conv_id, file_name, file_size, is_e2ee, now_ms)) =
         state.media.pending_send_media.get(&op_id).map(|p| {
@@ -2613,5 +2613,140 @@ mod tests {
             row.map(|m| &m.kind),
             Some(Kind::Video { duration: 2, .. })
         ));
+    }
+
+    fn has_release(out: &ReduceOutput) -> bool {
+        out.effects
+            .iter()
+            .any(|e| matches!(e, Effect::MediaReleaseOutgoingFile { .. }))
+    }
+
+    /// Review fix (PR #49): host effects are spawned separately, so a per-file
+    /// `MediaReleaseOutgoingFile` could run after the next file's read and drop its staged
+    /// bytes (0-byte upload). Within one op no release is emitted between files; exactly one
+    /// release comes with the op's completion.
+    #[test]
+    fn multi_file_send_media_releases_staged_file_only_at_op_end() {
+        let mut state = CoreState::default();
+        let read = |size: i64, media_type: &str| Input::MediaOutgoingFileRead {
+            op_id: 400,
+            probe: OutgoingFileProbe {
+                exists: true,
+                is_dir: false,
+                readable: true,
+                size,
+                media_type: Some(media_type.into()),
+            },
+        };
+        let mut outs = Vec::new();
+        outs.push(reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 400,
+                cmd: Command::SendMedia {
+                    conv_id: "g3001004".into(),
+                    paths: vec![
+                        "/tmp/a.jpg".into(),
+                        "/tmp/missing.jpg".into(),
+                        "/tmp/b.mp4".into(),
+                        "/tmp/c.pdf".into(),
+                    ],
+                    now_ms: 1_700_000_030_000,
+                },
+            },
+        ));
+        outs.push(reduce(&mut state, read(512, "image")));
+        outs.push(reduce(
+            &mut state,
+            Input::MediaImageDimensionsDone {
+                op_id: 400,
+                width: 10,
+                height: 10,
+            },
+        ));
+        outs.push(reduce(
+            &mut state,
+            Input::MediaUploadPhotoDone {
+                op_id: 400,
+                result: Ok(crate::media::UploadedPhotoResult {
+                    url: "https://cdn.example/a.jpg".into(),
+                    msg_id: "m_a".into(),
+                    cli_msg_id: "c_a".into(),
+                    width: 10,
+                    height: 10,
+                }),
+            },
+        ));
+        // The second file cannot be read; the op moves on without releasing.
+        outs.push(reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 400,
+                probe: OutgoingFileProbe {
+                    exists: false,
+                    is_dir: false,
+                    readable: false,
+                    size: 0,
+                    media_type: None,
+                },
+            },
+        ));
+        outs.push(reduce(&mut state, read(4096, "video")));
+        outs.push(reduce(
+            &mut state,
+            Input::MediaVideoMetadataDone {
+                op_id: 400,
+                meta: crate::media::VideoMetadata {
+                    duration_ms: 1000,
+                    width: 10,
+                    height: 10,
+                    has_thumb: false,
+                },
+            },
+        ));
+        outs.push(reduce(
+            &mut state,
+            Input::MediaUploadVideoDone {
+                op_id: 400,
+                result: Err("upload failed".into()),
+            },
+        ));
+        outs.push(reduce(&mut state, read(1024, "file")));
+        for (i, out) in outs.iter().enumerate() {
+            assert!(!has_release(out), "release emitted mid-op at step {i}");
+        }
+        // The read after an upload goes out with no release alongside it.
+        assert!(
+            outs[3]
+                .effects
+                .iter()
+                .any(|e| matches!(e, Effect::MediaReadOutgoingFile { op_id: 400, .. }))
+        );
+
+        let out_last = reduce(
+            &mut state,
+            Input::MediaUploadFileDone {
+                op_id: 400,
+                result: Ok(crate::media::UploadedFileResult {
+                    url: "https://cdn.example/c.pdf".into(),
+                    msg_id: "m_c".into(),
+                    cli_msg_id: "c_c".into(),
+                }),
+            },
+        );
+        let releases = out_last
+            .effects
+            .iter()
+            .filter(|e| matches!(e, Effect::MediaReleaseOutgoingFile { op_id: 400 }))
+            .count();
+        assert_eq!(releases, 1);
+        assert!(out_last.effects.iter().any(|e| matches!(
+            e,
+            Effect::CompleteOp {
+                op_id: 400,
+                result: OpResult::ComposerOutcome(ComposerOutcome::Done),
+                ..
+            }
+        )));
     }
 }
