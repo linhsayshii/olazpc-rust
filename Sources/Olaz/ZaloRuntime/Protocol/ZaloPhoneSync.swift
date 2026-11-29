@@ -800,10 +800,17 @@ enum ZaloSyncProtobufParser {
         return nil
     }
 
+    /// `proto.Sync2.Message.msgType` `ChatInfo` (shared-worker `sync2-data-encoder` enum: zdb `MSG_INFO_CHAT`
+    /// -1909 encodes to it). Group / community events (a member left, joined, …) arrive with this type.
+    static let chatInfoMsgType: Int32 = 20
+
     /// Maps `proto.Sync2.Message.msgType` (`shared-worker.js` `je`) to Zalo wire `msgType`.
+    /// `ChatInfo` (20) becomes a system line rather than `webchat`; the official importer
+    /// (`syncMessage2SVMessage`) drops it, but the phone shows these events, so Olaz keeps them as info lines.
     static func wireMsgType(for syncMsgType: Int32) -> String {
         switch syncMsgType {
-        case 0, 20: return "webchat"
+        case chatInfoMsgType: return "chat.sys"
+        case 0: return "webchat"
         case 2: return "chat.doodle"
         case 3, 4, 31: return "chat.photo"
         case 6: return "chat.voice"
@@ -823,6 +830,31 @@ enum ZaloSyncProtobufParser {
         case 53: return "chat.webcontent.v2"
         default: return "webchat"
         }
+    }
+
+    /// Text of a `ChatInfo` message, in the official order (`sync2-data-encoder` `$i` / `qi`): the content string,
+    /// then `params.msg.vi` (or `en`) with each `%N$s` filled from `highLightsV2[N-1].dpn`, then title, then
+    /// description. Empty lets the wire parser fall back to "Thông báo hệ thống".
+    static func chatInfoText(content: String, attach: ProtoAttach?) -> String {
+        if !content.isEmpty && !content.hasPrefix("{") { return content }
+        guard let attach else { return "" }
+        if let data = attach.params.data(using: .utf8),
+           let params = JSONLossless.parseObject(data),
+           let msg = params["msg"] as? [String: Any] {
+            let vi = (msg["vi"] as? String) ?? ""
+            var text = vi.isEmpty ? ((msg["en"] as? String) ?? "") : vi
+            if !text.isEmpty {
+                let highlights = (params["highLightsV2"] ?? params["highLights"]) as? [Any] ?? []
+                for (index, item) in highlights.enumerated() {
+                    guard let name = (item as? [String: Any])?["dpn"] as? String, !name.isEmpty else { continue }
+                    if let range = text.range(of: "%\(index + 1)$s") {
+                        text.replaceSubrange(range, with: name)
+                    }
+                }
+                return text
+            }
+        }
+        return attach.title.isEmpty ? attach.description : attach.title
     }
 
     static func buildChatMessage(
@@ -851,6 +883,9 @@ enum ZaloSyncProtobufParser {
 
         let trimmedContent = proto.content.trimmingCharacters(in: .whitespacesAndNewlines)
         let contentValue: Any = {
+            if proto.msgType == chatInfoMsgType {
+                return ["title": chatInfoText(content: trimmedContent, attach: proto.metaData?.attaches.first)]
+            }
             if let att = proto.metaData?.attaches.first {
                 var dict: [String: Any] = [:]
                 if !att.action.isEmpty { dict["action"] = att.action }
