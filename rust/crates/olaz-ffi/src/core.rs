@@ -2703,6 +2703,8 @@ pub trait CoreHost: Send + Sync {
     /// `my_uid` is the core session uid. Return `None` when nothing could be read (the send
     /// then fails closed).
     async fn media_load_persisted_e2ee_threads(&self, my_uid: String) -> Option<Vec<String>>;
+    /// Swift `nowMs()`: stamps each media file's optimistic and sent rows.
+    async fn media_now_ms(&self) -> i64;
     async fn media_read_outgoing_file(
         &self,
         op_id: u64,
@@ -3330,6 +3332,10 @@ impl Host for FfiHostBridge {
     // --- Media domain callbacks (U15) ---
     async fn media_load_persisted_e2ee_threads(&self, my_uid: String) -> Option<Vec<String>> {
         self.0.media_load_persisted_e2ee_threads(my_uid).await
+    }
+
+    async fn media_now_ms(&self) -> i64 {
+        self.0.media_now_ms().await
     }
 
     async fn media_read_outgoing_file(
@@ -7184,6 +7190,9 @@ mod tests {
         }
         async fn media_load_persisted_e2ee_threads(&self, _my_uid: String) -> Option<Vec<String>> {
             None
+        }
+        async fn media_now_ms(&self) -> i64 {
+            0
         }
         async fn media_read_outgoing_file(
             &self,

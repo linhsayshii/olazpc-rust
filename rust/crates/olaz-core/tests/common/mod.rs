@@ -1438,6 +1438,8 @@ pub struct RecordingHost {
     core_handle: Mutex<Option<Arc<CoreHandle>>>,
     session_client: Mutex<Option<Arc<SessionClient<ArcTransport>>>>,
     virtual_now_ms: Mutex<i64>,
+    /// U15: the step clock for per-file media timestamps (Swift `nowMs()` is fixed per step).
+    media_now_ms: Mutex<i64>,
     virtual_poll_timers: Mutex<Vec<(String, u64, i64)>>,
     shared_store_slot: Mutex<Option<SharedStoreSlot>>,
     store: Mutex<Option<Arc<Mutex<Store>>>>,
@@ -1853,6 +1855,7 @@ impl RecordingHost {
             core_handle: Mutex::new(None),
             session_client: Mutex::new(None),
             virtual_now_ms: Mutex::new(1_700_000_000_000),
+            media_now_ms: Mutex::new(1_700_000_000_000),
             virtual_poll_timers: Mutex::new(Vec::new()),
             shared_store_slot: Mutex::new(None),
             store: Mutex::new(None),
@@ -1984,6 +1987,13 @@ impl RecordingHost {
             .virtual_now_ms
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_media_now_ms(&self, now_ms: i64) {
+        *self
+            .media_now_ms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = now_ms;
     }
 
     pub fn set_virtual_now_ms(&self, now_ms: i64) {
@@ -2953,6 +2963,7 @@ impl Host for RecordingHost {
                 .virtual_now_ms
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            self.set_media_now_ms(now_ms);
             let outcome = core
                 .request_composer_outcome(Command::SendMedia {
                     conv_id,
@@ -3108,6 +3119,13 @@ impl Host for RecordingHost {
         }
         let store = Store::open(&db_path).ok()?;
         store.get_preference_strings("e2eeThreadsV1").ok()
+    }
+
+    async fn media_now_ms(&self) -> i64 {
+        *self
+            .media_now_ms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn media_read_outgoing_file(
@@ -10761,6 +10779,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                         .unwrap_or_default();
                     let paths = host.register_media_step_files(&files);
                     let ms = now_ms.unwrap_or(1_700_000_000_000);
+                    host.set_media_now_ms(ms);
                     let outcome = core
                         .request_composer_outcome(Command::SendMedia {
                             conv_id,
@@ -10783,6 +10802,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                         .unwrap_or_default();
                     let paths = host.register_media_step_files(&files);
                     let ms = now_ms.unwrap_or(1_700_000_000_000);
+                    host.set_media_now_ms(ms);
                     let is_async = args.get("async").and_then(Value::as_bool).unwrap_or(false);
                     if is_async {
                         let core_clone = core.clone();

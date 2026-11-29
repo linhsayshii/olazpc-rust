@@ -6227,6 +6227,11 @@ public protocol CoreHost: AnyObject, Sendable {
      */
     func mediaLoadPersistedE2eeThreads(myUid: String) async  -> [String]?
     
+    /**
+     * Swift `nowMs()`: stamps each media file's optimistic and sent rows.
+     */
+    func mediaNowMs() async  -> Int64
+    
     func mediaReadOutgoingFile(opId: UInt64, path: String, name: String, mode: String) async  -> OutgoingFileProbeRecord
     
     func mediaReleaseOutgoingFile(opId: UInt64) async 
@@ -7411,6 +7416,26 @@ open func mediaLoadPersistedE2eeThreads(myUid: String)async  -> [String]?  {
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterOptionSequenceString.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Swift `nowMs()`: stamps each media file's optimistic and sent rows.
+     */
+open func mediaNowMs()async  -> Int64  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_corehost_media_now_ms(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_i64,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_i64,
+            freeFunc: ffi_olaz_ffi_rust_future_free_i64,
+            liftFunc: FfiConverterInt64.lift,
             errorHandler: nil
             
         )
@@ -10414,6 +10439,46 @@ fileprivate struct UniffiCallbackInterfaceCoreHost {
                     uniffiCallbackData,
                     UniffiForeignFutureResultRustBuffer(
                         returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        mediaNowMs: { (
+            uniffiHandle: UInt64,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteI64,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> Int64 in
+                guard let uniffiObj = try? FfiConverterTypeCoreHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.mediaNowMs(
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: Int64) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultI64(
+                        returnValue: FfiConverterInt64.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultI64(
+                        returnValue: 0,
                         callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
                     )
                 )
@@ -40474,49 +40539,52 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_corehost_media_load_persisted_e2ee_threads() != 4854) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_read_outgoing_file() != 40059) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_now_ms() != 57481) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_release_outgoing_file() != 46419) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_read_outgoing_file() != 36352) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_image_dimensions() != 15327) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_release_outgoing_file() != 15975) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_video_metadata() != 8905) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_image_dimensions() != 22527) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_photo() != 55184) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_video_metadata() != 63490) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_video() != 9787) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_photo() != 12445) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_file() != 7654) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_video() != 1675) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_remove_own_local_file() != 19827) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_file() != 49424) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_file_exists() != 46242) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_remove_own_local_file() != 24523) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_cache_lookup() != 18721) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_file_exists() != 16658) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_check_local_file() != 59684) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_cache_lookup() != 31719) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_loader_fetch_media() != 24888) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_check_local_file() != 46204) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_video_poster() != 3165) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_loader_fetch_media() != 33386) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_loader_fetch_file() != 36730) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_video_poster() != 65343) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_stage_file() != 13827) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_loader_fetch_file() != 8763) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_stage_file() != 50867) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreofflineconversations_apply_preview_override() != 60866) {

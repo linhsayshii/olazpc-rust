@@ -2493,9 +2493,12 @@ pub enum Input {
         /// `None`: nothing could be read, so the send fails closed.
         threads: Option<BTreeSet<String>>,
     },
+    /// `now_ms` (here and on the upload-done inputs) is the host clock when the step finished:
+    /// the optimistic row and the sent row are stamped per file, as Swift's `nowMs()` did.
     MediaOutgoingFileRead {
         op_id: u64,
         probe: OutgoingFileProbe,
+        now_ms: i64,
     },
     MediaImageDimensionsDone {
         op_id: u64,
@@ -2509,10 +2512,12 @@ pub enum Input {
     MediaUploadPhotoDone {
         op_id: u64,
         result: Result<UploadedPhotoResult, String>,
+        now_ms: i64,
     },
     MediaUploadVideoDone {
         op_id: u64,
         result: Result<UploadedVideoResult, String>,
+        now_ms: i64,
     },
     MediaClientIdAllocated {
         op_id: u64,
@@ -2521,6 +2526,7 @@ pub enum Input {
     MediaUploadFileDone {
         op_id: u64,
         result: Result<UploadedFileResult, UploadFileError>,
+        now_ms: i64,
     },
     MediaFileExistsChecked {
         purpose: FileExistsPurpose,
@@ -3622,7 +3628,7 @@ impl fmt::Debug for Input {
                 .field("op_id", op_id)
                 .field("count", &threads.as_ref().map(BTreeSet::len))
                 .finish(),
-            Self::MediaOutgoingFileRead { op_id, probe } => f
+            Self::MediaOutgoingFileRead { op_id, probe, .. } => f
                 .debug_struct("MediaOutgoingFileRead")
                 .field("op_id", op_id)
                 .field("probe", probe)
@@ -3642,12 +3648,12 @@ impl fmt::Debug for Input {
                 .field("op_id", op_id)
                 .field("meta", meta)
                 .finish(),
-            Self::MediaUploadPhotoDone { op_id, result } => f
+            Self::MediaUploadPhotoDone { op_id, result, .. } => f
                 .debug_struct("MediaUploadPhotoDone")
                 .field("op_id", op_id)
                 .field("ok", &result.is_ok())
                 .finish(),
-            Self::MediaUploadVideoDone { op_id, result } => f
+            Self::MediaUploadVideoDone { op_id, result, .. } => f
                 .debug_struct("MediaUploadVideoDone")
                 .field("op_id", op_id)
                 .field("ok", &result.is_ok())
@@ -3656,7 +3662,7 @@ impl fmt::Debug for Input {
                 .debug_struct("MediaClientIdAllocated")
                 .field("op_id", op_id)
                 .finish(),
-            Self::MediaUploadFileDone { op_id, result } => f
+            Self::MediaUploadFileDone { op_id, result, .. } => f
                 .debug_struct("MediaUploadFileDone")
                 .field("op_id", op_id)
                 .field("ok", &result.is_ok())

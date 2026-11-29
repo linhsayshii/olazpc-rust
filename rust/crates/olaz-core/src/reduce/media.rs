@@ -131,8 +131,12 @@ pub fn reduce_media(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
         Input::MediaE2eeThreadsLoaded { op_id, threads } => {
             on_e2ee_threads_loaded(state, op_id, threads, out);
         }
-        Input::MediaOutgoingFileRead { op_id, probe } => {
-            on_outgoing_file_read(state, op_id, probe, out);
+        Input::MediaOutgoingFileRead {
+            op_id,
+            probe,
+            now_ms,
+        } => {
+            on_outgoing_file_read(state, op_id, probe, now_ms, out);
         }
         Input::MediaImageDimensionsDone {
             op_id,
@@ -144,17 +148,29 @@ pub fn reduce_media(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
         Input::MediaVideoMetadataDone { op_id, meta } => {
             on_video_metadata_done(state, op_id, meta, out);
         }
-        Input::MediaUploadPhotoDone { op_id, result } => {
-            on_upload_photo_done(state, op_id, result, out);
+        Input::MediaUploadPhotoDone {
+            op_id,
+            result,
+            now_ms,
+        } => {
+            on_upload_photo_done(state, op_id, result, now_ms, out);
         }
-        Input::MediaUploadVideoDone { op_id, result } => {
-            on_upload_video_done(state, op_id, result, out);
+        Input::MediaUploadVideoDone {
+            op_id,
+            result,
+            now_ms,
+        } => {
+            on_upload_video_done(state, op_id, result, now_ms, out);
         }
         Input::MediaClientIdAllocated { op_id, client_id } => {
             on_client_id_allocated(state, op_id, client_id, out);
         }
-        Input::MediaUploadFileDone { op_id, result } => {
-            on_upload_file_done(state, op_id, result, out);
+        Input::MediaUploadFileDone {
+            op_id,
+            result,
+            now_ms,
+        } => {
+            on_upload_file_done(state, op_id, result, now_ms, out);
         }
 
         Input::MediaFileExistsChecked { purpose, exists } => {
@@ -213,7 +229,7 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
         Command::SendMedia {
             conv_id,
             paths,
-            now_ms,
+            now_ms: _,
         } => {
             if paths.is_empty() || conv_id.is_empty() {
                 complete_op(
@@ -244,7 +260,6 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                     is_group,
                     is_e2ee,
                     sent_any: false,
-                    now_ms,
                     current_file_name: String::new(),
                     current_size: 0,
                 },
@@ -582,6 +597,7 @@ fn on_outgoing_file_read(
     state: &mut CoreState,
     op_id: u64,
     probe: OutgoingFileProbe,
+    now_ms: i64,
     out: &mut ReduceOutput,
 ) {
     if let Some(pending) = state.media.pending_send_media.get_mut(&op_id) {
@@ -640,6 +656,7 @@ fn on_outgoing_file_read(
             return;
         }
         pending.current_size = probe.size;
+        pending.now_ms = now_ms;
         out.effects.push(Effect::MediaAllocClientId { op_id });
     }
 }
@@ -691,13 +708,14 @@ fn on_upload_photo_done(
     state: &mut CoreState,
     op_id: u64,
     result: Result<crate::media::UploadedPhotoResult, String>,
+    now_ms: i64,
     out: &mut ReduceOutput,
 ) {
-    let Some((conv_id, is_e2ee, now_ms)) = state
+    let Some((conv_id, is_e2ee)) = state
         .media
         .pending_send_media
         .get(&op_id)
-        .map(|p| (p.conv_id.clone(), p.is_e2ee, p.now_ms))
+        .map(|p| (p.conv_id.clone(), p.is_e2ee))
     else {
         return;
     };
@@ -735,13 +753,14 @@ fn on_upload_video_done(
     state: &mut CoreState,
     op_id: u64,
     result: Result<crate::media::UploadedVideoResult, String>,
+    now_ms: i64,
     out: &mut ReduceOutput,
 ) {
-    let Some((conv_id, is_e2ee, now_ms)) = state
+    let Some((conv_id, is_e2ee)) = state
         .media
         .pending_send_media
         .get(&op_id)
-        .map(|p| (p.conv_id.clone(), p.is_e2ee, p.now_ms))
+        .map(|p| (p.conv_id.clone(), p.is_e2ee))
     else {
         return;
     };
@@ -853,17 +872,17 @@ fn on_upload_file_done(
     state: &mut CoreState,
     op_id: u64,
     result: Result<crate::media::UploadedFileResult, crate::media::UploadFileError>,
+    now_ms: i64,
     out: &mut ReduceOutput,
 ) {
     // Branch 1: non-image/non-video fallback inside `send_media`.
-    if let Some((conv_id, file_name, file_size, is_e2ee, now_ms)) =
+    if let Some((conv_id, file_name, file_size, is_e2ee)) =
         state.media.pending_send_media.get(&op_id).map(|p| {
             (
                 p.conv_id.clone(),
                 p.current_file_name.clone(),
                 p.current_size,
                 p.is_e2ee,
-                p.now_ms,
             )
         })
     {
@@ -898,14 +917,13 @@ fn on_upload_file_done(
     }
 
     // Branch 2: `send_files`.
-    let Some((conv_id, file_name, file_size, is_e2ee, now_ms, cli_id)) =
+    let Some((conv_id, file_name, file_size, is_e2ee, cli_id)) =
         state.media.pending_send_files.get(&op_id).map(|p| {
             (
                 p.conv_id.clone(),
                 p.current_file_name.clone(),
                 p.current_size,
                 p.is_e2ee,
-                p.now_ms,
                 p.current_client_id.clone().unwrap_or_default(),
             )
         })
@@ -2266,6 +2284,7 @@ mod tests {
             &mut state,
             Input::MediaOutgoingFileRead {
                 op_id: 100,
+                now_ms: 1_700_000_000_000,
                 probe: OutgoingFileProbe {
                     exists: true,
                     is_dir: false,
@@ -2367,6 +2386,7 @@ mod tests {
             &mut state,
             Input::MediaOutgoingFileRead {
                 op_id: 200,
+                now_ms: 1_700_000_000_000,
                 probe: OutgoingFileProbe {
                     exists: true,
                     is_dir: false,
@@ -2396,6 +2416,7 @@ mod tests {
             &mut state,
             Input::MediaUploadPhotoDone {
                 op_id: 200,
+                now_ms: 1_700_000_000_000,
                 result: Ok(crate::media::UploadedPhotoResult {
                     url: "https://cdn.example/p.jpg?e2esession=abc".into(),
                     msg_id: "m_photo_e2ee".into(),
@@ -2411,6 +2432,7 @@ mod tests {
             &mut state,
             Input::MediaOutgoingFileRead {
                 op_id: 200,
+                now_ms: 1_700_000_000_000,
                 probe: OutgoingFileProbe {
                     exists: true,
                     is_dir: false,
@@ -2444,6 +2466,7 @@ mod tests {
             &mut state,
             Input::MediaUploadVideoDone {
                 op_id: 200,
+                now_ms: 1_700_000_000_000,
                 result: Ok(crate::media::UploadedVideoResult {
                     url: "https://cdn.example/v.mp4?e2esession=def".into(),
                     thumb_url: "https://cdn.example/t.jpg?e2esession=ghi".into(),
@@ -2461,6 +2484,7 @@ mod tests {
             &mut state,
             Input::MediaOutgoingFileRead {
                 op_id: 200,
+                now_ms: 1_700_000_000_000,
                 probe: OutgoingFileProbe {
                     exists: true,
                     is_dir: false,
@@ -2482,6 +2506,7 @@ mod tests {
             &mut state,
             Input::MediaUploadFileDone {
                 op_id: 200,
+                now_ms: 1_700_000_000_000,
                 result: Ok(crate::media::UploadedFileResult {
                     url: "https://cdn.example/d.pdf?e2esession=jkl".into(),
                     msg_id: "m_file_e2ee".into(),
@@ -2625,6 +2650,7 @@ mod tests {
             &mut state,
             Input::MediaOutgoingFileRead {
                 op_id: 300,
+                now_ms: 1_700_000_000_000,
                 probe: OutgoingFileProbe {
                     exists: true,
                     is_dir: false,
@@ -2650,6 +2676,7 @@ mod tests {
             &mut state,
             Input::MediaUploadVideoDone {
                 op_id: 300,
+                now_ms: 1_700_000_000_000,
                 result: Ok(crate::media::UploadedVideoResult {
                     url: "https://cdn.example/v.mp4".into(),
                     thumb_url: "https://cdn.example/t.jpg".into(),
@@ -2687,6 +2714,7 @@ mod tests {
         let mut state = CoreState::default();
         let read = |size: i64, media_type: &str| Input::MediaOutgoingFileRead {
             op_id: 400,
+            now_ms: 1_700_000_000_000,
             probe: OutgoingFileProbe {
                 exists: true,
                 is_dir: false,
@@ -2725,6 +2753,7 @@ mod tests {
             &mut state,
             Input::MediaUploadPhotoDone {
                 op_id: 400,
+                now_ms: 1_700_000_000_000,
                 result: Ok(crate::media::UploadedPhotoResult {
                     url: "https://cdn.example/a.jpg".into(),
                     msg_id: "m_a".into(),
@@ -2739,6 +2768,7 @@ mod tests {
             &mut state,
             Input::MediaOutgoingFileRead {
                 op_id: 400,
+                now_ms: 1_700_000_000_000,
                 probe: OutgoingFileProbe {
                     exists: false,
                     is_dir: false,
@@ -2765,6 +2795,7 @@ mod tests {
             &mut state,
             Input::MediaUploadVideoDone {
                 op_id: 400,
+                now_ms: 1_700_000_000_000,
                 result: Err("upload failed".into()),
             },
         ));
@@ -2784,6 +2815,7 @@ mod tests {
             &mut state,
             Input::MediaUploadFileDone {
                 op_id: 400,
+                now_ms: 1_700_000_000_000,
                 result: Ok(crate::media::UploadedFileResult {
                     url: "https://cdn.example/c.pdf".into(),
                     msg_id: "m_c".into(),
@@ -2958,5 +2990,76 @@ mod tests {
         assert!(out.effects.is_empty());
         assert!(!state.send.e2ee_threads_loaded);
         assert!(state.send.e2ee_threads.is_empty());
+    }
+
+    /// Review fix (PR #49): each file's optimistic row is stamped when that file was read, and
+    /// each sent row when its upload finished (old Swift per-file `nowMs()`), not with the
+    /// send's start time.
+    #[test]
+    fn send_files_stamps_each_file_at_its_own_step_time() {
+        let mut state = CoreState::default();
+        let file_read = |now_ms: i64| Input::MediaOutgoingFileRead {
+            op_id: 600,
+            probe: OutgoingFileProbe {
+                exists: true,
+                is_dir: false,
+                readable: true,
+                size: 10,
+                media_type: None,
+            },
+            now_ms,
+        };
+        let uploaded = |n: u32, now_ms: i64| Input::MediaUploadFileDone {
+            op_id: 600,
+            result: Ok(crate::media::UploadedFileResult {
+                url: format!("https://cdn.example/f{n}.pdf"),
+                msg_id: format!("m_f{n}"),
+                cli_msg_id: String::new(),
+            }),
+            now_ms,
+        };
+        let date_of = |state: &CoreState, id: &str| {
+            state
+                .messages
+                .windows
+                .get("g3001009")
+                .and_then(|w| w.iter().find(|m| m.id == id))
+                .map(|m| m.date_ms)
+        };
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 600,
+                cmd: Command::SendFiles {
+                    conv_id: "g3001009".into(),
+                    paths: vec!["/tmp/f1.pdf".into(), "/tmp/f2.pdf".into()],
+                    now_ms: 1_000,
+                },
+            },
+        );
+        let _ = reduce(&mut state, file_read(2_000));
+        let _ = reduce(
+            &mut state,
+            Input::MediaClientIdAllocated {
+                op_id: 600,
+                client_id: 7001,
+            },
+        );
+        assert_eq!(date_of(&state, "7001"), Some(2_000));
+        let _ = reduce(&mut state, uploaded(1, 3_000));
+        assert_eq!(date_of(&state, "m_f1"), Some(3_000));
+
+        let _ = reduce(&mut state, file_read(4_000));
+        let _ = reduce(
+            &mut state,
+            Input::MediaClientIdAllocated {
+                op_id: 600,
+                client_id: 7002,
+            },
+        );
+        assert_eq!(date_of(&state, "7002"), Some(4_000));
+        let _ = reduce(&mut state, uploaded(2, 5_000));
+        assert_eq!(date_of(&state, "m_f2"), Some(5_000));
+        assert_eq!(date_of(&state, "m_f1"), Some(3_000));
     }
 }

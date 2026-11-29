@@ -634,6 +634,10 @@ pub trait Host: Send + Sync {
     async fn media_load_persisted_e2ee_threads(&self, _my_uid: String) -> Option<Vec<String>> {
         None
     }
+    /// Host clock for per-file media timestamps (Swift `nowMs()`; tests use a virtual clock).
+    async fn media_now_ms(&self) -> i64 {
+        unix_now_ms()
+    }
     async fn media_read_outgoing_file(
         &self,
         _op_id: u64,
@@ -3152,7 +3156,12 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     let guard = sink.track();
                     self.runtime.spawn(async move {
                         let probe = host.media_read_outgoing_file(op_id, path, name, mode).await;
-                        sink.send(Input::MediaOutgoingFileRead { op_id, probe });
+                        let now_ms = host.media_now_ms().await;
+                        sink.send(Input::MediaOutgoingFileRead {
+                            op_id,
+                            probe,
+                            now_ms,
+                        });
                         drop(guard);
                     });
                 }
@@ -3217,7 +3226,12 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                                 op_id, conv_id, file_name, size, width, height, is_e2ee,
                             )
                             .await;
-                        sink.send(Input::MediaUploadPhotoDone { op_id, result });
+                        let now_ms = host.media_now_ms().await;
+                        sink.send(Input::MediaUploadPhotoDone {
+                            op_id,
+                            result,
+                            now_ms,
+                        });
                         drop(guard);
                     });
                 }
@@ -3249,7 +3263,12 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                                 is_e2ee,
                             )
                             .await;
-                        sink.send(Input::MediaUploadVideoDone { op_id, result });
+                        let now_ms = host.media_now_ms().await;
+                        sink.send(Input::MediaUploadVideoDone {
+                            op_id,
+                            result,
+                            now_ms,
+                        });
                         drop(guard);
                     });
                 }
@@ -3272,7 +3291,12 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                         let result = host
                             .media_upload_file(op_id, conv_id, file_name, size, client_id, is_e2ee)
                             .await;
-                        sink.send(Input::MediaUploadFileDone { op_id, result });
+                        let now_ms = host.media_now_ms().await;
+                        sink.send(Input::MediaUploadFileDone {
+                            op_id,
+                            result,
+                            now_ms,
+                        });
                         drop(guard);
                     });
                 }

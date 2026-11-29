@@ -829,6 +829,11 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
         return await engine.hostMediaLoadPersistedE2eeThreads(myUid: myUid)
     }
 
+    func mediaNowMs() async -> Int64 {
+        guard let engine else { return Int64(Date().timeIntervalSince1970 * 1000) }
+        return await MainActor.run { engine.nowMs() }
+    }
+
     func mediaReadOutgoingFile(opId: UInt64, path: String, name: String, mode: String) async -> OutgoingFileProbeRecord {
         guard let engine else {
             return OutgoingFileProbeRecord(exists: false, isDir: false, readable: false, size: 0, mediaType: nil)

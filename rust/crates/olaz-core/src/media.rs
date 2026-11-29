@@ -459,7 +459,6 @@ pub(crate) struct PendingSendMedia {
     pub is_group: bool,
     pub is_e2ee: bool,
     pub sent_any: bool,
-    pub now_ms: i64,
     pub current_file_name: String,
     pub current_size: i64,
 }
@@ -476,6 +475,7 @@ pub(crate) struct PendingSendFiles {
     pub is_e2ee: bool,
     pub sent_any: bool,
     pub last_failure: Option<String>,
+    /// Send start, then the host clock when the current file was read (its optimistic row).
     pub now_ms: i64,
     pub current_file_name: String,
     pub current_size: i64,
