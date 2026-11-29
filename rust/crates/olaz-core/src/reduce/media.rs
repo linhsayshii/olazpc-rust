@@ -2691,83 +2691,84 @@ mod tests {
                 media_type: Some(media_type.into()),
             },
         };
-        let mut outs = Vec::new();
-        outs.push(reduce(
-            &mut state,
-            Input::OpRequest {
-                op_id: 400,
-                cmd: Command::SendMedia {
-                    conv_id: "g3001004".into(),
-                    paths: vec![
-                        "/tmp/a.jpg".into(),
-                        "/tmp/missing.jpg".into(),
-                        "/tmp/b.mp4".into(),
-                        "/tmp/c.pdf".into(),
-                    ],
-                    now_ms: 1_700_000_030_000,
+        let outs = vec![
+            reduce(
+                &mut state,
+                Input::OpRequest {
+                    op_id: 400,
+                    cmd: Command::SendMedia {
+                        conv_id: "g3001004".into(),
+                        paths: vec![
+                            "/tmp/a.jpg".into(),
+                            "/tmp/missing.jpg".into(),
+                            "/tmp/b.mp4".into(),
+                            "/tmp/c.pdf".into(),
+                        ],
+                        now_ms: 1_700_000_030_000,
+                    },
                 },
-            },
-        ));
-        outs.push(reduce(&mut state, read(512, "image")));
-        outs.push(reduce(
-            &mut state,
-            Input::MediaImageDimensionsDone {
-                op_id: 400,
-                width: 10,
-                height: 10,
-            },
-        ));
-        outs.push(reduce(
-            &mut state,
-            Input::MediaUploadPhotoDone {
-                op_id: 400,
-                now_ms: 1_700_000_000_000,
-                result: Ok(crate::media::UploadedPhotoResult {
-                    url: "https://cdn.example/a.jpg".into(),
-                    msg_id: "m_a".into(),
-                    cli_msg_id: "c_a".into(),
+            ),
+            reduce(&mut state, read(512, "image")),
+            reduce(
+                &mut state,
+                Input::MediaImageDimensionsDone {
+                    op_id: 400,
                     width: 10,
                     height: 10,
-                }),
-            },
-        ));
-        // The second file cannot be read; the op moves on without releasing.
-        outs.push(reduce(
-            &mut state,
-            Input::MediaOutgoingFileRead {
-                op_id: 400,
-                now_ms: 1_700_000_000_000,
-                probe: OutgoingFileProbe {
-                    exists: false,
-                    is_dir: false,
-                    readable: false,
-                    size: 0,
-                    media_type: None,
                 },
-            },
-        ));
-        outs.push(reduce(&mut state, read(4096, "video")));
-        outs.push(reduce(
-            &mut state,
-            Input::MediaVideoMetadataDone {
-                op_id: 400,
-                meta: crate::media::VideoMetadata {
-                    duration_ms: 1000,
-                    width: 10,
-                    height: 10,
-                    has_thumb: false,
+            ),
+            reduce(
+                &mut state,
+                Input::MediaUploadPhotoDone {
+                    op_id: 400,
+                    now_ms: 1_700_000_000_000,
+                    result: Ok(crate::media::UploadedPhotoResult {
+                        url: "https://cdn.example/a.jpg".into(),
+                        msg_id: "m_a".into(),
+                        cli_msg_id: "c_a".into(),
+                        width: 10,
+                        height: 10,
+                    }),
                 },
-            },
-        ));
-        outs.push(reduce(
-            &mut state,
-            Input::MediaUploadVideoDone {
-                op_id: 400,
-                now_ms: 1_700_000_000_000,
-                result: Err("upload failed".into()),
-            },
-        ));
-        outs.push(reduce(&mut state, read(1024, "file")));
+            ),
+            // The second file cannot be read; the op moves on without releasing.
+            reduce(
+                &mut state,
+                Input::MediaOutgoingFileRead {
+                    op_id: 400,
+                    now_ms: 1_700_000_000_000,
+                    probe: OutgoingFileProbe {
+                        exists: false,
+                        is_dir: false,
+                        readable: false,
+                        size: 0,
+                        media_type: None,
+                    },
+                },
+            ),
+            reduce(&mut state, read(4096, "video")),
+            reduce(
+                &mut state,
+                Input::MediaVideoMetadataDone {
+                    op_id: 400,
+                    meta: crate::media::VideoMetadata {
+                        duration_ms: 1000,
+                        width: 10,
+                        height: 10,
+                        has_thumb: false,
+                    },
+                },
+            ),
+            reduce(
+                &mut state,
+                Input::MediaUploadVideoDone {
+                    op_id: 400,
+                    now_ms: 1_700_000_000_000,
+                    result: Err("upload failed".into()),
+                },
+            ),
+            reduce(&mut state, read(1024, "file")),
+        ];
         for (i, out) in outs.iter().enumerate() {
             assert!(!has_release(out), "release emitted mid-op at step {i}");
         }
