@@ -320,13 +320,23 @@ extension ZaloEngine {
             return await resolveMediaHostHandler(args)
         }
         guard let core = await ensureCoreEngine() else { return .unavailable }
-        let res = await core.resolveMediaCore(
-            convId: conversationId,
-            msgId: messageId,
-            kind: kind.rawValue,
-            force: force,
-            nowMs: nowMs()
-        )
+        // A row that left the screen cancels its task: tell the core so a still-queued lookup
+        // is dropped instead of downloading (UniFFI does not cancel the Rust future itself).
+        if Task.isCancelled { return .unavailable }
+        let token = mediaHostIO.nextResolveMediaToken()
+        let now = nowMs()
+        let res = await withTaskCancellationHandler {
+            await core.resolveMediaCore(
+                convId: conversationId,
+                msgId: messageId,
+                kind: kind.rawValue,
+                force: force,
+                nowMs: now,
+                requestToken: token
+            )
+        } onCancel: {
+            core.cancelMediaResolve(requestToken: token)
+        }
         return MediaResolution(coreRecord: res)
     }
 

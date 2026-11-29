@@ -6190,6 +6190,7 @@ impl CoreEngine {
         kind: String,
         force: bool,
         now_ms: i64,
+        request_token: u64,
     ) -> MediaResolutionRecord {
         let parsed_kind =
             olaz_core::MediaKind::from_str_tag(&kind).unwrap_or(olaz_core::MediaKind::Photo);
@@ -6202,12 +6203,22 @@ impl CoreEngine {
                     kind: parsed_kind,
                     force,
                     now_ms,
+                    request_token,
                 })
                 .await
                 .into()
         })
         .await
         .unwrap_or(MediaResolutionRecord::Unavailable)
+    }
+
+    /// The Swift caller of `resolve_media_core(request_token)` was cancelled: complete its
+    /// waiter and drop a still-queued flight nobody else waits on. `0` is ignored.
+    pub fn cancel_media_resolve(&self, request_token: u64) {
+        if request_token != 0 {
+            self.handle
+                .send(Command::CancelMediaResolve { request_token });
+        }
     }
 
     pub async fn resolve_file_core(

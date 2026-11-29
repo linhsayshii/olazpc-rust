@@ -2863,6 +2863,7 @@ impl Host for RecordingHost {
                     kind: media_kind,
                     force: false,
                     now_ms,
+                    request_token: 0,
                 })
                 .await;
             return match res {
@@ -10834,6 +10835,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                             kind,
                             force,
                             now_ms: ms,
+                            request_token: 0,
                         })
                         .await;
                     results.insert(

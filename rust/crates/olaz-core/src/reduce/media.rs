@@ -112,6 +112,7 @@ pub(crate) fn reset_media(state: &mut CoreState, out: &mut ReduceOutput) {
     }
 
     state.media.flight_id_to_key.clear();
+    state.media.resolve_tokens.clear();
     state.media.queue.clear();
     state.media.running = 0;
     state.media.settled.clear();
@@ -315,15 +316,21 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
             kind,
             force,
             now_ms,
+            request_token,
         } => {
             let Some(op_id) = op_id else {
                 return;
             };
+            if request_token != 0 {
+                state.media.resolve_tokens.insert(request_token, op_id);
+            }
             handle_resolve_media(state, op_id, conv_id, msg_id, kind, force, now_ms, out);
         }
 
-        Command::CancelMediaResolve { op_id: target_op } => {
-            cancel_media_resolve_waiter(state, target_op, out);
+        Command::CancelMediaResolve { request_token } => {
+            if let Some(target_op) = state.media.resolve_tokens.remove(&request_token) {
+                cancel_media_resolve_waiter(state, target_op, out);
+            }
         }
 
         Command::ResolveFile {
@@ -1114,12 +1121,9 @@ fn handle_resolve_media(
                 return;
             }
             res => {
-                complete_op(
-                    Some(op_id),
-                    OpResult::MediaResolution(res.clone()),
-                    false,
-                    out,
-                );
+                let res = res.clone();
+                forget_resolve_token(state, op_id);
+                complete_op(Some(op_id), OpResult::MediaResolution(res), false, out);
                 return;
             }
         }
@@ -1145,6 +1149,7 @@ fn on_file_exists_checked(
             path,
         } => {
             if exists {
+                forget_resolve_token(state, op_id);
                 complete_op(
                     Some(op_id),
                     OpResult::MediaResolution(MediaResolution::File(path)),
@@ -1213,6 +1218,13 @@ fn enqueue_media_flight(
         start_media_flight(state, &key, out);
     } else {
         state.media.queue.push(key);
+    }
+}
+
+/// Drops the host token of a `ResolveMedia` op that completes (the map stays bounded by waiters).
+fn forget_resolve_token(state: &mut CoreState, op_id: u64) {
+    if !state.media.resolve_tokens.is_empty() {
+        state.media.resolve_tokens.retain(|_, op| *op != op_id);
     }
 }
 
@@ -1607,6 +1619,7 @@ fn finish_media_flight(
     }
 
     for waiter in flight.waiters {
+        forget_resolve_token(state, waiter);
         complete_op(
             Some(waiter),
             OpResult::MediaResolution(resolution.clone()),
@@ -1977,6 +1990,7 @@ mod tests {
                     kind: MediaKind::Photo,
                     force: false,
                     now_ms: 1000,
+                    request_token: 0,
                 },
             },
         );
@@ -1996,6 +2010,7 @@ mod tests {
                     kind: MediaKind::Photo,
                     force: false,
                     now_ms: 1000,
+                    request_token: 0,
                 },
             },
         );
@@ -2011,6 +2026,7 @@ mod tests {
                     kind: MediaKind::Photo,
                     force: false,
                     now_ms: 1000,
+                    request_token: 0,
                 },
             },
         );
@@ -2029,6 +2045,7 @@ mod tests {
                     kind: MediaKind::Photo,
                     force: false,
                     now_ms: 1000,
+                    request_token: 33,
                 },
             },
         );
@@ -2044,6 +2061,7 @@ mod tests {
                     kind: MediaKind::Photo,
                     force: false,
                     now_ms: 1000,
+                    request_token: 0,
                 },
             },
         );
@@ -2053,7 +2071,7 @@ mod tests {
         // Cancel m3 while queued -> drops without starting.
         let out_cancel = reduce(
             &mut state,
-            Input::Command(Command::CancelMediaResolve { op_id: 3 }),
+            Input::Command(Command::CancelMediaResolve { request_token: 33 }),
         );
         assert!(matches!(
             out_cancel.effects.as_slice(),
@@ -2133,6 +2151,7 @@ mod tests {
                     kind: MediaKind::Photo,
                     force: false,
                     now_ms: 20_000,
+                    request_token: 0,
                 },
             },
         );
@@ -2156,6 +2175,7 @@ mod tests {
                     kind: MediaKind::Photo,
                     force: false,
                     now_ms: 35_000,
+                    request_token: 0,
                 },
             },
         );
@@ -2478,6 +2498,7 @@ mod tests {
                 kind: MediaKind::Photo,
                 force: false,
                 now_ms: 1000,
+                request_token: op_id + 100,
             },
         };
 
@@ -2490,7 +2511,7 @@ mod tests {
         // The row leaves the screen while its lookup is running.
         let out_cancel = reduce(
             &mut state,
-            Input::Command(Command::CancelMediaResolve { op_id: 1 }),
+            Input::Command(Command::CancelMediaResolve { request_token: 101 }),
         );
         assert!(matches!(
             out_cancel.effects.as_slice(),
@@ -2748,5 +2769,76 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    /// Review fix (PR #49): the Swift caller cancels by `request_token`. A queued flight whose
+    /// only waiter left is dropped and never starts (old `MediaResolver` behavior); tokens of
+    /// completed ops are forgotten.
+    #[test]
+    fn cancel_by_request_token_drops_a_queued_flight() {
+        let mut state = CoreState::default();
+        state.media.max_concurrent = 1;
+        seed_photo(&mut state, "c1", "m1", "https://cdn.example/1.png");
+        seed_photo(&mut state, "c1", "m2", "https://cdn.example/2.png");
+        let request = |op_id: u64, msg_id: &str, request_token: u64| Input::OpRequest {
+            op_id,
+            cmd: Command::ResolveMedia {
+                conv_id: "c1".into(),
+                msg_id: msg_id.into(),
+                kind: MediaKind::Photo,
+                force: false,
+                now_ms: 1000,
+                request_token,
+            },
+        };
+
+        let out_a = reduce(&mut state, request(1, "m1", 11));
+        assert!(matches!(
+            out_a.effects.as_slice(),
+            [Effect::MediaCacheLookup { flight_id: 1, .. }]
+        ));
+        let out_b = reduce(&mut state, request(2, "m2", 12));
+        assert!(out_b.effects.is_empty());
+        assert_eq!(state.media.queued_count(), 1);
+
+        // Unknown token: nothing happens.
+        let out_unknown = reduce(
+            &mut state,
+            Input::Command(Command::CancelMediaResolve { request_token: 99 }),
+        );
+        assert!(out_unknown.effects.is_empty());
+
+        let out_cancel = reduce(
+            &mut state,
+            Input::Command(Command::CancelMediaResolve { request_token: 12 }),
+        );
+        assert!(matches!(
+            out_cancel.effects.as_slice(),
+            [Effect::CompleteOp {
+                op_id: 2,
+                result: OpResult::MediaResolution(MediaResolution::Unavailable),
+                ..
+            }]
+        ));
+        assert_eq!(state.media.queued_count(), 0);
+        assert_eq!(state.media.known("c1|m2|photo"), None);
+
+        // Flight A finishes: m2 never starts and the slot is free again.
+        let out_done = reduce(
+            &mut state,
+            Input::MediaCacheLookupDone {
+                flight_id: 1,
+                hit: Some(crate::media::MediaCacheHit {
+                    path: "/cache/1.png".into(),
+                    is_video: false,
+                }),
+            },
+        );
+        assert!(matches!(
+            out_done.effects.as_slice(),
+            [Effect::CompleteOp { op_id: 1, .. }]
+        ));
+        assert_eq!(state.media.running, 0);
+        assert!(state.media.resolve_tokens.is_empty());
     }
 }

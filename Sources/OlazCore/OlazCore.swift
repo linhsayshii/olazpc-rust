@@ -1406,6 +1406,12 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     
     func cancelFriendRequestAndWait(uid: String) async throws  -> UInt64
     
+    /**
+     * The Swift caller of `resolve_media_core(request_token)` was cancelled: complete its
+     * waiter and drop a still-queued flight nobody else waits on. `0` is ignored.
+     */
+    func cancelMediaResolve(requestToken: UInt64) 
+    
     func changeGroupOwner(groupId: String, uid: String, nowMs: Int64) async throws  -> GroupBoolResultRecord
     
     /**
@@ -1946,7 +1952,7 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     
     func resolveFileCore(convId: String, msgId: String, name: String, url: String?, force: Bool, requestToken: UInt64) async  -> FileResolutionRecord
     
-    func resolveMediaCore(convId: String, msgId: String, kind: String, force: Bool, nowMs: Int64) async  -> MediaResolutionRecord
+    func resolveMediaCore(convId: String, msgId: String, kind: String, force: Bool, nowMs: Int64, requestToken: UInt64) async  -> MediaResolutionRecord
     
     /**
      * Resolves missing conversation display names in 50-UID chunks via `get_profiles`.
@@ -2621,6 +2627,19 @@ open func cancelFriendRequestAndWait(uid: String)async throws  -> UInt64  {
             liftFunc: FfiConverterUInt64.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * The Swift caller of `resolve_media_core(request_token)` was cancelled: complete its
+     * waiter and drop a still-queued flight nobody else waits on. `0` is ignored.
+     */
+open func cancelMediaResolve(requestToken: UInt64)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_coreengine_cancel_media_resolve(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(requestToken),uniffiCallStatus
+    )
+}
 }
     
 open func changeGroupOwner(groupId: String, uid: String, nowMs: Int64)async throws  -> GroupBoolResultRecord  {
@@ -4673,12 +4692,12 @@ open func resolveFileCore(convId: String, msgId: String, name: String, url: Stri
         )
 }
     
-open func resolveMediaCore(convId: String, msgId: String, kind: String, force: Bool, nowMs: Int64)async  -> MediaResolutionRecord  {
+open func resolveMediaCore(convId: String, msgId: String, kind: String, force: Bool, nowMs: Int64, requestToken: UInt64)async  -> MediaResolutionRecord  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_coreengine_resolve_media_core(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterString.lower(msgId),FfiConverterString.lower(kind),FfiConverterBool.lower(force),FfiConverterInt64.lower(nowMs)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterString.lower(msgId),FfiConverterString.lower(kind),FfiConverterBool.lower(force),FfiConverterInt64.lower(nowMs),FfiConverterUInt64.lower(requestToken)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -39545,6 +39564,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_cancel_friend_request_and_wait() != 13386) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_cancel_media_resolve() != 19519) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_change_group_owner() != 61924) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -39971,7 +39993,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_resolve_file_core() != 24271) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_resolve_media_core() != 17945) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_resolve_media_core() != 59040) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_resolve_missing_names() != 34703) {

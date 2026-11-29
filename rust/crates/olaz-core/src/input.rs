@@ -821,10 +821,14 @@ pub enum Command {
         kind: MediaKind,
         force: bool,
         now_ms: i64,
+        /// Nonzero host token that `CancelMediaResolve` names; `0` means not cancellable.
+        request_token: u64,
     },
-    /// Cancel a pending `ResolveMedia` waiter (`op_id`).
+    /// The caller of the `ResolveMedia` with this `request_token` went away (row left the
+    /// screen): its waiter completes `Unavailable` and a still-queued flight with no other
+    /// waiter is dropped (the old Swift `MediaResolver` behavior).
     CancelMediaResolve {
-        op_id: u64,
+        request_token: u64,
     },
     /// Resolve and stage a file attachment (`ZaloEngine.resolveFile`).
     ResolveFile {
@@ -1571,9 +1575,9 @@ impl fmt::Debug for Command {
                 .field("kind", kind)
                 .field("force", force)
                 .finish(),
-            Self::CancelMediaResolve { op_id } => f
+            Self::CancelMediaResolve { request_token } => f
                 .debug_struct("CancelMediaResolve")
-                .field("op_id", op_id)
+                .field("request_token", request_token)
                 .finish(),
             Self::ResolveFile { force, .. } => {
                 f.debug_struct("ResolveFile").field("force", force).finish()

@@ -512,6 +512,8 @@ pub struct MediaState {
     pub(crate) pending_send_media: HashMap<u64, PendingSendMedia>,
     pub(crate) pending_send_files: HashMap<u64, PendingSendFiles>,
     pub(crate) pending_resolve_files: HashMap<u64, PendingResolveFile>,
+    /// `ResolveMedia` host `request_token` -> actor `op_id`, while that op waits.
+    pub(crate) resolve_tokens: HashMap<u64, u64>,
 }
 
 impl Default for MediaState {
@@ -529,6 +531,7 @@ impl Default for MediaState {
             pending_send_media: HashMap::new(),
             pending_send_files: HashMap::new(),
             pending_resolve_files: HashMap::new(),
+            resolve_tokens: HashMap::new(),
         }
     }
 }

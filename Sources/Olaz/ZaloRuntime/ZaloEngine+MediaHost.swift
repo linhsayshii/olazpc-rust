@@ -27,6 +27,7 @@ internal final class MediaHostIOState: Sendable {
     private struct Inner: @unchecked Sendable {
         var stagedOutgoingFiles: [UInt64: StagedOutgoingFile] = [:]
         var nextProgressToken: UInt64 = 1
+        var nextResolveToken: UInt64 = 1
         var resolveFileProgress: [UInt64: @Sendable (Double) -> Void] = [:]
     }
 
@@ -75,6 +76,16 @@ internal final class MediaHostIOState: Sendable {
         }
         for entry in entries where entry.scoped {
             entry.url.stopAccessingSecurityScopedResource()
+        }
+    }
+
+    /// A nonzero token naming one `resolveMediaCore` call, so its cancellation can reach the core.
+    func nextResolveMediaToken() -> UInt64 {
+        inner.withLock { st in
+            let token = st.nextResolveToken
+            st.nextResolveToken &+= 1
+            if st.nextResolveToken == 0 { st.nextResolveToken = 1 }
+            return token
         }
     }
 
