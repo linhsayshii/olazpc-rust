@@ -519,7 +519,10 @@ async fn opening_existing_sync_rows_resolves_global_sender_and_repairs_sqlite() 
     let global = "fixture-global-sender-0000000001";
     let transport = MockTransport::from_fn(move |req| {
         let data = match req.path().as_str() {
-            "/api/gid/decrypt" => json!({(global): "123"}),
+            "/api/gid/decrypt" => {
+                let inner = json!({"error_code": 0, "data": {"data": {(global): "123"}}});
+                json!(olaz_crypto::encode_aes(b"0123456789abcdef", &inner.to_string()).unwrap())
+            }
             "/api/social/group/members" => {
                 let body = String::from_utf8(req.body.clone().unwrap()).unwrap();
                 let encoded = olaz_crypto::percent_decode(body.strip_prefix("params=").unwrap());
