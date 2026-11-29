@@ -2490,7 +2490,8 @@ pub enum Input {
     // U15
     MediaE2eeThreadsLoaded {
         op_id: u64,
-        threads: BTreeSet<String>,
+        /// `None`: nothing could be read, so the send fails closed.
+        threads: Option<BTreeSet<String>>,
     },
     MediaOutgoingFileRead {
         op_id: u64,
@@ -3619,7 +3620,7 @@ impl fmt::Debug for Input {
             Self::MediaE2eeThreadsLoaded { op_id, threads } => f
                 .debug_struct("MediaE2eeThreadsLoaded")
                 .field("op_id", op_id)
-                .field("count", &threads.len())
+                .field("count", &threads.as_ref().map(BTreeSet::len))
                 .finish(),
             Self::MediaOutgoingFileRead { op_id, probe } => f
                 .debug_struct("MediaOutgoingFileRead")

@@ -824,9 +824,9 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
 
     // MARK: - U15 Media Host Callbacks
 
-    func mediaLoadPersistedE2eeThreads() async -> [String] {
-        guard let engine else { return [] }
-        return await engine.hostMediaLoadPersistedE2eeThreads()
+    func mediaLoadPersistedE2eeThreads(myUid: String) async -> [String]? {
+        guard let engine else { return nil }
+        return await engine.hostMediaLoadPersistedE2eeThreads(myUid: myUid)
     }
 
     func mediaReadOutgoingFile(opId: UInt64, path: String, name: String, mode: String) async -> OutgoingFileProbeRecord {

@@ -3071,7 +3071,7 @@ impl Host for RecordingHost {
     }
 
     // U15 media host methods
-    async fn media_load_persisted_e2ee_threads(&self) -> Vec<String> {
+    async fn media_load_persisted_e2ee_threads(&self, my_uid: String) -> Option<Vec<String>> {
         if let Some(store_arc) = self
             .store
             .lock()
@@ -3079,41 +3079,35 @@ impl Host for RecordingHost {
             .clone()
         {
             let store = store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-            return store
-                .get_preference_strings("e2eeThreadsV1")
-                .unwrap_or_default();
+            return store.get_preference_strings("e2eeThreadsV1").ok();
         }
-        let Some(dir) = &self.data_dir else {
-            return Vec::new();
-        };
-        let raw = if let Some(saved) = &self.saved_session {
-            saved.clone()
-        } else if let Ok(from_disk) = std::fs::read_to_string(dir.join("native-session.json")) {
-            from_disk
+        let dir = self.data_dir.as_ref()?;
+        // Mirrors the Swift host: the core session uid first, then the session's own account.
+        let uid = if my_uid.is_empty() {
+            let raw = if let Some(saved) = &self.saved_session {
+                saved.clone()
+            } else {
+                std::fs::read_to_string(dir.join("native-session.json")).ok()?
+            };
+            let val = serde_json::from_str::<Value>(&raw).ok()?;
+            val.get("plainAccount")
+                .and_then(|p| p.get("userId"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
         } else {
-            return Vec::new();
+            my_uid
         };
-        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
-            return Vec::new();
-        };
-        let uid = val
-            .get("plainAccount")
-            .and_then(|p| p.get("userId"))
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if uid.is_empty() {
-            return Vec::new();
+        if uid.is_empty() || !uid.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
         }
-        let db_path = dir.join("accounts").join(uid).join("history.sqlite3");
+        let db_path = dir.join("accounts").join(&uid).join("history.sqlite3");
         if !db_path.exists() {
-            return Vec::new();
+            // No history database for this account: nothing can be persisted.
+            return Some(Vec::new());
         }
-        let Ok(store) = Store::open(&db_path) else {
-            return Vec::new();
-        };
-        store
-            .get_preference_strings("e2eeThreadsV1")
-            .unwrap_or_default()
+        let store = Store::open(&db_path).ok()?;
+        store.get_preference_strings("e2eeThreadsV1").ok()
     }
 
     async fn media_read_outgoing_file(

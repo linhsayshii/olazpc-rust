@@ -250,8 +250,10 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                 },
             );
             if needs_e2ee_load {
-                out.effects
-                    .push(Effect::MediaLoadPersistedE2eeThreads { op_id });
+                out.effects.push(Effect::MediaLoadPersistedE2eeThreads {
+                    op_id,
+                    my_uid: my_session_uid(state),
+                });
             } else {
                 advance_send_media(state, op_id, out);
             }
@@ -303,8 +305,10 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                 },
             );
             if needs_e2ee_load {
-                out.effects
-                    .push(Effect::MediaLoadPersistedE2eeThreads { op_id });
+                out.effects.push(Effect::MediaLoadPersistedE2eeThreads {
+                    op_id,
+                    my_uid: my_session_uid(state),
+                });
             } else {
                 advance_send_files(state, op_id, out);
             }
@@ -431,12 +435,44 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
 
 // MARK: - Outgoing send_media / send_files
 
+fn my_session_uid(state: &CoreState) -> String {
+    state
+        .session
+        .profile
+        .as_ref()
+        .map_or_else(String::new, |p| p.user_id.clone())
+}
+
 fn on_e2ee_threads_loaded(
     state: &mut CoreState,
     op_id: u64,
-    threads: BTreeSet<String>,
+    threads: Option<BTreeSet<String>>,
     out: &mut ReduceOutput,
 ) {
+    // A load that outlived its send (logout/reset drained the op) must not inject that
+    // account's threads into the next session.
+    if !state.media.pending_send_files.contains_key(&op_id)
+        && !state.media.pending_send_media.contains_key(&op_id)
+    {
+        return;
+    }
+    let Some(threads) = threads else {
+        // Fail closed: the chat may be E2EE and nothing says otherwise. `e2ee_threads_loaded`
+        // stays false so the next send tries the load again.
+        state.media.pending_send_files.remove(&op_id);
+        state.media.pending_send_media.remove(&op_id);
+        out.effects.push(Effect::EngineLog(
+            "sendMedia: persisted E2EE threads unreadable, send refused".to_owned(),
+        ));
+        out.effects.push(Effect::MediaReleaseOutgoingFile { op_id });
+        complete_op(
+            Some(op_id),
+            OpResult::ComposerOutcome(ComposerOutcome::Failed(COMPOSER_GENERIC_FAILURE.to_owned())),
+            false,
+            out,
+        );
+        return;
+    };
     state.send.e2ee_threads.extend(threads);
     state.send.e2ee_threads_loaded = true;
     if let Some(pending) = state.media.pending_send_files.get_mut(&op_id) {
@@ -2204,7 +2240,7 @@ mod tests {
         );
         assert!(matches!(
             out_load.effects.as_slice(),
-            [Effect::MediaLoadPersistedE2eeThreads { op_id: 100 }]
+            [Effect::MediaLoadPersistedE2eeThreads { op_id: 100, .. }]
         ));
 
         // Once persisted threads arrive, send proceeds and marks the upload E2EE.
@@ -2214,7 +2250,7 @@ mod tests {
             &mut state,
             Input::MediaE2eeThreadsLoaded {
                 op_id: 100,
-                threads: persisted,
+                threads: Some(persisted),
             },
         );
         assert!(state.send.e2ee_threads_loaded);
@@ -2305,7 +2341,7 @@ mod tests {
         );
         assert!(matches!(
             out_load.effects.as_slice(),
-            [Effect::MediaLoadPersistedE2eeThreads { op_id: 200 }]
+            [Effect::MediaLoadPersistedE2eeThreads { op_id: 200, .. }]
         ));
 
         let mut persisted = BTreeSet::new();
@@ -2314,7 +2350,7 @@ mod tests {
             &mut state,
             Input::MediaE2eeThreadsLoaded {
                 op_id: 200,
-                threads: persisted,
+                threads: Some(persisted),
             },
         );
         assert!(matches!(
@@ -2576,13 +2612,13 @@ mod tests {
         );
         assert!(matches!(
             out_load.effects.as_slice(),
-            [Effect::MediaLoadPersistedE2eeThreads { op_id: 300 }]
+            [Effect::MediaLoadPersistedE2eeThreads { op_id: 300, .. }]
         ));
         let _ = reduce(
             &mut state,
             Input::MediaE2eeThreadsLoaded {
                 op_id: 300,
-                threads: BTreeSet::new(),
+                threads: Some(BTreeSet::new()),
             },
         );
         let _ = reduce(
@@ -2840,5 +2876,87 @@ mod tests {
         ));
         assert_eq!(state.media.running, 0);
         assert!(state.media.resolve_tokens.is_empty());
+    }
+
+    /// Review fix (PR #49): when the persisted E2EE threads cannot be read on a cold-start 1-1
+    /// send, the send fails closed with the generic text instead of going out unencrypted, and
+    /// the next send tries the load again.
+    #[test]
+    fn unreadable_persisted_e2ee_threads_fail_the_send_closed() {
+        let mut state = CoreState::default();
+        let send = |op_id: u64| Input::OpRequest {
+            op_id,
+            cmd: Command::SendMedia {
+                conv_id: "3001006".into(),
+                paths: vec!["/tmp/p.jpg".into()],
+                now_ms: 1_700_000_040_000,
+            },
+        };
+        let out_load = reduce(&mut state, send(500));
+        assert!(matches!(
+            out_load.effects.as_slice(),
+            [Effect::MediaLoadPersistedE2eeThreads { op_id: 500, .. }]
+        ));
+        let out_none = reduce(
+            &mut state,
+            Input::MediaE2eeThreadsLoaded {
+                op_id: 500,
+                threads: None,
+            },
+        );
+        assert!(
+            !out_none
+                .effects
+                .iter()
+                .any(|e| matches!(e, Effect::MediaReadOutgoingFile { .. }))
+        );
+        assert!(out_none.effects.iter().any(|e| matches!(
+            e,
+            Effect::CompleteOp {
+                op_id: 500,
+                result: OpResult::ComposerOutcome(ComposerOutcome::Failed(text)),
+                ..
+            } if text == COMPOSER_GENERIC_FAILURE
+        )));
+        assert!(!state.send.e2ee_threads_loaded);
+        assert!(state.media.pending_send_media.is_empty());
+
+        // The next send asks again.
+        let out_retry = reduce(&mut state, send(501));
+        assert!(matches!(
+            out_retry.effects.as_slice(),
+            [Effect::MediaLoadPersistedE2eeThreads { op_id: 501, .. }]
+        ));
+    }
+
+    /// Review fix (PR #49): a load that outlives its send (logout/reset drained the op) must not
+    /// inject the old account's threads.
+    #[test]
+    fn e2ee_threads_loaded_for_a_drained_op_is_ignored() {
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 510,
+                cmd: Command::SendFiles {
+                    conv_id: "3001007".into(),
+                    paths: vec!["/tmp/d.pdf".into()],
+                    now_ms: 1_700_000_050_000,
+                },
+            },
+        );
+        let _ = reduce(&mut state, Input::Command(Command::ResetMedia));
+        let mut old = BTreeSet::new();
+        old.insert("3001007".to_owned());
+        let out = reduce(
+            &mut state,
+            Input::MediaE2eeThreadsLoaded {
+                op_id: 510,
+                threads: Some(old),
+            },
+        );
+        assert!(out.effects.is_empty());
+        assert!(!state.send.e2ee_threads_loaded);
+        assert!(state.send.e2ee_threads.is_empty());
     }
 }

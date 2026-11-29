@@ -6221,7 +6221,11 @@ public protocol CoreHost: AnyObject, Sendable {
     
     func sleepConfirmPromote(delayMs: UInt64) async 
     
-    func mediaLoadPersistedE2eeThreads() async  -> [String]
+    /**
+     * `my_uid` is the core session uid. Return `None` when nothing could be read (the send
+     * then fails closed).
+     */
+    func mediaLoadPersistedE2eeThreads(myUid: String) async  -> [String]?
     
     func mediaReadOutgoingFile(opId: UInt64, path: String, name: String, mode: String) async  -> OutgoingFileProbeRecord
     
@@ -7391,18 +7395,22 @@ open func sleepConfirmPromote(delayMs: UInt64)async   {
         )
 }
     
-open func mediaLoadPersistedE2eeThreads()async  -> [String]  {
+    /**
+     * `my_uid` is the core session uid. Return `None` when nothing could be read (the send
+     * then fails closed).
+     */
+open func mediaLoadPersistedE2eeThreads(myUid: String)async  -> [String]?  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_corehost_media_load_persisted_e2ee_threads(
-                        self.uniffiCloneHandle()
+                        self.uniffiCloneHandle(),FfiConverterString.lower(myUid)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterSequenceString.lift,
+            liftFunc: FfiConverterOptionSequenceString.lift,
             errorHandler: nil
             
         )
@@ -10377,24 +10385,26 @@ fileprivate struct UniffiCallbackInterfaceCoreHost {
         },
         mediaLoadPersistedE2eeThreads: { (
             uniffiHandle: UInt64,
+            myUid: RustBuffer,
             uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
             let makeCall = {
-                () async throws -> [String] in
+                () async throws -> [String]? in
                 guard let uniffiObj = try? FfiConverterTypeCoreHost.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return await uniffiObj.mediaLoadPersistedE2eeThreads(
+                     myUid: try FfiConverterString.lift(myUid)
                 )
             }
 
-            let uniffiHandleSuccess = { (returnValue: [String]) in
+            let uniffiHandleSuccess = { (returnValue: [String]?) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultRustBuffer(
-                        returnValue: FfiConverterSequenceString.lower(returnValue),
+                        returnValue: FfiConverterOptionSequenceString.lower(returnValue),
                         callStatus: RustCallStatus()
                     )
                 )
@@ -40461,7 +40471,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_corehost_sleep_confirm_promote() != 46529) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_load_persisted_e2ee_threads() != 34814) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_load_persisted_e2ee_threads() != 4854) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corehost_media_read_outgoing_file() != 40059) {

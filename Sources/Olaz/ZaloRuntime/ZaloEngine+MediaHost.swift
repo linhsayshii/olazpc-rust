@@ -345,31 +345,30 @@ extension ZaloEngine {
 extension ZaloEngine {
     /// Hydrates persisted `e2eeThreadsV1` from SQLite on cold start (before `start()` /
     /// `prepareStoreAndLocalCache` has attached `sqliteStore`) so 1-1 sends wait for persisted
-    /// E2EE threads instead of falling back to plaintext.
-    nonisolated internal func hostMediaLoadPersistedE2eeThreads() async -> [String] {
+    /// E2EE threads instead of falling back to plaintext. `myUid` is the core session uid; the
+    /// session client's account is the fallback (the stored session is sealed in the Keychain,
+    /// so `native-session.json` carries no readable uid). Returns `nil` when nothing could be
+    /// read: the core then fails the send closed.
+    nonisolated internal func hostMediaLoadPersistedE2eeThreads(myUid: String) async -> [String]? {
         if await e2eeManager.hasLoadedPersistedThreads() {
             return e2eeManager.e2eeThreadIdsSync()
         }
         if let store = await MainActor.run(body: { self.sqliteStore }) {
             await e2eeManager.loadPersistedThreads(store: store)
-            return e2eeManager.e2eeThreadIdsSync()
+            return await e2eeManager.hasLoadedPersistedThreads() ? e2eeManager.e2eeThreadIdsSync() : nil
         }
-        let sessionURL = dataDirectory.appendingPathComponent("native-session.json")
-        if let raw = try? Data(contentsOf: sessionURL),
-           let root = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
-           let plain = root["plainAccount"] as? [String: Any],
-           let uid = plain["userId"] as? String,
-           !uid.isEmpty {
-            let dbURL = dataDirectory
-                .appendingPathComponent("accounts", isDirectory: true)
-                .appendingPathComponent(uid, isDirectory: true)
-                .appendingPathComponent("history.sqlite3")
-            if FileManager.default.fileExists(atPath: dbURL.path),
-               let tempStore = try? ZaloSQLiteStore(path: dbURL.path) {
-                await e2eeManager.loadPersistedThreads(store: tempStore)
-            }
-        }
-        return e2eeManager.e2eeThreadIdsSync()
+        var uid = myUid
+        if uid.isEmpty { uid = await sessionClient.account?.userId ?? "" }
+        guard !uid.isEmpty, uid.allSatisfy(\.isASCII), uid.allSatisfy(\.isNumber) else { return nil }
+        let dbURL = dataDirectory
+            .appendingPathComponent("accounts", isDirectory: true)
+            .appendingPathComponent(uid, isDirectory: true)
+            .appendingPathComponent("history.sqlite3")
+        // No history database for this account yet: nothing can be persisted.
+        guard FileManager.default.fileExists(atPath: dbURL.path) else { return e2eeManager.e2eeThreadIdsSync() }
+        guard let tempStore = try? ZaloSQLiteStore(path: dbURL.path) else { return nil }
+        await e2eeManager.loadPersistedThreads(store: tempStore)
+        return await e2eeManager.hasLoadedPersistedThreads() ? e2eeManager.e2eeThreadIdsSync() : nil
     }
 
     nonisolated internal func hostMediaReadOutgoingFile(

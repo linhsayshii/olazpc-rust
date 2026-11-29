@@ -1619,6 +1619,8 @@ pub enum Effect {
     // U15 (all host I/O runs concurrently via runtime.spawn, never blocking HostWorker)
     MediaLoadPersistedE2eeThreads {
         op_id: u64,
+        /// Core session uid (the account whose `history.sqlite3` holds `e2eeThreadsV1`).
+        my_uid: String,
     },
     MediaReadOutgoingFile {
         op_id: u64,
@@ -2514,9 +2516,10 @@ impl fmt::Debug for Effect {
                 .finish(),
             Self::CancelConfirmPromoteDelay => f.write_str("CancelConfirmPromoteDelay"),
             // U15
-            Self::MediaLoadPersistedE2eeThreads { op_id } => f
+            Self::MediaLoadPersistedE2eeThreads { op_id, my_uid } => f
                 .debug_struct("MediaLoadPersistedE2eeThreads")
                 .field("op_id", op_id)
+                .field("has_uid", &!my_uid.is_empty())
                 .finish(),
             Self::MediaReadOutgoingFile { op_id, mode, .. } => f
                 .debug_struct("MediaReadOutgoingFile")

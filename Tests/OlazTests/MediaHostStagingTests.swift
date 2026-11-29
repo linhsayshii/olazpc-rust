@@ -51,4 +51,12 @@ import Testing
         await engine.hostMediaReleaseOutgoingFile(opId: 9_010)
         #expect(engine.mediaHostIO.entry(for: 9_010) == nil)
     }
+
+    /// Cold-start E2EE thread load with no store and no readable uid returns nil, so the core
+    /// fails the send closed instead of treating the chat as plain (PR #49 review).
+    @Test func persistedE2EEThreadsWithoutUidAreUnreadable() async {
+        let engine = ZaloEngine()
+        #expect(await engine.hostMediaLoadPersistedE2eeThreads(myUid: "") == nil)
+        #expect(await engine.hostMediaLoadPersistedE2eeThreads(myUid: "../3001008") == nil)
+    }
 }
