@@ -7,8 +7,17 @@ import Testing
 /// U15 host staging: the core stages one outgoing file per `op_id`. An upload whose bytes are not
 /// staged must fail instead of sending a 0-byte file under the real size (PR #49 review).
 @MainActor @Suite struct MediaHostStagingTests {
-    @Test func uploadsWithoutAStagedFileFail() async {
-        let engine = ZaloEngine()
+    /// An engine over its own temp data directory (the default one is the user's real data).
+    private func isolatedEngine() throws -> (ZaloEngine, URL) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("olaz-media-host-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return (ZaloEngine(dataDirectory: dir, useKeychain: false), dir)
+    }
+
+    @Test func uploadsWithoutAStagedFileFail() async throws {
+        let (engine, dir) = try isolatedEngine()
+        defer { try? FileManager.default.removeItem(at: dir) }
         let file = await engine.hostMediaUploadFile(
             opId: 9_001, convId: "3001005", fileName: "notes.pdf", size: 3, clientId: "5001", isE2ee: false
         )
@@ -43,7 +52,8 @@ import Testing
         try Data("one".utf8).write(to: first)
         try Data("second file".utf8).write(to: second)
 
-        let engine = ZaloEngine()
+        let (engine, engineDir) = try isolatedEngine()
+        defer { try? FileManager.default.removeItem(at: engineDir) }
         _ = await engine.hostMediaReadOutgoingFile(opId: 9_010, path: first.path, name: "first.pdf", mode: "file")
         let probe = await engine.hostMediaReadOutgoingFile(opId: 9_010, path: second.path, name: "second.pdf", mode: "file")
         #expect(probe.size == Int64("second file".utf8.count))
@@ -54,9 +64,12 @@ import Testing
 
     /// Cold-start E2EE thread load with no store and no readable uid returns nil, so the core
     /// fails the send closed instead of treating the chat as plain (PR #49 review).
-    @Test func persistedE2EEThreadsWithoutUidAreUnreadable() async {
-        let engine = ZaloEngine()
+    @Test func persistedE2EEThreadsWithoutUidAreUnreadable() async throws {
+        let (engine, dir) = try isolatedEngine()
+        defer { try? FileManager.default.removeItem(at: dir) }
         #expect(await engine.hostMediaLoadPersistedE2eeThreads(myUid: "") == nil)
         #expect(await engine.hostMediaLoadPersistedE2eeThreads(myUid: "../3001008") == nil)
+        // A known account without a history database has nothing persisted.
+        #expect(await engine.hostMediaLoadPersistedE2eeThreads(myUid: "2001008") == [])
     }
 }

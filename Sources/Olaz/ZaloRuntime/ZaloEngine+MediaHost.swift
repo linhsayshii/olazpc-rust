@@ -345,10 +345,10 @@ extension ZaloEngine {
 extension ZaloEngine {
     /// Hydrates persisted `e2eeThreadsV1` from SQLite on cold start (before `start()` /
     /// `prepareStoreAndLocalCache` has attached `sqliteStore`) so 1-1 sends wait for persisted
-    /// E2EE threads instead of falling back to plaintext. `myUid` is the core session uid; the
-    /// session client's account is the fallback (the stored session is sealed in the Keychain,
-    /// so `native-session.json` carries no readable uid). Returns `nil` when nothing could be
-    /// read: the core then fails the send closed.
+    /// E2EE threads instead of falling back to plaintext. The uid comes from the core session,
+    /// then the session client's account, then `native-session.json`'s `plainAccount` (only set
+    /// without the Keychain; a sealed session carries no readable uid there). Returns `nil` when
+    /// nothing could be read: the core then fails the send closed.
     nonisolated internal func hostMediaLoadPersistedE2eeThreads(myUid: String) async -> [String]? {
         if await e2eeManager.hasLoadedPersistedThreads() {
             return e2eeManager.e2eeThreadIdsSync()
@@ -359,6 +359,7 @@ extension ZaloEngine {
         }
         var uid = myUid
         if uid.isEmpty { uid = await sessionClient.account?.userId ?? "" }
+        if uid.isEmpty { uid = Self.plainAccountUserId(in: dataDirectory) ?? "" }
         guard !uid.isEmpty, uid.allSatisfy(\.isASCII), uid.allSatisfy(\.isNumber) else { return nil }
         let dbURL = dataDirectory
             .appendingPathComponent("accounts", isDirectory: true)
@@ -369,6 +370,17 @@ extension ZaloEngine {
         guard let tempStore = try? ZaloSQLiteStore(path: dbURL.path) else { return nil }
         await e2eeManager.loadPersistedThreads(store: tempStore)
         return await e2eeManager.hasLoadedPersistedThreads() ? e2eeManager.e2eeThreadIdsSync() : nil
+    }
+
+    /// `plainAccount.userId` from an unsealed `native-session.json` (no Keychain), if any.
+    nonisolated static func plainAccountUserId(in dataDirectory: URL) -> String? {
+        let sessionURL = dataDirectory.appendingPathComponent("native-session.json")
+        guard let raw = try? Data(contentsOf: sessionURL),
+              let root = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+              let plain = root["plainAccount"] as? [String: Any],
+              let uid = plain["userId"] as? String,
+              !uid.isEmpty else { return nil }
+        return uid
     }
 
     nonisolated internal func hostMediaReadOutgoingFile(
