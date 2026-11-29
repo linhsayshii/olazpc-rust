@@ -781,9 +781,10 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                 if state.typing.active.remove(&gid).is_some() {
                     out.dirty.insert(DirtyKey::Typing);
                 }
-                if state.pins.lists.remove(&gid).is_some()
-                    || state.pins.raw_topics.remove(&gid).is_some()
-                {
+                // Both maps are cleared; `||` would skip `raw_topics` when `lists` had the group.
+                let removed_list = state.pins.lists.remove(&gid).is_some();
+                let removed_topics = state.pins.raw_topics.remove(&gid).is_some();
+                if removed_list || removed_topics {
                     out.dirty.insert(DirtyKey::Pins);
                 }
 
@@ -1585,6 +1586,35 @@ mod tests {
         let cached = state.groups.member_cache.get("g500777").unwrap();
         let cached_ids: Vec<&str> = cached.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(cached_ids, vec!["-1", "3001003", "3001001", "3001002"]);
+    }
+
+    #[test]
+    fn leave_group_clears_board_list_and_raw_topics() {
+        let mut state = state_with_profile("2001001");
+        state
+            .pins
+            .lists
+            .insert("g500881".to_owned(), Default::default());
+        state
+            .pins
+            .raw_topics
+            .insert("g500881".to_owned(), Default::default());
+        state
+            .pins
+            .raw_topics
+            .insert("g500882".to_owned(), Default::default());
+        let out = reduce(
+            &mut state,
+            Input::GroupLeftApi {
+                op_id: Some(5),
+                gid: "g500881".to_owned(),
+                result: Ok(()),
+            },
+        );
+        assert!(!state.pins.lists.contains_key("g500881"));
+        assert!(!state.pins.raw_topics.contains_key("g500881"));
+        assert!(state.pins.raw_topics.contains_key("g500882"));
+        assert!(out.dirty.contains(&DirtyKey::Pins));
     }
 
     fn saved_message_ids(out: &ReduceOutput) -> Vec<String> {
