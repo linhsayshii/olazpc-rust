@@ -610,9 +610,7 @@ extension ZaloEngine {
                 height: Int64(res.height)
             )
         } catch {
-            await MainActor.run {
-                EngineLog.shared.write("sendMedia failed: \(error.localizedDescription)")
-            }
+            // The core writes the engine.log line for this failure.
             return .err(message: error.localizedDescription)
         }
     }
@@ -682,9 +680,7 @@ extension ZaloEngine {
                 durationMs: Int64(res.durationMs)
             )
         } catch {
-            await MainActor.run {
-                EngineLog.shared.write("sendMedia failed: \(error.localizedDescription)")
-            }
+            // The core writes the engine.log line for this failure.
             return .err(message: error.localizedDescription)
         }
     }
@@ -745,31 +741,11 @@ extension ZaloEngine {
             }
             return .ok(url: res.url, msgId: res.msgId, cliMsgId: res.cliMsgId)
         } catch let sessionErr as ZaloSessionError {
-            await MainActor.run {
-                if clientId != nil {
-                    EngineLog.shared.write("sendFiles failed: code=\(sessionErr.code) msg=\(sessionErr.message)")
-                } else {
-                    EngineLog.shared.write("sendMedia failed: \(sessionErr.localizedDescription)")
-                }
-            }
+            // The core writes the engine.log line for each failure below.
             return .sessionError(code: Int64(sessionErr.code), message: sessionErr.message)
         } catch is URLError {
-            await MainActor.run {
-                if clientId != nil {
-                    EngineLog.shared.write("sendFiles failed: network error")
-                } else {
-                    EngineLog.shared.write("sendMedia failed: network error")
-                }
-            }
             return .networkError
         } catch {
-            await MainActor.run {
-                if clientId != nil {
-                    EngineLog.shared.write("sendFiles failed: \(error.localizedDescription)")
-                } else {
-                    EngineLog.shared.write("sendMedia failed: \(error.localizedDescription)")
-                }
-            }
             return .otherError(message: error.localizedDescription)
         }
     }

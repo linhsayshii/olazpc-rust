@@ -3101,4 +3101,65 @@ mod tests {
             .count();
         assert_eq!((cancels, releases), (1, 1));
     }
+
+    /// Each upload failure gives one engine.log line, from the core, and it carries shapes only
+    /// (the Swift host no longer writes its own copy; PR #49 review).
+    #[test]
+    fn upload_file_failure_logs_one_shape_only_line() {
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 800,
+                cmd: Command::SendFiles {
+                    conv_id: "g3001011".into(),
+                    paths: vec!["/tmp/f.pdf".into()],
+                    now_ms: 1_700_000_070_000,
+                },
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 800,
+                probe: OutgoingFileProbe {
+                    exists: true,
+                    is_dir: false,
+                    readable: true,
+                    size: 10,
+                    media_type: None,
+                },
+                now_ms: 1_700_000_070_001,
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaClientIdAllocated {
+                op_id: 800,
+                client_id: 7101,
+            },
+        );
+        let out = reduce(
+            &mut state,
+            Input::MediaUploadFileDone {
+                op_id: 800,
+                result: Err(crate::media::UploadFileError::Session {
+                    code: -108,
+                    message: "server says private words".into(),
+                }),
+                now_ms: 1_700_000_070_002,
+            },
+        );
+        let logs: Vec<&String> = out
+            .effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::EngineLog(line) => Some(line),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(logs.len(), 1);
+        assert!(logs[0].starts_with("sendFiles failed: "));
+        assert!(!logs[0].contains("private words"));
+    }
 }
