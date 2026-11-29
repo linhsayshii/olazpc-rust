@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::actions::{MessageConfirmAction, MessageConfirmState, PendingIdResolution};
 use crate::changes::DirtyKey;
+use crate::composer::ComposerOutcome;
 use crate::conversations::message_preview_label;
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::input::{Command, Input};
@@ -682,6 +683,15 @@ fn finish_refresh_followup(
         } => {
             crate::reduce::polls::handle_poll_board_refreshed(state, conv_id, continuation, out);
         }
+        RefreshBoardFollowup::ReminderPinned { op_id } => {
+            if let Some(id) = op_id {
+                out.effects.push(Effect::CompleteOp {
+                    op_id: id,
+                    result: OpResult::ComposerOutcome(ComposerOutcome::Done),
+                    after_store: false,
+                });
+            }
+        }
     }
 }
 
@@ -818,7 +828,7 @@ fn lookup_person_name(state: &CoreState, uid: &str) -> Option<String> {
     }
     for cand in &candidates {
         if let Some(friend) = state.contacts.friends.iter().find(|f| f.id == *cand) {
-            if let Some(alias) = state.conversations.identities.aliases.get(cand)
+            if let Some(alias) = state.contacts.aliases.get(cand)
                 && !alias.is_empty()
             {
                 return Some(alias.clone());

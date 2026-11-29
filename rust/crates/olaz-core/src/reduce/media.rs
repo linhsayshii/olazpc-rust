@@ -703,17 +703,9 @@ fn on_upload_video_done(
 
     match result {
         Ok(res) => {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_precision_loss,
-                reason = "Matches Swift Int((Double(res.durationMs) / 1000.0).rounded())"
-            )]
-            let dur_sec = if res.duration_ms > 0 {
-                ((res.duration_ms as f64) / 1000.0).round() as i64
-            } else {
-                0
-            }
-            .max(i64::from(res.duration_ms > 0));
+            // Wire video duration is always milliseconds, truncated to whole seconds
+            // (main e38e729, `ZaloWireParser.videoDurationSeconds` / `olaz_wire` parser).
+            let dur_sec = olaz_wire::video_duration_seconds(res.duration_ms);
             record_uploaded_message(
                 state,
                 &conv_id,
@@ -1010,6 +1002,7 @@ pub(crate) fn record_uploaded_message(
     let self_conv_id = state.session.self_conversation_id.clone();
     let preview_input = MessagePreviewInput::from_chat_message(&msg);
     if state.conversations.update_conversation_on_message(
+        &state.contacts,
         &preview_input,
         false,
         &my_uid,
@@ -2464,6 +2457,160 @@ mod tests {
                 mode: OutgoingFileMode::Media,
                 ..
             }]
+        ));
+    }
+
+    /// Main e4fc986 ("avoid caching cancelled photo resolutions") fixed the Swift
+    /// `MediaResolver`, which U15 replaced with this single-flight resolver for chat media.
+    /// A waiter that leaves a running flight gets `Unavailable` back, but that reply is never
+    /// a verdict: nothing is settled, the flight keeps running, the next visible row joins it,
+    /// and the genuine result settles (no manual retry or 30 s wait).
+    #[test]
+    fn cancelled_waiter_on_running_flight_is_not_remembered_as_a_verdict() {
+        let mut state = CoreState::default();
+        seed_photo(&mut state, "c1", "m1", "https://cdn.example/1.png");
+        let request = |op_id: u64| Input::OpRequest {
+            op_id,
+            cmd: Command::ResolveMedia {
+                conv_id: "c1".into(),
+                msg_id: "m1".into(),
+                kind: MediaKind::Photo,
+                force: false,
+                now_ms: 1000,
+            },
+        };
+
+        let out_start = reduce(&mut state, request(1));
+        assert!(matches!(
+            out_start.effects.as_slice(),
+            [Effect::MediaCacheLookup { flight_id: 1, .. }]
+        ));
+
+        // The row leaves the screen while its lookup is running.
+        let out_cancel = reduce(
+            &mut state,
+            Input::Command(Command::CancelMediaResolve { op_id: 1 }),
+        );
+        assert!(matches!(
+            out_cancel.effects.as_slice(),
+            [Effect::CompleteOp {
+                op_id: 1,
+                result: OpResult::MediaResolution(MediaResolution::Unavailable),
+                ..
+            }]
+        ));
+        assert_eq!(state.media.known("c1|m1|photo"), None);
+
+        // The next visible row joins the running flight instead of reading a stale verdict.
+        let out_join = reduce(&mut state, request(2));
+        assert!(out_join.effects.is_empty());
+
+        let out_done = reduce(
+            &mut state,
+            Input::MediaCacheLookupDone {
+                flight_id: 1,
+                hit: Some(crate::media::MediaCacheHit {
+                    path: "/cache/1.png".into(),
+                    is_video: false,
+                }),
+            },
+        );
+        assert!(matches!(
+            out_done.effects.as_slice(),
+            [Effect::CompleteOp {
+                op_id: 2,
+                result: OpResult::MediaResolution(MediaResolution::File(_)),
+                ..
+            }]
+        ));
+        assert_eq!(
+            state.media.known("c1|m1|photo"),
+            Some(&MediaResolution::File("/cache/1.png".into()))
+        );
+
+        // A later lookup reuses the file (after the existence check), never an Unavailable.
+        let out_later = reduce(&mut state, request(3));
+        assert!(matches!(
+            out_later.effects.as_slice(),
+            [Effect::MediaCheckFileExists { .. }]
+        ));
+    }
+
+    /// Main e38e729: wire video duration is milliseconds truncated to whole seconds
+    /// (`ZaloWireParser.videoDurationSeconds`), also for the uploaded-video row.
+    #[test]
+    fn send_media_uploaded_video_duration_truncates_milliseconds() {
+        let mut state = CoreState::default();
+        let out_load = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 300,
+                cmd: Command::SendMedia {
+                    conv_id: "3001003".into(),
+                    paths: vec!["/tmp/v.mp4".into()],
+                    now_ms: 1_700_000_020_000,
+                },
+            },
+        );
+        assert!(matches!(
+            out_load.effects.as_slice(),
+            [Effect::MediaLoadPersistedE2eeThreads { op_id: 300 }]
+        ));
+        let _ = reduce(
+            &mut state,
+            Input::MediaE2eeThreadsLoaded {
+                op_id: 300,
+                threads: BTreeSet::new(),
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 300,
+                probe: OutgoingFileProbe {
+                    exists: true,
+                    is_dir: false,
+                    readable: true,
+                    size: 4096,
+                    media_type: Some("video".into()),
+                },
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaVideoMetadataDone {
+                op_id: 300,
+                meta: crate::media::VideoMetadata {
+                    duration_ms: 2600,
+                    width: 1280,
+                    height: 720,
+                    has_thumb: true,
+                },
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaUploadVideoDone {
+                op_id: 300,
+                result: Ok(crate::media::UploadedVideoResult {
+                    url: "https://cdn.example/v.mp4".into(),
+                    thumb_url: "https://cdn.example/t.jpg".into(),
+                    msg_id: "m_video_dur".into(),
+                    cli_msg_id: "c_video_dur".into(),
+                    width: 1280,
+                    height: 720,
+                    duration_ms: 2600,
+                }),
+            },
+        );
+        let row = state
+            .messages
+            .windows
+            .get("3001003")
+            .and_then(|w| w.iter().find(|m| m.id == "m_video_dur"));
+        assert!(matches!(
+            row.map(|m| &m.kind),
+            Some(Kind::Video { duration: 2, .. })
         ));
     }
 }

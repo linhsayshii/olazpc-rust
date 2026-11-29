@@ -27,14 +27,15 @@ pub use envelope::{
     is_typed_chat_cmd,
 };
 pub use ids::{
-    clean_group_id, group_conv_id, is_group_id, normalize_thread_id_from_list,
-    sanitize_profile_uid, strip_user_prefix,
+    clean_group_id, group_conv_id, is_group_id, normalize_contact_uid,
+    normalize_thread_id_from_list, sanitize_profile_uid, strip_user_prefix,
 };
 pub use message::{
     CMD_PULL_MSG_GROUP, CMD_PUSH_MSG_GROUP, NameLookup, NameLookupFn, WireParseOptions,
     normalize_timestamp_ms, normalize_timestamp_ms_at, normalized_file_name, normalized_msg_type,
     optional_timestamp_ms, parse_wire_message, preview_label, reaction_client_msg_type,
-    reaction_icon, reaction_spec, sticker_cdn_url, unique_non_empty_strings, zdb_msg_type,
+    reaction_icon, reaction_spec, sticker_cdn_url, unique_non_empty_strings,
+    video_duration_seconds, zdb_msg_type,
 };
 pub use model::{
     Availability, CardButton, ChatMessage, ContactCard, DeleteMode, ECard, ECardStyle, Kind,

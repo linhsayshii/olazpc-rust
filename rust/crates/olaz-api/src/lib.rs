@@ -14,17 +14,18 @@
 //! (reach them with [`ZaloApi::client`]).
 //!
 //! Not ported here (later waves): media upload and file send, polls and reminders, cloud, stickers,
-//! group management, contact cards, friend-request mutations, call signalling, global-id
-//! encrypt/decrypt, mute set.
+//! group management, contact cards, friend-request mutations, call signalling, mute set.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod api;
 mod autodelete;
 mod cloud;
+mod contacts;
 mod conversations;
 mod e2ee;
 mod error;
+mod global_ids;
 mod group_polls;
 mod groups;
 mod history;
@@ -46,6 +47,11 @@ pub use autodelete::{
     build_update_auto_delete_payload, parse_auto_delete_settings,
 };
 pub use cloud::{CloudPlanKind, CloudServerSnapshot, parse_cloud_usage_snapshot};
+pub use contacts::{
+    BlockedUserEntry, build_accept_friend_request_payload, build_fid_imei_payload,
+    build_search_friend_by_phone_payload, build_send_friend_request_payload,
+    build_set_alias_request, normalize_phone_for_lookup, parse_blocked_users_page,
+};
 pub use conversations::{
     HiddenConversationsSnapshot, PollOutcome, parse_hidden_conversations_response,
     received_friend_request_rows,
@@ -65,7 +71,9 @@ pub use pins::{
     board_topic_params, friend_board_list_box, friend_board_unpin_topics, pin_topic_params,
 };
 pub use poll::{PollQueueCursor, PollState};
-pub use reminders::{CreateReminderParams, build_create_reminder_request};
+pub use reminders::{
+    CreateReminderParams, build_create_reminder_request, extract_created_reminder_id,
+};
 pub use stickers::{
     FetchedStickerCategories, SendStickerParams, StickerCategoryRow, build_send_sticker_request,
     builtin_sticker_pack, parse_sticker_catalog_bytes,

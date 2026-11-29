@@ -79,25 +79,11 @@ extension ZaloSessionClient {
         }
         guard !missing.isEmpty else { return resolved }
 
-        for offset in stride(from: 0, to: missing.count, by: 200) {
-            let chunk = Array(missing[offset..<min(offset + 200, missing.count)])
-            guard let jsonBytes = try? JSONSerialization.data(withJSONObject: chunk),
-                  let jsonStr = String(data: jsonBytes, encoding: .utf8),
-                  let resp = try? await get(
-                      service: "profile",
-                      path: "/api/gid/decrypt",
-                      encryptedPayload: ["globalUids": jsonStr]
-                  ) else {
-                continue
-            }
-            let mapNode = (resp["data"] as? [String: Any]) ?? [:]
-            for (rawGid, rawUid) in mapNode {
-                let uid = ZaloWireParser.stripUserPrefix(JSONLossless.string(rawUid))
-                if !rawGid.isEmpty && !uid.isEmpty {
-                    globalIdToUidCache[rawGid] = uid
-                    uidToGlobalIdCache[uid] = rawGid
-                    resolved[rawGid] = uid
-                }
+        if let core = coreApi(), let result = try? await core.decryptGlobalIds(ids: missing) {
+            for (gid, uid) in result {
+                globalIdToUidCache[gid] = uid
+                uidToGlobalIdCache[uid] = gid
+                resolved[gid] = uid
             }
         }
         return resolved
@@ -119,24 +105,11 @@ extension ZaloSessionClient {
         }
         guard !missing.isEmpty else { return resolved }
 
-        for offset in stride(from: 0, to: missing.count, by: 200) {
-            let chunk = Array(missing[offset..<min(offset + 200, missing.count)])
-            guard let resp = try? await get(
-                service: "profile",
-                path: "/api/gid/encrypt",
-                encryptedPayload: ["noiseUids": chunk]
-            ) else {
-                continue
-            }
-            let mapNode = (resp["data"] as? [String: Any]) ?? [:]
-            for (rawUid, rawGid) in mapNode {
-                let uid = ZaloWireParser.stripUserPrefix(rawUid)
-                let gid = JSONLossless.string(rawGid)
-                if !uid.isEmpty && !gid.isEmpty {
-                    uidToGlobalIdCache[uid] = gid
-                    globalIdToUidCache[gid] = uid
-                    resolved[uid] = gid
-                }
+        if let core = coreApi(), let result = try? await core.encryptGlobalIds(ids: missing) {
+            for (uid, gid) in result {
+                uidToGlobalIdCache[uid] = gid
+                globalIdToUidCache[gid] = uid
+                resolved[uid] = gid
             }
         }
         return resolved
@@ -214,22 +187,6 @@ extension ZaloSessionClient {
         return digits
     }
 
-    func searchFriendByPhone(_ phone: String) async throws -> ZaloJSONBox {
-        let normalized = Self.normalizePhoneForLookup(phone)
-        let resp = try await get(
-            service: "friend",
-            path: "/api/friend/profile/get",
-            encryptedPayload: [
-                "phone": normalized.isEmpty ? phone : normalized,
-                "avatar_size": 240,
-                "language": "vi",
-                "imei": imei,
-                "reqSrc": 40
-            ]
-        )
-        return ZaloJSONBox(resp)
-    }
-
     func sendFriendRequestAPI(toUid: String, message: String) async throws -> ZaloJSONBox {
         let resp = try await post(
             service: "friend",
@@ -243,53 +200,6 @@ extension ZaloSessionClient {
             ]
         )
         return ZaloJSONBox(resp)
-    }
-
-    func acceptFriendRequestAPI(uid: String) async throws -> ZaloJSONBox {
-        let resp = try await post(
-            service: "friend",
-            path: "/api/friend/accept",
-            encryptedPayload: ["fid": ZaloWireParser.stripUserPrefix(uid), "language": "vi", "imei": imei]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func rejectFriendRequestAPI(uid: String) async throws -> ZaloJSONBox {
-        let resp = try await post(
-            service: "friend",
-            path: "/api/friend/reject",
-            encryptedPayload: ["fid": ZaloWireParser.stripUserPrefix(uid), "imei": imei]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func cancelFriendRequestAPI(uid: String) async throws -> ZaloJSONBox {
-        let resp = try await post(
-            service: "friend",
-            path: "/api/friend/undo",
-            encryptedPayload: ["fid": ZaloWireParser.stripUserPrefix(uid), "imei": imei]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func setAliasAPI(uid: String, alias: String) async throws -> ZaloJSONBox {
-        let cleanUid = ZaloWireParser.stripUserPrefix(uid)
-        let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            let resp = try await get(
-                service: "alias",
-                path: "/api/alias/remove",
-                encryptedPayload: ["friendId": cleanUid]
-            )
-            return ZaloJSONBox(resp)
-        } else {
-            let resp = try await get(
-                service: "alias",
-                path: "/api/alias/update",
-                encryptedPayload: ["friendId": cleanUid, "alias": trimmed, "imei": imei]
-            )
-            return ZaloJSONBox(resp)
-        }
     }
 
     // MARK: - Conversations, Pins, Archive, Mute, Polling, History
