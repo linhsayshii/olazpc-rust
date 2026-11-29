@@ -1546,6 +1546,66 @@ mod tests {
         assert_eq!(cached_ids, vec!["-1", "3001003", "3001001", "3001002"]);
     }
 
+    fn saved_message_ids(out: &ReduceOutput) -> Vec<String> {
+        out.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Store(StoreOp::SaveMessages { rows, .. }) => Some(rows),
+                _ => None,
+            })
+            .flatten()
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn live_group_notice_without_ts_uses_arrival_time() {
+        let mut state = state_with_profile("2001001");
+        state.transport.ws_gen = 4;
+        state.transport.ws_phase = crate::state::WsPhase::Running;
+        let payload = json!({
+            "data": {
+                "controls": [
+                    { "act_type": "group", "content": { "act": "join", "data": {
+                        "groupId": "500880",
+                        "sourceId": "3001001",
+                        "updateMembers": [{ "id": "3001001", "dName": "An" }]
+                    } } }
+                ]
+            }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let ws = |state: &mut CoreState, secs: i64| {
+            let out = reduce(
+                state,
+                Input::WsEvent {
+                    ws_gen: 4,
+                    cmd: 601,
+                    payload: payload.clone(),
+                    now_unix_secs: secs,
+                },
+            );
+            saved_message_ids(&out)
+        };
+
+        assert_eq!(
+            ws(&mut state, 1_700_000_123),
+            vec!["gevt-500880-join-1700000123000-3001001"]
+        );
+        let row = state.messages.windows["g500880"]
+            .iter()
+            .find(|m| m.id.starts_with("gevt-500880-join-"))
+            .unwrap();
+        assert_eq!(row.date_ms, 1_700_000_123_000);
+        // A later notice of the same shape is a new event, not a duplicate of the first.
+        assert_eq!(
+            ws(&mut state, 1_700_000_456),
+            vec!["gevt-500880-join-1700000456000-3001001"]
+        );
+    }
+
     fn mention_result(out: &ReduceOutput, op: u64) -> Vec<MentionCandidate> {
         out.effects
             .iter()
