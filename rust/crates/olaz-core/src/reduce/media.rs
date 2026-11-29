@@ -3062,4 +3062,43 @@ mod tests {
         assert_eq!(date_of(&state, "m_f2"), Some(5_000));
         assert_eq!(date_of(&state, "m_f1"), Some(3_000));
     }
+
+    /// Logging out cancels a pending media send once and releases its staged file once
+    /// (`reset_media` ran twice after a merge; PR #49 review).
+    #[test]
+    fn log_out_cancels_a_pending_media_send_once() {
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 700,
+                cmd: Command::SendMedia {
+                    conv_id: "g3001010".into(),
+                    paths: vec!["/tmp/p.jpg".into()],
+                    now_ms: 1_700_000_060_000,
+                },
+            },
+        );
+        let out = reduce(&mut state, Input::Command(Command::LogOut));
+        let cancels = out
+            .effects
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Effect::CompleteOp {
+                        op_id: 700,
+                        result: OpResult::ComposerOutcome(ComposerOutcome::Cancelled),
+                        ..
+                    }
+                )
+            })
+            .count();
+        let releases = out
+            .effects
+            .iter()
+            .filter(|e| matches!(e, Effect::MediaReleaseOutgoingFile { op_id: 700 }))
+            .count();
+        assert_eq!((cancels, releases), (1, 1));
+    }
 }
