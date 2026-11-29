@@ -178,6 +178,19 @@ fn finish_load_group_members_fallback(
     );
 }
 
+/// The member list `loadGroupMembers` returns from the mention path: Swift took
+/// `mentionCandidates(in:query: "")`, so names go through the live aliases (main 7442420) while
+/// `member_cache` keeps the server names. `@All` is dropped.
+fn load_members_via_mention(
+    cached: &[MentionCandidate],
+    aliases: &std::collections::BTreeMap<String, String>,
+) -> Vec<MentionCandidate> {
+    filter_mention_candidates(cached, "", &[], aliases)
+        .into_iter()
+        .filter(|c| !c.is_all && c.id != "-1")
+        .collect()
+}
+
 fn continue_load_group_members(
     state: &mut CoreState,
     gid: &str,
@@ -186,11 +199,7 @@ fn continue_load_group_members(
     out: &mut ReduceOutput,
 ) {
     if let Some(cached) = state.groups.member_cache.get(gid) {
-        let via_mention: Vec<MentionCandidate> = cached
-            .iter()
-            .filter(|c| !c.is_all && c.id != "-1")
-            .cloned()
-            .collect();
+        let via_mention = load_members_via_mention(cached, &state.contacts.aliases);
         if !via_mention.is_empty() {
             complete_op(
                 out,
@@ -984,10 +993,8 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     complete_op(out, op_id, OpResult::MentionCandidates(filtered), false);
                 }
                 MemberProfilesPurpose::LoadMembers => {
-                    let via_mention: Vec<MentionCandidate> = candidates
-                        .into_iter()
-                        .filter(|c| !c.is_all && c.id != "-1")
-                        .collect();
+                    let via_mention =
+                        load_members_via_mention(&candidates, &state.contacts.aliases);
                     if !via_mention.is_empty() {
                         complete_op(out, op_id, OpResult::MentionCandidates(via_mention), false);
                     } else {
@@ -1618,6 +1625,78 @@ mod tests {
                 _ => None,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn load_group_members_resolves_live_aliases_on_both_mention_paths() {
+        let mut state = state_with_profile("2001001");
+        state.groups.details_json.insert(
+            "500779".to_owned(),
+            json!({ "groupId": "500779", "memVerList": ["3001001_0", "3001002_0"] }).to_string(),
+        );
+        state
+            .contacts
+            .aliases
+            .insert("3001001".to_owned(), "Anh Minh Dự Án".to_owned());
+        let load = |state: &mut CoreState, op_id: u64| {
+            reduce(
+                state,
+                Input::OpRequest {
+                    op_id,
+                    cmd: Command::LoadGroupMembers {
+                        group_id: "g500779".to_owned(),
+                        now_ms: 1_700_000_000_000,
+                    },
+                },
+            )
+        };
+
+        // No member cache yet: profiles are fetched first (LoadMembers purpose).
+        let out = load(&mut state, 1);
+        let uids = out
+            .effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::FetchGroupMemberProfilesApi {
+                    uids,
+                    purpose: MemberProfilesPurpose::LoadMembers,
+                    ..
+                } => Some(uids.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let out = reduce(
+            &mut state,
+            Input::GroupMemberProfilesFetched {
+                op_id: Some(1),
+                gid: "g500779".to_owned(),
+                uids,
+                purpose: MemberProfilesPurpose::LoadMembers,
+                profiles_map: json!({
+                    "3001001": { "displayName": "Minh An Zalo" },
+                    "3001002": { "displayName": "Bình" },
+                })
+                .as_object()
+                .cloned(),
+            },
+        );
+        let names: Vec<String> = mention_result(&out, 1)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, vec!["Anh Minh Dự Án", "Bình"]);
+        assert_eq!(state.groups.member_cache["g500779"][1].name, "Minh An Zalo");
+
+        // Cached path, after the alias changes.
+        state
+            .contacts
+            .aliases
+            .insert("3001002".to_owned(), "Bình Kế Toán".to_owned());
+        let names: Vec<String> = mention_result(&load(&mut state, 2), 2)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, vec!["Anh Minh Dự Án", "Bình Kế Toán"]);
     }
 
     #[test]
