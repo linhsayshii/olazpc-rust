@@ -368,6 +368,12 @@ extension ZaloSessionClient {
     /// Encrypts video bytes + thumbnail with separate AES-256-GCM keys, uploads with `isE2EE: 1`,
     /// sends via `/api/e2ee/pc/message/forward` (cmd `16012`, `msgType: 5`), and falls back ONLY to
     /// `uploadAndSendE2EEFile` (cmd `16005`) — never plaintext. Fails closed when no E2EE session exists.
+    ///
+    /// Official Zalo PC 26.11.10 (zpw_ver 695), `pc-dist/compact-app-pc.cfeba43a9a8e4e40dda3.js` (character offsets):
+    /// endpoint table `p(16012,"/api/e2ee/pc/message/forward")` @ 2976265 and
+    /// `p(16005,"/api/e2ee/pc/message/file")` @ 2976188; `sendMsgE2ee("forward", ..., I ? 16112 :
+    /// 16012, ...)` @ 12497902; file rebuild `sendMsgE2ee(s ? "photo" : "file", ..., s ? (o ? 16104 :
+    /// 16004) : (o ? 16105 : 16005))` @ 12489262; `generateThumb` @ 12485239 (video thumb part).
     func uploadAndSendE2EEVideo(
         convId: String,
         fileName: String,

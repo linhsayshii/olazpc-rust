@@ -937,6 +937,13 @@ extension ZaloSessionClient {
     /// Encrypts photo bytes + thumbnail with separate AES-256-GCM keys, uploads with `isE2EE: 1`
     /// (`eeType: "HD"` / `"normal"`), and sends via `/api/e2ee/pc/message/photo` (cmd `16004`).
     /// Fails closed when no E2EE Signal session is available — never falls back to plaintext.
+    ///
+    /// Official Zalo PC 26.11.10 (zpw_ver 695), `pc-dist/compact-app-pc.cfeba43a9a8e4e40dda3.js` (character offsets):
+    /// endpoint table `p(16004,"/api/e2ee/pc/message/photo")` @ 2976150 (group `16104` @ 2976822);
+    /// `buildSendChunksInfo` (per-part `isE2EE` / `eeType`) @ 3957850; `generateThumb` @ 12485239;
+    /// `_rebuildFileAsync` (key bundle `[desc, params, thumbKey, normalKey, hdKey, rawKey, oriKey,
+    /// ...mentions]`) @ 12486016, called per device from the `encryptSendMsg` loop @ 12488524;
+    /// `sendMsgE2ee("photo", ..., t ? 16104 : 16004)` @ 12501423; `sendMsgE2ee` @ 15070225.
     func uploadAndSendE2EEPhoto(
         convId: String,
         fileName: String,
