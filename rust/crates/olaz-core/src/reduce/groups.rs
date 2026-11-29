@@ -286,8 +286,8 @@ pub(crate) fn handle_group_event_notice(
         let removed_cache = state.groups.member_cache.remove(&conv_id).is_some();
         let removed_detail = state.groups.details_json.remove(&clean_grid).is_some();
         if removed_cache || removed_detail {
+            // Only `GroupsState` changed; contacts are untouched, so no `DirtyKey::Contacts`.
             out.dirty.insert(DirtyKey::Groups);
-            out.dirty.insert(DirtyKey::Contacts);
         }
     }
 
@@ -1586,6 +1586,42 @@ mod tests {
         let cached = state.groups.member_cache.get("g500777").unwrap();
         let cached_ids: Vec<&str> = cached.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(cached_ids, vec!["-1", "3001003", "3001001", "3001002"]);
+    }
+
+    #[test]
+    fn member_act_notice_drops_group_caches_without_dirtying_contacts() {
+        let mut state = state_with_profile("2001001");
+        state.groups.details_json.insert(
+            "500883".to_owned(),
+            json!({ "groupId": "500883" }).to_string(),
+        );
+        state
+            .groups
+            .member_cache
+            .insert("g500883".to_owned(), vec![MentionCandidate::all()]);
+        let contacts_before = state.contacts.clone();
+        let data = json!({
+            "groupId": "500883",
+            "sourceId": "3001001",
+            "updateMembers": [{ "id": "3001001", "dName": "An" }]
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let mut out = ReduceOutput::default();
+        assert!(handle_group_event_notice(
+            &mut state,
+            "join",
+            &data,
+            1_700_000_000,
+            1_700_000_999_000,
+            &mut out,
+        ));
+        assert!(!state.groups.details_json.contains_key("500883"));
+        assert!(!state.groups.member_cache.contains_key("g500883"));
+        assert!(out.dirty.contains(&DirtyKey::Groups));
+        assert!(!out.dirty.contains(&DirtyKey::Contacts));
+        assert_eq!(state.contacts, contacts_before);
     }
 
     #[test]
