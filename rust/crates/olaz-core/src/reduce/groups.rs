@@ -178,6 +178,23 @@ fn finish_load_group_members_fallback(
     );
 }
 
+/// Rejected invitees for the "Chưa thêm được …" notice, deduplicated.
+///
+/// Approved Fix (`user-decisions` item 7.2): invite order, not unordered `Set` iteration. Rejected
+/// ids the server returns that were not in the invite follow, in response order, so none is
+/// dropped.
+fn rejected_in_invite_order(invited: &[String], rejected_response: &[String]) -> Vec<String> {
+    let rejected: BTreeSet<&str> = rejected_response.iter().map(String::as_str).collect();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for uid in invited.iter().chain(rejected_response) {
+        if rejected.contains(uid.as_str()) && seen.insert(uid.as_str()) {
+            out.push(uid.clone());
+        }
+    }
+    out
+}
+
 /// The member list `loadGroupMembers` returns from the mention path: Swift took
 /// `mentionCandidates(in:query: "")`, so names go through the live aliases (main 7442420) while
 /// `member_cache` keeps the server names. `@All` is dropped.
@@ -615,11 +632,10 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     .and_then(Value::as_array)
                     .map(|arr| arr.iter().map(|v| lossless::string(Some(v))).collect())
                     .unwrap_or_default();
-                // Approved Fix (`user-decisions` item 7.2): preserve invite/response order
-                // (deduplicated) rather than unordered `Set` iteration.
-                let rejected_ordered = clean_group_member_ids(&raw_rejected);
+                let rejected_response = clean_group_member_ids(&raw_rejected);
                 let rejected_set: BTreeSet<&str> =
-                    rejected_ordered.iter().map(String::as_str).collect();
+                    rejected_response.iter().map(String::as_str).collect();
+                let rejected_ordered = rejected_in_invite_order(&clean_ids, &rejected_response);
                 let added: Vec<String> = clean_ids
                     .into_iter()
                     .filter(|id| !rejected_set.contains(id.as_str()))
@@ -1436,13 +1452,14 @@ mod tests {
     }
 
     #[test]
-    fn fix_7_2_invite_rejected_notice_preserves_deterministic_order() {
+    fn fix_7_2_invite_rejected_notice_uses_invite_order() {
         let mut state = state_with_profile("2001001");
         for (id, name) in [
             ("3001001", "Dũng"),
             ("3001002", "An"),
             ("3001003", "Chi"),
             ("3001004", "Bình"),
+            ("3001005", "Giang"),
         ] {
             state.contacts.friends.push(FriendEntry {
                 id: id.to_owned(),
@@ -1458,8 +1475,9 @@ mod tests {
         let root = json!({
             "error_code": 0,
             "data": {
-                // Deliberately non-sorted order with duplicate to prove order-preserving dedup
-                "errorMem": ["3001001", "3001004", "3001001", "3001003", "3001002"]
+                // Response order differs from invite order and repeats an id; 3001005 was not
+                // invited and must still be listed (after the invited ones).
+                "errorMem": ["3001005", "3001004", "3001001", "3001004", "3001003"]
             }
         })
         .as_object()
@@ -1501,7 +1519,23 @@ mod tests {
         let toast = state.conversations.ui.toast.as_ref().unwrap();
         assert_eq!(
             toast.text,
-            "Chưa thêm được Dũng, Bình, Chi và 1 người khác vào nhóm."
+            "Chưa thêm được Dũng, Chi, Bình và 1 người khác vào nhóm."
+        );
+        assert_eq!(
+            rejected_in_invite_order(
+                &[
+                    "3001001".to_owned(),
+                    "3001003".to_owned(),
+                    "3001004".to_owned()
+                ],
+                &[
+                    "3001005".to_owned(),
+                    "3001004".to_owned(),
+                    "3001001".to_owned(),
+                    "3001003".to_owned()
+                ],
+            ),
+            vec!["3001001", "3001003", "3001004", "3001005"]
         );
     }
 
