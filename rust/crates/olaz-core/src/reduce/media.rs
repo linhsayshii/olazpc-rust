@@ -10,7 +10,6 @@ use olaz_wire::{
 
 use crate::changes::DirtyKey;
 use crate::composer::{COMPOSER_GENERIC_FAILURE, ComposerOutcome};
-use crate::conversations::MessagePreviewInput;
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::input::{Command, Input, SharedMediaLoadOutcome};
 use crate::media::{
@@ -23,7 +22,7 @@ use crate::media::{
     shared_media_memory, split_sanitized_stem_ext, stable_hash, validate_outgoing_file_probe,
 };
 use crate::messages::{is_valid_url_str, to_db_stored};
-use crate::reduce::{ReduceOutput, conversations};
+use crate::reduce::{ReduceOutput, send};
 use crate::state::CoreState;
 
 /// Returns true if `cmd` belongs to the U15 media domain.
@@ -1048,34 +1047,8 @@ pub(crate) fn record_uploaded_message(
         }));
     }
 
-    let my_uid = state
-        .session
-        .profile
-        .as_ref()
-        .map_or("", |p| p.user_id.as_str())
-        .to_owned();
-    let my_avatar = state
-        .session
-        .profile
-        .as_ref()
-        .and_then(|p| p.avatar.as_deref())
-        .map(str::to_owned);
-    let self_conv_id = state.session.self_conversation_id.clone();
-    let preview_input = MessagePreviewInput::from_chat_message(&msg);
-    if state.conversations.update_conversation_on_message(
-        &state.contacts,
-        &state.groups,
-        &preview_input,
-        false,
-        &my_uid,
-        my_avatar.as_deref(),
-        self_conv_id.as_deref(),
-    ) {
-        out.dirty.insert(DirtyKey::Conversations);
-        out.dirty.insert(DirtyKey::ConversationFlags);
-        out.dirty.insert(DirtyKey::ConversationExtras);
-        conversations::emit_save_conversations(state, out);
-    }
+    // Same conversation preview update as a sent text (no unread change).
+    send::update_conversation_after_send(state, &msg, out);
 }
 
 fn my_sender_fields(state: &CoreState) -> (String, String, Option<String>) {
