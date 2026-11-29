@@ -118,6 +118,7 @@ pub fn reduce_session(state: &mut CoreState, input: Input, out: &mut ReduceOutpu
                 let muted_threads = hydration.muted_threads.clone();
                 state.conversations.hydrate_from_local(
                     &mut state.contacts,
+                    &mut state.groups,
                     *hydration,
                     &my_uid,
                     my_avatar.as_deref(),
@@ -315,7 +316,7 @@ pub fn reduce_session(state: &mut CoreState, input: Input, out: &mut ReduceOutpu
                         token: StoreToken::Qr(qr_gen),
                         user_id: done.account.user_id.clone(),
                         account: Box::new(done.account),
-                        identities: Box::new(state.contacts.to_identity_table()),
+                        identities: Box::new(state.contacts.to_identity_table(&state.groups)),
                     }));
                 }
                 Err(failure) => apply_qr_failure(&mut state.session, failure, out),
@@ -354,6 +355,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, out: &mut ReduceOutput) {
             bootstrap::cancel_bootstrap_state(state, out);
             state.messages.reset();
             state.contacts.reset();
+            state.groups = crate::groups::GroupsState::default();
             // U5
             if state.typing.reset_session() {
                 out.dirty.insert(DirtyKey::Typing);
@@ -413,6 +415,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, out: &mut ReduceOutput) {
             out.dirty.insert(DirtyKey::ConversationPrompt);
             out.dirty.insert(DirtyKey::MessagesResetAll);
             out.dirty.insert(DirtyKey::Contacts);
+            out.dirty.insert(DirtyKey::Groups);
             // U12
             out.dirty.insert(DirtyKey::Polls);
 
@@ -457,7 +460,7 @@ fn begin_store_prepare_for_boot(
         token: StoreToken::Boot(boot_gen),
         user_id: account.user_id.clone(),
         account: Box::new(account),
-        identities: Box::new(state.contacts.to_identity_table()),
+        identities: Box::new(state.contacts.to_identity_table(&state.groups)),
     }));
 }
 
@@ -480,6 +483,7 @@ pub(crate) fn enter_session_expired(state: &mut CoreState, reason: String, out: 
     bootstrap::cancel_bootstrap_state(state, out);
     state.messages.reset();
     state.contacts.reset();
+    state.groups = crate::groups::GroupsState::default();
     // U5
     if state.typing.reset_session() {
         out.dirty.insert(DirtyKey::Typing);
@@ -531,6 +535,7 @@ pub(crate) fn enter_session_expired(state: &mut CoreState, reason: String, out: 
     out.dirty.insert(DirtyKey::ConversationPrompt);
     out.dirty.insert(DirtyKey::MessagesResetAll);
     out.dirty.insert(DirtyKey::Contacts);
+    out.dirty.insert(DirtyKey::Groups);
     // U12
     out.dirty.insert(DirtyKey::Polls);
 
