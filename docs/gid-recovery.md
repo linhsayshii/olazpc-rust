@@ -34,6 +34,12 @@ transient HTTP/network errors retry once and then split to a bounded depth.
 Authentication/cancellation stop immediately. Failed leaves are not cached and
 can be retried on a later sync/open.
 
+The renderer's `kCOK` response handler (member offset 16593502) decrypts the
+outer response and returns the successful inner `data`. The GID manager then
+reads that object's `data` field as the ID map. After transport decryption,
+Olaz now handles that additional wrapper as well as a direct ID map. The rc3
+fixtures covered direct maps and missed the wrapped reply.
+
 On a failed transfer lookup, the importer intentionally preserved the global
 sender ID in the message. Later profile lookup sanitized that opaque ID away,
 so opening the conversation could never resolve it. The core now resolves the

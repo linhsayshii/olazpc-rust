@@ -129,9 +129,12 @@ impl<T: Transport> ZaloApi<T> {
                     continue;
                 }
             };
-            let Some(map) = response.get("data").and_then(Value::as_object) else {
+            let Some(data) = response.get("data").and_then(Value::as_object) else {
                 continue;
             };
+            // The transport removes the encrypted envelope. The GID result can still
+            // wrap the ID map in its own `data` field, as read by the renderer.
+            let map = data.get("data").and_then(Value::as_object).unwrap_or(data);
             let mut state = self.state();
             for (key, value) in map {
                 let value = olaz_wire::lossless::string(Some(value));

@@ -1956,6 +1956,44 @@ fn gid_input(req: &RequestSpec) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn gid_reads_production_envelope_after_transport_decryption() {
+    const SYNC_SENDER_GID: &str = "Ab+/EFghIJklMNopQRstUVwxYZ012345";
+    const SYNC_SENDER_UID: u64 = 7_412_345_678_901_234_567;
+    const OTHER_GID: &str = "Zi+Pw/qrUp4zQHKaTi6L9012ScXMeogu";
+    let api = api_with(|req| {
+        let map = match req.path().as_str() {
+            "/api/gid/decrypt" => {
+                assert_eq!(gid_input(req), [SYNC_SENDER_GID]);
+                json!({SYNC_SENDER_GID: SYNC_SENDER_UID})
+            }
+            "/api/gid/encrypt" => {
+                assert_eq!(gid_input(req), ["222"]);
+                json!({"222": OTHER_GID})
+            }
+            _ => panic!("unexpected gid endpoint"),
+        };
+        // Zalo PC decrypts the outer response and reads the map from result.data.data.
+        let inner = json!({"error_code": 0, "data": {"data": map}});
+        ok(json!(
+            olaz_crypto::encode_aes(KEY, &inner.to_string()).unwrap()
+        ))
+    });
+
+    let decrypted = api
+        .decrypt_global_ids(&strs(&[SYNC_SENDER_GID]))
+        .await
+        .unwrap();
+    let encrypted = api.encrypt_global_ids(&strs(&["222"])).await.unwrap();
+    assert_eq!(
+        (decrypted, encrypted),
+        (
+            [(SYNC_SENDER_GID.to_owned(), SYNC_SENDER_UID.to_string())].into(),
+            [("222".to_owned(), OTHER_GID.to_owned())].into(),
+        )
+    );
+}
+
+#[tokio::test]
 async fn gid_decrypt_splits_414_and_431_and_caches_all_successes() {
     for status in [414, 431] {
         let ids: Vec<_> = (1..=200).map(|i| format!("{i:032x}")).collect();
