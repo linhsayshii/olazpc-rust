@@ -576,17 +576,24 @@ pub fn mention_member_fetch_ids(
 }
 
 /// Filters a cached list of [`MentionCandidate`] by query and excluded IDs.
+///
+/// Each member's name is first resolved through the live contact `aliases` (keyed by the
+/// normalized UID), so setting or removing an alias shows up in `@`-mention suggestions and in
+/// query matching at once (port of `ZaloEngine.resolvedMentionCandidate`, main 7442420). The
+/// `@All` entry is never renamed, and the cached list keeps the server names.
 #[must_use]
 pub fn filter_mention_candidates(
     cached: &[MentionCandidate],
     query: &str,
     excluding: &[String],
+    aliases: &BTreeMap<String, String>,
 ) -> Vec<MentionCandidate> {
     let excluded: BTreeSet<&str> = excluding.iter().map(String::as_str).collect();
     let needle = fold_contact_str(query);
     let needle = needle.trim();
     cached
         .iter()
+        .map(|c| resolve_mention_alias(c, aliases))
         .filter(|c| {
             if excluded.contains(c.id.as_str()) {
                 return false;
@@ -596,8 +603,23 @@ pub fn filter_mention_candidates(
             }
             fold_contact_str(&c.name).contains(needle)
         })
-        .cloned()
         .collect()
+}
+
+fn resolve_mention_alias(
+    candidate: &MentionCandidate,
+    aliases: &BTreeMap<String, String>,
+) -> MentionCandidate {
+    if candidate.is_all {
+        return candidate.clone();
+    }
+    match aliases.get(&normalize_contact_uid(&candidate.id)) {
+        Some(alias) if !alias.is_empty() => MentionCandidate {
+            name: alias.clone(),
+            ..candidate.clone()
+        },
+        _ => candidate.clone(),
+    }
 }
 
 /// Persistence artifacts produced by [`apply_group_metadata_update`] /

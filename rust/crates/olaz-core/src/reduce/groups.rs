@@ -975,7 +975,12 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
 
             match purpose {
                 MemberProfilesPurpose::Mention { query, excluding } => {
-                    let filtered = filter_mention_candidates(&candidates, &query, &excluding);
+                    let filtered = filter_mention_candidates(
+                        &candidates,
+                        &query,
+                        &excluding,
+                        &state.contacts.aliases,
+                    );
                     complete_op(out, op_id, OpResult::MentionCandidates(filtered), false);
                 }
                 MemberProfilesPurpose::LoadMembers => {
@@ -1171,7 +1176,8 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 return;
             }
             if let Some(cached) = state.groups.member_cache.get(&group_id) {
-                let filtered = filter_mention_candidates(cached, &query, &excluding);
+                let filtered =
+                    filter_mention_candidates(cached, &query, &excluding, &state.contacts.aliases);
                 complete_op(out, op_id, OpResult::MentionCandidates(filtered), false);
                 return;
             }
@@ -1193,7 +1199,8 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 }
             }
             let cached = vec![MentionCandidate::all()];
-            let filtered = filter_mention_candidates(&cached, &query, &excluding);
+            let filtered =
+                filter_mention_candidates(&cached, &query, &excluding, &state.contacts.aliases);
             state.groups.member_cache.insert(group_id, cached);
             out.dirty.insert(DirtyKey::Groups);
             complete_op(out, op_id, OpResult::MentionCandidates(filtered), false);
@@ -1537,5 +1544,85 @@ mod tests {
         let cached = state.groups.member_cache.get("g500777").unwrap();
         let cached_ids: Vec<&str> = cached.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(cached_ids, vec!["-1", "3001003", "3001001", "3001002"]);
+    }
+
+    fn mention_result(out: &ReduceOutput, op: u64) -> Vec<MentionCandidate> {
+        out.effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::CompleteOp {
+                    op_id,
+                    result: OpResult::MentionCandidates(list),
+                    ..
+                } if *op_id == op => Some(list.clone()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn mention_candidates_resolve_live_aliases_for_names_and_query() {
+        let mut state = state_with_profile("2001001");
+        state.groups.member_cache.insert(
+            "g500778".to_owned(),
+            vec![
+                MentionCandidate::all(),
+                MentionCandidate {
+                    id: "3001001".to_owned(),
+                    name: "Minh An Zalo".to_owned(),
+                    avatar: None,
+                    is_all: false,
+                },
+                MentionCandidate {
+                    id: "3001002".to_owned(),
+                    name: "Bình".to_owned(),
+                    avatar: None,
+                    is_all: false,
+                },
+            ],
+        );
+        let ask = |state: &mut CoreState, op_id: u64, query: &str| {
+            let out = reduce(
+                state,
+                Input::OpRequest {
+                    op_id,
+                    cmd: Command::MentionCandidates {
+                        group_id: "g500778".to_owned(),
+                        query: query.to_owned(),
+                        excluding: Vec::new(),
+                    },
+                },
+            );
+            mention_result(&out, op_id)
+        };
+
+        let before = ask(&mut state, 1, "");
+        assert_eq!(before[1].name, "Minh An Zalo");
+
+        // Alias keyed by the normalized UID; `@All` keeps its name even if "-1" had an alias.
+        state
+            .contacts
+            .aliases
+            .insert("3001001".to_owned(), "Anh Minh Dự Án".to_owned());
+        state
+            .contacts
+            .aliases
+            .insert("-1".to_owned(), "Không đổi".to_owned());
+        let after = ask(&mut state, 2, "");
+        let names: Vec<&str> = after.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["All", "Anh Minh Dự Án", "Bình"]);
+        let by_alias = ask(&mut state, 3, "du an");
+        assert_eq!(
+            by_alias.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["3001001"]
+        );
+        // The cache keeps the server name; removing the alias (empty) reverts at once.
+        assert_eq!(state.groups.member_cache["g500778"][1].name, "Minh An Zalo");
+        state
+            .contacts
+            .aliases
+            .insert("3001001".to_owned(), String::new());
+        let reverted = ask(&mut state, 4, "");
+        assert_eq!(reverted[1].name, "Minh An Zalo");
     }
 }
