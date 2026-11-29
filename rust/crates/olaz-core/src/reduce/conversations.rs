@@ -1204,37 +1204,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
         }
 
         Command::RemoveLocalConversation { id } => {
-            let prev_len = state.conversations.conversations.len();
-            state.conversations.conversations.retain(|c| c.id != id);
-            if state.conversations.conversations.len() != prev_len {
-                out.dirty.insert(DirtyKey::Conversations);
-            }
-            state.conversations.pinned_ids.remove(&id);
-            state.conversations.archived_ids.remove(&id);
-            state.conversations.unread_marks.remove(&id);
-            if state.conversations.open_conversation_id.as_deref() == Some(id.as_str()) {
-                state.conversations.open_conversation_id = None;
-            }
-            state.conversations.ui.remove(BTreeSet::from([id.clone()]));
-            out.dirty.insert(DirtyKey::ConversationUi);
-            rebuild_flags_and_extras(state, out);
-            out.effects
-                .push(Effect::Store(StoreOp::DeleteConversation { id }));
-            out.effects
-                .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                    key: "pinnedIds".to_owned(),
-                    values: sorted_set_vec(&state.conversations.pinned_ids),
-                }));
-            out.effects
-                .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                    key: "archivedIds".to_owned(),
-                    values: sorted_set_vec(&state.conversations.archived_ids),
-                }));
-            out.effects
-                .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                    key: "unreadMarks".to_owned(),
-                    values: sorted_set_vec(&state.conversations.unread_marks),
-                }));
+            remove_local_conversation(state, &id, out);
             complete_op(op_id, OpResult::Unit, true, out);
         }
 
@@ -1242,6 +1212,47 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             complete_op(op_id, OpResult::Unit, false, out);
         }
     }
+}
+
+/// Removes a conversation locally: list row, pinned / archived / unread marks, open id and UI
+/// state, then deletes the store row and persists the three mark prefs
+/// (`Command::RemoveLocalConversation`, also the tail of U10 leave-group).
+pub(crate) fn remove_local_conversation(state: &mut CoreState, id: &str, out: &mut ReduceOutput) {
+    let prev_len = state.conversations.conversations.len();
+    state.conversations.conversations.retain(|c| c.id != id);
+    if state.conversations.conversations.len() != prev_len {
+        out.dirty.insert(DirtyKey::Conversations);
+    }
+    state.conversations.pinned_ids.remove(id);
+    state.conversations.archived_ids.remove(id);
+    state.conversations.unread_marks.remove(id);
+    if state.conversations.open_conversation_id.as_deref() == Some(id) {
+        state.conversations.open_conversation_id = None;
+    }
+    state
+        .conversations
+        .ui
+        .remove(BTreeSet::from([id.to_owned()]));
+    out.dirty.insert(DirtyKey::ConversationUi);
+    rebuild_flags_and_extras(state, out);
+    out.effects.push(Effect::Store(StoreOp::DeleteConversation {
+        id: id.to_owned(),
+    }));
+    out.effects
+        .push(Effect::Store(StoreOp::SetPreferenceStrings {
+            key: "pinnedIds".to_owned(),
+            values: sorted_set_vec(&state.conversations.pinned_ids),
+        }));
+    out.effects
+        .push(Effect::Store(StoreOp::SetPreferenceStrings {
+            key: "archivedIds".to_owned(),
+            values: sorted_set_vec(&state.conversations.archived_ids),
+        }));
+    out.effects
+        .push(Effect::Store(StoreOp::SetPreferenceStrings {
+            key: "unreadMarks".to_owned(),
+            values: sorted_set_vec(&state.conversations.unread_marks),
+        }));
 }
 
 // U4-bootstrap

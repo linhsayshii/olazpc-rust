@@ -798,32 +798,8 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     }
                 }
 
-                // Local conversation removal (matches `Command::RemoveLocalConversation`).
-                state.conversations.conversations.retain(|c| c.id != gid);
-                state.conversations.pinned_ids.remove(&gid);
-                state.conversations.archived_ids.remove(&gid);
-                state.conversations.unread_marks.remove(&gid);
-                state.conversations.ui.remove(BTreeSet::from([gid.clone()]));
-                conversations::rebuild_flags_and_extras(state, out);
-
-                out.effects.push(Effect::Store(StoreOp::DeleteConversation {
-                    id: gid.clone(),
-                }));
-                out.effects
-                    .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                        key: "pinnedIds".to_owned(),
-                        values: state.conversations.pinned_ids.iter().cloned().collect(),
-                    }));
-                out.effects
-                    .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                        key: "archivedIds".to_owned(),
-                        values: state.conversations.archived_ids.iter().cloned().collect(),
-                    }));
-                out.effects
-                    .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                        key: "unreadMarks".to_owned(),
-                        values: state.conversations.unread_marks.iter().cloned().collect(),
-                    }));
+                // Same local removal as `Command::RemoveLocalConversation` (U3).
+                conversations::remove_local_conversation(state, &gid, out);
 
                 if let Some(bytes) = serialize_cached_groups_json(&state.groups.cached_groups) {
                     out.effects.push(Effect::Store(StoreOp::SetPreferenceData {
