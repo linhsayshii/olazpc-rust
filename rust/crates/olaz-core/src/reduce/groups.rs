@@ -178,6 +178,36 @@ fn finish_load_group_members_fallback(
     );
 }
 
+/// Rejected invitees for the "Chưa thêm được …" notice, deduplicated.
+///
+/// Approved Fix (`user-decisions` item 7.2): invite order, not unordered `Set` iteration. Rejected
+/// ids the server returns that were not in the invite follow, in response order, so none is
+/// dropped.
+fn rejected_in_invite_order(invited: &[String], rejected_response: &[String]) -> Vec<String> {
+    let rejected: BTreeSet<&str> = rejected_response.iter().map(String::as_str).collect();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for uid in invited.iter().chain(rejected_response) {
+        if rejected.contains(uid.as_str()) && seen.insert(uid.as_str()) {
+            out.push(uid.clone());
+        }
+    }
+    out
+}
+
+/// The member list `loadGroupMembers` returns from the mention path: Swift took
+/// `mentionCandidates(in:query: "")`, so names go through the live aliases (main 7442420) while
+/// `member_cache` keeps the server names. `@All` is dropped.
+fn load_members_via_mention(
+    cached: &[MentionCandidate],
+    aliases: &std::collections::BTreeMap<String, String>,
+) -> Vec<MentionCandidate> {
+    filter_mention_candidates(cached, "", &[], aliases)
+        .into_iter()
+        .filter(|c| !c.is_all && c.id != "-1")
+        .collect()
+}
+
 fn continue_load_group_members(
     state: &mut CoreState,
     gid: &str,
@@ -186,11 +216,7 @@ fn continue_load_group_members(
     out: &mut ReduceOutput,
 ) {
     if let Some(cached) = state.groups.member_cache.get(gid) {
-        let via_mention: Vec<MentionCandidate> = cached
-            .iter()
-            .filter(|c| !c.is_all && c.id != "-1")
-            .cloned()
-            .collect();
+        let via_mention = load_members_via_mention(cached, &state.contacts.aliases);
         if !via_mention.is_empty() {
             complete_op(
                 out,
@@ -260,8 +286,8 @@ pub(crate) fn handle_group_event_notice(
         let removed_cache = state.groups.member_cache.remove(&conv_id).is_some();
         let removed_detail = state.groups.details_json.remove(&clean_grid).is_some();
         if removed_cache || removed_detail {
+            // Only `GroupsState` changed; contacts are untouched, so no `DirtyKey::Contacts`.
             out.dirty.insert(DirtyKey::Groups);
-            out.dirty.insert(DirtyKey::Contacts);
         }
     }
 
@@ -606,11 +632,10 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     .and_then(Value::as_array)
                     .map(|arr| arr.iter().map(|v| lossless::string(Some(v))).collect())
                     .unwrap_or_default();
-                // Approved Fix (`user-decisions` item 7.2): preserve invite/response order
-                // (deduplicated) rather than unordered `Set` iteration.
-                let rejected_ordered = clean_group_member_ids(&raw_rejected);
+                let rejected_response = clean_group_member_ids(&raw_rejected);
                 let rejected_set: BTreeSet<&str> =
-                    rejected_ordered.iter().map(String::as_str).collect();
+                    rejected_response.iter().map(String::as_str).collect();
+                let rejected_ordered = rejected_in_invite_order(&clean_ids, &rejected_response);
                 let added: Vec<String> = clean_ids
                     .into_iter()
                     .filter(|id| !rejected_set.contains(id.as_str()))
@@ -756,9 +781,10 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                 if state.typing.active.remove(&gid).is_some() {
                     out.dirty.insert(DirtyKey::Typing);
                 }
-                if state.pins.lists.remove(&gid).is_some()
-                    || state.pins.raw_topics.remove(&gid).is_some()
-                {
+                // Both maps are cleared; `||` would skip `raw_topics` when `lists` had the group.
+                let removed_list = state.pins.lists.remove(&gid).is_some();
+                let removed_topics = state.pins.raw_topics.remove(&gid).is_some();
+                if removed_list || removed_topics {
                     out.dirty.insert(DirtyKey::Pins);
                 }
 
@@ -772,32 +798,8 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     }
                 }
 
-                // Local conversation removal (matches `Command::RemoveLocalConversation`).
-                state.conversations.conversations.retain(|c| c.id != gid);
-                state.conversations.pinned_ids.remove(&gid);
-                state.conversations.archived_ids.remove(&gid);
-                state.conversations.unread_marks.remove(&gid);
-                state.conversations.ui.remove(BTreeSet::from([gid.clone()]));
-                conversations::rebuild_flags_and_extras(state, out);
-
-                out.effects.push(Effect::Store(StoreOp::DeleteConversation {
-                    id: gid.clone(),
-                }));
-                out.effects
-                    .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                        key: "pinnedIds".to_owned(),
-                        values: state.conversations.pinned_ids.iter().cloned().collect(),
-                    }));
-                out.effects
-                    .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                        key: "archivedIds".to_owned(),
-                        values: state.conversations.archived_ids.iter().cloned().collect(),
-                    }));
-                out.effects
-                    .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                        key: "unreadMarks".to_owned(),
-                        values: state.conversations.unread_marks.iter().cloned().collect(),
-                    }));
+                // Same local removal as `Command::RemoveLocalConversation` (U3).
+                conversations::remove_local_conversation(state, &gid, out);
 
                 if let Some(bytes) = serialize_cached_groups_json(&state.groups.cached_groups) {
                     out.effects.push(Effect::Store(StoreOp::SetPreferenceData {
@@ -984,10 +986,8 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     complete_op(out, op_id, OpResult::MentionCandidates(filtered), false);
                 }
                 MemberProfilesPurpose::LoadMembers => {
-                    let via_mention: Vec<MentionCandidate> = candidates
-                        .into_iter()
-                        .filter(|c| !c.is_all && c.id != "-1")
-                        .collect();
+                    let via_mention =
+                        load_members_via_mention(&candidates, &state.contacts.aliases);
                     if !via_mention.is_empty() {
                         complete_op(out, op_id, OpResult::MentionCandidates(via_mention), false);
                     } else {
@@ -1429,13 +1429,14 @@ mod tests {
     }
 
     #[test]
-    fn fix_7_2_invite_rejected_notice_preserves_deterministic_order() {
+    fn fix_7_2_invite_rejected_notice_uses_invite_order() {
         let mut state = state_with_profile("2001001");
         for (id, name) in [
             ("3001001", "Dũng"),
             ("3001002", "An"),
             ("3001003", "Chi"),
             ("3001004", "Bình"),
+            ("3001005", "Giang"),
         ] {
             state.contacts.friends.push(FriendEntry {
                 id: id.to_owned(),
@@ -1451,8 +1452,9 @@ mod tests {
         let root = json!({
             "error_code": 0,
             "data": {
-                // Deliberately non-sorted order with duplicate to prove order-preserving dedup
-                "errorMem": ["3001001", "3001004", "3001001", "3001003", "3001002"]
+                // Response order differs from invite order and repeats an id; 3001005 was not
+                // invited and must still be listed (after the invited ones).
+                "errorMem": ["3001005", "3001004", "3001001", "3001004", "3001003"]
             }
         })
         .as_object()
@@ -1494,7 +1496,23 @@ mod tests {
         let toast = state.conversations.ui.toast.as_ref().unwrap();
         assert_eq!(
             toast.text,
-            "Chưa thêm được Dũng, Bình, Chi và 1 người khác vào nhóm."
+            "Chưa thêm được Dũng, Chi, Bình và 1 người khác vào nhóm."
+        );
+        assert_eq!(
+            rejected_in_invite_order(
+                &[
+                    "3001001".to_owned(),
+                    "3001003".to_owned(),
+                    "3001004".to_owned()
+                ],
+                &[
+                    "3001005".to_owned(),
+                    "3001004".to_owned(),
+                    "3001001".to_owned(),
+                    "3001003".to_owned()
+                ],
+            ),
+            vec!["3001001", "3001003", "3001004", "3001005"]
         );
     }
 
@@ -1546,6 +1564,131 @@ mod tests {
         assert_eq!(cached_ids, vec!["-1", "3001003", "3001001", "3001002"]);
     }
 
+    #[test]
+    fn member_act_notice_drops_group_caches_without_dirtying_contacts() {
+        let mut state = state_with_profile("2001001");
+        state.groups.details_json.insert(
+            "500883".to_owned(),
+            json!({ "groupId": "500883" }).to_string(),
+        );
+        state
+            .groups
+            .member_cache
+            .insert("g500883".to_owned(), vec![MentionCandidate::all()]);
+        let contacts_before = state.contacts.clone();
+        let data = json!({
+            "groupId": "500883",
+            "sourceId": "3001001",
+            "updateMembers": [{ "id": "3001001", "dName": "An" }]
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let mut out = ReduceOutput::default();
+        assert!(handle_group_event_notice(
+            &mut state,
+            "join",
+            &data,
+            1_700_000_000,
+            1_700_000_999_000,
+            &mut out,
+        ));
+        assert!(!state.groups.details_json.contains_key("500883"));
+        assert!(!state.groups.member_cache.contains_key("g500883"));
+        assert!(out.dirty.contains(&DirtyKey::Groups));
+        assert!(!out.dirty.contains(&DirtyKey::Contacts));
+        assert_eq!(state.contacts, contacts_before);
+    }
+
+    #[test]
+    fn leave_group_clears_board_list_and_raw_topics() {
+        let mut state = state_with_profile("2001001");
+        state
+            .pins
+            .lists
+            .insert("g500881".to_owned(), Default::default());
+        state
+            .pins
+            .raw_topics
+            .insert("g500881".to_owned(), Default::default());
+        state
+            .pins
+            .raw_topics
+            .insert("g500882".to_owned(), Default::default());
+        let out = reduce(
+            &mut state,
+            Input::GroupLeftApi {
+                op_id: Some(5),
+                gid: "g500881".to_owned(),
+                result: Ok(()),
+            },
+        );
+        assert!(!state.pins.lists.contains_key("g500881"));
+        assert!(!state.pins.raw_topics.contains_key("g500881"));
+        assert!(state.pins.raw_topics.contains_key("g500882"));
+        assert!(out.dirty.contains(&DirtyKey::Pins));
+    }
+
+    fn saved_message_ids(out: &ReduceOutput) -> Vec<String> {
+        out.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Store(StoreOp::SaveMessages { rows, .. }) => Some(rows),
+                _ => None,
+            })
+            .flatten()
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn live_group_notice_without_ts_uses_arrival_time() {
+        let mut state = state_with_profile("2001001");
+        state.transport.ws_gen = 4;
+        state.transport.ws_phase = crate::state::WsPhase::Running;
+        let payload = json!({
+            "data": {
+                "controls": [
+                    { "act_type": "group", "content": { "act": "join", "data": {
+                        "groupId": "500880",
+                        "sourceId": "3001001",
+                        "updateMembers": [{ "id": "3001001", "dName": "An" }]
+                    } } }
+                ]
+            }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let ws = |state: &mut CoreState, secs: i64| {
+            let out = reduce(
+                state,
+                Input::WsEvent {
+                    ws_gen: 4,
+                    cmd: 601,
+                    payload: payload.clone(),
+                    now_unix_secs: secs,
+                },
+            );
+            saved_message_ids(&out)
+        };
+
+        assert_eq!(
+            ws(&mut state, 1_700_000_123),
+            vec!["gevt-500880-join-1700000123000-3001001"]
+        );
+        let row = state.messages.windows["g500880"]
+            .iter()
+            .find(|m| m.id.starts_with("gevt-500880-join-"))
+            .unwrap();
+        assert_eq!(row.date_ms, 1_700_000_123_000);
+        // A later notice of the same shape is a new event, not a duplicate of the first.
+        assert_eq!(
+            ws(&mut state, 1_700_000_456),
+            vec!["gevt-500880-join-1700000456000-3001001"]
+        );
+    }
+
     fn mention_result(out: &ReduceOutput, op: u64) -> Vec<MentionCandidate> {
         out.effects
             .iter()
@@ -1558,6 +1701,78 @@ mod tests {
                 _ => None,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn load_group_members_resolves_live_aliases_on_both_mention_paths() {
+        let mut state = state_with_profile("2001001");
+        state.groups.details_json.insert(
+            "500779".to_owned(),
+            json!({ "groupId": "500779", "memVerList": ["3001001_0", "3001002_0"] }).to_string(),
+        );
+        state
+            .contacts
+            .aliases
+            .insert("3001001".to_owned(), "Anh Minh Dự Án".to_owned());
+        let load = |state: &mut CoreState, op_id: u64| {
+            reduce(
+                state,
+                Input::OpRequest {
+                    op_id,
+                    cmd: Command::LoadGroupMembers {
+                        group_id: "g500779".to_owned(),
+                        now_ms: 1_700_000_000_000,
+                    },
+                },
+            )
+        };
+
+        // No member cache yet: profiles are fetched first (LoadMembers purpose).
+        let out = load(&mut state, 1);
+        let uids = out
+            .effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::FetchGroupMemberProfilesApi {
+                    uids,
+                    purpose: MemberProfilesPurpose::LoadMembers,
+                    ..
+                } => Some(uids.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let out = reduce(
+            &mut state,
+            Input::GroupMemberProfilesFetched {
+                op_id: Some(1),
+                gid: "g500779".to_owned(),
+                uids,
+                purpose: MemberProfilesPurpose::LoadMembers,
+                profiles_map: json!({
+                    "3001001": { "displayName": "Minh An Zalo" },
+                    "3001002": { "displayName": "Bình" },
+                })
+                .as_object()
+                .cloned(),
+            },
+        );
+        let names: Vec<String> = mention_result(&out, 1)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, vec!["Anh Minh Dự Án", "Bình"]);
+        assert_eq!(state.groups.member_cache["g500779"][1].name, "Minh An Zalo");
+
+        // Cached path, after the alias changes.
+        state
+            .contacts
+            .aliases
+            .insert("3001002".to_owned(), "Bình Kế Toán".to_owned());
+        let names: Vec<String> = mention_result(&load(&mut state, 2), 2)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, vec!["Anh Minh Dự Án", "Bình Kế Toán"]);
     }
 
     #[test]
