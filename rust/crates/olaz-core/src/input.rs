@@ -845,7 +845,6 @@ pub enum Command {
         kind: SharedMediaKind,
         after_cursor: Option<String>,
         limit: usize,
-        simulate_store_error: bool,
     },
     /// Record a downloaded file path in `MediaState::downloaded_file_paths`.
     RememberDownloadedFile {

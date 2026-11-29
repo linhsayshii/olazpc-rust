@@ -6264,7 +6264,6 @@ impl CoreEngine {
         kind: String,
         after_cursor: Option<String>,
         limit: u32,
-        simulate_store_error: bool,
     ) -> Option<SharedMediaPageRecord> {
         let parsed_kind = olaz_core::SharedMediaKind::from_str_tag(&kind)
             .unwrap_or(olaz_core::SharedMediaKind::Images);
@@ -6276,7 +6275,6 @@ impl CoreEngine {
                     kind: parsed_kind,
                     after_cursor,
                     limit: usize::try_from(limit).unwrap_or(60),
-                    simulate_store_error,
                 })
                 .await
                 .map(Into::into)

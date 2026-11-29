@@ -380,12 +380,7 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
             kind,
             after_cursor,
             limit,
-            simulate_store_error,
         } => {
-            if simulate_store_error {
-                complete_op(op_id, OpResult::SharedMedia(None), false, out);
-                return;
-            }
             let Some(op_id) = op_id else {
                 return;
             };

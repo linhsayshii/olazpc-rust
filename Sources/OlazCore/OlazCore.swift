@@ -2128,7 +2128,7 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     
     func sharedApi()  -> CoreApi
     
-    func sharedMediaCore(convId: String, kind: String, afterCursor: String?, limit: UInt32, simulateStoreError: Bool) async  -> SharedMediaPageRecord?
+    func sharedMediaCore(convId: String, kind: String, afterCursor: String?, limit: UInt32) async  -> SharedMediaPageRecord?
     
     /**
      * Sets or refreshes an incoming typing indicator directly in core (10 s expiry timer).
@@ -5420,12 +5420,12 @@ open func sharedApi() -> CoreApi  {
 })
 }
     
-open func sharedMediaCore(convId: String, kind: String, afterCursor: String?, limit: UInt32, simulateStoreError: Bool)async  -> SharedMediaPageRecord?  {
+open func sharedMediaCore(convId: String, kind: String, afterCursor: String?, limit: UInt32)async  -> SharedMediaPageRecord?  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_coreengine_shared_media_core(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterString.lower(kind),FfiConverterOptionString.lower(afterCursor),FfiConverterUInt32.lower(limit),FfiConverterBool.lower(simulateStoreError)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterString.lower(kind),FfiConverterOptionString.lower(afterCursor),FfiConverterUInt32.lower(limit)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -40224,7 +40224,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_shared_api() != 19658) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_shared_media_core() != 50399) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_shared_media_core() != 18117) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_show_typing_indicator() != 3406) {

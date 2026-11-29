@@ -1991,12 +1991,10 @@ enum MediaRecorderHarness {
                     var keepNowMsForAsync = false
                     if let fixedNow = step["now_ms"]?.int64Value {
                         engine.nowMs = { fixedNow }
-                        engine.mediaResolver.now = { Date(timeIntervalSince1970: Double(fixedNow) / 1000.0) }
                     }
                     defer {
                         if step["now_ms"] != nil && !keepNowMsForAsync {
                             engine.nowMs = { Int64(Date().timeIntervalSince1970 * 1000) }
-                            engine.mediaResolver.now = { Date() }
                         }
                     }
 
@@ -2048,7 +2046,6 @@ enum MediaRecorderHarness {
                         await engine.settleForRecording()
                         _ = await engine.persistConversationsTask?.value
                         engine.nowMs = { Int64(Date().timeIntervalSince1970 * 1000) }
-                        engine.mediaResolver.now = { Date() }
                     case "resolve_media":
                         _ = await engine.bootTask?.value
                         let convId = args?["conv_id"]?.stringValue ?? ""

@@ -100,7 +100,6 @@ extension ZaloEngine {
         mediaLoaderFetchHostHandler = nil
         stageFileHostHandler = nil
         simulateSharedMediaStoreErrorOnce = false
-        mediaResolver.now = { Date() }
         traceU4HostEnabled = false
         traceNotifyHostEnabled = false
         stateTrace = nil

@@ -54,7 +54,6 @@ final class MediaResolver {
     private var running = 0
     private var queue: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
     let maxConcurrent: Int
-    var now: () -> Date = { Date() }
 
     init(maxConcurrent: Int = 3) { self.maxConcurrent = maxConcurrent }
 
@@ -67,7 +66,7 @@ final class MediaResolver {
     /// `force` (the retry button) ignores any remembered verdict except a final "expired": a remembered
     /// "unavailable" is retried, and a remembered file that turned out not to be loadable is looked up again.
     func resolve(key: String, force: Bool = false, run: @escaping @MainActor () async -> MediaResolution) async -> MediaResolution {
-        if let known = settled[key], known.until > now() {
+        if let known = settled[key], known.until > Date() {
             switch known.resolution {
             case .unavailable where force: break
             case .file where force: break
@@ -103,10 +102,10 @@ final class MediaResolver {
         if flights[key] === flight {
             flights[key] = nil
             switch resolution {
-            case .unavailable: settled[key] = (resolution, now().addingTimeInterval(Self.unavailableTTL))
+            case .unavailable: settled[key] = (resolution, Date().addingTimeInterval(Self.unavailableTTL))
             case .file, .expired, .unsupported: settled[key] = (resolution, .distantFuture)
             }
-            if settled.count > 2000 { settled = settled.filter { $0.value.until > now() } }
+            if settled.count > 2000 { settled = settled.filter { $0.value.until > Date() } }
         }
         return resolution
     }

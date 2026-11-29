@@ -10898,19 +10898,23 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                         .get("limit")
                         .and_then(Value::as_u64)
                         .map_or(60, |n| usize::try_from(n).unwrap_or(60));
+                    // `simulate_store_error` is a recorder seam (Swift returns nil before asking the
+                    // core); the core itself has no test-only error switch.
                     let simulate_store_error = args
                         .get("simulate_store_error")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
-                    let page = core
-                        .request_shared_media(Command::SharedMedia {
+                    let page = if simulate_store_error {
+                        None
+                    } else {
+                        core.request_shared_media(Command::SharedMedia {
                             conv_id,
                             kind,
                             after_cursor,
                             limit,
-                            simulate_store_error,
                         })
-                        .await;
+                        .await
+                    };
                     last_shared_media_cursor = page.as_ref().and_then(|p| p.cursor.clone());
                     results.insert(
                         step_idx.to_string(),

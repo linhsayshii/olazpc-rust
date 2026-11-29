@@ -53,17 +53,17 @@ extension ZaloEngine: SharedMediaSource {
     /// A page of the photos / videos, files or links ever shared in `conversationId`, older than `cursor` (nil = the newest),
     /// orchestrated by `olaz-core` over `olaz-store` (or in-memory fallback when no store is open).
     func sharedMedia(in conversationId: String, kind: SharedMediaKind, after cursor: String?, limit: Int) async -> SharedMediaPage? {
-        let simulateError = simulateSharedMediaStoreErrorOnce
-        if simulateError {
+        // Recorder seam: a store error, answered here so the core keeps no test-only switch.
+        if simulateSharedMediaStoreErrorOnce {
             simulateSharedMediaStoreErrorOnce = false
+            return nil
         }
         guard let core = await ensureCoreEngine() else { return nil }
         let page = await core.sharedMediaCore(
             convId: conversationId,
             kind: kind.rawValue,
             afterCursor: cursor,
-            limit: UInt32(max(0, limit)),
-            simulateStoreError: simulateError
+            limit: UInt32(max(0, limit))
         )
         return page.map(SharedMediaPage.init(coreRecord:))
     }

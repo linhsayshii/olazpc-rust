@@ -174,7 +174,6 @@ final class ZaloEngine {
     var pins: [String: PinnedList] = [:] { didSet { pushAllCorePinsIfRunning() } }
     @ObservationIgnored internal var messageActionsBusy: Set<String> = []
 
-    @ObservationIgnored internal let mediaResolver = MediaResolver()
     @ObservationIgnored internal let mediaHostIO = MediaHostIOState()
     @ObservationIgnored internal let sessionClient: ZaloSessionClient
     @ObservationIgnored internal let webSocket = ZaloWebSocket()
