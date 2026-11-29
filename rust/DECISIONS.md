@@ -459,7 +459,7 @@ Consequences:
 - `ContactsLatencyBenchTests` (2,000 friends + 500 groups over `FakeZaloServer`): `performContactsSync` p50 = **194.43 ms**; 1,000 `@MainActor` `lookupPersonInfo` calls = **4.81 ms** (`4.8 µs`/lookup in debug Swift, zero FFI hops), 1,000 `mentionDisplayName` calls = **6.55 ms** (`6.5 µs`/lookup), and 1,000 Rust `IdentitySnapshot` FFI `lookup_person_info` calls = **2.68 ms** (`2.7 µs`/lookup). Release universal `libolaz_ffi.a` size: 271 MB.
 
 ## ADR-030: Groups domain in `olaz-core` (U10)
-Status: proposed (2026-11-27)
+Status: accepted (2026-11-30)
 Context: After U9 (`ContactsState` and `normalize_contact_uid` in `olaz-core`), group creation, avatar upload, rename, invite, kick, leave, metadata refresh/update, member loading & mention candidates, admin/pending/join-approval/group-link actions, and WebSocket `group_notice` event handling still live in Swift (`ZaloEngine+GroupCreate.swift`, `ZaloEngine+GroupAdmin.swift`, `ZaloEngine+GroupEvents.swift`, `ZaloEngine+Chat.swift`, `ZaloAPIService+GroupMgmt.swift`, `ZaloAPIService+GroupAdmin.swift`), with `cachedGroupDetails` and `cachedGroups` temporarily parked on `ContactsState` (and U12 duplicating `merge_fetched_group_metadata` in `polls.rs`). Three legacy Swift bugs are approved for fixing (`user-decisions` item 7, fixes 1–3 only).
 Decision:
 1. **Single `GroupsState` next to `ContactsState` (`olaz-core/src/groups.rs`, `CoreState.groups`)**:
