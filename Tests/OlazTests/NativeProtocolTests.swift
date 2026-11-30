@@ -931,8 +931,8 @@ import Testing
         #expect(builtText.0.kind == .text)
     }
 
-    /// Builds a synced phone message with one attach, the shape `proto.Sync2.Message` carries e-cards in.
-    private static func syncECardMessage(msgType: Int32, globalId: String, content: String, action: String = "", params: String, title: String = "") -> ZaloSyncProtobufParser.ProtoMsg {
+    /// Builds a synced phone message with one attach (`proto.Sync2.Message.meta.attachsList[0]`).
+    private static func syncAttachMessage(msgType: Int32, globalId: String, content: String, action: String = "", params: String, title: String = "") -> ZaloSyncProtobufParser.ProtoMsg {
         ZaloSyncProtobufParser.ProtoMsg(
             senderId: "G_SENDER",
             clientId: 5100,
@@ -945,72 +945,47 @@ import Testing
         )
     }
 
-    /// Reminder e-cards from phone sync. The official client recognises a reminder by its params, not by the
-    /// message type: `sync2-data-encoder` `Vi` (an action with `actionId` `action.open.reminder`, or whose `data.act` is
-    /// `remind_topic`) and the renderer's `getDataReminder`. So the card survives whatever `msgType` the phone sent.
-    @Test func sync2ReminderECardMarkersBuildReminderCard() throws {
+    /// Phone sync delivers reminder lines and new-friend cards as Webcontent (24) zinstant messages without `pcItem`.
+    /// The official importer drops those ("Skip invalid zinstant"); Olaz keeps them as info lines, the way the
+    /// official renderer draws a zinstant from its `customMsg` (`msg.vi` with `%N$s` from `highLightsV2[].dpn`).
+    @Test func sync2ZinstantWithoutPcItemBuildsInfoLine() throws {
+        func build(_ msg: ZaloSyncProtobufParser.ProtoMsg, isMine: Bool = false) throws -> (ChatMessage, StoredMessage) {
+            try #require(ZaloSyncProtobufParser.buildChatMessage(
+                from: msg, convId: "g123", senderUid: isMine ? "999" : "555", senderName: "Thành viên A", senderAvatar: nil, isMine: isMine, myUid: "999"
+            ))
+        }
+
+        // Reminder line: the content string already holds the phone's text.
         let created = "Bạn tạo nhắc hẹn mới Họp nhóm – Thứ hai, 2 Tháng 3 lúc 9:05"
-        let openReminder = #"{"actions":[{"actionId":"action.open.reminder","data":"{\"eventId\":\"7101\",\"type\":1}"}],"previewTxt":"⏰ Họp nhóm"}"#
-        let remindTopic = #"{"actions":[{"actionId":"action.open.calendar.event","data":"{\"act\":\"remind_topic\",\"topicId\":\"7102\"}"}]}"#
-        for (msgType, params) in [(Int32(0), openReminder), (21, openReminder), (99, openReminder), (99, remindTopic)] {
-            let msg = Self.syncECardMessage(msgType: msgType, globalId: "7101", content: created, params: params)
-            let built = try #require(ZaloSyncProtobufParser.buildChatMessage(
-                from: msg, convId: "g123", senderUid: "999", senderName: "", senderAvatar: nil, isMine: true, myUid: "999"
-            ))
-            guard case .ecard(let card) = built.0.kind else {
-                Issue.record("msgType \(msgType): expected a reminder e-card, got \(built.0.kind)")
-                continue
-            }
-            #expect(card.style == .reminder, "msgType \(msgType)")
-            #expect(built.1.kindTag == "ecard")
-            #expect(built.0.text == created)
-        }
+        let reminderParams = #"{"type":3,"layoutType":1,"collapse":1,"customMsg":{"msg":{"vi":"%1$s tạo nhắc hẹn mới %2$s – %3$s","en":"%1$s created %2$s – %3$s"},"highLightsV2":[{"dpn":"Bạn"},{"dpn":"Họp nhóm"},{"dpn":"Thứ hai, 2 Tháng 3 lúc 9:05"}]},"item":{}}"#
+        let reminder = try build(Self.syncAttachMessage(msgType: 24, globalId: "7101", content: created, params: reminderParams), isMine: true)
+        #expect(reminder.0.kind == .system)
+        #expect(reminder.0.text == created)
+        #expect(reminder.1.kindTag == "system")
 
-        // `ChatInfo` (20) keeps its info line even when its params mention a reminder ("Bạn ghim nhắc hẹn …").
-        let pinned = Self.syncECardMessage(msgType: 20, globalId: "7103", content: "Bạn ghim nhắc hẹn Họp nhóm.", params: openReminder)
-        let builtPinned = try #require(ZaloSyncProtobufParser.buildChatMessage(
-            from: pinned, convId: "g123", senderUid: "999", senderName: "", senderAvatar: nil, isMine: true, myUid: "999"
-        ))
-        #expect(builtPinned.0.kind == .system)
+        // New-friend card with no content string: `customMsg` (here a JSON string) gives the text.
+        let friendParams = #"{"type":5,"customMsg":"{\"msg\":{\"vi\":\"%1$s vừa kết bạn với %2$s\"},\"highLightsV2\":[{\"dpn\":\"Bạn\"},{\"dpn\":\"Thành viên A\"}]}","item":{}}"#
+        let friend = try build(Self.syncAttachMessage(msgType: 24, globalId: "7102", content: "", params: friendParams))
+        #expect(friend.0.kind == .system)
+        #expect(friend.0.text == "Bạn vừa kết bạn với Thành viên A")
 
-        // A text message whose params carry some other action stays text.
-        let other = Self.syncECardMessage(msgType: 0, globalId: "7104", content: "xem link", params: #"{"actions":[{"actionId":"action.open.url","data":"{}"}]}"#)
-        let builtOther = try #require(ZaloSyncProtobufParser.buildChatMessage(
-            from: other, convId: "g123", senderUid: "555", senderName: "A", senderAvatar: nil, isMine: false, myUid: "999"
-        ))
-        #expect(builtOther.0.kind == .text)
-    }
+        // WebcontentV2 (53) follows the same rule.
+        let v2 = try build(Self.syncAttachMessage(msgType: 53, globalId: "7103", content: created, params: reminderParams))
+        #expect(v2.0.kind == .system)
 
-    /// New-friend e-cards with suggested stickers: the official renderer's `isCardSticker` (one action
-    /// `action.open.sendsticker` whose `data.stickerList` is not empty) draws the friend card.
-    @Test func sync2StickerECardMarkerBuildsFriendCard() throws {
-        let params = #"{"actions":[{"actionId":"action.open.sendsticker","data":"{\"stickerList\":[{\"id\":1,\"cateId\":2}]}"}]}"#
-        for msgType: Int32 in [21, 99] {
-            let msg = Self.syncECardMessage(msgType: msgType, globalId: "7201", content: "", params: params, title: "Bạn vừa kết bạn với Thành viên A")
-            let built = try #require(ZaloSyncProtobufParser.buildChatMessage(
-                from: msg, convId: "555", senderUid: "555", senderName: "Thành viên A", senderAvatar: nil, isMine: false, myUid: "999"
-            ))
-            guard case .ecard(let card) = built.0.kind else {
-                Issue.record("msgType \(msgType): expected a friend e-card, got \(built.0.kind)")
-                continue
-            }
-            #expect(card.style == .friend, "msgType \(msgType)")
-            #expect(built.0.suggestsStickers)
-            #expect(built.0.text == "Bạn vừa kết bạn với Thành viên A")
-        }
+        // With `pcItem` the official client imports and draws the zinstant: unchanged here (text).
+        let withPc = try build(Self.syncAttachMessage(msgType: 24, globalId: "7104", content: "Thẻ ngân hàng", params: #"{"type":3,"pcItem":{},"customMsg":{"msg":{"vi":"x"}},"item":{}}"#))
+        #expect(withPc.0.kind == .text)
 
-        // An empty sticker list is not the sticker card.
-        let empty = Self.syncECardMessage(msgType: 99, globalId: "7202", content: "chào", params: #"{"actions":[{"actionId":"action.open.sendsticker","data":"{\"stickerList\":[]}"}]}"#)
-        let builtEmpty = try #require(ZaloSyncProtobufParser.buildChatMessage(
-            from: empty, convId: "555", senderUid: "555", senderName: "A", senderAvatar: nil, isMine: false, myUid: "999"
-        ))
-        #expect(builtEmpty.0.kind == .text)
+        // No `customMsg.msg`: unchanged.
+        let bare = try build(Self.syncAttachMessage(msgType: 24, globalId: "7105", content: "Thẻ thông tin", params: #"{"type":3,"item":{}}"#))
+        #expect(bare.0.kind == .text)
     }
 
     /// engine.log statistics of a phone sync: message types and attach shapes, never values, ids or text.
     @Test func syncShapeStatsLogShapesOnly() {
         var stats = SyncShapeStats()
-        let reminder = Self.syncECardMessage(
+        let reminder = Self.syncAttachMessage(
             msgType: 99, globalId: "7301", content: "Nhắc hẹn: Họp nhóm – Thứ hai, 2 Tháng 3 lúc 9:05", action: "show.profile",
             params: #"{"actions":[{"actionId":"action.open.reminder","data":"{\"eventId\":\"7301\",\"secret\":\"v\"}"}],"previewTxt":"Họp nhóm"}"#
         )
@@ -1035,7 +1010,7 @@ import Testing
 
         // Odd tokens are masked, so a value can never ride in as an "action".
         var odd = SyncShapeStats()
-        let weird = Self.syncECardMessage(msgType: 99, globalId: "7304", content: "{}", action: "Thành viên A 0900000000", params: "not json")
+        let weird = Self.syncAttachMessage(msgType: 99, globalId: "7304", content: "{}", action: "Thành viên A 0900000000", params: "not json")
         odd.record(weird, kindTag: "unsupported", text: "")
         #expect(odd.logLines().contains("sync-v2: msg shape type=99 kind=unsupported n=1 reminder=0 friend=0 attach=1 action=? keys=<nonjson> ids=- data=- content=json"))
     }
@@ -1044,7 +1019,7 @@ import Testing
     /// key sets of `customMsg` and `item`. Still no values beyond those protocol scalars.
     @Test func syncShapeStatsLogZinstantShapes() {
         let params = #"{"type":3,"layoutType":1,"collapse":true,"customMsg":"{\"msg\":{\"vi\":\"%1$s tạo nhắc hẹn mới %2$s – %3$s\",\"en\":\"x\"},\"highLightsV2\":[{\"uid\":\"123456789\",\"dpn\":\"Bạn\",\"ts\":1760000000000}],\"actions\":[{\"actionType\":\"action.open.calendar.event\",\"actionData\":\"{\\\"entry\\\":1,\\\"eventId\\\":\\\"7401\\\"}\"}]}","item":{"layout":"Họp nhóm"}}"#
-        let msg = Self.syncECardMessage(msgType: 24, globalId: "7401", content: "Bạn tạo nhắc hẹn mới Họp nhóm – Thứ hai, 2 Tháng 3 lúc 9:05", params: params)
+        let msg = Self.syncAttachMessage(msgType: 24, globalId: "7401", content: "Bạn tạo nhắc hẹn mới Họp nhóm – Thứ hai, 2 Tháng 3 lúc 9:05", params: params)
         var stats = SyncShapeStats()
         stats.record(msg, kindTag: "text", text: msg.content)
         let lines = stats.logLines()

@@ -843,22 +843,55 @@ enum ZaloSyncProtobufParser {
     static func chatInfoText(content: String, attach: ProtoAttach?) -> String {
         if !content.isEmpty && !content.hasPrefix("{") { return content }
         guard let attach else { return "" }
-        if let data = attach.params.data(using: .utf8),
-           let params = JSONLossless.parseObject(data),
-           let msg = params["msg"] as? [String: Any] {
-            let vi = (msg["vi"] as? String) ?? ""
-            var text = vi.isEmpty ? ((msg["en"] as? String) ?? "") : vi
-            if !text.isEmpty {
-                let highlights = (params["highLightsV2"] ?? params["highLights"]) as? [Any] ?? []
-                for (index, item) in highlights.enumerated() {
-                    guard let name = (item as? [String: Any])?["dpn"] as? String, !name.isEmpty else { continue }
-                    if let range = text.range(of: "%\(index + 1)$s") {
-                        text.replaceSubrange(range, with: name)
-                    }
-                }
-                return text
+        let params = attach.params.data(using: .utf8).flatMap { JSONLossless.parseObject($0) }
+        let text = infoTemplateText(params)
+        if !text.isEmpty { return text }
+        return attach.title.isEmpty ? attach.description : attach.title
+    }
+
+    /// Official `qi` (`sync2-data-encoder`, shared-worker.cfeba43a9a8e4e40dda3.js @~211900): `msg.vi` (or `en`) with
+    /// each `%N$s` filled from `highLightsV2[N-1].dpn` (or `highLights`). Empty when there is no template.
+    static func infoTemplateText(_ template: [String: Any]?) -> String {
+        guard let msg = template?["msg"] as? [String: Any] else { return "" }
+        let vi = (msg["vi"] as? String) ?? ""
+        var text = vi.isEmpty ? ((msg["en"] as? String) ?? "") : vi
+        guard !text.isEmpty else { return "" }
+        let highlights = (template?["highLightsV2"] ?? template?["highLights"]) as? [Any] ?? []
+        for (index, item) in highlights.enumerated() {
+            guard let name = (item as? [String: Any])?["dpn"] as? String, !name.isEmpty else { continue }
+            if let range = text.range(of: "%\(index + 1)$s") {
+                text.replaceSubrange(range, with: name)
             }
         }
+        return text
+    }
+
+    /// `proto.Sync2.Message.msgType` `Webcontent` (24) and `WebcontentV2` (53): zinstant messages.
+    static let webcontentMsgTypes: Set<Int32> = [24, 53]
+
+    /// The `customMsg` of a synced zinstant that has no `pcItem`, when it holds a `msg` template; nil otherwise.
+    /// Phone sync carries reminder lines and new-friend cards this way. The official importer drops a zinstant without
+    /// `pcItem` (shared-worker.cfeba43a9a8e4e40dda3.js @~361800 `syncMessage2SVMessage`, @67417: "Skip invalid
+    /// zinstant"); its renderer draws a zinstant as a message-info line built from `customMsg`
+    /// (compact-app-pc.cfeba43a9a8e4e40dda3.js @149877, collapse rule in module g7V2 @15457047). Olaz keeps these
+    /// messages as such info lines, since the phone shows them.
+    static func zinstantInfoTemplate(_ attach: ProtoAttach?) -> [String: Any]? {
+        guard let raw = attach?.params.trimmingCharacters(in: .whitespacesAndNewlines), raw.hasPrefix("{"),
+              let params = raw.data(using: .utf8).flatMap({ JSONLossless.parseObject($0) }),
+              params["pcItem"] == nil else { return nil }
+        let custom: [String: Any]? = (params["customMsg"] as? [String: Any]) ?? (params["customMsg"] as? String)
+            .flatMap { $0.data(using: .utf8) }.flatMap { JSONLossless.parseObject($0) }
+        guard let custom, custom["msg"] is [String: Any] else { return nil }
+        return custom
+    }
+
+    /// Text of such a zinstant info line, in the official order (`sync2-data-encoder` `$i`, Webcontent case): the
+    /// content string, then the `customMsg` template (`Wi` / `qi`), then title, then description.
+    static func zinstantInfoText(content: String, attach: ProtoAttach?, template: [String: Any]) -> String {
+        if !content.isEmpty && !content.hasPrefix("{") { return content }
+        let text = infoTemplateText(template)
+        if !text.isEmpty { return text }
+        guard let attach else { return "" }
         return attach.title.isEmpty ? attach.description : attach.title
     }
 
@@ -876,15 +909,10 @@ enum ZaloSyncProtobufParser {
     ) -> (ChatMessage, StoredMessage)? {
         guard proto.timestamp > 0 else { return nil }
         let rawMapped = wireMsgType(for: proto.msgType)
+        let zinstantInfo = webcontentMsgTypes.contains(proto.msgType)
+            ? zinstantInfoTemplate(proto.metaData?.attaches.first) : nil
         let mappedType: String = {
-            // Reminder and new-friend sticker e-cards are recognised by their params (official `Vi` /
-            // `getDataReminder` / `isCardSticker`, see `ZaloWireParser.ecardMarkerStyle`), not by `msgType`:
-            // phone sync has delivered them as text. `ChatInfo` keeps its info line (e.g. "Bạn ghim nhắc hẹn …").
-            if proto.msgType != chatInfoMsgType, rawMapped != "chat.delete", rawMapped != "chat.undo",
-               let params = proto.metaData?.attaches.first?.params,
-               ZaloWireParser.ecardMarkerStyle(params: params) != nil {
-                return "chat.ecard"
-            }
+            if zinstantInfo != nil { return "chat.sys" }
             if proto.msgType == 0, let attType = proto.metaData?.attaches.first?.typeName, !attType.isEmpty {
                 return ZaloWireParser.normalizedMsgType(attType)
             }
@@ -898,6 +926,9 @@ enum ZaloSyncProtobufParser {
         let contentValue: Any = {
             if proto.msgType == chatInfoMsgType {
                 return ["title": chatInfoText(content: trimmedContent, attach: proto.metaData?.attaches.first)]
+            }
+            if let zinstantInfo {
+                return ["title": zinstantInfoText(content: trimmedContent, attach: proto.metaData?.attaches.first, template: zinstantInfo)]
             }
             if let att = proto.metaData?.attaches.first {
                 var dict: [String: Any] = [:]

@@ -246,34 +246,6 @@ enum ZaloWireParser {
         }
     }
 
-    /// E-card style the official client reads from `params.actions` rather than from `content.action`
-    /// (Zalo PC 26.11.10, `app.asar`):
-    /// - `"reminder"`: some action has `actionId` `action.open.reminder`, or its `data` JSON has `act` `remind_topic`
-    ///   (`pc-dist/shared-worker.cfeba43a9a8e4e40dda3.js` @212400, `sync2-data-encoder` `Vi`; the renderer's
-    ///   `getDataReminder`, `pc-dist/compact-app-pc.cfeba43a9a8e4e40dda3.js` @20746494, keys on the same `actionId`);
-    /// - `"friend"`: exactly one action `action.open.sendsticker` whose `data.stickerList` is not empty
-    ///   (`isCardSticker`, `compact-app-pc.cfeba43a9a8e4e40dda3.js` @251308: the new-friend card with stickers).
-    /// `params` is the attach's `params`, a JSON string or an object. Nil when neither marker is there.
-    static func ecardMarkerStyle(params: Any?) -> String? {
-        func object(_ value: Any?) -> [String: Any]? {
-            if let dict = value as? [String: Any] { return dict }
-            guard let text = value as? String, text.hasPrefix("{"), let data = text.data(using: .utf8) else { return nil }
-            return JSONLossless.parseObject(data)
-        }
-        guard let actions = object(params)?["actions"] as? [Any], !actions.isEmpty else { return nil }
-        let entries = actions.compactMap { $0 as? [String: Any] }
-        // Official `Vi` and `getDataReminder` read `data` only as a JSON string.
-        func data(_ entry: [String: Any]) -> [String: Any]? { (entry["data"] as? String).flatMap { object($0) } }
-        if entries.contains(where: { ($0["actionId"] as? String) == "action.open.reminder" || (data($0)?["act"] as? String) == "remind_topic" }) {
-            return "reminder"
-        }
-        if actions.count == 1, let only = entries.first, (only["actionId"] as? String) == "action.open.sendsticker",
-           let stickers = data(only)?["stickerList"] as? [Any], !stickers.isEmpty {
-            return "friend"
-        }
-        return nil
-    }
-
     static func previewLabel(for kindTag: String, text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
@@ -742,7 +714,7 @@ enum ZaloWireParser {
                 if action.contains("reminder") { return "reminder" }
                 if action.contains("birthday") { return "birthday" }
                 if action.contains("friend") { return "friend" }
-                return Self.ecardMarkerStyle(params: contentDict?["params"]) ?? "banner"
+                return "banner"
             }()
             let title = JSONLossless.string(contentDict?["title"])
             let desc = JSONLossless.string(contentDict?["description"])
