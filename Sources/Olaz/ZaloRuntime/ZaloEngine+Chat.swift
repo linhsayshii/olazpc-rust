@@ -37,6 +37,10 @@ extension ZaloEngine {
                 await self.waitForMirrorVersion(v)
             }
             await self.syncCachedIdentityPreferencesFromStore()
+            // Shapes only: which kind of chat opened and what it holds.
+            let more = self.hasMoreHistory[id].map { "\($0)" } ?? "-"
+            EngineLog.shared.write("chat open: self=\(id == self.selfConversationId) group=\(ZaloWireParser.isGroupId(id)) "
+                + "preloaded=\(preloadedRecords.count) msgs=\(self.messages[id]?.count ?? -1) more=\(more)")
         }
     }
 

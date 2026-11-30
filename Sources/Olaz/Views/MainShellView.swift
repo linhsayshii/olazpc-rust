@@ -339,23 +339,51 @@ struct ConversationDetail: View {
         return nil
     }
 
+    /// Which of the four screens the detail column shows.
+    enum Screen: String { case loading, locked, chat, none }
+
+    static func screen(for conversationId: String?, engine: ZaloEngine) -> Screen {
+        if conversationId != nil, !engine.conversationActions.hiddenKnown { return .loading }
+        guard let conversation = summary(for: conversationId, engine: engine) else { return .none }
+        return engine.isConversationLocked(conversation.id) ? .locked : .chat
+    }
+
+    /// For the engine log, shapes only: the screen and why (never an id).
+    private var logShape: String {
+        let id = conversationId
+        let listed = id.map { id in engine.conversations.contains { $0.id == id } } ?? false
+        let friend = id.map { id in engine.contacts.friends.contains { $0.id == id } } ?? false
+        return "screen=\(Self.screen(for: id, engine: engine).rawValue) selected=\(id != nil) self=\(id != nil && id == engine.selfConversationId)"
+            + " listed=\(listed) friend=\(friend) convs=\(engine.conversations.count)"
+    }
+
     var body: some View {
-        if conversationId != nil, !engine.conversationActions.hiddenKnown {
+        content
+            .onChange(of: logShape, initial: true) { _, shape in EngineLog.shared.write("shell detail \(shape)") }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch Self.screen(for: conversationId, engine: engine) {
+        case .loading:
             ProgressView()
-        } else if let conversation, engine.isConversationLocked(conversation.id) {
-            ContentUnavailableView {
-                Label("Trò chuyện ẩn", systemImage: "lock.fill")
-            } description: {
-                Text("Nhập mã PIN để mở trò chuyện")
-            } actions: {
-                Button("Nhập mã PIN") { engine.conversationPrompt = .unlock(id: conversation.id) }
-                    .buttonStyle(.glassProminent)
+        case .locked:
+            if let conversation {
+                ContentUnavailableView {
+                    Label("Trò chuyện ẩn", systemImage: "lock.fill")
+                } description: {
+                    Text("Nhập mã PIN để mở trò chuyện")
+                } actions: {
+                    Button("Nhập mã PIN") { engine.conversationPrompt = .unlock(id: conversation.id) }
+                        .buttonStyle(.glassProminent)
+                }
             }
-        } else if let conversation {
-            // No `.id(conversation.id)`: the chat view and its toolbar are reused from chat to chat (see `ChatView`).
-            ChatView(conversation: conversation)
-                .chatToolbar(conversation: conversation)
-        } else {
+        case .chat:
+            if let conversation {
+                // No `.id(conversation.id)`: the chat view and its toolbar are reused from chat to chat (see `ChatView`).
+                ChatView(conversation: conversation)
+                    .chatToolbar(conversation: conversation)
+            }
+        case .none:
             ContentUnavailableView("Chọn một cuộc trò chuyện", systemImage: "bubble.left.and.bubble.right",
                                    description: Text("Chọn ở danh sách bên cạnh, hoặc nhấn ⌘K để đi tới một cuộc trò chuyện."))
         }
