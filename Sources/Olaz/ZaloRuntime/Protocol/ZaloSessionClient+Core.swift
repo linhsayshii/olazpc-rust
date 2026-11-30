@@ -199,7 +199,7 @@ extension ZaloSessionClient {
             res = try await core.sendE2eeMessage(
                 endpoint: endpoint, threadId: threadId, isGroup: isGroup, clientId: clientId,
                 listParamsJson: entries, destType: Int64(destType), msgType: msgType.map(Int64.init))
-        } catch { throw RustCore.mapError(error) }
+        } catch { throw RustCore.mapError(error, path: path) }
         // Shapes only, never values: entry count, the ext versions, whether the server returned an id.
         let ext = listParams.first?.ext
         let versions = ext.map { "\(JSONLossless.int64($0["version"]) ?? -1)/\(JSONLossless.int64($0["compat_version"]) ?? -1)" } ?? "-"

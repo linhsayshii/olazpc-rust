@@ -44,4 +44,29 @@ import Testing
         // The text sent is the entry text the core built, byte for byte.
         #expect(raw == "[\(entry.json)]")
     }
+
+    /// A server error on an E2EE send names the request path, like every other call (`RustCore.mapError(path:)`).
+    @Test func serverErrorCarriesTheRequestPath() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-e2ee-err-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = Data("0123456789abcdef".utf8)
+        let server = try FakeZaloServer { _ in .json(200, ["error_code": 114, "error_message": "Tham số không hợp lệ"]) }
+        try await server.start()
+        defer { server.stop() }
+        let client = ZaloSessionClient(dataDirectory: root, useKeychain: false)
+        var account = ZaloLoginAccount()
+        account.userId = "100"
+        await client.updateCredentials(account: account, secretKey: key, zpwSek: "sek.1.2", domains: server.domains(for: ["chat_e2e"]))
+        let entry = try #require(ZaloSessionClient.buildE2EEListParamEntry(
+            toId: "222", platform: 0, clientId: 1_795_000_000_124, imei: "IMEI_TEST", registrationId: 3001, senderIid: 9002,
+            extraFields: ["message": "AzM_CIPHER"]))
+
+        let error = await #expect(throws: ZaloSessionError.self) {
+            _ = try await client.sendE2EEMessageAPI(
+                endpoint: "sms", threadId: "222", isGroup: false, clientId: 1_795_000_000_124, listParams: [entry])
+        }
+        #expect(error?.code == 114)
+        #expect(error?.url == "/api/e2ee/pc/message/sms")
+    }
 }
