@@ -5,33 +5,22 @@ import OlazCore
 @testable import Olaz
 
 @Suite struct JSRuntimeShims {
-    @Test func webCryptoSubsetMatchesKnownVectors() async throws {
+    /// What the zproto WASM glue needs: random bytes, UTF-8, base64, timers. No `crypto.subtle` (ADR-034).
+    @Test func hostGlobalsWork() async throws {
         let rt = try JSRuntime(name: "test")
-        // SHA-256("abc") and HMAC-SHA256(key="key", "The quick brown fox jumps over the lazy dog")
         try await rt.evaluate("""
         globalThis.T = {
-          hex: (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join(''),
-          async sha() { return T.hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('abc'))); },
-          async mac() {
-            const k = await crypto.subtle.importKey('raw', new TextEncoder().encode('key'),
-              { name: 'HMAC', hash: { name: 'SHA-256' } }, false, ['sign']);
-            return T.hex(await crypto.subtle.sign({ name: 'HMAC' }, k,
-              new TextEncoder().encode('The quick brown fox jumps over the lazy dog')));
-          },
-          async aes() {
-            const key = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(16));
-            const k = await crypto.subtle.importKey('raw', key, { name: 'AES-CBC' }, false, ['encrypt', 'decrypt']);
-            const ct = await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, k, new TextEncoder().encode('xin chào 💙'));
-            return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, k, ct));
-          },
+          rnd() { const a = crypto.getRandomValues(new Uint8Array(32)); return a.length === 32 && a.some((x) => x !== 0); },
+          utf8() { return new TextDecoder().decode(new TextEncoder().encode('xin chào 💙')); },
           timer() { return new Promise((r) => setTimeout(() => r('fired'), 10)); },
         };
         """)
-        #expect(try await rt.callAsync("T.sha") == .string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
-        #expect(try await rt.callAsync("T.mac") == .string("f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"))
-        #expect(try await rt.callAsync("T.aes") == .string("xin chào 💙"))
+        #expect(try await rt.callAsync("T.rnd") == .bool(true))
+        #expect(try await rt.callAsync("T.utf8") == .string("xin chào 💙"))
         #expect(try await rt.callAsync("T.timer") == .string("fired"))
         #expect(try await rt.evaluate("btoa(atob('AAEC/w=='))") == .string("AAEC/w=="))
+        #expect(try await rt.evaluate("typeof crypto.subtle") == .string("undefined"))
+        #expect(try await rt.evaluate("typeof window.crypto.randomUUID()") == .string("string"))
     }
 
     @Test func bytesAndExceptionsCrossTheBridge() async throws {

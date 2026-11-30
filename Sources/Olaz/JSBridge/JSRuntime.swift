@@ -1,7 +1,5 @@
 import Foundation
 import JavaScriptCore
-import CryptoKit
-import CommonCrypto
 import Security
 import os
 
@@ -39,7 +37,7 @@ struct JSRuntimeError: Error, LocalizedError, Sendable {
 // MARK: - Runtime
 
 /// A JavaScriptCore host for the parts of the original client that only exist as JS
-/// (libsignal-protocol today; zproto wasm or sync workers later).
+/// (the phone-to-Mac sync `libzproto` WASM glue, `zalo-zproto-sync.js`).
 ///
 /// **Threading:** every JSC call runs on one private serial queue, so the context,
 /// timers and native callbacks never race. Public methods are `async` and hop onto
@@ -48,16 +46,15 @@ struct JSRuntimeError: Error, LocalizedError, Sendable {
 /// **Module convention:** a module is a classic script (not an ES module) under the
 /// resource directory `JSModules/`, loaded with `loadModule("name.js")`. It runs in the
 /// shared global scope (`window === self === globalThis`) and publishes its API on a
-/// global namespace object, e.g. `globalThis.ZaloE2EE = { encrypt(...) {...} }`.
-/// Swift calls it by dotted path: `callAsync("ZaloE2EE.encrypt", [...])`. Functions may
+/// global namespace object, e.g. `globalThis.ZaloZprotoSync = { init(...) {...} }`.
+/// Swift calls it by dotted path: `callAsync("ZaloZprotoSync.init", [...])`. Functions may
 /// return a Promise; `callAsync` awaits it. Pass bytes as `.bytes` (arrives as an
 /// `ArrayBuffer`) and receive `ArrayBuffer`/typed arrays back as `.bytes`.
 ///
 /// **Host APIs provided:** `console.*` → os.Logger, `setTimeout`/`setInterval`/`clear*`,
 /// `queueMicrotask`, `btoa`/`atob`, `TextEncoder`/`TextDecoder` (UTF-8), a `navigator`
-/// stub, `crypto.getRandomValues` (SecRandomCopyBytes) and a WebCrypto `crypto.subtle`
-/// subset backed by CryptoKit/CommonCrypto: `importKey("raw")`, AES-CBC (PKCS#7)
-/// `encrypt`/`decrypt`, HMAC `sign`/`verify` (SHA-256/512), `digest` (SHA-1/256/384/512).
+/// stub and `crypto.getRandomValues` / `randomUUID` (SecRandomCopyBytes). The WebCrypto
+/// `crypto.subtle` subset went with the JS Signal runtime (U0b, ADR-034).
 final class JSRuntime: @unchecked Sendable {
     let name: String
     private let queue: DispatchQueue
@@ -129,7 +126,7 @@ final class JSRuntime: @unchecked Sendable {
         log.info("loaded \(name, privacy: .public) in \(String(describing: ContinuousClock.now - start), privacy: .public)")
     }
 
-    /// Calls the function at a dotted global path (`"ZaloE2EE.encrypt"`) with `this`
+    /// Calls the function at a dotted global path (`"ZaloZprotoSync.init"`) with `this`
     /// bound to its parent object. If it returns a thenable, awaits settlement.
     func callAsync(_ path: String, _ args: [JSBridgeValue] = []) async throws -> JSBridgeValue {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<JSBridgeValue, Error>) in
@@ -379,45 +376,6 @@ final class JSRuntime: @unchecked Sendable {
         }
         set("randomBytes", random)
 
-        let aes: @convention(block) (Bool, JSValue, JSValue, JSValue) -> JSValue = { encrypt, key, iv, data in
-            guard let k = JSRuntime.bytes(of: key), let v = JSRuntime.bytes(of: iv), let d = JSRuntime.bytes(of: data) else {
-                return fail("TypeError: AES-CBC expects BufferSource arguments")
-            }
-            guard [16, 24, 32].contains(k.count) else { return fail("DataError: invalid AES key length \(k.count)") }
-            guard v.count == kCCBlockSizeAES128 else { return fail("OperationError: AES-CBC iv must be 16 bytes") }
-            switch JSRuntime.aesCBC(encrypt: encrypt, key: k, iv: v, data: d) {
-            case .success(let out): return buffer(out)
-            case .failure(let error): return fail(error.message)
-            }
-        }
-        set("aesCbc", aes)
-
-        let hmac: @convention(block) (String, JSValue, JSValue) -> JSValue = { hash, key, data in
-            guard let k = JSRuntime.bytes(of: key), let d = JSRuntime.bytes(of: data) else {
-                return fail("TypeError: HMAC expects BufferSource arguments")
-            }
-            let symmetric = SymmetricKey(data: k)
-            switch hash {
-            case "SHA-256": return buffer(Data(HMAC<SHA256>.authenticationCode(for: d, using: symmetric)))
-            case "SHA-384": return buffer(Data(HMAC<SHA384>.authenticationCode(for: d, using: symmetric)))
-            case "SHA-512": return buffer(Data(HMAC<SHA512>.authenticationCode(for: d, using: symmetric)))
-            default: return fail("NotSupportedError: HMAC hash \(hash)")
-            }
-        }
-        set("hmac", hmac)
-
-        let digest: @convention(block) (String, JSValue) -> JSValue = { algorithm, data in
-            guard let d = JSRuntime.bytes(of: data) else { return fail("TypeError: digest expects a BufferSource") }
-            switch algorithm {
-            case "SHA-1": return buffer(Data(Insecure.SHA1.hash(data: d)))
-            case "SHA-256": return buffer(Data(SHA256.hash(data: d)))
-            case "SHA-384": return buffer(Data(SHA384.hash(data: d)))
-            case "SHA-512": return buffer(Data(SHA512.hash(data: d)))
-            default: return fail("NotSupportedError: digest \(algorithm)")
-            }
-        }
-        set("digest", digest)
-
         let utf8Encode: @convention(block) (String) -> JSValue = { buffer(Data($0.utf8)) }
         set("utf8Encode", utf8Encode)
         let utf8Decode: @convention(block) (JSValue) -> JSValue = { value in
@@ -456,35 +414,6 @@ final class JSRuntime: @unchecked Sendable {
         set("clearTimer", clearTimer)
 
         context.setObject(host, forKeyedSubscript: "__zhost" as NSString)
-    }
-
-    static func aesCBC(encrypt: Bool, key: Data, iv: Data, data: Data) -> Result<Data, JSRuntimeError> {
-        var out = Data(count: data.count + kCCBlockSizeAES128)
-        let outCapacity = out.count
-        var moved = 0
-        let status = out.withUnsafeMutableBytes { outPtr in
-            key.withUnsafeBytes { keyPtr in
-                iv.withUnsafeBytes { ivPtr in
-                    data.withUnsafeBytes { dataPtr in
-                        CCCrypt(
-                            CCOperation(encrypt ? kCCEncrypt : kCCDecrypt),
-                            CCAlgorithm(kCCAlgorithmAES),
-                            CCOptions(kCCOptionPKCS7Padding),
-                            keyPtr.baseAddress, key.count,
-                            ivPtr.baseAddress,
-                            dataPtr.baseAddress, data.count,
-                            outPtr.baseAddress, outCapacity,
-                            &moved
-                        )
-                    }
-                }
-            }
-        }
-        guard status == kCCSuccess else {
-            return .failure(JSRuntimeError(message: "OperationError: AES-CBC \(encrypt ? "encrypt" : "decrypt") failed (\(status))"))
-        }
-        out.count = moved
-        return .success(out)
     }
 
     /// Browser-ish globals built on `__zhost`. Kept tiny: only what JS modules need.
@@ -536,57 +465,7 @@ final class JSRuntime: @unchecked Sendable {
         decode(d) { return d === undefined ? '' : check(host.utf8Decode(toBuffer(d))); }
       };
 
-      const algName = (a) => (typeof a === 'string' ? a : a && a.name || '').toUpperCase();
-      const hashName = (h) => algName(h || 'SHA-256');
-      const run = (fn) => new Promise((resolve) => resolve(fn()));
-      const keyOf = (k, name) => {
-        if (!k || !k.__raw) throw new TypeError('Expected a CryptoKey');
-        if (name && k.algorithm.name !== name) throw new Error('InvalidAccessError: key algorithm mismatch');
-        return k.__raw;
-      };
-      const subtle = {
-        importKey(format, keyData, algorithm, extractable, usages) {
-          return run(() => {
-            if (format !== 'raw') throw new Error('NotSupportedError: importKey format ' + format);
-            const name = algName(algorithm);
-            const alg = { name };
-            if (name === 'HMAC') alg.hash = { name: hashName(algorithm.hash) };
-            else if (name !== 'AES-CBC') throw new Error('NotSupportedError: importKey algorithm ' + name);
-            return Object.freeze({ type: 'secret', algorithm: alg, extractable: !!extractable,
-                                   usages: usages || [], __raw: toBuffer(keyData).slice(0) });
-          });
-        },
-        exportKey(format, key) {
-          return run(() => {
-            if (format !== 'raw' || !key.extractable) throw new Error('InvalidAccessError: key is not extractable');
-            return key.__raw.slice(0);
-          });
-        },
-        encrypt(algorithm, key, data) {
-          return run(() => check(host.aesCbc(true, keyOf(key, 'AES-CBC'), toBuffer(algorithm.iv), toBuffer(data))));
-        },
-        decrypt(algorithm, key, data) {
-          return run(() => check(host.aesCbc(false, keyOf(key, 'AES-CBC'), toBuffer(algorithm.iv), toBuffer(data))));
-        },
-        sign(algorithm, key, data) {
-          return run(() => check(host.hmac(key.algorithm.hash.name, keyOf(key, 'HMAC'), toBuffer(data))));
-        },
-        verify(algorithm, key, signature, data) {
-          return run(() => {
-            const a = new Uint8Array(check(host.hmac(key.algorithm.hash.name, keyOf(key, 'HMAC'), toBuffer(data))));
-            const b = new Uint8Array(toBuffer(signature));
-            if (a.length !== b.length) return false;
-            let diff = 0;
-            for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-            return diff === 0;
-          });
-        },
-        digest(algorithm, data) {
-          return run(() => check(host.digest(algName(algorithm), toBuffer(data))));
-        },
-      };
       g.crypto = {
-        subtle,
         getRandomValues(arr) {
           if (!ArrayBuffer.isView(arr) || arr instanceof Float32Array || arr instanceof Float64Array) {
             throw new TypeError('TypeMismatchError: getRandomValues expects an integer typed array');
