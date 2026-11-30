@@ -216,14 +216,15 @@ private func converse(_ mgr: ZaloE2EEManager, store: ZaloSQLiteStore, idBase: In
         #expect(log.lines.contains { $0.hasPrefix("e2ee: rust init failed kind=") })
     }
 
-    @Test func modeResolutionHonoursFlags() throws {
+    @Test func modeResolutionDefaultsToRust() throws {
         let suite = "olaz.test.e2eeRust.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        #expect(E2EERustMode.resolve(env: [:], defaults: defaults) == .shadow)
+        #expect(E2EERustMode.resolve(env: [:], defaults: defaults) == .authoritative)
         #expect(E2EERustMode.resolve(env: ["OLAZ_E2EE_RUST": "1"], defaults: defaults) == .authoritative)
         #expect(E2EERustMode.resolve(env: ["OLAZ_E2EE_RUST": "0"], defaults: defaults) == .shadow)
-        defaults.set(true, forKey: E2EERustMode.defaultsKey)
+        // The pre-flip opt-in no longer matters either way.
+        defaults.set(false, forKey: "olaz.e2eeRust")
         #expect(E2EERustMode.resolve(env: [:], defaults: defaults) == .authoritative)
     }
 

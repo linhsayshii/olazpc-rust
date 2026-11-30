@@ -4,25 +4,20 @@ import OlazCore
 /// How the Rust Signal engine (`olaz-signal`, ADR-015) takes part in 1-1 E2EE.
 ///
 /// * `.off`: JavaScriptCore only (the Rust store failed to load, or explicit test mode).
-/// * `.shadow` (default): JS stays authoritative and the only writer of
-///   `zaloE2EEPCStoreV1`; Rust decrypts a throw-away copy of every incoming cipher and only
-///   compares plaintext.
-/// * `.authoritative`: `OLAZ_E2EE_RUST=1` or the `olaz.e2eeRust` UserDefaults bool. Rust decrypts,
-///   encrypts and persists the same key; JS is not loaded. Flip back off and JS restores from the
-///   Rust-written JSON.
+/// * `.shadow`: JS stays authoritative and the only writer of `zaloE2EEPCStoreV1`; Rust decrypts a
+///   throw-away copy of every incoming cipher and only compares plaintext. Only with
+///   `OLAZ_E2EE_RUST=0` (temporary, goes away with the JS runtime, U0b).
+/// * `.authoritative` (default, U0b): Rust decrypts, encrypts and persists the same key; JS is not
+///   loaded. Flip back to shadow and JS restores from the Rust-written JSON.
 enum E2EERustMode: Sendable, Equatable {
     case off, shadow, authoritative
 
-    static let defaultsKey = "olaz.e2eeRust"
-
-    /// Read once per manager.
+    /// Read once per manager. `defaults` is unused since the flip (the `olaz.e2eeRust` opt-in is moot).
     static func resolve(
         env: [String: String] = ProcessInfo.processInfo.environment,
         defaults: UserDefaults = .standard
     ) -> E2EERustMode {
-        if let flag = env["OLAZ_E2EE_RUST"] { return flag == "1" ? .authoritative : .shadow }
-        if defaults.object(forKey: defaultsKey) as? Bool == true { return .authoritative }
-        return .shadow
+        env["OLAZ_E2EE_RUST"] == "0" ? .shadow : .authoritative
     }
 }
 
