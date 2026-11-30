@@ -2510,12 +2510,12 @@ pub enum Input {
     },
     MediaUploadPhotoDone {
         op_id: u64,
-        result: Result<UploadedPhotoResult, String>,
+        result: Result<UploadedPhotoResult, UploadFileError>,
         now_ms: i64,
     },
     MediaUploadVideoDone {
         op_id: u64,
-        result: Result<UploadedVideoResult, String>,
+        result: Result<UploadedVideoResult, UploadFileError>,
         now_ms: i64,
     },
     MediaClientIdAllocated {

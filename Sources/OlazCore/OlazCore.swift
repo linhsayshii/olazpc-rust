@@ -33995,8 +33995,17 @@ public enum UploadPhotoOutcomeRecord: Equatable, Hashable {
     
     case ok(url: String, msgId: String, cliMsgId: String, width: Int64, height: Int64
     )
-    case err(message: String
+    /**
+     * A `ZaloSessionError`: its `message` is the user-facing text (e.g. the E2EE "no session"
+     * reason) the core shows for E2EE sends (user-decisions item 25).
+     */
+    case sessionError(code: Int64, message: String
     )
+    case networkError
+    /**
+     * Any other failure. No text crosses: the core shows the generic failure.
+     */
+    case otherError
 
 
 
@@ -34021,8 +34030,12 @@ public struct FfiConverterTypeUploadPhotoOutcomeRecord: FfiConverterRustBuffer {
         case 1: return .ok(url: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), cliMsgId: try FfiConverterString.read(from: &buf), width: try FfiConverterInt64.read(from: &buf), height: try FfiConverterInt64.read(from: &buf)
         )
         
-        case 2: return .err(message: try FfiConverterString.read(from: &buf)
+        case 2: return .sessionError(code: try FfiConverterInt64.read(from: &buf), message: try FfiConverterString.read(from: &buf)
         )
+        
+        case 3: return .networkError
+        
+        case 4: return .otherError
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -34041,10 +34054,19 @@ public struct FfiConverterTypeUploadPhotoOutcomeRecord: FfiConverterRustBuffer {
             FfiConverterInt64.write(height, into: &buf)
             
         
-        case let .err(message):
+        case let .sessionError(code,message):
             writeInt(&buf, Int32(2))
+            FfiConverterInt64.write(code, into: &buf)
             FfiConverterString.write(message, into: &buf)
             
+        
+        case .networkError:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .otherError:
+            writeInt(&buf, Int32(4))
+        
         }
     }
 }
@@ -34074,8 +34096,17 @@ public enum UploadVideoOutcomeRecord: Equatable, Hashable {
     
     case ok(url: String, thumbUrl: String, msgId: String, cliMsgId: String, width: Int64, height: Int64, durationMs: Int64
     )
-    case err(message: String
+    /**
+     * A `ZaloSessionError`: its `message` is the user-facing text (e.g. the E2EE "no session"
+     * reason) the core shows for E2EE sends (user-decisions item 25).
+     */
+    case sessionError(code: Int64, message: String
     )
+    case networkError
+    /**
+     * Any other failure. No text crosses: the core shows the generic failure.
+     */
+    case otherError
 
 
 
@@ -34100,8 +34131,12 @@ public struct FfiConverterTypeUploadVideoOutcomeRecord: FfiConverterRustBuffer {
         case 1: return .ok(url: try FfiConverterString.read(from: &buf), thumbUrl: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), cliMsgId: try FfiConverterString.read(from: &buf), width: try FfiConverterInt64.read(from: &buf), height: try FfiConverterInt64.read(from: &buf), durationMs: try FfiConverterInt64.read(from: &buf)
         )
         
-        case 2: return .err(message: try FfiConverterString.read(from: &buf)
+        case 2: return .sessionError(code: try FfiConverterInt64.read(from: &buf), message: try FfiConverterString.read(from: &buf)
         )
+        
+        case 3: return .networkError
+        
+        case 4: return .otherError
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -34122,10 +34157,19 @@ public struct FfiConverterTypeUploadVideoOutcomeRecord: FfiConverterRustBuffer {
             FfiConverterInt64.write(durationMs, into: &buf)
             
         
-        case let .err(message):
+        case let .sessionError(code,message):
             writeInt(&buf, Int32(2))
+            FfiConverterInt64.write(code, into: &buf)
             FfiConverterString.write(message, into: &buf)
             
+        
+        case .networkError:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .otherError:
+            writeInt(&buf, Int32(4))
+        
         }
     }
 }

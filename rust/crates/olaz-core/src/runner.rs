@@ -685,8 +685,10 @@ pub trait Host: Send + Sync {
         _width: i64,
         _height: i64,
         _is_e2ee: bool,
-    ) -> Result<UploadedPhotoResult, String> {
-        Err("media_upload_photo not implemented by host".to_owned())
+    ) -> Result<UploadedPhotoResult, UploadFileError> {
+        Err(UploadFileError::Other(
+            "media_upload_photo not implemented by host".to_owned(),
+        ))
     }
     #[expect(
         clippy::too_many_arguments,
@@ -703,8 +705,10 @@ pub trait Host: Send + Sync {
         _height: i64,
         _has_thumb: bool,
         _is_e2ee: bool,
-    ) -> Result<UploadedVideoResult, String> {
-        Err("media_upload_video not implemented by host".to_owned())
+    ) -> Result<UploadedVideoResult, UploadFileError> {
+        Err(UploadFileError::Other(
+            "media_upload_video not implemented by host".to_owned(),
+        ))
     }
     async fn media_upload_file(
         &self,

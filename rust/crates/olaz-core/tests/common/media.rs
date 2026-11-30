@@ -368,11 +368,15 @@ impl MediaTestState {
         }
     }
 
-    pub fn pop_upload_photo(&mut self) -> Result<UploadedPhotoResult, String> {
+    pub fn pop_upload_photo(&mut self) -> Result<UploadedPhotoResult, UploadFileError> {
         let Some(item) = self.upload_photo_queue.pop_front() else {
-            return Err("No scripted upload_photo".to_owned());
+            // The Swift recorder throws `ZaloSessionError(code: 500, ...)` here.
+            return Err(UploadFileError::Session {
+                code: 500,
+                message: "No scripted upload_photo".to_owned(),
+            });
         };
-        if let Some(err) = parse_upload_error_str(&item) {
+        if let Some(err) = parse_upload_file_error(&item) {
             return Err(err);
         }
         Ok(UploadedPhotoResult {
@@ -396,11 +400,15 @@ impl MediaTestState {
         })
     }
 
-    pub fn pop_upload_video(&mut self) -> Result<UploadedVideoResult, String> {
+    pub fn pop_upload_video(&mut self) -> Result<UploadedVideoResult, UploadFileError> {
         let Some(item) = self.upload_video_queue.pop_front() else {
-            return Err("No scripted upload_video".to_owned());
+            // The Swift recorder throws `ZaloSessionError(code: 500, ...)` here.
+            return Err(UploadFileError::Session {
+                code: 500,
+                message: "No scripted upload_video".to_owned(),
+            });
         };
-        if let Some(err) = parse_upload_error_str(&item) {
+        if let Some(err) = parse_upload_file_error(&item) {
             return Err(err);
         }
         Ok(UploadedVideoResult {
@@ -627,24 +635,6 @@ fn extract_fixture_bytes(entry: &Value) -> Vec<u8> {
         return utf8.as_bytes().to_vec();
     }
     Vec::new()
-}
-
-fn parse_upload_error_str(item: &Value) -> Option<String> {
-    if let Some(obj) = item.get("session_error").and_then(Value::as_object) {
-        let code = obj.get("code").and_then(Value::as_i64).unwrap_or(500);
-        let msg = obj
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        return Some(format!("Zalo error {code}: {msg}"));
-    }
-    if let Some(code) = item.get("url_error").and_then(Value::as_i64) {
-        return Some(format!("URLError({code})"));
-    }
-    if let Some(msg) = item.get("error").and_then(Value::as_str) {
-        return Some(msg.to_owned());
-    }
-    None
 }
 
 fn parse_upload_file_error(item: &Value) -> Option<UploadFileError> {

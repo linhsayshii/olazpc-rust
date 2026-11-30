@@ -3388,7 +3388,7 @@ impl Host for FfiHostBridge {
         width: i64,
         height: i64,
         is_e2ee: bool,
-    ) -> Result<olaz_core::UploadedPhotoResult, String> {
+    ) -> Result<olaz_core::UploadedPhotoResult, olaz_core::UploadFileError> {
         self.0
             .media_upload_photo(op_id, conv_id, file_name, size, width, height, is_e2ee)
             .await
@@ -3406,7 +3406,7 @@ impl Host for FfiHostBridge {
         height: i64,
         has_thumb: bool,
         is_e2ee: bool,
-    ) -> Result<olaz_core::UploadedVideoResult, String> {
+    ) -> Result<olaz_core::UploadedVideoResult, olaz_core::UploadFileError> {
         self.0
             .media_upload_video(
                 op_id,
@@ -7244,9 +7244,7 @@ mod tests {
             _height: i64,
             _is_e2ee: bool,
         ) -> UploadPhotoOutcomeRecord {
-            UploadPhotoOutcomeRecord::Err {
-                message: "stub".to_owned(),
-            }
+            UploadPhotoOutcomeRecord::OtherError
         }
         async fn media_upload_video(
             &self,
@@ -7260,9 +7258,7 @@ mod tests {
             _has_thumb: bool,
             _is_e2ee: bool,
         ) -> UploadVideoOutcomeRecord {
-            UploadVideoOutcomeRecord::Err {
-                message: "stub".to_owned(),
-            }
+            UploadVideoOutcomeRecord::OtherError
         }
         async fn media_upload_file(
             &self,

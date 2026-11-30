@@ -857,12 +857,12 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
     }
 
     func mediaUploadPhoto(opId: UInt64, convId: String, fileName: String, size: Int64, width: Int64, height: Int64, isE2ee: Bool) async -> UploadPhotoOutcomeRecord {
-        guard let engine else { return .err(message: ComposerOutcome.genericFailure) }
+        guard let engine else { return .otherError }
         return await engine.hostMediaUploadPhoto(opId: opId, convId: convId, fileName: fileName, size: size, width: width, height: height, isE2ee: isE2ee)
     }
 
     func mediaUploadVideo(opId: UInt64, convId: String, fileName: String, size: Int64, durationMs: Int64, width: Int64, height: Int64, hasThumb: Bool, isE2ee: Bool) async -> UploadVideoOutcomeRecord {
-        guard let engine else { return .err(message: ComposerOutcome.genericFailure) }
+        guard let engine else { return .otherError }
         return await engine.hostMediaUploadVideo(opId: opId, convId: convId, fileName: fileName, size: size, durationMs: durationMs, width: width, height: height, hasThumb: hasThumb, isE2ee: isE2ee)
     }
 

@@ -621,9 +621,14 @@ extension ZaloEngine {
                 width: Int64(res.width),
                 height: Int64(res.height)
             )
+        } catch let sessionErr as ZaloSessionError {
+            // Its message is the user-facing reason (e.g. no E2EE session); the core shows it
+            // for E2EE sends (user-decisions item 25) and writes the shape-only log line.
+            return .sessionError(code: Int64(sessionErr.code), message: sessionErr.message)
+        } catch is URLError {
+            return .networkError
         } catch {
-            // The core writes the engine.log line for this failure.
-            return .err(message: error.localizedDescription)
+            return .otherError
         }
     }
 
@@ -691,9 +696,14 @@ extension ZaloEngine {
                 height: Int64(res.height),
                 durationMs: Int64(res.durationMs)
             )
+        } catch let sessionErr as ZaloSessionError {
+            // Its message is the user-facing reason (e.g. no E2EE session); the core shows it
+            // for E2EE sends (user-decisions item 25) and writes the shape-only log line.
+            return .sessionError(code: Int64(sessionErr.code), message: sessionErr.message)
+        } catch is URLError {
+            return .networkError
         } catch {
-            // The core writes the engine.log line for this failure.
-            return .err(message: error.localizedDescription)
+            return .otherError
         }
     }
 

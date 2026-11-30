@@ -459,6 +459,9 @@ pub(crate) struct PendingSendMedia {
     pub is_group: bool,
     pub is_e2ee: bool,
     pub sent_any: bool,
+    /// The last E2EE photo/video failure reason (user-decisions item 25); `None` keeps the
+    /// generic text.
+    pub last_failure: Option<String>,
     pub current_file_name: String,
     pub current_size: i64,
 }
@@ -638,16 +641,41 @@ pub fn format_upload_file_error(file_name: &str, error: &UploadFileError) -> Str
         UploadFileError::Session { code, message } => {
             if !message.is_empty() {
                 message.clone()
-            } else if *code == -108 || *code == -104 || *code == 401 {
-                "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.".to_owned()
+            } else if is_session_expired_code(*code) {
+                UPLOAD_SESSION_EXPIRED_TEXT.to_owned()
             } else {
                 format!("Gửi tệp {file_name} thất bại (mã {code}).")
             }
         }
-        UploadFileError::Network => {
-            "Không có kết nối mạng. Vui lòng kiểm tra và thử lại.".to_owned()
-        }
+        UploadFileError::Network => UPLOAD_NETWORK_TEXT.to_owned(),
         UploadFileError::Other(_) => format!("Không thể gửi tệp {file_name}."),
+    }
+}
+
+const UPLOAD_SESSION_EXPIRED_TEXT: &str = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+const UPLOAD_NETWORK_TEXT: &str = "Không có kết nối mạng. Vui lòng kiểm tra và thử lại.";
+
+const fn is_session_expired_code(code: i64) -> bool {
+    matches!(code, -108 | -104 | 401)
+}
+
+/// User-decisions item 25 (30/11): the reason an E2EE photo or video upload failed, shown the
+/// way `send_files` shows its `last_failure` (e.g. "Chưa có phiên mã hóa đầu cuối với người
+/// nhận."). `None` when there is no specific text: the send keeps the generic failure.
+#[must_use]
+pub fn e2ee_media_failure_text(error: &UploadFileError) -> Option<String> {
+    match error {
+        UploadFileError::Session { code, message } => {
+            if !message.is_empty() {
+                Some(message.clone())
+            } else if is_session_expired_code(*code) {
+                Some(UPLOAD_SESSION_EXPIRED_TEXT.to_owned())
+            } else {
+                None
+            }
+        }
+        UploadFileError::Network => Some(UPLOAD_NETWORK_TEXT.to_owned()),
+        UploadFileError::Other(_) => None,
     }
 }
 

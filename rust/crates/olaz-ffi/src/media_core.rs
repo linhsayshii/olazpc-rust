@@ -93,12 +93,27 @@ pub enum UploadPhotoOutcomeRecord {
         width: i64,
         height: i64,
     },
-    Err {
+    /// A `ZaloSessionError`: its `message` is the user-facing text (e.g. the E2EE "no session"
+    /// reason) the core shows for E2EE sends (user-decisions item 25).
+    SessionError {
+        code: i64,
         message: String,
     },
+    NetworkError,
+    /// Any other failure. No text crosses: the core shows the generic failure.
+    OtherError,
 }
 
-impl From<UploadPhotoOutcomeRecord> for Result<UploadedPhotoResult, String> {
+/// Typed photo/video upload failure, shared with `upload_file`'s `UploadFileError`.
+fn media_upload_error(code: Option<(i64, String)>, network: bool) -> UploadFileError {
+    match code {
+        Some((code, message)) => UploadFileError::Session { code, message },
+        None if network => UploadFileError::Network,
+        None => UploadFileError::Other(String::new()),
+    }
+}
+
+impl From<UploadPhotoOutcomeRecord> for Result<UploadedPhotoResult, UploadFileError> {
     fn from(r: UploadPhotoOutcomeRecord) -> Self {
         match r {
             UploadPhotoOutcomeRecord::Ok {
@@ -114,7 +129,11 @@ impl From<UploadPhotoOutcomeRecord> for Result<UploadedPhotoResult, String> {
                 width,
                 height,
             }),
-            UploadPhotoOutcomeRecord::Err { message } => Err(message),
+            UploadPhotoOutcomeRecord::SessionError { code, message } => {
+                Err(media_upload_error(Some((code, message)), false))
+            }
+            UploadPhotoOutcomeRecord::NetworkError => Err(media_upload_error(None, true)),
+            UploadPhotoOutcomeRecord::OtherError => Err(media_upload_error(None, false)),
         }
     }
 }
@@ -131,12 +150,18 @@ pub enum UploadVideoOutcomeRecord {
         height: i64,
         duration_ms: i64,
     },
-    Err {
+    /// A `ZaloSessionError`: its `message` is the user-facing text (e.g. the E2EE "no session"
+    /// reason) the core shows for E2EE sends (user-decisions item 25).
+    SessionError {
+        code: i64,
         message: String,
     },
+    NetworkError,
+    /// Any other failure. No text crosses: the core shows the generic failure.
+    OtherError,
 }
 
-impl From<UploadVideoOutcomeRecord> for Result<UploadedVideoResult, String> {
+impl From<UploadVideoOutcomeRecord> for Result<UploadedVideoResult, UploadFileError> {
     fn from(r: UploadVideoOutcomeRecord) -> Self {
         match r {
             UploadVideoOutcomeRecord::Ok {
@@ -156,7 +181,11 @@ impl From<UploadVideoOutcomeRecord> for Result<UploadedVideoResult, String> {
                 height,
                 duration_ms,
             }),
-            UploadVideoOutcomeRecord::Err { message } => Err(message),
+            UploadVideoOutcomeRecord::SessionError { code, message } => {
+                Err(media_upload_error(Some((code, message)), false))
+            }
+            UploadVideoOutcomeRecord::NetworkError => Err(media_upload_error(None, true)),
+            UploadVideoOutcomeRecord::OtherError => Err(media_upload_error(None, false)),
         }
     }
 }

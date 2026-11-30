@@ -259,6 +259,7 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                     is_group,
                     is_e2ee,
                     sent_any: false,
+                    last_failure: None,
                     current_file_name: String::new(),
                     current_size: 0,
                 },
@@ -504,13 +505,27 @@ fn advance_send_media(state: &mut CoreState, op_id: u64, out: &mut ReduceOutput)
         return;
     };
     if pending.idx >= pending.paths.len() {
-        let finished = state.media.pending_send_media.remove(&op_id);
+        let Some(finished) = state.media.pending_send_media.remove(&op_id) else {
+            return;
+        };
         out.effects.push(Effect::MediaReleaseOutgoingFile { op_id });
-        let sent_any = finished.as_ref().is_some_and(|p| p.sent_any);
+        let sent_any = finished.sent_any;
+        // Like `send_files`: a specific failure reason (only E2EE photo/video sets one,
+        // user-decisions item 25) is the failure text, or a card when other files went out.
         let outcome = if sent_any {
+            if let Some(failure) = finished.last_failure {
+                out.effects.push(Effect::Host(HostCall::ShowCard {
+                    conv_id: Some(finished.conv_id),
+                    text: failure,
+                }));
+            }
             ComposerOutcome::Done
         } else {
-            ComposerOutcome::Failed(COMPOSER_GENERIC_FAILURE.to_owned())
+            ComposerOutcome::Failed(
+                finished
+                    .last_failure
+                    .unwrap_or_else(|| COMPOSER_GENERIC_FAILURE.to_owned()),
+            )
         };
         complete_op(
             Some(op_id),
@@ -701,7 +716,7 @@ fn on_video_metadata_done(
 fn on_upload_photo_done(
     state: &mut CoreState,
     op_id: u64,
-    result: Result<crate::media::UploadedPhotoResult, String>,
+    result: Result<crate::media::UploadedPhotoResult, crate::media::UploadFileError>,
     now_ms: i64,
     out: &mut ReduceOutput,
 ) {
@@ -735,10 +750,7 @@ fn on_upload_photo_done(
                 pending.sent_any = true;
             }
         }
-        Err(err) => {
-            out.effects
-                .push(Effect::EngineLog(format!("sendMedia failed: {err}")));
-        }
+        Err(err) => on_media_upload_failed(state, op_id, is_e2ee, &err, out),
     }
     advance_send_media(state, op_id, out);
 }
@@ -746,7 +758,7 @@ fn on_upload_photo_done(
 fn on_upload_video_done(
     state: &mut CoreState,
     op_id: u64,
-    result: Result<crate::media::UploadedVideoResult, String>,
+    result: Result<crate::media::UploadedVideoResult, crate::media::UploadFileError>,
     now_ms: i64,
     out: &mut ReduceOutput,
 ) {
@@ -783,12 +795,30 @@ fn on_upload_video_done(
                 pending.sent_any = true;
             }
         }
-        Err(err) => {
-            out.effects
-                .push(Effect::EngineLog(format!("sendMedia failed: {err}")));
-        }
+        Err(err) => on_media_upload_failed(state, op_id, is_e2ee, &err, out),
     }
     advance_send_media(state, op_id, out);
+}
+
+/// A photo or video upload failed: one shape-only engine.log line, and for E2EE sends the
+/// specific reason the op ends with (user-decisions item 25, 30/11).
+fn on_media_upload_failed(
+    state: &mut CoreState,
+    op_id: u64,
+    is_e2ee: bool,
+    err: &crate::media::UploadFileError,
+    out: &mut ReduceOutput,
+) {
+    out.effects
+        .push(Effect::EngineLog(format!("sendMedia failed: {err:?}")));
+    if !is_e2ee {
+        return;
+    }
+    if let Some(text) = crate::media::e2ee_media_failure_text(err)
+        && let Some(pending) = state.media.pending_send_media.get_mut(&op_id)
+    {
+        pending.last_failure = Some(text);
+    }
 }
 
 fn on_client_id_allocated(
@@ -2764,7 +2794,7 @@ mod tests {
                 Input::MediaUploadVideoDone {
                     op_id: 400,
                     now_ms: 1_700_000_000_000,
-                    result: Err("upload failed".into()),
+                    result: Err(crate::media::UploadFileError::Other("upload failed".into())),
                 },
             ),
             reduce(&mut state, read(1024, "file")),
@@ -3130,5 +3160,201 @@ mod tests {
         assert_eq!(logs.len(), 1);
         assert!(logs[0].starts_with("sendFiles failed: "));
         assert!(!logs[0].contains("private words"));
+    }
+
+    fn media_read(op_id: u64, media_type: &str) -> Input {
+        Input::MediaOutgoingFileRead {
+            op_id,
+            probe: OutgoingFileProbe {
+                exists: true,
+                is_dir: false,
+                readable: true,
+                size: 64,
+                media_type: Some(media_type.into()),
+            },
+            now_ms: 1_700_000_080_000,
+        }
+    }
+
+    fn start_send_media(state: &mut CoreState, op_id: u64, conv_id: &str, e2ee: bool, n: usize) {
+        state.send.e2ee_threads_loaded = true;
+        if e2ee {
+            state.send.e2ee_threads.insert(conv_id.to_owned());
+        }
+        let paths = (0..n).map(|i| format!("/tmp/m{i}")).collect();
+        let _ = reduce(
+            state,
+            Input::OpRequest {
+                op_id,
+                cmd: Command::SendMedia {
+                    conv_id: conv_id.into(),
+                    paths,
+                    now_ms: 1_700_000_080_000,
+                },
+            },
+        );
+    }
+
+    fn fail_photo(
+        state: &mut CoreState,
+        op_id: u64,
+        err: crate::media::UploadFileError,
+    ) -> ReduceOutput {
+        let _ = reduce(state, media_read(op_id, "image"));
+        let _ = reduce(
+            state,
+            Input::MediaImageDimensionsDone {
+                op_id,
+                width: 1,
+                height: 1,
+            },
+        );
+        reduce(
+            state,
+            Input::MediaUploadPhotoDone {
+                op_id,
+                result: Err(err),
+                now_ms: 1_700_000_080_001,
+            },
+        )
+    }
+
+    fn outcome_of(out: &ReduceOutput, op_id: u64) -> Option<ComposerOutcome> {
+        out.effects.iter().find_map(|e| match e {
+            Effect::CompleteOp {
+                op_id: id,
+                result: OpResult::ComposerOutcome(o),
+                ..
+            } if *id == op_id => Some(o.clone()),
+            _ => None,
+        })
+    }
+
+    fn card_of(out: &ReduceOutput) -> Option<String> {
+        out.effects.iter().find_map(|e| match e {
+            Effect::Host(HostCall::ShowCard { text, .. }) => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    const NO_SESSION: &str = "Chưa có phiên mã hóa đầu cuối với người nhận.";
+
+    /// User-decisions item 25 (30/11): an E2EE photo that fails for a specific reason ends the
+    /// send with that reason, not the generic text; the log line carries shapes only.
+    #[test]
+    fn e2ee_photo_failure_shows_the_specific_reason() {
+        let mut state = CoreState::default();
+        start_send_media(&mut state, 900, "3001012", true, 1);
+        let out = fail_photo(
+            &mut state,
+            900,
+            crate::media::UploadFileError::Session {
+                code: -1,
+                message: NO_SESSION.into(),
+            },
+        );
+        assert_eq!(
+            outcome_of(&out, 900),
+            Some(ComposerOutcome::Failed(NO_SESSION.to_owned()))
+        );
+        let log = out.effects.iter().find_map(|e| match e {
+            Effect::EngineLog(line) => Some(line.clone()),
+            _ => None,
+        });
+        assert!(
+            log.as_deref()
+                .is_some_and(|l| l.starts_with("sendMedia failed: "))
+        );
+        assert!(log.as_deref().is_some_and(|l| !l.contains("phiên")));
+    }
+
+    /// Item 25 for video: an E2EE video failing on the network after a photo went out shows the
+    /// reason as a card and the send is done, the same surface `send_files` uses.
+    #[test]
+    fn e2ee_video_failure_after_a_sent_photo_shows_a_card() {
+        let mut state = CoreState::default();
+        start_send_media(&mut state, 901, "3001013", true, 2);
+        let _ = reduce(&mut state, media_read(901, "image"));
+        let _ = reduce(
+            &mut state,
+            Input::MediaImageDimensionsDone {
+                op_id: 901,
+                width: 1,
+                height: 1,
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaUploadPhotoDone {
+                op_id: 901,
+                result: Ok(crate::media::UploadedPhotoResult {
+                    url: "https://cdn.example/p.jpg".into(),
+                    msg_id: "m_p".into(),
+                    cli_msg_id: "c_p".into(),
+                    width: 1,
+                    height: 1,
+                }),
+                now_ms: 1_700_000_080_002,
+            },
+        );
+        let _ = reduce(&mut state, media_read(901, "video"));
+        let _ = reduce(
+            &mut state,
+            Input::MediaVideoMetadataDone {
+                op_id: 901,
+                meta: crate::media::VideoMetadata {
+                    duration_ms: 1000,
+                    width: 1,
+                    height: 1,
+                    has_thumb: true,
+                },
+            },
+        );
+        let out = reduce(
+            &mut state,
+            Input::MediaUploadVideoDone {
+                op_id: 901,
+                result: Err(crate::media::UploadFileError::Network),
+                now_ms: 1_700_000_080_003,
+            },
+        );
+        assert_eq!(outcome_of(&out, 901), Some(ComposerOutcome::Done));
+        assert_eq!(
+            card_of(&out).as_deref(),
+            Some("Không có kết nối mạng. Vui lòng kiểm tra và thử lại.")
+        );
+    }
+
+    /// Non-E2EE photo failures and E2EE failures without a specific text keep the generic
+    /// failure (item 25 only adds the specific E2EE reason).
+    #[test]
+    fn non_e2ee_or_unspecific_media_failures_keep_the_generic_text() {
+        let mut state = CoreState::default();
+        start_send_media(&mut state, 902, "3001014", false, 1);
+        let out = fail_photo(
+            &mut state,
+            902,
+            crate::media::UploadFileError::Session {
+                code: -1,
+                message: NO_SESSION.into(),
+            },
+        );
+        assert_eq!(
+            outcome_of(&out, 902),
+            Some(ComposerOutcome::Failed(COMPOSER_GENERIC_FAILURE.to_owned()))
+        );
+        assert_eq!(card_of(&out), None);
+
+        let mut state = CoreState::default();
+        start_send_media(&mut state, 903, "3001015", true, 1);
+        let out = fail_photo(
+            &mut state,
+            903,
+            crate::media::UploadFileError::Other(String::new()),
+        );
+        assert_eq!(
+            outcome_of(&out, 903),
+            Some(ComposerOutcome::Failed(COMPOSER_GENERIC_FAILURE.to_owned()))
+        );
     }
 }

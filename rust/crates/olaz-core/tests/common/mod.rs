@@ -3200,7 +3200,7 @@ impl Host for RecordingHost {
         width: i64,
         height: i64,
         is_e2ee: bool,
-    ) -> Result<UploadedPhotoResult, String> {
+    ) -> Result<UploadedPhotoResult, UploadFileError> {
         let has_hook = self
             .media
             .lock()
@@ -3226,7 +3226,10 @@ impl Host for RecordingHost {
         }
         if is_e2ee {
             // Fail closed when no E2EE Signal session is available (never silently upload plaintext).
-            return Err("Chưa có phiên mã hóa đầu cuối với người nhận.".to_owned());
+            return Err(UploadFileError::Session {
+                code: -1,
+                message: "Chưa có phiên mã hóa đầu cuối với người nhận.".to_owned(),
+            });
         }
         let Some(client) = self
             .session_client
@@ -3234,7 +3237,9 @@ impl Host for RecordingHost {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
         else {
-            return Err("Missing SessionClient for HTTP photo upload".to_owned());
+            return Err(UploadFileError::Other(
+                "Missing SessionClient for HTTP photo upload".to_owned(),
+            ));
         };
         let is_group = conv_id.starts_with('g');
         let target_id = conv_id.strip_prefix('g').unwrap_or(&conv_id).to_owned();
@@ -3274,11 +3279,11 @@ impl Host for RecordingHost {
         let upload_resp = client
             .post_multipart(&upload_req, &part)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| UploadFileError::Other(e.to_string()))?;
         let d = upload_resp
             .get("data")
             .and_then(Value::as_object)
-            .ok_or_else(|| "Photo upload returned no data".to_owned())?;
+            .ok_or_else(|| UploadFileError::Other("Photo upload returned no data".to_owned()))?;
         let str_field = |k: &str| {
             d.get(k)
                 .and_then(|v| match v {
@@ -3337,7 +3342,10 @@ impl Host for RecordingHost {
             }
         }
         let send_req = olaz_net::ApiRequest::new("file", send_path).payload(send_payload);
-        let send_resp = client.post(&send_req).await.map_err(|e| e.to_string())?;
+        let send_resp = client
+            .post(&send_req)
+            .await
+            .map_err(|e| UploadFileError::Other(e.to_string()))?;
         let msg_id = send_resp
             .get("data")
             .and_then(|v| v.get("msgId"))
@@ -3371,7 +3379,7 @@ impl Host for RecordingHost {
         height: i64,
         has_thumb: bool,
         is_e2ee: bool,
-    ) -> Result<UploadedVideoResult, String> {
+    ) -> Result<UploadedVideoResult, UploadFileError> {
         let has_hook = self
             .media
             .lock()
@@ -3399,7 +3407,10 @@ impl Host for RecordingHost {
         }
         if is_e2ee {
             // Fail closed when no E2EE Signal session is available (never silently upload plaintext).
-            return Err("Chưa có phiên mã hóa đầu cuối với người nhận.".to_owned());
+            return Err(UploadFileError::Session {
+                code: -1,
+                message: "Chưa có phiên mã hóa đầu cuối với người nhận.".to_owned(),
+            });
         }
         let Some(client) = self
             .session_client
@@ -3407,7 +3418,9 @@ impl Host for RecordingHost {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
         else {
-            return Err("Missing SessionClient for HTTP video upload".to_owned());
+            return Err(UploadFileError::Other(
+                "Missing SessionClient for HTTP video upload".to_owned(),
+            ));
         };
         let is_group = conv_id.starts_with('g');
         let target_id = conv_id.strip_prefix('g').unwrap_or(&conv_id).to_owned();
@@ -3446,11 +3459,11 @@ impl Host for RecordingHost {
         let video_resp = client
             .post_multipart(&video_req, &video_part)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| UploadFileError::Other(e.to_string()))?;
         let vd = video_resp
             .get("data")
             .and_then(Value::as_object)
-            .ok_or_else(|| "Video upload returned no data".to_owned())?;
+            .ok_or_else(|| UploadFileError::Other("Video upload returned no data".to_owned()))?;
         let file_url = vd
             .get("fileUrl")
             .or_else(|| vd.get("videoUrl"))
@@ -3495,7 +3508,7 @@ impl Host for RecordingHost {
             let thumb_resp = client
                 .post_multipart(&thumb_req, &thumb_part)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| UploadFileError::Other(e.to_string()))?;
             if let Some(td) = thumb_resp.get("data").and_then(Value::as_object) {
                 thumb_url = td
                     .get("thumbUrl")
@@ -3536,7 +3549,10 @@ impl Host for RecordingHost {
             }
         }
         let send_req = olaz_net::ApiRequest::new("chat", send_path).payload(send_payload);
-        let send_resp = client.post(&send_req).await.map_err(|e| e.to_string())?;
+        let send_resp = client
+            .post(&send_req)
+            .await
+            .map_err(|e| UploadFileError::Other(e.to_string()))?;
         let msg_id = send_resp
             .get("data")
             .and_then(|v| v.get("msgId"))

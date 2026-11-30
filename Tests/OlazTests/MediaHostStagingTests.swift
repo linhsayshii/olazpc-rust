@@ -28,7 +28,7 @@ import Testing
         let photo = await engine.hostMediaUploadPhoto(
             opId: 9_002, convId: "3001005", fileName: "a.jpg", size: 3, width: 1, height: 1, isE2ee: false
         )
-        guard case .err = photo else {
+        guard case .otherError = photo else {
             Issue.record("photo upload without staged bytes: \(photo)")
             return
         }
@@ -36,7 +36,7 @@ import Testing
             opId: 9_003, convId: "3001005", fileName: "b.mp4", size: 3, durationMs: 1000,
             width: 1, height: 1, hasThumb: false, isE2ee: false
         )
-        guard case .err = video else {
+        guard case .otherError = video else {
             Issue.record("video upload without staged bytes: \(video)")
             return
         }
