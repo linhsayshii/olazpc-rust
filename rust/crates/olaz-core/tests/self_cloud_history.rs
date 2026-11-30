@@ -214,3 +214,56 @@ fn oldest_server_id_on_screen_is_the_cursor_without_a_remembered_one() {
     let (cursor, _) = load_older_server_fetch(&mut state);
     assert_eq!(cursor.as_deref(), Some("7412345678901233000"));
 }
+
+/// The user's account: recent "Cloud của tôi" pages are mostly `chat.delete` records (messages deleted
+/// earlier), with few or no messages, and `hasMore: 1`. Paging must walk through them to the older history.
+#[test]
+fn delete_record_pages_do_not_stop_paging() {
+    fn deletes(from: u64, n: u64) -> Vec<Value> {
+        (0..n)
+            .map(|i| {
+                json!({"msgId": (8_530_000_000_000 + from + i).to_string(), "cliMsgId": "1795000009000",
+                       "uidFrom": ME, "idTo": CLOUD, "msgType": "chat.delete", "ts": "1795000400000",
+                       "content": {"globalDelMsgId": (8_520_000_000_000 + from + i).to_string(),
+                                   "clientDelMsgId": "1795000008000"}})
+            })
+            .collect()
+    }
+    fn page(rows: Vec<Value>, last: &str) -> Map<String, Value> {
+        serde_json::from_value(json!({
+            "error_code": 0,
+            "data": {"groupMsgs": rows, "isOld": 0, "hasMore": 1, "lastMsgId": last}
+        }))
+        .unwrap()
+    }
+    let mut state = ready_state();
+    let mut rows = deletes(0, 40);
+    rows.push(
+        json!({"msgId": "8530000000999", "cliMsgId": "1795000000301", "uidFrom": ME, "idTo": CLOUD,
+                     "msgType": "webchat", "content": "mới", "ts": "1795000500000"}),
+    );
+    open_with(
+        &mut state,
+        vec![local_only("1795000000101", 1_795_000_000_000)],
+        page(rows, "8520000000500"),
+    );
+    assert_eq!(state.messages.has_more_history.get(CLOUD), Some(&true));
+
+    // An older page of delete records only: nothing new on screen, but the server has more.
+    let (cursor, _) = load_older_server_fetch(&mut state);
+    assert_eq!(cursor.as_deref(), Some("8520000000500"));
+    let load_seq = state.messages.active_load_older.as_ref().unwrap().load_seq;
+    reduce(
+        &mut state,
+        Input::LoadOlderPageFetched {
+            load_seq,
+            conv_id: CLOUD.to_owned(),
+            before_msg_id: cursor,
+            page: Some(page(deletes(100, 45), "8520000000400")),
+            op_id: None,
+        },
+    );
+    assert_eq!(state.messages.has_more_history.get(CLOUD), Some(&true));
+    let (next, _) = load_older_server_fetch(&mut state);
+    assert_eq!(next.as_deref(), Some("8520000000400"));
+}
