@@ -134,3 +134,24 @@ extension ZaloWireParser {
         return rustParseBatch(input)
     }
 }
+
+extension ZaloWireParser {
+    /// One raw message (WebSocket / long-poll / history row, phone-sync `rawWire`, migrated zdb row) parsed by
+    /// `olaz-wire` (`parse_wire_event`); `nameLookup` is evaluated up front for the sender and quote-owner uids.
+    static func parseWireMessage(
+        _ raw: [String: Any],
+        myUid: String,
+        cmd: UInt16 = 0,
+        fallbackConvId: String? = nil,
+        isGroupHint: Bool? = nil,
+        selfConvId: String? = nil,
+        nameLookup: ((String) -> (name: String, avatar: String)?)? = nil
+    ) -> ParsedWireEvent {
+        guard let input = rustBatchInput(raw, myUid: myUid, selfConvId: selfConvId, defaultCmd: cmd,
+                                         fallbackConvId: fallbackConvId, isGroupHint: isGroupHint, nameLookup: nameLookup),
+              let event = try? parseWireEvent(json: input.json, myUid: input.myUid, options: input.options) else {
+            return .ignore
+        }
+        return parsedEvents(from: [event]).first ?? .ignore
+    }
+}

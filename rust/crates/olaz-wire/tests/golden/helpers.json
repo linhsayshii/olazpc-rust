@@ -1,0 +1,543 @@
+{
+  "ids": [
+    {
+      "in": "",
+      "clean_group_id": "",
+      "group_conv_id": "",
+      "is_group_id": false,
+      "strip_user_prefix": "",
+      "normalize_contact_uid": "",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": " ",
+      "clean_group_id": "",
+      "group_conv_id": "",
+      "is_group_id": false,
+      "strip_user_prefix": "",
+      "normalize_contact_uid": "",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "0",
+      "clean_group_id": "0",
+      "group_conv_id": "",
+      "is_group_id": false,
+      "strip_user_prefix": "0",
+      "normalize_contact_uid": "0",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "000",
+      "clean_group_id": "000",
+      "group_conv_id": "g000",
+      "is_group_id": false,
+      "strip_user_prefix": "000",
+      "normalize_contact_uid": "000",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "-1",
+      "clean_group_id": "-1",
+      "group_conv_id": "g-1",
+      "is_group_id": false,
+      "strip_user_prefix": "-1",
+      "normalize_contact_uid": "-1",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "1",
+      "clean_group_id": "1",
+      "group_conv_id": "g1",
+      "is_group_id": false,
+      "strip_user_prefix": "1",
+      "normalize_contact_uid": "1",
+      "sanitize_profile_uid": "1"
+    },
+    {
+      "in": "123",
+      "clean_group_id": "123",
+      "group_conv_id": "g123",
+      "is_group_id": false,
+      "strip_user_prefix": "123",
+      "normalize_contact_uid": "123",
+      "sanitize_profile_uid": "123"
+    },
+    {
+      "in": " 123 ",
+      "clean_group_id": "123",
+      "group_conv_id": "g123",
+      "is_group_id": false,
+      "strip_user_prefix": "123",
+      "normalize_contact_uid": "123",
+      "sanitize_profile_uid": "123"
+    },
+    {
+      "in": "u",
+      "clean_group_id": "u",
+      "group_conv_id": "gu",
+      "is_group_id": false,
+      "strip_user_prefix": "u",
+      "normalize_contact_uid": "u",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "u0",
+      "clean_group_id": "u0",
+      "group_conv_id": "gu0",
+      "is_group_id": false,
+      "strip_user_prefix": "u0",
+      "normalize_contact_uid": "u0",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "u000",
+      "clean_group_id": "u000",
+      "group_conv_id": "gu000",
+      "is_group_id": false,
+      "strip_user_prefix": "u000",
+      "normalize_contact_uid": "u000",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "u123",
+      "clean_group_id": "u123",
+      "group_conv_id": "gu123",
+      "is_group_id": false,
+      "strip_user_prefix": "u123",
+      "normalize_contact_uid": "123",
+      "sanitize_profile_uid": "123"
+    },
+    {
+      "in": " u123 ",
+      "clean_group_id": "u123",
+      "group_conv_id": "gu123",
+      "is_group_id": false,
+      "strip_user_prefix": "u123",
+      "normalize_contact_uid": "123",
+      "sanitize_profile_uid": "123"
+    },
+    {
+      "in": "U123",
+      "clean_group_id": "U123",
+      "group_conv_id": "gU123",
+      "is_group_id": false,
+      "strip_user_prefix": "U123",
+      "normalize_contact_uid": "U123",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "u_abc",
+      "clean_group_id": "u_abc",
+      "group_conv_id": "gu_abc",
+      "is_group_id": false,
+      "strip_user_prefix": "u_abc",
+      "normalize_contact_uid": "u_abc",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "unknown",
+      "clean_group_id": "unknown",
+      "group_conv_id": "gunknown",
+      "is_group_id": false,
+      "strip_user_prefix": "unknown",
+      "normalize_contact_uid": "unknown",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "123_0",
+      "clean_group_id": "123_0",
+      "group_conv_id": "g123_0",
+      "is_group_id": false,
+      "strip_user_prefix": "123_0",
+      "normalize_contact_uid": "123_0",
+      "sanitize_profile_uid": "123"
+    },
+    {
+      "in": "123_",
+      "clean_group_id": "123_",
+      "group_conv_id": "g123_",
+      "is_group_id": false,
+      "strip_user_prefix": "123_",
+      "normalize_contact_uid": "123_",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "123_abc",
+      "clean_group_id": "123_abc",
+      "group_conv_id": "g123_abc",
+      "is_group_id": false,
+      "strip_user_prefix": "123_abc",
+      "normalize_contact_uid": "123_abc",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "u123_12",
+      "clean_group_id": "u123_12",
+      "group_conv_id": "gu123_12",
+      "is_group_id": false,
+      "strip_user_prefix": "u123_12",
+      "normalize_contact_uid": "u123_12",
+      "sanitize_profile_uid": "123"
+    },
+    {
+      "in": "3000901_15",
+      "clean_group_id": "3000901_15",
+      "group_conv_id": "g3000901_15",
+      "is_group_id": false,
+      "strip_user_prefix": "3000901_15",
+      "normalize_contact_uid": "3000901_15",
+      "sanitize_profile_uid": "3000901"
+    },
+    {
+      "in": "u3000901_2",
+      "clean_group_id": "u3000901_2",
+      "group_conv_id": "gu3000901_2",
+      "is_group_id": false,
+      "strip_user_prefix": "u3000901_2",
+      "normalize_contact_uid": "u3000901_2",
+      "sanitize_profile_uid": "3000901"
+    },
+    {
+      "in": "g",
+      "clean_group_id": "",
+      "group_conv_id": "",
+      "is_group_id": false,
+      "strip_user_prefix": "g",
+      "normalize_contact_uid": "g",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "g0",
+      "clean_group_id": "0",
+      "group_conv_id": "",
+      "is_group_id": false,
+      "strip_user_prefix": "g0",
+      "normalize_contact_uid": "g0",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "g123",
+      "clean_group_id": "123",
+      "group_conv_id": "g123",
+      "is_group_id": true,
+      "strip_user_prefix": "g123",
+      "normalize_contact_uid": "g123",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "G123",
+      "clean_group_id": "123",
+      "group_conv_id": "g123",
+      "is_group_id": false,
+      "strip_user_prefix": "G123",
+      "normalize_contact_uid": "G123",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "g500101",
+      "clean_group_id": "500101",
+      "group_conv_id": "g500101",
+      "is_group_id": true,
+      "strip_user_prefix": "g500101",
+      "normalize_contact_uid": "g500101",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": " g777 ",
+      "clean_group_id": "777",
+      "group_conv_id": "g777",
+      "is_group_id": false,
+      "strip_user_prefix": "g777",
+      "normalize_contact_uid": "g777",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "group_123",
+      "clean_group_id": "123",
+      "group_conv_id": "g123",
+      "is_group_id": true,
+      "strip_user_prefix": "group_123",
+      "normalize_contact_uid": "group_123",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "gg123",
+      "clean_group_id": "gg123",
+      "group_conv_id": "ggg123",
+      "is_group_id": false,
+      "strip_user_prefix": "gg123",
+      "normalize_contact_uid": "gg123",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "stranger_box",
+      "clean_group_id": "stranger_box",
+      "group_conv_id": "gstranger_box",
+      "is_group_id": false,
+      "strip_user_prefix": "stranger_box",
+      "normalize_contact_uid": "stranger_box",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "2000.globalEncryptedId==",
+      "clean_group_id": "2000.globalEncryptedId==",
+      "group_conv_id": "g2000.globalEncryptedId==",
+      "is_group_id": false,
+      "strip_user_prefix": "2000.globalEncryptedId==",
+      "normalize_contact_uid": "2000.globalEncryptedId==",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "9999999999999999999999999",
+      "clean_group_id": "9999999999999999999999999",
+      "group_conv_id": "g9999999999999999999999999",
+      "is_group_id": false,
+      "strip_user_prefix": "9999999999999999999999999",
+      "normalize_contact_uid": "9999999999999999999999999",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "777777777777777777777777",
+      "clean_group_id": "777777777777777777777777",
+      "group_conv_id": "g777777777777777777777777",
+      "is_group_id": false,
+      "strip_user_prefix": "777777777777777777777777",
+      "normalize_contact_uid": "777777777777777777777777",
+      "sanitize_profile_uid": "777777777777777777777777"
+    },
+    {
+      "in": "u123456789012345678901234",
+      "clean_group_id": "u123456789012345678901234",
+      "group_conv_id": "gu123456789012345678901234",
+      "is_group_id": false,
+      "strip_user_prefix": "u123456789012345678901234",
+      "normalize_contact_uid": "123456789012345678901234",
+      "sanitize_profile_uid": "123456789012345678901234"
+    },
+    {
+      "in": "u1234567890123456789012345",
+      "clean_group_id": "u1234567890123456789012345",
+      "group_conv_id": "gu1234567890123456789012345",
+      "is_group_id": false,
+      "strip_user_prefix": "u1234567890123456789012345",
+      "normalize_contact_uid": "u1234567890123456789012345",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "cloud_me",
+      "clean_group_id": "cloud_me",
+      "group_conv_id": "gcloud_me",
+      "is_group_id": false,
+      "strip_user_prefix": "cloud_me",
+      "normalize_contact_uid": "cloud_me",
+      "sanitize_profile_uid": null
+    },
+    {
+      "in": "8000000000000000001",
+      "clean_group_id": "8000000000000000001",
+      "group_conv_id": "g8000000000000000001",
+      "is_group_id": false,
+      "strip_user_prefix": "8000000000000000001",
+      "normalize_contact_uid": "8000000000000000001",
+      "sanitize_profile_uid": "8000000000000000001"
+    }
+  ],
+  "msg_types": [
+    {
+      "in": "",
+      "normalized_msg_type": ""
+    },
+    {
+      "in": "webchat",
+      "normalized_msg_type": "webchat"
+    },
+    {
+      "in": "chat.photo",
+      "normalized_msg_type": "chat.photo"
+    },
+    {
+      "in": "chat.sticker",
+      "normalized_msg_type": "chat.sticker"
+    },
+    {
+      "in": "chat.gif",
+      "normalized_msg_type": "chat.gif"
+    },
+    {
+      "in": "chat.video.msg",
+      "normalized_msg_type": "chat.video.msg"
+    },
+    {
+      "in": "chat.voice",
+      "normalized_msg_type": "chat.voice"
+    },
+    {
+      "in": "chat.recommended",
+      "normalized_msg_type": "chat.recommended"
+    },
+    {
+      "in": "chat.link",
+      "normalized_msg_type": "chat.link"
+    },
+    {
+      "in": "share.file",
+      "normalized_msg_type": "share.file"
+    },
+    {
+      "in": "chat.location.new",
+      "normalized_msg_type": "chat.location.new"
+    },
+    {
+      "in": "chat.doodle",
+      "normalized_msg_type": "chat.doodle"
+    },
+    {
+      "in": "chat.ecard",
+      "normalized_msg_type": "chat.ecard"
+    },
+    {
+      "in": "chat.undo",
+      "normalized_msg_type": "chat.undo"
+    },
+    {
+      "in": "chat.todo",
+      "normalized_msg_type": "chat.todo"
+    },
+    {
+      "in": "group.poll",
+      "normalized_msg_type": "group.poll"
+    },
+    {
+      "in": "1",
+      "normalized_msg_type": "webchat"
+    },
+    {
+      "in": "2",
+      "normalized_msg_type": "chat.photo"
+    },
+    {
+      "in": "7",
+      "normalized_msg_type": "7"
+    },
+    {
+      "in": "19",
+      "normalized_msg_type": "share.file"
+    },
+    {
+      "in": "31",
+      "normalized_msg_type": "chat.undo"
+    },
+    {
+      "in": "32",
+      "normalized_msg_type": "32"
+    },
+    {
+      "in": "36",
+      "normalized_msg_type": "36"
+    },
+    {
+      "in": "38",
+      "normalized_msg_type": "38"
+    },
+    {
+      "in": "43",
+      "normalized_msg_type": "43"
+    },
+    {
+      "in": "44",
+      "normalized_msg_type": "44"
+    },
+    {
+      "in": "46",
+      "normalized_msg_type": "46"
+    },
+    {
+      "in": "49",
+      "normalized_msg_type": "49"
+    },
+    {
+      "in": "unknown.type",
+      "normalized_msg_type": "unknown.type"
+    }
+  ],
+  "signal": [
+    {
+      "in": "AzMIAQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJ",
+      "is_signal_ciphertext": true,
+      "url_has_undecrypted_signal_cipher": false
+    },
+    {
+      "in": "AjMKAw4ZJC86RVBbZnF8h5KdqLO+ydTf6vUACxYhLDdCTVhjbnmEj5qlsLvG0dzn8v0IEx4pND9KVWBr",
+      "is_signal_ciphertext": true,
+      "url_has_undecrypted_signal_cipher": false
+    },
+    {
+      "in": " AzMIAQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJ ",
+      "is_signal_ciphertext": true,
+      "url_has_undecrypted_signal_cipher": false
+    },
+    {
+      "in": "AzMIAQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O%2F2%2FQQLEhkgJy41PENKUVhfZm10e4KJ",
+      "is_signal_ciphertext": true,
+      "url_has_undecrypted_signal_cipher": false
+    },
+    {
+      "in": "xin chào bạn",
+      "is_signal_ciphertext": false,
+      "url_has_undecrypted_signal_cipher": false
+    },
+    {
+      "in": "AzM",
+      "is_signal_ciphertext": false,
+      "url_has_undecrypted_signal_cipher": false
+    },
+    {
+      "in": "https://api.zaloapp.com/api/emoticon/sticker/webpc?eid=AzMIAQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJ&size=130",
+      "is_signal_ciphertext": false,
+      "url_has_undecrypted_signal_cipher": true
+    },
+    {
+      "in": "https://cdn.example/f.jpg?e2esession=AjMKAw4ZJC86RVBbZnF8h5KdqLO+ydTf6vUACxYhLDdCTVhjbnmEj5qlsLvG0dzn8v0IEx4pND9KVWBr",
+      "is_signal_ciphertext": false,
+      "url_has_undecrypted_signal_cipher": true
+    },
+    {
+      "in": "https://api.zaloapp.com/api/emoticon/sticker/webpc?eid=34840&size=130",
+      "is_signal_ciphertext": false,
+      "url_has_undecrypted_signal_cipher": false
+    },
+    {
+      "in": "https://cdn.example/a.jpg#eid=AzM",
+      "is_signal_ciphertext": false,
+      "url_has_undecrypted_signal_cipher": true
+    },
+    {
+      "in": "",
+      "is_signal_ciphertext": false,
+      "url_has_undecrypted_signal_cipher": false
+    }
+  ],
+  "sticker_urls": [
+    {
+      "cate_id": 1,
+      "sticker_id": "2",
+      "url": "https://api.zaloapp.com/api/emoticon/sticker/webpc?eid=2&size=130"
+    },
+    {
+      "cate_id": 10150,
+      "sticker_id": "21431",
+      "url": "https://api.zaloapp.com/api/emoticon/sticker/webpc?eid=21431&size=130"
+    },
+    {
+      "cate_id": 0,
+      "sticker_id": "",
+      "url": ""
+    },
+    {
+      "cate_id": 7,
+      "sticker_id": " 9 ",
+      "url": "https://api.zaloapp.com/api/emoticon/sticker/webpc?eid=9&size=130"
+    }
+  ]
+}
