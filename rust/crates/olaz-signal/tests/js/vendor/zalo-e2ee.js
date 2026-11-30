@@ -1,7 +1,8 @@
 /*
  * zalo-e2ee.js — Olaz glue around the vendored libsignal-protocol build.
  *
- * Loaded after vendor/libsignal-protocol.js inside JSRuntime (JavaScriptCore).
+ * Test oracle only since U0b (ADR-034): loaded after libsignal-protocol.js by `../harness.js` in node.
+ * Olaz used to run it inside JSRuntime (JavaScriptCore).
  * Publishes `globalThis.ZaloE2EE`; every function returns a Promise and takes or
  * returns only strings, numbers and plain objects so Swift can marshal them.
  *

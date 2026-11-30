@@ -1614,79 +1614,17 @@ import Testing
         #expect(repairedSticker.kindTag == "placeholder")
         #expect(repairedSticker.status == "e2ee_locked")
 
-        // 3. Real libsignal-protocol PC E2EE round-trip (`ZaloE2EEManager` decrypting live text & 4-byte LE uint32 sticker!)
+        // 3. Real Signal PC E2EE round-trip (`ZaloE2EEManager` decrypting live text & 4-byte LE uint32 sticker)
         let e2eeMgr = ZaloE2EEManager()
         await e2eeMgr.prepare(uid: "me_uid", store: store)
         let savedStoreJSON = try #require(try await store.getPreferenceString(key: ZaloE2EEManager.storePrefKey))
 
-        // Simulate sender ("peer_uid", deviceId = 0) encrypting a text message + a 4-byte LE sticker ID (34840) to our PC bundle!
-        let senderRT = try JSRuntime(name: "test-peer-sender")
-        try await senderRT.loadModule("vendor/libsignal-protocol.js")
-        try await senderRT.loadModule("zalo-e2ee.js")
-        _ = try await senderRT.evaluate("""
-        globalThis.__testEncryptToPC = async function(pcJSON) {
-          const pc = JSON.parse(pcJSON);
-          const b64ToBuf = (b64) => {
-            const bin = atob(b64);
-            const u = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-            return u.buffer;
-          };
-          const wrapZalo = (msg) => {
-            const head = String.fromCharCode(msg.type === 3 ? 3 : 2);
-            return btoa(head + msg.body);
-          };
-          const sStore = {
-            s: {},
-            Direction: { SENDING: 1, RECEIVING: 2 },
-            getIdentityKeyPair() { return Promise.resolve(this.s.ik); },
-            getLocalRegistrationId() { return Promise.resolve(this.s.reg); },
-            isTrustedIdentity() { return Promise.resolve(true); },
-            loadIdentityKey(k) { return Promise.resolve(this.s['ik_' + k]); },
-            saveIdentity(k, v) { this.s['ik_' + k] = v; return Promise.resolve(false); },
-            loadPreKey(k) { return Promise.resolve(this.s['pk_' + k]); },
-            storePreKey(k, v) { this.s['pk_' + k] = v; return Promise.resolve(); },
-            removePreKey(k) { delete this.s['pk_' + k]; return Promise.resolve(); },
-            loadSignedPreKey(k) { return Promise.resolve(this.s['spk_' + k]); },
-            storeSignedPreKey(k, v) { this.s['spk_' + k] = v; return Promise.resolve(); },
-            loadSession(k) { return Promise.resolve(this.s['sess_' + k]); },
-            storeSession(k, v) { this.s['sess_' + k] = v; return Promise.resolve(); },
-            getSessionTs() { return undefined; }
-          };
-          sStore.s.reg = 777;
-          sStore.s.ik = await libsignal.KeyHelper.generateIdentityKeyPair();
-          const spkEntry = pc.signedPreKeys['1'];
-          const pkEntry = pc.preKeys['1'];
-          const toAddr = new libsignal.SignalProtocolAddress('me_uid_2', 2);
-          const builder = new libsignal.SessionBuilder(sStore, toAddr, { logger: console });
-          await builder.processPreKey({
-            registrationId: pc.registrationId,
-            identityKey: b64ToBuf(pc.identity.pubKey),
-            signedPreKey: { keyId: 1, publicKey: b64ToBuf(spkEntry.pubKey), signature: b64ToBuf(spkEntry.signature) },
-            preKey: { keyId: 1, publicKey: b64ToBuf(pkEntry.pubKey) }
-          });
-          const cipher = new libsignal.SessionCipher(sStore, toAddr, { logger: console });
-          const textMsg = await cipher.encrypt(new TextEncoder().encode('Hôm nay trời đẹp quá!').buffer);
-          const idBytes = new Uint8Array([34840 & 0xff, (34840 >> 8) & 0xff, 0, 0]);
-          const catBytes = new Uint8Array([420 & 0xff, (420 >> 8) & 0xff, 0, 0]);
-          const typeBytes = new Uint8Array([7, 0, 0, 0]);
-          const sId = await cipher.encrypt(idBytes.buffer);
-          const sCat = await cipher.encrypt(catBytes.buffer);
-          const sType = await cipher.encrypt(typeBytes.buffer);
-          return {
-            text: wrapZalo(textMsg),
-            stickerId: wrapZalo(sId),
-            stickerCat: wrapZalo(sCat),
-            stickerType: wrapZalo(sType)
-          };
-        };
-        """)
-        let ciphersVal = try await senderRT.callAsync("__testEncryptToPC", [.string(savedStoreJSON)])
-
-        let encText = try #require(ciphersVal["text"]?.stringValue)
-        let encStickerId = try #require(ciphersVal["stickerId"]?.stringValue)
-        let encStickerCat = try #require(ciphersVal["stickerCat"]?.stringValue)
-        let encStickerType = try #require(ciphersVal["stickerType"]?.stringValue)
+        // A sender ("peer_uid", deviceId = 0) encrypts a text message + 4-byte LE sticker fields (34840) to our PC bundle.
+        let sender = try await RustSignalPeer.make(toward: "me_uid", storeJSON: savedStoreJSON)
+        let encText = try await sender.encrypt("Hôm nay trời đẹp quá!").cipher
+        let encStickerId = try await sender.encrypt(uint32: 34840)
+        let encStickerCat = try await sender.encrypt(uint32: 420)
+        let encStickerType = try await sender.encrypt(uint32: 7)
 
         let rawEnvelope: [String: Any] = [
             "data": [

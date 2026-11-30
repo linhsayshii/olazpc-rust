@@ -4,8 +4,9 @@ import os
 
 /// Native Zalo PC Signal E2EE coordinator (`deviceId = 2`).
 ///
-/// Runs Zalo's vendored `libsignal-protocol.js` inside an in-process `JSRuntime`,
-/// persists identity/prekeys/sessions in `ZaloSQLiteStore` (`zaloE2EEPCStoreV1`),
+/// Signal runs in Rust (`olaz-signal` / `CoreSignal`, ADR-015 and ADR-034; the JavaScriptCore
+/// runtime is gone). Identity/prekeys/sessions persist in `ZaloSQLiteStore` (`zaloE2EEPCStoreV1`,
+/// still the JS-format JSON, so stores written by older builds load unchanged),
 /// syncs the PC prekey bundle via WebSocket (`cmd 564` / `cmd 540` with `delSS: 0`),
 /// answers `INIT_SESSION` (`543`), `SESSION_OFFLINE` (`516`), and `REQUEST_PREKEYS` (`549`),
 /// and decrypts incoming 1-1 E2EE wire messages (text, stickers, photos, files, voice, video, quotes).
@@ -29,14 +30,11 @@ actor ZaloE2EEManager {
     static let cmdGetListUserE2EE: UInt16 = 563
     static let cmdGetKeyId: UInt16 = 564
 
-    private var runtime: JSRuntime?
-    /// The Rust Signal store; only set while `effectiveMode == .authoritative` (ADR-015).
+    /// The Signal store for `loadedUid` (ADR-015).
     private var rust: CoreSignal?
-    private let configuredMode: E2EERustMode
-    private var effectiveMode: E2EERustMode
-    /// JSON of the JS store as of now (`nil` = stale), the snapshot shadow decrypts run against.
-    private var jsSnapshotCache: String?
-    nonisolated let shadowStats = E2EEShadowStats()
+    /// The saved store could not be read or loaded this launch: E2EE stays off (fail closed, ADR-034)
+    /// until `reset()`; the saved JSON is never overwritten and no new identity is made.
+    private var initFailed = false
     private let logSink: @Sendable (String) -> Void
     private struct ThreadCache: Sendable {
         var loadedUid: String = ""
@@ -73,37 +71,16 @@ actor ZaloE2EEManager {
         globalIdResolver = resolver
     }
 
-    /// `mode == nil` resolves `OLAZ_E2EE_RUST` (Rust unless `0`); tests pass one.
-    /// `logSink == nil` writes to the engine log.
+    /// `logSink == nil` writes to the engine log. `mode` is ignored (transitional, see `E2EERustMode`).
     init(mode: E2EERustMode? = nil, logSink: (@Sendable (String) -> Void)? = nil) {
-        let resolved = mode ?? E2EERustMode.resolve()
-        configuredMode = resolved
-        effectiveMode = resolved
         self.logSink = logSink ?? { line in Task { @MainActor in EngineLog.shared.write(line) } }
-    }
-
-    var activeMode: E2EERustMode { effectiveMode }
-
-    /// Test hook: the JS store as JS would persist it right now.
-    func debugExportJSStore() async -> String? {
-        guard let rt = runtime, !loadedUid.isEmpty else { return nil }
-        return try? await rt.callAsync("ZaloE2EE.pc.exportStore", [.string(loadedUid)]).stringValue
     }
 
     var debugHasRustStore: Bool { rust != nil }
 
     func reset() async {
-        if configuredMode == .shadow, !shadowStats.isIdle || shadowStats.snapshot != E2EEShadowStats.Snapshot() {
-            logSink(shadowStats.summaryLine)
-            if let lifetime = shadowStats.lifetimeSnapshot { logSink(lifetime.summaryLine) }
-        }
-        shadowStats.detachLifetime()
-        let oldRuntime = runtime
-        runtime = nil
-        await oldRuntime?.close()
         rust = nil
-        effectiveMode = configuredMode
-        jsSnapshotCache = nil
+        initFailed = false
         loadedUid = ""
         registrationId = 0
         bundlePayload = [:]
@@ -246,7 +223,7 @@ actor ZaloE2EEManager {
         let cleanPeer = ZaloWireParser.stripUserPrefix(peerUid)
         let cleanMe = ZaloWireParser.stripUserPrefix(myUid)
         await prepare(uid: cleanMe, store: store)
-        guard runtime != nil || rust != nil, registrationId > 0, !cleanPeer.isEmpty, await webSocket.isAuthed else { return false }
+        guard rust != nil, registrationId > 0, !cleanPeer.isEmpty, await webSocket.isAuthed else { return false }
         let resp = await webSocket.sendRequestFrame(
             cmd: Self.cmdGetBundle, subCmd: 0, version: 1,
             innerData: ZaloJSONBox(Self.buildGetBundleInnerData(peerUid: cleanPeer, myUid: nil, isReInit: 1)),
@@ -276,7 +253,7 @@ actor ZaloE2EEManager {
             timeoutSeconds: 8
         )
         let code = ack.flatMap { JSONLossless.int64($0.dict["error_code"]) }
-        logSink("e2ee resend: reinit dev=\(deviceId) cipher=\(E2EEShadow.cipherType(cipher)) init error_code=\(code.map(String.init) ?? "-")")
+        logSink("e2ee resend: reinit dev=\(deviceId) cipher=\(Self.cipherType(cipher)) init error_code=\(code.map(String.init) ?? "-")")
         return code == 0
     }
 
@@ -380,15 +357,6 @@ actor ZaloE2EEManager {
         return out
     }
 
-    private func ensureRuntime() async throws -> JSRuntime {
-        if let existing = runtime { return existing }
-        let rt = try JSRuntime(name: "zalo-pc-e2ee")
-        try await rt.loadModule("vendor/libsignal-protocol.js")
-        try await rt.loadModule("zalo-e2ee.js")
-        runtime = rt
-        return rt
-    }
-
     func hasLoadedPersistedThreads() -> Bool {
         didLoadThreadsFromStore
     }
@@ -410,51 +378,19 @@ actor ZaloE2EEManager {
         guard !uid.isEmpty, !Task.isCancelled else { return }
         await loadPersistedThreads(store: store)
         guard !Task.isCancelled else { return }
-        attachShadowLifetime(store: store)
-        if loadedUid == uid, registrationId > 0, runtime != nil || rust != nil { return }
-        if effectiveMode == .authoritative, await prepareRust(uid: uid, store: store) { return }
+        if loadedUid == uid, registrationId > 0, rust != nil { return }
+        // No account store yet: wait for it instead of making an identity that would never be saved.
+        guard !initFailed, let store else { return }
+        let saved: String
+        do {
+            saved = try await store.getPreferenceString(key: Self.storePrefKey) ?? ""
+        } catch {
+            failInit(kind: "store_read")
+            return
+        }
         guard !Task.isCancelled else { return }
         do {
-            let rt = try await ensureRuntime()
-            let savedJSON = (try? await store?.getPreferenceString(key: Self.storePrefKey)) ?? ""
-            let res = try await rt.callAsync("ZaloE2EE.pc.initOrRestore", [.string(uid), .string(savedJSON)])
-            loadedUid = uid
-            jsSnapshotCache = res["storeJSON"]?.stringValue
-            e2eeThreads.remove(uid)
-            registrationId = res["registrationId"]?.intValue ?? 0
-            if let bundleVal = res["bundlePayload"],
-               let bundleDict = Self.jsValueToNative(bundleVal) as? [String: Any] {
-                bundlePayload = bundleDict
-            }
-            if let exported = res["storeJSON"]?.stringValue, !exported.isEmpty {
-                try? await store?.setPreferenceString(key: Self.storePrefKey, value: exported)
-            }
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            let msg = error.localizedDescription
-            Task { @MainActor in
-                EngineLog.shared.write("e2ee: init error \(msg)")
-            }
-        }
-    }
-
-    /// Shadow mode: cumulative verdicts go to `e2ee-shadow-lifetime.json` beside the account's
-    /// `history.sqlite3` (U0b flip evidence); the launch line is logged once per account.
-    private func attachShadowLifetime(store: ZaloSQLiteStore?) {
-        guard effectiveMode == .shadow, let store else { return }
-        let url = URL(fileURLWithPath: store.path).deletingLastPathComponent()
-            .appendingPathComponent(E2EEShadowLifetime.fileName)
-        if let line = shadowStats.attachLifetime(at: url) { logSink(line) }
-    }
-
-    /// Rust-authoritative init: restores (or generates) the Rust store from the same preference key
-    /// the JS path uses and persists its export. Returns false (and drops to the JS path for this
-    /// launch) when the Rust store cannot load; JS then reads whatever was last persisted.
-    private func prepareRust(uid: String, store: ZaloSQLiteStore?) async -> Bool {
-        do {
-            let saved = (try? await store?.getPreferenceString(key: Self.storePrefKey)) ?? ""
+            // `""` generates a new identity (first E2EE use on this account); anything else must load.
             let sig = try await signalInitOrRestore(savedJson: saved)
             let exported = try await sig.exportStoreJson()
             let bundleJSON = try await sig.bundlePayloadJson()
@@ -467,27 +403,47 @@ actor ZaloE2EEManager {
                 bundlePayload = dict
             }
             if !exported.isEmpty {
-                try? await store?.setPreferenceString(key: Self.storePrefKey, value: exported)
+                try? await store.setPreferenceString(key: Self.storePrefKey, value: exported)
             }
-            let restored = sig.restored()
-            logSink("e2ee: rust authoritative restored=\(restored)")
-            return true
+            logSink("e2ee: rust authoritative restored=\(sig.restored())")
         } catch {
-            let kind = E2EEShadow.errorKind(error)
-            logSink("e2ee: rust init failed kind=\(kind), using JS for this launch")
-            effectiveMode = .off
-            return false
+            failInit(kind: Self.errorKind(error))
         }
     }
 
+    /// Fail closed: no store, no new identity, the saved JSON untouched. Incoming E2EE messages show
+    /// the encrypted placeholder and E2EE sends fail like any other missing-session failure.
+    private func failInit(kind: String) {
+        initFailed = true
+        logSink("e2ee: rust init failed kind=\(kind), E2EE off for this launch")
+    }
+
+    /// Short, value-free class of a Rust failure: the `CoreError` case name.
+    static func errorKind(_ error: Error) -> String {
+        guard let core = error as? CoreError else { return "other" }
+        switch core {
+        case .Parse: return "parse"
+        case .Crypto(let message): return "crypto_\(message)"
+        case .Internal: return "internal"
+        default: return "other"
+        }
+    }
+
+    /// `prekey` / `whisper` from the first framing byte of the base64 cipher (3 = PreKeyWhisperMessage).
+    static func cipherType(_ cipherB64: String) -> String {
+        guard cipherB64.count >= 4,
+              let head = Data(base64Encoded: String(cipherB64.prefix(4))), let first = head.first else {
+            return "unknown"
+        }
+        return first == 3 ? "prekey" : "whisper"
+    }
+
     private func exportStoreJSON() async -> String? {
-        if let rust { return try? await rust.exportStoreJson() }
-        guard let rt = runtime, !loadedUid.isEmpty else { return nil }
-        return try? await rt.callAsync("ZaloE2EE.pc.exportStore", [.string(loadedUid)]).stringValue
+        try? await rust?.exportStoreJson()
     }
 
     private func persistStoreIfNeeded(store: ZaloSQLiteStore?) async {
-        guard storeDirty, !loadedUid.isEmpty, runtime != nil || rust != nil, let store else { return }
+        guard storeDirty, !loadedUid.isEmpty, rust != nil, let store else { return }
         storeDirty = false
         if let json = await exportStoreJSON(), !json.isEmpty {
             try? await store.setPreferenceString(key: Self.storePrefKey, value: json)
@@ -688,7 +644,7 @@ actor ZaloE2EEManager {
                         ackCipher = await encryptOne(remoteUid: fromUid, device: devId, text: body)
                     }
                     if fromUid != uid {
-                        logSink("e2ee: init session dev=\(devId) cipher=\(E2EEShadow.cipherType(cipher)) ack=\(ackCipher == nil ? "failed" : "success")")
+                        logSink("e2ee: init session dev=\(devId) cipher=\(Self.cipherType(cipher)) ack=\(ackCipher == nil ? "failed" : "success")")
                         _ = await webSocket.sendRequestFrame(
                             cmd: Self.cmdAckInitSession,
                             subCmd: 0,
@@ -725,58 +681,27 @@ actor ZaloE2EEManager {
         }
     }
 
-    /// `refillPreKeys` on whichever backend is live: the `opKeys` for upload plus the store JSON to persist.
+    /// The `opKeys` for upload plus the store JSON to persist.
     private func refillPreKeys(uid: String, count: Int) async -> ([[String: Any]], String)? {
-        if let rust {
-            guard let keys = try? await rust.refillPreKeys(count: UInt32(count)),
-                  let exported = try? await rust.exportStoreJson() else { return nil }
-            return (keys.map { ["id": Int($0.id), "key": $0.key] }, exported)
-        }
-        guard let rt = runtime,
-              let res = try? await rt.callAsync("ZaloE2EE.pc.refillPreKeys", [.string(uid), .number(Double(count))]),
-              let opKeys = Self.jsValueToNative(res["opKeys"] ?? .null) as? [[String: Any]] else { return nil }
-        jsSnapshotCache = nil
-        return (opKeys, res["storeJSON"]?.stringValue ?? "")
+        guard let rust,
+              let keys = try? await rust.refillPreKeys(count: UInt32(count)),
+              let exported = try? await rust.exportStoreJson() else { return nil }
+        return (keys.map { ["id": Int($0.id), "key": $0.key] }, exported)
     }
 
     // MARK: - Outgoing Sessions & Encryption
 
     private func listSessions(remoteUid: String) async -> [(deviceId: Int, registrationId: Int)] {
-        if let rust, !loadedUid.isEmpty, !remoteUid.isEmpty {
-            let rows = (try? await rust.listSessions(remoteUid: remoteUid)) ?? []
-            return rows.map { (deviceId: Int($0.deviceId), registrationId: Int($0.registrationId)) }
-        }
-        guard let rt = runtime, !loadedUid.isEmpty, !remoteUid.isEmpty else { return [] }
-        guard let res = try? await rt.callAsync("ZaloE2EE.pc.listSessions", [.string(loadedUid), .string(remoteUid)]),
-              let arr = res.arrayValue else {
-            return []
-        }
-        var out: [(deviceId: Int, registrationId: Int)] = []
-        for item in arr {
-            if let devId = item["deviceId"]?.intValue {
-                let regId = item["registrationId"]?.intValue ?? 0
-                out.append((deviceId: devId, registrationId: regId))
-            }
-        }
-        return out
+        guard let rust, !loadedUid.isEmpty, !remoteUid.isEmpty else { return [] }
+        let rows = (try? await rust.listSessions(remoteUid: remoteUid)) ?? []
+        return rows.map { (deviceId: Int($0.deviceId), registrationId: Int($0.registrationId)) }
     }
 
     private func processPreKeyBundle(myUid: String, remoteUid: String, deviceId: Int, bundle: [String: Any]) async -> Bool {
-        if let rust {
-            guard JSONSerialization.isValidJSONObject(bundle),
-                  let data = try? JSONSerialization.data(withJSONObject: bundle),
-                  let text = String(data: data, encoding: .utf8) else { return false }
-            return (try? await rust.processPrekeyBundle(remoteUid: remoteUid, device: UInt32(deviceId), bundleJson: text)) != nil
-        }
-        guard let rt = runtime else { return false }
-        jsSnapshotCache = nil
-        let res = try? await rt.callAsync("ZaloE2EE.pc.processPreKeyBundle", [
-            .string(myUid),
-            .string(remoteUid),
-            .number(Double(deviceId)),
-            Self.nativeToJSValue(bundle),
-        ])
-        return res?["ok"]?.boolValue == true
+        guard let rust, JSONSerialization.isValidJSONObject(bundle),
+              let data = try? JSONSerialization.data(withJSONObject: bundle),
+              let text = String(data: data, encoding: .utf8) else { return false }
+        return (try? await rust.processPrekeyBundle(remoteUid: remoteUid, device: UInt32(deviceId), bundleJson: text)) != nil
     }
 
     func ensureSessions(
@@ -790,7 +715,7 @@ actor ZaloE2EEManager {
         guard !cleanPeer.isEmpty, !cleanMe.isEmpty else { return false }
 
         await prepare(uid: cleanMe, store: store)
-        guard runtime != nil || rust != nil, registrationId > 0 else { return false }
+        guard rust != nil, registrationId > 0 else { return false }
 
         var peerSessions = await listSessions(remoteUid: cleanPeer)
         let mySessions = (cleanPeer == cleanMe) ? [] : await listSessions(remoteUid: cleanMe)
@@ -896,16 +821,12 @@ actor ZaloE2EEManager {
         onlyDevice: Int? = nil,
         store: ZaloSQLiteStore?
     ) async -> [(toId: String, platform: Int, registrationId: Int, ciphers: [String])] {
-        var values: [JSBridgeValue] = [.string(text)]
-        var formats: [String] = ["string"]
+        var values = [Data(text.utf8)]
         if let quoteText {
             // Official `sendMsgQuote`: text, quote text, then the attach JSON, text styles, owner name, owner global id.
-            for value in [quoteText] + quoteExtras {
-                values.append(.string(value))
-                formats.append("string")
-            }
+            values += ([quoteText] + quoteExtras).map { Data($0.utf8) }
         }
-        return await encryptBatch(peerUid: peerUid, myUid: myUid, values: values, formats: formats, onlyDevice: onlyDevice, store: store)
+        return await encryptBatch(peerUid: peerUid, myUid: myUid, values: values, onlyDevice: onlyDevice, store: store)
     }
 
     func encryptStickerMessage(
@@ -919,8 +840,7 @@ actor ZaloE2EEManager {
         await encryptBatch(
             peerUid: peerUid,
             myUid: myUid,
-            values: [.number(Double(stickerId)), .number(Double(cateId)), .number(Double(stickerType))],
-            formats: ["uint32", "uint32", "uint32"],
+            values: [Self.uint32LE(stickerId), Self.uint32LE(cateId), Self.uint32LE(stickerType)],
             store: store
         )
     }
@@ -946,12 +866,11 @@ actor ZaloE2EEManager {
             peerUid: peerUid,
             myUid: myUid,
             values: [
-                .string(title),
-                .string(avatar),
-                .string(descJSON),
-                .string(href),
+                Data(title.utf8),
+                Data(avatar.utf8),
+                Data(descJSON.utf8),
+                Data(href.utf8),
             ],
-            formats: ["string", "string", "string", "string"],
             store: store
         )
     }
@@ -968,13 +887,12 @@ actor ZaloE2EEManager {
             peerUid: peerUid,
             myUid: myUid,
             values: [
-                .string(e2eSessionB64),
-                .string(""),
-                .string(fileMsgParamsJSON),
-                .string(fileName),
-                .string(""),
+                Data(e2eSessionB64.utf8),
+                Data(),
+                Data(fileMsgParamsJSON.utf8),
+                Data(fileName.utf8),
+                Data(),
             ],
-            formats: ["string", "string", "string", "string", "string"],
             store: store
         )
     }
@@ -997,15 +915,14 @@ actor ZaloE2EEManager {
             peerUid: peerUid,
             myUid: myUid,
             values: [
-                .string(desc),
-                .string(photoParamsJSON),
-                .string(thumbSessionB64),
-                .string(normalSessionB64),
-                .string(hdSessionB64),
-                .string(rawSessionB64),
-                .string(oriSessionB64),
+                Data(desc.utf8),
+                Data(photoParamsJSON.utf8),
+                Data(thumbSessionB64.utf8),
+                Data(normalSessionB64.utf8),
+                Data(hdSessionB64.utf8),
+                Data(rawSessionB64.utf8),
+                Data(oriSessionB64.utf8),
             ],
-            formats: ["string", "string", "string", "string", "string", "string", "string"],
             store: store
         )
     }
@@ -1025,21 +942,21 @@ actor ZaloE2EEManager {
             peerUid: peerUid,
             myUid: myUid,
             values: [
-                .string(title),
-                .string(videoSessionB64),
-                .string(thumbSessionB64),
-                .string(videoParamsJSON),
+                Data(title.utf8),
+                Data(videoSessionB64.utf8),
+                Data(thumbSessionB64.utf8),
+                Data(videoParamsJSON.utf8),
             ],
-            formats: ["string", "string", "string", "string"],
             store: store
         )
     }
 
+    /// One Signal cipher per value for every target device (the peer's, then this account's other
+    /// devices); a target that fails any value is dropped, as in the official `encryptBatch`.
     private func encryptBatch(
         peerUid: String,
         myUid: String,
-        values: [JSBridgeValue],
-        formats: [String],
+        values: [Data],
         onlyDevice: Int? = nil,
         store: ZaloSQLiteStore?
     ) async -> [(toId: String, platform: Int, registrationId: Int, ciphers: [String])] {
@@ -1047,74 +964,36 @@ actor ZaloE2EEManager {
         let cleanMe = ZaloWireParser.stripUserPrefix(myUid)
         guard !cleanPeer.isEmpty, !cleanMe.isEmpty, !values.isEmpty else { return [] }
         await prepare(uid: cleanMe, store: store)
-        guard runtime != nil || rust != nil, registrationId > 0 else { return [] }
+        guard let rust, registrationId > 0 else { return [] }
 
         let peerSessions = await listSessions(remoteUid: cleanPeer)
         guard !peerSessions.isEmpty else { return [] }
 
-        var targets: [JSBridgeValue] = peerSessions.map { sess in
-            .object(["userId": .string(cleanPeer), "deviceId": .number(Double(sess.deviceId))])
-        }
+        var targets: [(uid: String, device: Int)] = peerSessions.map { (uid: cleanPeer, device: $0.deviceId) }
         if let onlyDevice {
             // Resend (official `encryptForAddresses`): just the device that reported the failure.
-            targets = peerSessions.filter { $0.deviceId == onlyDevice }.map { sess in
-                .object(["userId": .string(cleanPeer), "deviceId": .number(Double(sess.deviceId))])
-            }
+            targets = targets.filter { $0.device == onlyDevice }
             guard !targets.isEmpty else { return [] }
         } else if cleanMe != cleanPeer {
-            let mySessions = await listSessions(remoteUid: cleanMe).filter { $0.deviceId != 2 }
-            for sess in mySessions {
-                targets.append(.object(["userId": .string(cleanMe), "deviceId": .number(Double(sess.deviceId))]))
-            }
+            let mySessions = await listSessions(remoteUid: cleanMe).filter { $0.deviceId != Self.localDeviceId }
+            targets += mySessions.map { (uid: cleanMe, device: $0.deviceId) }
         }
 
         var output: [(toId: String, platform: Int, registrationId: Int, ciphers: [String])] = []
-        let exported: String
-        if let rust {
-            // Same loop as `ZaloE2EE.pc.encryptBatch`: a target that fails any value is dropped.
-            for t in targets {
-                guard let uid = t["userId"]?.stringValue, let devId = t["deviceId"]?.intValue else { continue }
-                var ciphers: [String] = []
-                var regId = 0
-                do {
-                    for (i, value) in values.enumerated() {
-                        let fmt = i < formats.count ? formats[i] : "string"
-                        let enc = try await rust.encryptCipher(
-                            remoteUid: uid, device: UInt32(devId), plaintext: Self.plainBytes(value, format: fmt))
-                        ciphers.append(enc.cipher)
-                        regId = enc.registrationId == 0 ? regId : Int(enc.registrationId)
-                    }
-                } catch { continue }
-                output.append((toId: uid, platform: devId, registrationId: regId, ciphers: ciphers))
-            }
-            exported = (try? await rust.exportStoreJson()) ?? ""
-        } else {
-            guard let rt = runtime else { return [] }
-            jsSnapshotCache = nil
-            let fmtArgs = formats.map { JSBridgeValue.string($0) }
-            guard let res = try? await rt.callAsync("ZaloE2EE.pc.encryptBatch", [
-                .string(cleanMe),
-                .array(targets),
-                .array(values),
-                .array(fmtArgs),
-            ]),
-            res["ok"]?.boolValue == true,
-            let rows = res["results"]?.arrayValue else {
-                return []
-            }
-            exported = res["storeJSON"]?.stringValue ?? ""
-            for row in rows {
-                guard let uid = row["userId"]?.stringValue,
-                      let devId = row["deviceId"]?.intValue,
-                      let regId = row["registrationId"]?.intValue,
-                      let cipherVals = row["ciphers"]?.arrayValue else {
-                    continue
+        for target in targets {
+            var ciphers: [String] = []
+            var regId = 0
+            do {
+                for value in values {
+                    let enc = try await rust.encryptCipher(remoteUid: target.uid, device: UInt32(target.device), plaintext: value)
+                    ciphers.append(enc.cipher)
+                    regId = enc.registrationId == 0 ? regId : Int(enc.registrationId)
                 }
-                output.append((toId: uid, platform: devId, registrationId: regId, ciphers: cipherVals.compactMap(\.stringValue)))
-            }
+            } catch { continue }
+            output.append((toId: target.uid, platform: target.device, registrationId: regId, ciphers: ciphers))
         }
 
-        if !exported.isEmpty {
+        if let exported = try? await rust.exportStoreJson(), !exported.isEmpty {
             storeDirty = false
             try? await store?.setPreferenceString(key: Self.storePrefKey, value: exported)
         } else {
@@ -1122,10 +1001,9 @@ actor ZaloE2EEManager {
             await persistStoreIfNeeded(store: store)
         }
 
-        output = output.filter { $0.ciphers.count == values.count }
         logSink("e2ee send: encrypt values=\(values.count) targets=\(targets.count) out=["
                 + output.map { "\($0.toId == cleanPeer ? "peer" : "own"):\($0.platform):"
-                    + $0.ciphers.map(E2EEShadow.cipherType).joined(separator: "+") }.joined(separator: ",") + "]")
+                    + $0.ciphers.map(Self.cipherType).joined(separator: "+") }.joined(separator: ",") + "]")
         guard output.contains(where: { $0.toId == cleanPeer }) else {
             return []
         }
@@ -1135,32 +1013,19 @@ actor ZaloE2EEManager {
     /// This client's Signal device id (official `DeviceIds.PC`).
     static let localDeviceId = 2
 
-    /// One UTF-8 value encrypted for one device on whichever backend is live; nil on failure.
+    /// One UTF-8 value encrypted for one device; nil on failure.
     private func encryptOne(remoteUid: String, device: Int, text: String) async -> String? {
-        if let rust {
-            guard let enc = try? await rust.encryptCipher(remoteUid: remoteUid, device: UInt32(device), plaintext: Data(text.utf8))
-            else { return nil }
-            storeDirty = true
-            return enc.cipher
-        }
-        guard let rt = runtime else { return nil }
-        jsSnapshotCache = nil
-        guard let res = try? await rt.callAsync("ZaloE2EE.pc.encryptCipher", [
-            .string(loadedUid), .string(remoteUid), .number(Double(device)), .string(text), .string("string"),
-        ]), res["ok"]?.boolValue == true, let cipher = res["cipher"]?.stringValue else { return nil }
+        guard let rust,
+              let enc = try? await rust.encryptCipher(remoteUid: remoteUid, device: UInt32(device), plaintext: Data(text.utf8))
+        else { return nil }
         storeDirty = true
-        return cipher
+        return enc.cipher
     }
 
-    /// Plaintext bytes of one batch value as `encryptCipher` frames it: UTF-8 text, or a 4-byte LE uint32.
-    private static func plainBytes(_ value: JSBridgeValue, format: String) -> Data {
-        if format == "uint32" {
-            let n = UInt32(truncatingIfNeeded: Int64(value.numberValue ?? 0))
-            return Data([UInt8(n & 0xff), UInt8((n >> 8) & 0xff), UInt8((n >> 16) & 0xff), UInt8((n >> 24) & 0xff)])
-        }
-        if let s = value.stringValue { return Data(s.utf8) }
-        if let n = value.numberValue { return Data(String(Int64(n)).utf8) }
-        return Data()
+    /// A uint32 batch value as the official client frames it: 4 bytes little endian.
+    static func uint32LE(_ value: Int) -> Data {
+        let n = UInt32(truncatingIfNeeded: Int64(value))
+        return Data([UInt8(n & 0xff), UInt8((n >> 8) & 0xff), UInt8((n >> 16) & 0xff), UInt8((n >> 24) & 0xff)])
     }
 
     // MARK: - Envelope Decryption
@@ -1371,116 +1236,31 @@ actor ZaloE2EEManager {
     }
 
     private func decryptString(uid: String, senderUid: String, preferredDeviceId: Int?, cipher: String) async -> String? {
-        guard runtime != nil || rust != nil else { return nil }
+        guard rust != nil else { return nil }
         for dev in candidateDevices(preferred: preferredDeviceId) {
-            if case .text(let text)? = await decryptOnce(uid: uid, senderUid: senderUid, device: dev, cipher: cipher, format: "string") {
-                return text
+            if let bytes = await decryptOnce(senderUid: senderUid, device: dev, cipher: cipher) {
+                return String(decoding: bytes, as: UTF8.self)
             }
         }
         return nil
     }
 
-    private enum Plain {
-        case text(String)
-        case number(UInt32)
+    /// One decrypt attempt against one candidate device; a success advances the store (persisted later).
+    private func decryptOnce(senderUid: String, device dev: Int, cipher: String) async -> Data? {
+        guard let rust,
+              let bytes = try? await rust.decryptCipher(senderUid: senderUid, device: UInt32(dev), cipherB64: cipher)
+        else { return nil }
+        storeDirty = true
+        return bytes
     }
 
-    /// One decrypt attempt against one candidate device, on the authoritative backend. In shadow mode a
-    /// Rust decrypt of a copy of the pre-decrypt JS store runs off this actor and is only compared.
-    private func decryptOnce(uid: String, senderUid: String, device dev: Int, cipher: String, format: String) async -> Plain? {
-        if let rust {
-            guard let bytes = try? await rust.decryptCipher(senderUid: senderUid, device: UInt32(dev), cipherB64: cipher) else {
-                return nil
-            }
-            storeDirty = true
-            if format == "uint32" {
-                guard bytes.count >= 4 else { return nil }
-                return .number(bytes.prefix(4).enumerated().reduce(UInt32(0)) { $0 | (UInt32($1.element) << (8 * UInt32($1.offset))) })
-            }
-            return .text(String(decoding: bytes, as: UTF8.self))
-        }
-        guard let rt = runtime else { return nil }
-        let bucket = E2EEShadow.bucket(own: senderUid == uid, cipher: cipher)
-        let shadow = await beginShadow(runtime: rt, senderUid: senderUid, device: dev, cipher: cipher, bucket: bucket)
-        let res = try? await rt.callAsync("ZaloE2EE.pc.decryptCipher", [
-            .string(uid),
-            .string(senderUid),
-            .number(Double(dev)),
-            .string(cipher),
-            .string(format),
-        ])
-        var plain: Plain?
-        if res?["ok"]?.boolValue == true {
-            if format == "uint32" {
-                if let num = res?["number"]?.numberValue, num >= 0 { plain = .number(UInt32(num)) }
-            } else if let text = res?["text"]?.stringValue {
-                plain = .text(text)
-            }
-        }
-        if plain != nil {
-            storeDirty = true
-            jsSnapshotCache = nil
-        }
-        if let shadow {
-            let js: E2EEShadowJS
-            switch plain {
-            case .text(let t)?: js = E2EEShadow.jsPlain(text: t)
-            case .number(let n)?: js = E2EEShadow.jsPlain(number: n)
-            case nil: js = .failed
-            }
-            finishShadow(shadow, js: js, format: format, type: E2EEShadow.cipherType(cipher), bucket: bucket)
-        }
-        return plain
-    }
-
-    // MARK: Shadow (ADR-015)
-
-    private func jsSnapshot(runtime rt: JSRuntime) async -> String? {
-        if let cached = jsSnapshotCache { return cached }
-        guard let json = try? await rt.callAsync("ZaloE2EE.pc.exportStore", [.string(loadedUid)]).stringValue,
-              !json.isEmpty else { return nil }
-        jsSnapshotCache = json
-        return json
-    }
-
-    /// Starts the Rust decrypt of the same cipher against the store JS has right now (before its own
-    /// decrypt). Runs detached on the blocking pool; never throws into the caller.
-    private func beginShadow(runtime rt: JSRuntime, senderUid: String, device: Int, cipher: String, bucket: String)
-        async -> Task<Result<Data, Error>, Never>? {
-        guard effectiveMode == .shadow, device >= 0 else { return nil }
-        let stats = shadowStats
-        guard stats.tryBegin(bucket: bucket) else { return nil }
-        guard let snapshot = await jsSnapshot(runtime: rt) else {
-            stats.abandon(bucket: bucket)
-            return nil
-        }
-        return Task.detached(priority: .utility) {
-            do {
-                return .success(Data(try await signalShadowDecrypt(
-                    storeJson: snapshot, senderUid: senderUid, device: UInt32(device), cipherB64: cipher)))
-            } catch {
-                return .failure(error)
-            }
-        }
-    }
-
-    private func finishShadow(
-        _ task: Task<Result<Data, Error>, Never>, js: E2EEShadowJS, format: String, type: String, bucket: String
-    ) {
-        let stats = shadowStats
-        let sink = logSink
-        Task.detached(priority: .utility) {
-            let verdict = E2EEShadow.classify(js: js, rust: await task.value, format: format)
-            if let line = E2EEShadow.logLine(verdict, type: type) { sink(line) }
-            if let lifetimeLine = stats.finish(verdict, bucket: bucket) { sink(lifetimeLine) }
-        }
-    }
-
+    /// Sticker fields: the first 4 plaintext bytes, little endian.
     private func decryptUInt32(uid: String, senderUid: String, preferredDeviceId: Int?, cipher: String) async -> UInt32? {
-        guard runtime != nil || rust != nil else { return nil }
+        guard rust != nil else { return nil }
         for dev in candidateDevices(preferred: preferredDeviceId) {
-            if case .number(let n)? = await decryptOnce(uid: uid, senderUid: senderUid, device: dev, cipher: cipher, format: "uint32") {
-                return n
+            if let bytes = await decryptOnce(senderUid: senderUid, device: dev, cipher: cipher) {
+                guard bytes.count >= 4 else { return nil }
+                return bytes.prefix(4).enumerated().reduce(UInt32(0)) { $0 | (UInt32($1.element) << (8 * UInt32($1.offset))) }
             }
         }
         return nil
@@ -1518,59 +1298,23 @@ actor ZaloE2EEManager {
         }
         return false
     }
+}
 
-    static func nativeToJSValue(_ any: Any) -> JSBridgeValue {
-        switch any {
-        case is NSNull:
-            return .null
-        case let s as String:
-            return .string(s)
-        case let d as Data:
-            return .bytes(d)
-        case let num as NSNumber:
-            if CFGetTypeID(num) == CFBooleanGetTypeID() {
-                return .bool(num.boolValue)
-            }
-            return .number(num.doubleValue)
-        case let arr as [Any]:
-            return .array(arr.map(nativeToJSValue))
-        case let dict as [String: Any]:
-            var out: [String: JSBridgeValue] = [:]
-            for (k, v) in dict {
-                out[k] = nativeToJSValue(v)
-            }
-            return .object(out)
-        default:
-            return .string(String(describing: any))
-        }
-    }
+// MARK: - Transitional (U0b)
 
-    private static func jsValueToNative(_ val: JSBridgeValue) -> Any {
-        switch val {
-        case .null:
-            return NSNull()
-        case .bool(let b):
-            return b
-        case .number(let n):
-            if n.isFinite && n == n.rounded() && n >= Double(Int64.min / 2) && n <= Double(Int64.max / 2) {
-                return Int64(n)
-            }
-            return n
-        case .string(let s):
-            return s
-        case .bytes(let d):
-            return d.base64EncodedString()
-        case .array(let arr):
-            return arr.map(jsValueToNative)
-        case .object(let dict):
-            var out: [String: Any] = [:]
-            for (k, v) in dict {
-                let converted = jsValueToNative(v)
-                if !(converted is NSNull) {
-                    out[k] = converted
-                }
-            }
-            return out
-        }
-    }
+/// Still named by `ZaloEngine.swift` (manager init) until the beta.9 rebase; the last U0b commit
+/// removes it. There is only one mode now: Rust.
+enum E2EERustMode: Sendable, Equatable {
+    case authoritative
+
+    static func resolve(
+        env: [String: String] = ProcessInfo.processInfo.environment,
+        defaults: UserDefaults = .standard
+    ) -> E2EERustMode { .authoritative }
+}
+
+/// Still named by `ZaloEngine+Chat.swift` (resend log) until the beta.9 rebase; use
+/// `ZaloE2EEManager.cipherType`.
+enum E2EEShadow {
+    static func cipherType(_ cipherB64: String) -> String { ZaloE2EEManager.cipherType(cipherB64) }
 }

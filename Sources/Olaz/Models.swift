@@ -140,8 +140,6 @@ struct Message: Identifiable, Hashable, Codable {
     var isRecalled: Bool = false
     var isForwarded: Bool = false
     var status: DeliveryStatus = .seen
-    /// Signal ciphertext this message travelled as (E2EE conversations only).
-    var e2ee: E2EEEnvelope?
 
     var isMine: Bool { senderId == User.me.id }
 

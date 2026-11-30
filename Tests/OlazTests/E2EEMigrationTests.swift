@@ -72,13 +72,13 @@ import OlazCore
             defer { try? FileManager.default.removeItem(at: dir) }
 
             let log = LogBox()
-            let mgr = ZaloE2EEManager(mode: .authoritative, logSink: { log.append($0) })
+            let mgr = ZaloE2EEManager(logSink: { log.append($0) })
             let out = await mgr.decryptEnvelopeIfNeeded(
                 Self.envelope(cipher, from: from, to: me, device: device, id: index), myUid: me, store: store)
             #expect(Self.content(out) == step["plaintext"] as? String, "step \(index)")
             #expect(await mgr.debugHasRustStore)
             #expect(log.lines.contains("e2ee: rust authoritative restored=true"), "step \(index)")
-            if E2EEShadow.cipherType(cipher) == "prekey" { prekeys += 1 }
+            if ZaloE2EEManager.cipherType(cipher) == "prekey" { prekeys += 1 }
             decrypted += 1
         }
         #expect(decrypted == 13)
@@ -95,7 +95,7 @@ import OlazCore
         let bob = try await signalInitOrRestore(savedJson: try sc.jsStore(before: last, of: "bob-test"))
         let bobDeviceAtAlice = 1, aliceDeviceAtBob = 2
 
-        let mgr = ZaloE2EEManager(mode: .authoritative, logSink: { _ in })
+        let mgr = ZaloE2EEManager(logSink: { _ in })
         // The message Bob sent before the last JS snapshot but never delivered: its skipped key came over.
         let late = try #require(sc.steps.first { ($0["plaintext"] as? String)?.contains("(late)") == true })
         let d1 = await mgr.decryptEnvelopeIfNeeded(
@@ -115,7 +115,7 @@ import OlazCore
         let persisted = try #require(try await store.getPreferenceString(key: ZaloE2EEManager.storePrefKey))
         #expect(JSONLossless.parseObject(Data(persisted.utf8))?["version"] as? Int == 1)
         await mgr.reset()
-        let relaunched = ZaloE2EEManager(mode: .authoritative, logSink: { _ in })
+        let relaunched = ZaloE2EEManager(logSink: { _ in })
         let next = try await bob.encryptCipher(remoteUid: "alice-test", device: UInt32(aliceDeviceAtBob), plaintext: Data("after relaunch".utf8))
         let d2 = await relaunched.decryptEnvelopeIfNeeded(
             Self.envelope(next.cipher, from: "bob-test", to: "alice-test", device: bobDeviceAtAlice, id: 2),

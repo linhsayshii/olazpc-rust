@@ -49,7 +49,7 @@ enum ResourceLocator {
         return nil
     }
 
-    /// A file inside a resource subdirectory, e.g. `url(for: "vendor/libsignal-protocol.js", in: "JSModules")`.
+    /// A file inside a resource subdirectory, e.g. `url(for: "zalo-zproto-sync.js", in: "JSModules")`.
     static func url(for relativePath: String, in subdirectory: String) -> URL? {
         guard let dir = url(forSubdirectory: subdirectory) else { return nil }
         let url = dir.appendingPathComponent(relativePath)
