@@ -481,6 +481,7 @@ enum ZaloWebKitMigrator {
             var senderName: String
         }
         var previewsByConv: [String: PreviewSeed] = [:]
+        var ignoredPreviewRows = 0
         let msgFields: Set<String> = ["message"]
 
         if let sid = storeMap["preview_message"] {
@@ -529,8 +530,9 @@ enum ZaloWebKitMigrator {
                     nameLookup: nameLookup
                 ) {
                     previewText = ZaloWireParser.previewLabel(for: stored.kindTag, text: stored.text)
-                } else if previewText.isEmpty {
-                    previewText = "[Tin nhắn]"
+                } else {
+                    ignoredPreviewRows += 1
+                    if previewText.isEmpty { previewText = "[Tin nhắn]" }
                 }
                 if let existing = previewsByConv[convId], existing.tsMs > tsMs {
                     return
@@ -549,6 +551,7 @@ enum ZaloWebKitMigrator {
         var lowestRecordID: Int64?
         var fetchedMsgRows = 0
         var latestMsgPreviewFallback: [String: PreviewSeed] = [:]
+        var ignoredMsgRows = 0
 
         if let msgSid = storeMap["message"], initialMessageLimit > 0 {
             var batch: [StoredMessage] = []
@@ -556,13 +559,18 @@ enum ZaloWebKitMigrator {
             forEachRecordDescending(db: db, storeId: msgSid, beforeRecordID: Int64.max, limit: initialMessageLimit) { recId, raw in
                 fetchedMsgRows += 1
                 lowestRecordID = recId
-                guard let stored = parseZdbMessageRow(
+                let stored: StoredMessage
+                switch parseZdbMessageRow(
                     raw: raw,
                     keyUnits: keyUnits,
                     myUid: myUid,
                     selfConvId: selfConvId,
                     nameLookup: nameLookup
-                ) else { return }
+                ) {
+                case .message(let m): stored = m
+                case .ignored: ignoredMsgRows += 1; return
+                case .skipped: return
+                }
 
                 batch.append(stored)
                 importedMessagesCount += 1
@@ -683,8 +691,9 @@ enum ZaloWebKitMigrator {
         let pCount = profiles.count
         let gCount = groups.count
         let mCount = importedMessagesCount
+        let ignored = "\(ignoredMsgRows)/\(ignoredPreviewRows)"
         await MainActor.run {
-            EngineLog.shared.write("webkit-migrate: phase1 convs=\(cCount) profiles=\(pCount) groups=\(gCount) msgs=\(mCount) more=\(hasMoreMessages) in \(elapsedMs)ms")
+            EngineLog.shared.write("webkit-migrate: phase1 convs=\(cCount) profiles=\(pCount) groups=\(gCount) msgs=\(mCount) ignored=\(ignored) more=\(hasMoreMessages) in \(elapsedMs)ms")
         }
 
         return BootstrapMigrationResult(
@@ -741,6 +750,7 @@ enum ZaloWebKitMigrator {
 
         var cursor = startBeforeRecordID
         var totalImported = 0
+        var totalIgnored = 0
         let t0 = Date()
 
         while !Task.isCancelled {
@@ -752,14 +762,16 @@ enum ZaloWebKitMigrator {
             forEachRecordDescending(db: db, storeId: msgSid, beforeRecordID: cursor, limit: chunkSize) { recId, raw in
                 chunkRows += 1
                 nextCursor = recId
-                if let stored = parseZdbMessageRow(
+                switch parseZdbMessageRow(
                     raw: raw,
                     keyUnits: keyUnits,
                     myUid: myUid,
                     selfConvId: selfConvId,
                     nameLookup: nameLookup
                 ) {
-                    batch.append(stored)
+                case .message(let stored): batch.append(stored)
+                case .ignored: totalIgnored += 1
+                case .skipped: break
                 }
             }
 
@@ -773,8 +785,9 @@ enum ZaloWebKitMigrator {
                 try? await store.setPreferenceString(key: donePrefKey, value: "1")
                 let secs = String(format: "%.2f", Date().timeIntervalSince(t0))
                 let finalCount = totalImported
+                let ignored = totalIgnored
                 await MainActor.run {
-                    EngineLog.shared.write("webkit-migrate: phase2 completed imported=\(finalCount) in \(secs)s")
+                    EngineLog.shared.write("webkit-migrate: phase2 completed imported=\(finalCount) ignored=\(ignored) in \(secs)s")
                 }
                 break
             } else {
@@ -818,17 +831,56 @@ enum ZaloWebKitMigrator {
         return (convId, profiles[convId]?.avatar ?? "", 0)
     }
 
+    /// What one migrated `message` row became.
+    enum ZdbRowOutcome {
+        case message(StoredMessage)
+        /// Not a message row Olaz keeps (undecodable, no conversation, own `g<self>` echo).
+        case skipped
+        /// A message row the wire parser ignored (counted in the log, shape only).
+        case ignored
+    }
+
     private static func parseZdbMessageRow(
         raw: UnsafeRawBufferPointer,
         keyUnits: [UInt16],
         myUid: String,
         selfConvId: String,
         nameLookup: ((String) -> (name: String, avatar: String)?)?
-    ) -> StoredMessage? {
+    ) -> ZdbRowOutcome {
         let msgFields: Set<String> = ["message"]
         guard let obj = decodeCloneRecord(raw, xorDecryptFields: msgFields, xorKeyUnits: keyUnits) else {
-            return nil
+            return .skipped
         }
+        return parseZdbMessage(obj, myUid: myUid, selfConvId: selfConvId, nameLookup: nameLookup)
+    }
+
+    /// One decoded `message` row (`decodeCloneRecord`) as a stored message, through `olaz-wire`.
+    static func parseZdbMessage(
+        _ obj: [String: Any],
+        myUid: String,
+        selfConvId: String,
+        nameLookup: ((String) -> (name: String, avatar: String)?)?
+    ) -> ZdbRowOutcome {
+        guard let row = zdbMessageWire(obj, myUid: myUid, selfConvId: selfConvId) else { return .skipped }
+        if case .message(_, let stored) = ZaloWireParser.parseWireMessage(
+            row.wire,
+            myUid: myUid,
+            fallbackConvId: row.convId,
+            isGroupHint: row.isGroup,
+            selfConvId: selfConvId,
+            nameLookup: nameLookup
+        ) {
+            return .message(stored)
+        }
+        return .ignored
+    }
+
+    /// The wire-message shape of one decoded `message` row: the fields the live parser reads, from the zdb columns.
+    static func zdbMessageWire(
+        _ obj: [String: Any],
+        myUid: String,
+        selfConvId: String
+    ) -> (wire: [String: Any], convId: String, isGroup: Bool)? {
         let rawToUid = JSONLossless.string(obj["toUid"] ?? obj["convId"])
         let isGrp = ZaloWireParser.isGroupId(rawToUid)
         let convId: String = {
@@ -877,18 +929,7 @@ enum ZaloWebKitMigrator {
         if let mentions = obj["mentions"] as? [[String: Any]], !mentions.isEmpty {
             wire["mentions"] = mentions
         }
-
-        if case .message(_, let stored) = ZaloWireParser.parseWireMessage(
-            wire,
-            myUid: myUid,
-            fallbackConvId: convId,
-            isGroupHint: effectiveGroup,
-            selfConvId: selfConvId,
-            nameLookup: nameLookup
-        ) {
-            return stored
-        }
-        return nil
+        return (wire, convId, effectiveGroup)
     }
 
     private static func loadObjectStoreIds(db: OpaquePointer) -> [String: Int64] {

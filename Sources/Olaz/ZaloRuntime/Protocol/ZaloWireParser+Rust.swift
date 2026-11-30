@@ -29,6 +29,17 @@ extension ZaloWireParser {
         let options: WireOptions
     }
 
+    /// `root` with every NaN / ±Infinity number replaced by `NSNull`. `JSONSerialization` refuses non-finite numbers,
+    /// and the WebKit clone decoder returns them as `Double` (a JS `NaN` in a migrated row).
+    static func replacingNonFiniteNumbers(_ node: Any) -> Any {
+        switch node {
+        case let dict as [String: Any]: return dict.mapValues { replacingNonFiniteNumbers($0) }
+        case let arr as [Any]: return arr.map { replacingNonFiniteNumbers($0) }
+        case let n as NSNumber where CFNumberIsFloatType(n) && !n.doubleValue.isFinite: return NSNull()
+        default: return node
+        }
+    }
+
     /// Serializes `root` and pre-resolves contact names (the Swift `nameLookup` closure runs here, on the caller).
     static func rustBatchInput(
         _ root: Any,
@@ -39,6 +50,7 @@ extension ZaloWireParser {
         isGroupHint: Bool?,
         nameLookup: ((String) -> (name: String, avatar: String)?)?
     ) -> RustBatchInput? {
+        let root = JSONSerialization.isValidJSONObject(root) ? root : replacingNonFiniteNumbers(root)
         guard JSONSerialization.isValidJSONObject(root),
               let data = try? JSONSerialization.data(withJSONObject: root),
               let json = String(data: data, encoding: .utf8) else { return nil }
