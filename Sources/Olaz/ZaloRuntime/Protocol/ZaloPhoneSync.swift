@@ -841,29 +841,83 @@ enum ZaloSyncProtobufParser {
     /// then `params.msg.vi` (or `en`) with each `%N$s` filled from `highLightsV2[N-1].dpn`, then title, then
     /// description. Empty lets the wire parser fall back to "Thông báo hệ thống".
     static func chatInfoText(content: String, attach: ProtoAttach?) -> String {
-        if !content.isEmpty && !content.hasPrefix("{") { return content }
-        guard let attach else { return "" }
-        let params = attach.params.data(using: .utf8).flatMap { JSONLossless.parseObject($0) }
-        let text = infoTemplateText(params)
-        if !text.isEmpty { return text }
-        return attach.title.isEmpty ? attach.description : attach.title
+        infoLineText(content: content, template: attach.flatMap { jsonObject($0.params) }, attach: attach)
     }
 
-    /// Official `qi` (`sync2-data-encoder`, shared-worker.cfeba43a9a8e4e40dda3.js byte 211735): `msg.vi` (or `en`) with
-    /// each `%N$s` filled from `highLightsV2[N-1].dpn` (or `highLights`). Empty when there is no template.
-    static func infoTemplateText(_ template: [String: Any]?) -> String {
-        guard let msg = template?["msg"] as? [String: Any] else { return "" }
+    /// An object, or a JSON string holding one.
+    static func jsonObject(_ value: Any?) -> [String: Any]? {
+        if let dict = value as? [String: Any] { return dict }
+        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), text.hasPrefix("{"),
+              let data = text.data(using: .utf8) else { return nil }
+        return JSONLossless.parseObject(data)
+    }
+
+    /// Text of an info line, in the official order (`sync2-data-encoder` `$i`): the content string, then the template
+    /// (`infoTemplate`), then title, then description. A template that still has a `%N$s` after filling gives way to
+    /// title / description, else shows with the placeholder stripped. Empty lets the wire parser fall back to
+    /// "Thông báo hệ thống".
+    static func infoLineText(content: String, template: [String: Any]?, attach: ProtoAttach?) -> String {
+        if !content.isEmpty && !content.hasPrefix("{") { return content }
+        let filled = infoTemplate(template)
+        if let filled, !filled.unresolved { return filled.text }
+        let fallback = attach.map { $0.title.isEmpty ? $0.description : $0.title } ?? ""
+        if !fallback.isEmpty { return fallback }
+        guard let filled else { return "" }
+        return filled.text
+            .replacingOccurrences(of: #"%\d+\$s"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `msg.vi` (or `en`; `msg` may be a JSON string) with every `%N$s` filled from highlight N: its `dpn`, or for an
+    /// empty `dpn` with a `ts`, that date as the official info line shows it (`infoLineDate`). Highlights come from
+    /// `highLightsV2`, or `highLights` when that is missing or empty. Official: sync text `qi` (shared-worker byte
+    /// 211735) and the message-info renderer `renderMsg` / `_renderItemReplace` (compact-app-pc byte 144445).
+    /// `unresolved` = a `%N$s` is left. Nil without a template.
+    static func infoTemplate(_ template: [String: Any]?) -> (text: String, unresolved: Bool)? {
+        guard let msg = jsonObject(template?["msg"]) else { return nil }
         let vi = (msg["vi"] as? String) ?? ""
         var text = vi.isEmpty ? ((msg["en"] as? String) ?? "") : vi
-        guard !text.isEmpty else { return "" }
-        let highlights = (template?["highLightsV2"] ?? template?["highLights"]) as? [Any] ?? []
+        guard !text.isEmpty else { return nil }
+        let v2 = template?["highLightsV2"] as? [Any] ?? []
+        let highlights = v2.isEmpty ? (template?["highLights"] as? [Any] ?? []) : v2
         for (index, item) in highlights.enumerated() {
-            guard let name = (item as? [String: Any])?["dpn"] as? String, !name.isEmpty else { continue }
-            if let range = text.range(of: "%\(index + 1)$s") {
-                text.replaceSubrange(range, with: name)
-            }
+            guard let entry = item as? [String: Any] else { continue }
+            let value: String? = {
+                if let dpn = entry["dpn"] as? String, !dpn.isEmpty { return dpn }
+                if let ts = entry["ts"] as? NSNumber, CFGetTypeID(ts) != CFBooleanGetTypeID(), ts.int64Value > 0 {
+                    return infoLineDate(ms: ts.int64Value)
+                }
+                return nil
+            }()
+            if let value { text = text.replacingOccurrences(of: "%\(index + 1)$s", with: value) }
         }
-        return text
+        return (text, text.range(of: #"%\d+\$s"#, options: .regularExpression) != nil)
+    }
+
+    /// A highlight date as the official message-info line renders it (`_renderItemReplace`, compact-app-pc byte 144445:
+    /// `toLocaleStringWithFormat(ts, "<weekday>, <day> Tháng <month><year> lúc <hour>:<minute>", "vi-VI",
+    /// {weekday: long, day / month / hour / minute: 2-digit}, {isAutoReplaceYear})`, byte 4599649). On Zalo PC's
+    /// Electron 22 (ICU 71.1): "Thứ Sáu, 27 Tháng 11 lúc 07:25"; the year (", 2025") only when it is not this year.
+    static func infoLineDate(ms: Int64, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .weekday], from: date)
+        let weekdays = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
+        let weekday = weekdays[((c.weekday ?? 1) - 1 + 7) % 7]
+        let year = (c.year ?? 0) == calendar.component(.year, from: now) ? "" : ", \(c.year ?? 0)"
+        func two(_ n: Int?) -> String { String(format: "%02d", n ?? 0) }
+        return "\(weekday), \(two(c.day)) Tháng \(two(c.month))\(year) lúc \(two(c.hour)):\(two(c.minute))"
+    }
+
+    /// Official `!pcItem`: a missing, null or empty `pcItem` is none.
+    static func hasPcItem(_ params: [String: Any]) -> Bool {
+        switch params["pcItem"] {
+        case nil, is NSNull: return false
+        case let s as String: return !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        default: return true
+        }
     }
 
     /// `proto.Sync2.Message.msgType` `Webcontent` (24) and `WebcontentV2` (53): zinstant messages.
@@ -876,12 +930,8 @@ enum ZaloSyncProtobufParser {
     /// (compact-app-pc.cfeba43a9a8e4e40dda3.js byte 150354 `zt`, collapse rule in module g7V2 at byte 15491109). Olaz keeps these
     /// messages as such info lines, since the phone shows them.
     static func zinstantInfoTemplate(_ attach: ProtoAttach?) -> [String: Any]? {
-        guard let raw = attach?.params.trimmingCharacters(in: .whitespacesAndNewlines), raw.hasPrefix("{"),
-              let params = raw.data(using: .utf8).flatMap({ JSONLossless.parseObject($0) }),
-              params["pcItem"] == nil else { return nil }
-        let custom: [String: Any]? = (params["customMsg"] as? [String: Any]) ?? (params["customMsg"] as? String)
-            .flatMap { $0.data(using: .utf8) }.flatMap { JSONLossless.parseObject($0) }
-        guard let custom, custom["msg"] is [String: Any] else { return nil }
+        guard let params = jsonObject(attach?.params), !hasPcItem(params),
+              let custom = jsonObject(params["customMsg"]), jsonObject(custom["msg"]) != nil else { return nil }
         return custom
     }
 
@@ -894,8 +944,7 @@ enum ZaloSyncProtobufParser {
     static func zinstantReminderId(_ template: [String: Any]) -> String? {
         for case let action as [String: Any] in template["actions"] as? [Any] ?? [] {
             guard let type = action["actionType"] as? String, reminderInfoActionTypes.contains(type) else { continue }
-            let data = (action["actionData"] as? [String: Any]) ?? (action["actionData"] as? String)
-                .flatMap { $0.data(using: .utf8) }.flatMap { JSONLossless.parseObject($0) }
+            let data = jsonObject(action["actionData"])
             for key in ["eventId", "topicId"] {
                 let id = JSONLossless.string(data?[key])
                 if !id.isEmpty, id != "0" { return id }
@@ -907,11 +956,7 @@ enum ZaloSyncProtobufParser {
     /// Text of such a zinstant info line, in the official order (`sync2-data-encoder` `$i`, Webcontent case): the
     /// content string, then the `customMsg` template (`Wi` / `qi`), then title, then description.
     static func zinstantInfoText(content: String, attach: ProtoAttach?, template: [String: Any]) -> String {
-        if !content.isEmpty && !content.hasPrefix("{") { return content }
-        let text = infoTemplateText(template)
-        if !text.isEmpty { return text }
-        guard let attach else { return "" }
-        return attach.title.isEmpty ? attach.description : attach.title
+        infoLineText(content: content, template: template, attach: attach)
     }
 
     static func buildChatMessage(
@@ -1032,8 +1077,11 @@ enum ZaloSyncProtobufParser {
             nameLookup: nameLookup
         )
         if case .message(var chatMsg, var stored) = parsedEvent {
-            // A reminder info line gets the official "Xem" (opens that reminder), drawn as a notice line with an alarm icon.
-            if let zinstantInfo, let reminderId = zinstantReminderId(zinstantInfo) {
+            // A group reminder info line gets the official "Xem" (opens that reminder), drawn as a notice line with an
+            // alarm icon. Group only: the official client fetches a reminder by id (`getDetailReminder`,
+            // `/api/board/topic/getReminder`, compact-app-pc byte 15175521) only for groups (byte 236769, 17604521); a 1-1
+            // reminder opens from its local board (`getGroupTopicV2`, byte 11979772, filled from `/api/board/oneone/list`).
+            if let zinstantInfo, ZaloWireParser.isGroupId(convId), let reminderId = zinstantReminderId(zinstantInfo) {
                 chatMsg.kind = .notice(symbol: "alarm", text: chatMsg.text)
                 chatMsg.cardButtons = [CardButton(ref: CardButton.reminderOpenRef(reminderId), label: "Xem")]
                 stored = ZaloWireParser.encodeChatMessage(chatMsg, clientId: stored.clientId) ?? stored
@@ -1142,14 +1190,19 @@ struct SyncShapeStats: Sendable {
     }
 
     /// An object, or a JSON string holding one.
-    private static func objectValue(_ value: Any?) -> [String: Any]? {
-        if let dict = value as? [String: Any] { return dict }
-        return (value as? String).flatMap { object($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    private static func objectValue(_ value: Any?) -> [String: Any]? { ZaloSyncProtobufParser.jsonObject(value) }
+
+    /// `none` / `json` / `text`: the shape of the content string.
+    private static func contentKind(_ content: String) -> String {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "none" }
+        return trimmed.hasPrefix("{") || trimmed.hasPrefix("[") ? "json" : "text"
     }
 
     /// Webcontent params one level down: whether `pcItem` is there (the official importer needs it), the `type` /
     /// `layoutType` / `collapse` / `forceShowMsgInfo` values, the keys of `customMsg`, `customMsg.msg`, the
-    /// `customMsg.highLightsV2` entries and `item`, and `customMsg.actions[].actionType` with its `actionData` keys.
+    /// `customMsg.highLightsV2` entries and `item`, `customMsg.actions[].actionType` with its `actionData` keys, the
+    /// content shape and whether the attach has a title.
     private static func zinstantShape(of proto: ZaloSyncProtobufParser.ProtoMsg) -> String {
         guard let attach = proto.metaData?.attaches.first,
               let params = object(attach.params.trimmingCharacters(in: .whitespacesAndNewlines)) else {
@@ -1160,7 +1213,7 @@ struct SyncShapeStats: Sendable {
         let highlights = (custom?["highLightsV2"] ?? custom?["highLights"]) as? [Any] ?? []
         let actions = (custom?["actions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
         return [
-            "pc=\(params["pcItem"] == nil ? 0 : 1)",
+            "pc=\(ZaloSyncProtobufParser.hasPcItem(params) ? 1 : 0)",
             "ztype=\(scalar(params["type"]))",
             "layout=\(scalar(params["layoutType"]))",
             "collapse=\(scalar(params["collapse"]))",
@@ -1171,6 +1224,8 @@ struct SyncShapeStats: Sendable {
             "act=\(keyList(actions.compactMap { ($0["actionType"] ?? $0["actionId"]) as? String }))",
             "actdata=\(keyList(actions.flatMap { keys(objectValue($0["actionData"] ?? $0["data"])) }))",
             "item=\(keyList(keys(objectValue(params["item"]))))",
+            "content=\(contentKind(proto.content))",
+            "title=\(attach.title.isEmpty ? 0 : 1)",
         ].joined(separator: " ")
     }
 
@@ -1195,11 +1250,7 @@ struct SyncShapeStats: Sendable {
 
     private static func shape(of proto: ZaloSyncProtobufParser.ProtoMsg) -> String {
         let attaches = proto.metaData?.attaches ?? []
-        let content: String = {
-            let trimmed = proto.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { return "none" }
-            return trimmed.hasPrefix("{") || trimmed.hasPrefix("[") ? "json" : "text"
-        }()
+        let content = contentKind(proto.content)
         guard let attach = attaches.first else {
             return "attach=0 action=- keys=- ids=- data=- content=\(content)"
         }

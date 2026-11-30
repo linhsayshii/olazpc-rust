@@ -1016,8 +1016,17 @@ import Testing
         #expect(decoded.kind == built.0.kind)
         #expect(decoded.cardButtons == built.0.cardButtons)
 
-        let oneToOne = #"{"type":1,"collapse":1,"customMsg":{"msg":{"vi":"x"},"actions":[{"actionType":"action.open.grouptopic.detail","actionData":{"topicId":"7402"}}]},"item":{}}"#
-        #expect(try build(oneToOne, globalId: "7502").0.cardButtons == [CardButton(ref: CardButton.reminderOpenRef("7402"), label: "Xem")])
+        let topic = #"{"type":1,"collapse":1,"customMsg":{"msg":{"vi":"x"},"actions":[{"actionType":"action.open.grouptopic.detail","actionData":{"topicId":"7402"}}]},"item":{}}"#
+        #expect(try build(topic, globalId: "7502").0.cardButtons == [CardButton(ref: CardButton.reminderOpenRef("7402"), label: "Xem")])
+
+        // 1-1: the official client opens a 1-1 reminder from its local board (`/api/board/oneone/list`), not through
+        // `getReminder`, which Olaz's detail sheet uses; so a 1-1 reminder line gets no "Xem".
+        let oneToOne = try #require(ZaloSyncProtobufParser.buildChatMessage(
+            from: Self.syncAttachMessage(msgType: 24, globalId: "7505", content: text, params: group),
+            convId: "555", senderUid: "555", senderName: "Thành viên A", senderAvatar: nil, isMine: false, myUid: "999"
+        ))
+        #expect(oneToOne.0.kind == .system)
+        #expect(oneToOne.0.cardButtons.isEmpty)
 
         // Reminder wording without actions, and the "create a reminder" prompt: info lines without "Xem".
         let noActions = #"{"type":1,"collapse":1,"customMsg":{"msg":{"vi":"x"},"highLightsV2":[{"dpn":"Họp nhóm","ts":1760000000000}]},"item":{}}"#
@@ -1027,6 +1036,62 @@ import Testing
             #expect(plain.0.kind == .system)
             #expect(plain.0.cardButtons.isEmpty)
         }
+    }
+
+    /// Date of a `type: 1` highlight with a `ts`, as the official message-info line renders it (`_renderItemReplace`,
+    /// compact-app-pc byte 144445, on Zalo PC's Electron 22 / ICU 71): weekday, 2-digit day and month, year only when
+    /// not the current one, 24-hour 2-digit time.
+    @Test func infoLineDateMatchesOfficialFormat() throws {
+        let tz = try #require(TimeZone(identifier: "Asia/Ho_Chi_Minh"))
+        func ms(_ y: Int, _ mo: Int, _ d: Int, _ h: Int, _ mi: Int) throws -> Int64 {
+            var c = Calendar(identifier: .gregorian)
+            c.timeZone = tz
+            let date = try #require(c.date(from: DateComponents(year: y, month: mo, day: d, hour: h, minute: mi)))
+            return Int64(date.timeIntervalSince1970 * 1000)
+        }
+        let now = Date(timeIntervalSince1970: Double(try ms(2026, 11, 30, 12, 0)) / 1000)
+        #expect(ZaloSyncProtobufParser.infoLineDate(ms: try ms(2026, 11, 27, 7, 25), now: now, timeZone: tz) == "Thứ Sáu, 27 Tháng 11 lúc 07:25")
+        #expect(ZaloSyncProtobufParser.infoLineDate(ms: try ms(2026, 3, 2, 9, 5), now: now, timeZone: tz) == "Thứ Hai, 02 Tháng 03 lúc 09:05")
+        #expect(ZaloSyncProtobufParser.infoLineDate(ms: try ms(2026, 11, 22, 0, 5), now: now, timeZone: tz) == "Chủ Nhật, 22 Tháng 11 lúc 00:05")
+        #expect(ZaloSyncProtobufParser.infoLineDate(ms: try ms(2025, 12, 31, 23, 59), now: now, timeZone: tz) == "Thứ Tư, 31 Tháng 12, 2025 lúc 23:59")
+    }
+
+    /// The info-line template: a `ts` highlight with an empty `dpn` becomes the official date; every occurrence of each
+    /// `%N$s` is filled; an empty `highLightsV2` does not hide `highLights`; `msg` may be a JSON string. A placeholder left
+    /// unfilled falls back to title / description, else is stripped. `pcItem: null` / `""` count as no `pcItem`.
+    @Test func sync2InfoTemplateFillsDatesAndFallsBack() throws {
+        func build(_ msgType: Int32 = 24, content: String = "", params: String, title: String = "") throws -> ChatMessage {
+            try #require(ZaloSyncProtobufParser.buildChatMessage(
+                from: Self.syncAttachMessage(msgType: msgType, globalId: "7601", content: content, params: params, title: title),
+                convId: "g123", senderUid: "555", senderName: "A", senderAvatar: nil, isMine: false, myUid: "999"
+            )).0
+        }
+        let ts: Int64 = 1_772_417_100_000
+        let date = ZaloSyncProtobufParser.infoLineDate(ms: ts)
+        #expect(!date.isEmpty)
+
+        let dated = try build(params: #"{"type":1,"customMsg":{"msg":{"vi":"Nhắc hẹn: %1$s - %2$s"},"highLightsV2":[{"dpn":"Họp nhóm","type":1},{"dpn":"","type":1,"ts":\#(ts)}]},"item":{}}"#)
+        #expect(dated.kind == .system)
+        #expect(dated.text == "Nhắc hẹn: Họp nhóm - \(date)")
+
+        // ChatInfo (20) shares the template: same date fill.
+        let info = try build(20, params: #"{"msg":{"vi":"Nhắc hẹn: %1$s - %2$s"},"highLightsV2":[{"dpn":"Họp nhóm","type":1},{"dpn":"","type":1,"ts":\#(ts)}]}"#)
+        #expect(info.text == "Nhắc hẹn: Họp nhóm - \(date)")
+
+        // Unfilled placeholder: title, else the template with the placeholder stripped.
+        let partial = #"{"type":1,"customMsg":{"msg":{"vi":"%1$s tạo %2$s"},"highLightsV2":[{"dpn":"Thành viên A"}]},"item":{}}"#
+        #expect(try build(params: partial, title: "Tiêu đề thẻ").text == "Tiêu đề thẻ")
+        #expect(try build(params: partial).text == "Thành viên A tạo")
+        #expect(try build(20, params: #"{"msg":{"vi":"%1$s tạo %2$s"},"highLightsV2":[{"dpn":"Thành viên A"}]}"#).text == "Thành viên A tạo")
+
+        // Every occurrence; `highLights` behind an empty `highLightsV2`; `msg` as a JSON string.
+        #expect(try build(params: #"{"type":1,"customMsg":{"msg":{"vi":"%1$s và %1$s"},"highLightsV2":[{"dpn":"A"}]},"item":{}}"#).text == "A và A")
+        #expect(try build(params: #"{"type":1,"customMsg":{"msg":{"vi":"%1$s đã tham gia"},"highLightsV2":[],"highLights":[{"dpn":"A"}]},"item":{}}"#).text == "A đã tham gia")
+        #expect(try build(params: #"{"type":1,"customMsg":{"msg":"{\"vi\":\"%1$s đã tham gia\"}","highLightsV2":[{"dpn":"A"}]},"item":{}}"#).text == "A đã tham gia")
+
+        // `pcItem` null or "" is no `pcItem`.
+        #expect(try build(content: "Thông báo", params: #"{"type":1,"pcItem":null,"customMsg":{"msg":{"vi":"x"}},"item":{}}"#).kind == .system)
+        #expect(try build(content: "Thông báo", params: #"{"type":1,"pcItem":"","customMsg":{"msg":{"vi":"x"}},"item":{}}"#).kind == .system)
     }
 
     /// engine.log statistics of a phone sync: message types and attach shapes, never values, ids or text.
@@ -1070,11 +1135,16 @@ import Testing
         var stats = SyncShapeStats()
         stats.record(msg, kindTag: "text", text: msg.content)
         let lines = stats.logLines()
-        #expect(lines.contains("sync-v2: msg zinstant type=24 kind=text n=1 reminder=1 friend=0 pc=0 ztype=3 layout=1 collapse=true force=- cmsg=actions,highLightsV2,msg msg=en,vi hl=dpn,ts,uid act=action.open.calendar.event actdata=entry,eventId item=layout"))
+        #expect(lines.contains("sync-v2: msg zinstant type=24 kind=text n=1 reminder=1 friend=0 pc=0 ztype=3 layout=1 collapse=true force=- cmsg=actions,highLightsV2,msg msg=en,vi hl=dpn,ts,uid act=action.open.calendar.event actdata=entry,eventId item=layout content=text title=0"))
         let all = lines.joined(separator: "\n")
         for leaked in ["123456789", "Bạn", "7401", "Họp nhóm", "1760000000000"] {
             #expect(!all.contains(leaked), "leaked \(leaked)")
         }
+
+        // `pcItem: null` is no `pcItem`; an attach title is flagged, not logged.
+        var nullPc = SyncShapeStats()
+        nullPc.record(Self.syncAttachMessage(msgType: 24, globalId: "7402", content: "", params: #"{"type":2,"pcItem":null,"customMsg":{"msg":{"vi":"x"}}}"#, title: "Tiêu đề"), kindTag: "system", text: "")
+        #expect(nullPc.logLines().contains("sync-v2: msg zinstant type=24 kind=system n=1 reminder=0 friend=0 pc=0 ztype=2 layout=- collapse=- force=- cmsg=msg msg=vi hl=- act=- actdata=- item=- content=none title=1"))
     }
 
     @Test func e2eSessionGCMAndCTRUrlParsingAndDecryption() throws {
