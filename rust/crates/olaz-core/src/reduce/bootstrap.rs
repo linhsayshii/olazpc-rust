@@ -415,7 +415,7 @@ pub(crate) fn reduce_bootstrap(state: &mut CoreState, input: Input, out: &mut Re
                 .and_then(Value::as_array)
                 .map(Vec::len);
             out.effects.push(Effect::EngineLog(format!(
-                "bootstrap: self-cloud page={} msgs={}",
+                "history: self-cloud bootstrap page={} msgs={}",
                 if payload.is_some() { "some" } else { "none" },
                 msgs.unwrap_or(0)
             )));
