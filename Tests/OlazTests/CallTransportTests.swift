@@ -636,6 +636,20 @@ private final class CallHarness {
         #expect(picker.members(matching: "xyz").isEmpty)
     }
 
+    @Test func groupCallDetailPicksOnlyTheRequestedGroupAndLeavesTheCoreMirrorAlone() {
+        let map: [String: Any] = [
+            "g500701": ["memVerList": ["3001001_0"]],
+            "500702": ["memVerList": ["3001002_0"]],
+            "500703": "not an object",
+        ]
+        #expect((ZaloEngine.groupCallDetail(cleanGrid: "500701", gridInfoMap: map)?["memVerList"] as? [String]) == ["3001001_0"])
+        #expect((ZaloEngine.groupCallDetail(cleanGrid: "500702", gridInfoMap: map)?["memVerList"] as? [String]) == ["3001002_0"])
+        #expect(ZaloEngine.groupCallDetail(cleanGrid: "500703", gridInfoMap: map) == nil)
+        #expect(ZaloEngine.groupCallDetail(cleanGrid: "500799", gridInfoMap: map) == nil)
+        #expect(ZaloEngine.groupCallDetail(cleanGrid: "", gridInfoMap: map) == nil)
+        #expect(ZaloEngine.groupCallDetail(cleanGrid: "500701", gridInfoMap: nil) == nil)
+    }
+
     @Test func confirmWithoutRendererStillClosesPicker() {
         let engine = ZaloEngine()
         let picker = GroupCallPicker(id: "t", adding: false, video: true, groupName: "G", maxSelectable: 2,
