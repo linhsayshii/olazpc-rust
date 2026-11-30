@@ -885,7 +885,13 @@ fn apply_fetched_history_page(
     };
 
     let snap = state.identity_snapshot();
-    let page_shape = is_self.then(|| history_page_shape(&page_obj, before_msg_id));
+    let page_shape = is_self.then(|| {
+        format!(
+            "{} {}",
+            history_page_shape(&page_obj, before_msg_id),
+            history_rows_shape(&page_obj)
+        )
+    });
     let (server_has_more, last_msg_id) = page_paging(&page_obj);
     let events = parse_batch_events(
         &Value::Object(page_obj),
@@ -918,6 +924,7 @@ fn apply_fetched_history_page(
         out.dirty.insert(DirtyKey::MessageMeta);
     }
     if let Some(shape) = page_shape {
+        let shape = format!("{shape} events={}", history_events_shape(&events, conv_id));
         let window = state.messages.windows.get(conv_id).map_or(0, Vec::len);
         let more = state.messages.has_more_history.get(conv_id).copied();
         out.effects.push(Effect::EngineLog(format!(
@@ -946,6 +953,62 @@ fn apply_fetched_history_page(
     );
 
     pass1.new_visible_count
+}
+
+/// The rows of a history page for the engine log: `msgType` counts and the field names they carry.
+fn history_rows_shape(page: &Map<String, Value>) -> String {
+    let rows = page
+        .get("data")
+        .and_then(|d| d.get("groupMsgs"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut types: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut keys: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for row in rows {
+        let Some(obj) = row.as_object() else {
+            *types.entry("<not-object>".to_owned()).or_default() += 1;
+            continue;
+        };
+        let t = olaz_wire::lossless::string(obj.get("msgType"));
+        *types
+            .entry(if t.is_empty() { "<none>".to_owned() } else { t })
+            .or_default() += 1;
+        keys.extend(obj.keys().map(String::as_str));
+    }
+    let types: Vec<String> = types.into_iter().map(|(t, n)| format!("{t}:{n}")).collect();
+    format!(
+        "types={} rowkeys={}",
+        types.join(","),
+        keys.into_iter().collect::<Vec<_>>().join(",")
+    )
+}
+
+/// What the parse made of a page: event kind and whether it targets `conv_id`, a group or another chat.
+fn history_events_shape(events: &[ParsedWireEvent], conv_id: &str) -> String {
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for ev in events {
+        let key = match ev {
+            ParsedWireEvent::Message(m, _) if m.conversation_id == conv_id => {
+                "message:self".to_owned()
+            }
+            ParsedWireEvent::Message(m, _) if m.conversation_id.starts_with('g') => {
+                "message:group".to_owned()
+            }
+            ParsedWireEvent::Message(..) => "message:other".to_owned(),
+            other => format!("{other:?}")
+                .split([' ', '(', '{'])
+                .next()
+                .unwrap_or("?")
+                .to_owned(),
+        };
+        *counts.entry(key).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .map(|(k, n)| format!("{k}:{n}"))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// A history page's `hasMore` (when present) and `lastMsgId`.
