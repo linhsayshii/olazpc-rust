@@ -95,7 +95,9 @@ actor ZaloE2EEManager {
     func reset() async {
         if configuredMode == .shadow, !shadowStats.isIdle || shadowStats.snapshot != E2EEShadowStats.Snapshot() {
             logSink(shadowStats.summaryLine)
+            if let lifetime = shadowStats.lifetimeSnapshot { logSink(lifetime.summaryLine) }
         }
+        shadowStats.detachLifetime()
         let oldRuntime = runtime
         runtime = nil
         await oldRuntime?.close()
@@ -408,6 +410,7 @@ actor ZaloE2EEManager {
         guard !uid.isEmpty, !Task.isCancelled else { return }
         await loadPersistedThreads(store: store)
         guard !Task.isCancelled else { return }
+        attachShadowLifetime(store: store)
         if loadedUid == uid, registrationId > 0, runtime != nil || rust != nil { return }
         if effectiveMode == .authoritative, await prepareRust(uid: uid, store: store) { return }
         guard !Task.isCancelled else { return }
@@ -435,6 +438,15 @@ actor ZaloE2EEManager {
                 EngineLog.shared.write("e2ee: init error \(msg)")
             }
         }
+    }
+
+    /// Shadow mode: cumulative verdicts go to `e2ee-shadow-lifetime.json` beside the account's
+    /// `history.sqlite3` (U0b flip evidence); the launch line is logged once per account.
+    private func attachShadowLifetime(store: ZaloSQLiteStore?) {
+        guard effectiveMode == .shadow, let store else { return }
+        let url = URL(fileURLWithPath: store.path).deletingLastPathComponent()
+            .appendingPathComponent(E2EEShadowLifetime.fileName)
+        if let line = shadowStats.attachLifetime(at: url) { logSink(line) }
     }
 
     /// Rust-authoritative init: restores (or generates) the Rust store from the same preference key
@@ -1388,7 +1400,8 @@ actor ZaloE2EEManager {
             return .text(String(decoding: bytes, as: UTF8.self))
         }
         guard let rt = runtime else { return nil }
-        let shadow = await beginShadow(runtime: rt, senderUid: senderUid, device: dev, cipher: cipher)
+        let bucket = E2EEShadow.bucket(own: senderUid == uid, cipher: cipher)
+        let shadow = await beginShadow(runtime: rt, senderUid: senderUid, device: dev, cipher: cipher, bucket: bucket)
         let res = try? await rt.callAsync("ZaloE2EE.pc.decryptCipher", [
             .string(uid),
             .string(senderUid),
@@ -1415,7 +1428,7 @@ actor ZaloE2EEManager {
             case .number(let n)?: js = E2EEShadow.jsPlain(number: n)
             case nil: js = .failed
             }
-            finishShadow(shadow, js: js, format: format, type: E2EEShadow.cipherType(cipher))
+            finishShadow(shadow, js: js, format: format, type: E2EEShadow.cipherType(cipher), bucket: bucket)
         }
         return plain
     }
@@ -1432,13 +1445,13 @@ actor ZaloE2EEManager {
 
     /// Starts the Rust decrypt of the same cipher against the store JS has right now (before its own
     /// decrypt). Runs detached on the blocking pool; never throws into the caller.
-    private func beginShadow(runtime rt: JSRuntime, senderUid: String, device: Int, cipher: String)
+    private func beginShadow(runtime rt: JSRuntime, senderUid: String, device: Int, cipher: String, bucket: String)
         async -> Task<Result<Data, Error>, Never>? {
         guard effectiveMode == .shadow, device >= 0 else { return nil }
         let stats = shadowStats
-        guard stats.tryBegin() else { return nil }
+        guard stats.tryBegin(bucket: bucket) else { return nil }
         guard let snapshot = await jsSnapshot(runtime: rt) else {
-            stats.abandon()
+            stats.abandon(bucket: bucket)
             return nil
         }
         return Task.detached(priority: .utility) {
@@ -1451,13 +1464,15 @@ actor ZaloE2EEManager {
         }
     }
 
-    private func finishShadow(_ task: Task<Result<Data, Error>, Never>, js: E2EEShadowJS, format: String, type: String) {
+    private func finishShadow(
+        _ task: Task<Result<Data, Error>, Never>, js: E2EEShadowJS, format: String, type: String, bucket: String
+    ) {
         let stats = shadowStats
         let sink = logSink
         Task.detached(priority: .utility) {
             let verdict = E2EEShadow.classify(js: js, rust: await task.value, format: format)
             if let line = E2EEShadow.logLine(verdict, type: type) { sink(line) }
-            stats.finish(verdict)
+            if let lifetimeLine = stats.finish(verdict, bucket: bucket) { sink(lifetimeLine) }
         }
     }
 
