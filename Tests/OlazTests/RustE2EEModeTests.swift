@@ -15,17 +15,22 @@ private let aliceUid = "alice_uid"
 private let bobUid = "bob_uid"
 
 /// A JS peer ("Bob", PC device 2) that can encrypt to Alice's PC bundle and decrypt her ciphers.
+/// `uid: aliceUid` makes it Alice's own other device (an own-device copy).
 private struct JSPeer {
     let rt: JSRuntime
+    var uid = bobUid
 
-    static func make(toward aliceStoreJSON: String) async throws -> JSPeer {
+    static func make(toward aliceStoreJSON: String, uid: String = bobUid) async throws -> JSPeer {
         let rt = try JSRuntime(name: "test-bob-6c")
         try await rt.loadModule("vendor/libsignal-protocol.js")
         try await rt.loadModule("zalo-e2ee.js")
-        _ = try await rt.callAsync("ZaloE2EE.pc.initOrRestore", [.string(bobUid), .string("")])
+        _ = try await rt.callAsync("ZaloE2EE.pc.initOrRestore", [.string(uid), .string("")])
         let parsed = try #require(JSONLossless.parseObject(Data(aliceStoreJSON.utf8)))
         let spk = try #require((parsed["signedPreKeys"] as? [String: Any])?["1"] as? [String: Any])
-        let pk = try #require((parsed["preKeys"] as? [String: Any])?["1"] as? [String: Any])
+        // The lowest one-time prekey still unused (an earlier peer consumed id 1).
+        let preKeys = try #require(parsed["preKeys"] as? [String: Any])
+        let pkId = try #require(preKeys.keys.compactMap(Int.init).min())
+        let pk = try #require(preKeys[String(pkId)] as? [String: Any])
         let identity = try #require(parsed["identity"] as? [String: Any])
         let regId = try #require(parsed["registrationId"])
         let bundle = ZaloE2EEManager.nativeToJSValue([
@@ -35,18 +40,18 @@ private struct JSPeer {
                 "signature": spk["signature"] as Any,
                 "spKey": ["id": 1, "key": spk["pubKey"] as Any],
             ],
-            "opKey": ["id": 1, "key": pk["pubKey"] as Any],
+            "opKey": ["id": pkId, "key": pk["pubKey"] as Any],
         ])
         let res = try await rt.callAsync(
-            "ZaloE2EE.pc.processPreKeyBundle", [.string(bobUid), .string(aliceUid), .number(2), bundle])
+            "ZaloE2EE.pc.processPreKeyBundle", [.string(uid), .string(aliceUid), .number(2), bundle])
         #expect(res["ok"]?.boolValue == true)
-        return JSPeer(rt: rt)
+        return JSPeer(rt: rt, uid: uid)
     }
 
     func encrypt(_ text: String) async throws -> (cipher: String, type: Int) {
         let r = try await rt.callAsync(
             "ZaloE2EE.pc.encryptCipher",
-            [.string(bobUid), .string(aliceUid), .number(2), .string(text), .string("string")])
+            [.string(uid), .string(aliceUid), .number(2), .string(text), .string("string")])
         return (try #require(r["cipher"]?.stringValue), try #require(r["type"]?.intValue))
     }
 
@@ -58,12 +63,13 @@ private struct JSPeer {
     }
 }
 
-private func envelope(_ cipher: String, id: Int) -> ZaloJSONBox {
+/// `from: "0"` is how an own-device copy arrives (the sender is this account).
+private func envelope(_ cipher: String, id: Int, from: String = bobUid, platformType: Int = 2) -> ZaloJSONBox {
     ZaloJSONBox([
         "data": [
             "msgs": [[
-                "msgId": "\(id)", "cliMsgId": "\(id)", "uidFrom": bobUid, "idTo": aliceUid,
-                "msgType": "webchat", "ts": 1_795_000_000_000 + id, "paramsExt": ["platformType": 2],
+                "msgId": "\(id)", "cliMsgId": "\(id)", "uidFrom": from, "idTo": aliceUid,
+                "msgType": "webchat", "ts": 1_795_000_000_000 + id, "paramsExt": ["platformType": platformType],
                 "content": cipher,
             ]]
         ]
@@ -127,7 +133,7 @@ private func converse(_ mgr: ZaloE2EEManager, store: ZaloSQLiteStore, idBase: In
         #expect(persisted == (await mgr.debugExportJSStore()))
 
         // Shapes only: no plaintext, cipher, uid, key material in any line.
-        let shadowLines = log.lines.filter { $0.hasPrefix("e2ee-shadow:") }
+        let shadowLines = log.lines.filter { $0.hasPrefix("e2ee-shadow:") && !$0.hasPrefix("e2ee-shadow: lifetime") }
         #expect(shadowLines.count == 2)
         #expect(shadowLines.contains("e2ee-shadow: match type=prekey"))
         #expect(shadowLines.contains("e2ee-shadow: match type=whisper"))
@@ -241,12 +247,149 @@ private func converse(_ mgr: ZaloE2EEManager, store: ZaloSQLiteStore, idBase: In
 
         let stats = E2EEShadowStats()
         for v: E2EEShadowVerdict? in [.match, .match, .mismatch(reason: "x"), .bothFailed, nil] {
-            #expect(stats.tryBegin())
-            stats.finish(v)
+            #expect(stats.tryBegin(bucket: "peer.whisper"))
+            _ = stats.finish(v, bucket: "peer.whisper")
         }
         #expect(stats.snapshot == .init(matches: 2, mismatches: 1, errors: 1, skipped: 0, bothFailed: 1))
-        for _ in 0..<E2EEShadowStats.maxInFlight { #expect(stats.tryBegin()) }
-        #expect(!stats.tryBegin())
+        for _ in 0..<E2EEShadowStats.maxInFlight { #expect(stats.tryBegin(bucket: "peer.whisper")) }
+        #expect(!stats.tryBegin(bucket: "peer.whisper"))
         #expect(stats.snapshot.skipped == 1)
+        #expect(E2EEShadow.bucket(own: false, cipher: "AzMohGkIATAB") == "peer.prekey")
+        #expect(E2EEShadow.bucket(own: true, cipher: "ATMKIQUmoM6y") == "own.whisper")
+    }
+
+    // MARK: Lifetime evidence (U0b phase 1)
+
+    private static func tempLifetimeURL() throws -> (dir: URL, url: URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-e2ee-lifetime-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return (dir, dir.appendingPathComponent(E2EEShadowLifetime.fileName))
+    }
+
+    @Test func lifetimeRecordsPerBucketAndDecodesTolerantly() throws {
+        var lt = E2EEShadowLifetime()
+        let t0 = Date(timeIntervalSince1970: 1_795_000_000)
+        lt.record(.match, bucket: "peer.prekey", at: t0)
+        lt.record(.match, bucket: "peer.whisper", at: t0.addingTimeInterval(60))
+        lt.record(.mismatch(reason: "rust_error_crypto_protocol_invalidmessage"), bucket: "own.whisper", at: t0.addingTimeInterval(120))
+        lt.record(nil, bucket: "own.prekey", at: t0.addingTimeInterval(180))
+        lt.record(.bothFailed, bucket: "peer.whisper", at: t0.addingTimeInterval(240))
+        lt.recordSkip(bucket: "peer.whisper")
+
+        #expect(lt.buckets["peer.prekey"] == .init(matches: 1))
+        #expect(lt.buckets["peer.whisper"] == .init(matches: 1, bothFailed: 1, skipped: 1))
+        #expect(lt.buckets["own.whisper"] == .init(mismatches: 1))
+        #expect(lt.buckets["own.prekey"] == .init(errors: 1))
+        #expect(lt.mismatchReasons == ["rust_error_crypto_protocol_invalidmessage": 1])
+        #expect(lt.totals == .init(matches: 2, mismatches: 1, errors: 1, bothFailed: 1, skipped: 1))
+        #expect(lt.events == 5)
+        #expect(lt.since == "2026-11-18T11:06:40Z")
+        #expect(lt.last == "2026-11-18T11:10:40Z")
+        #expect(lt.lastMismatch == "2026-11-18T11:08:40Z")
+
+        let encoded = try JSONEncoder().encode(lt)
+        #expect(try JSONDecoder().decode(E2EEShadowLifetime.self, from: encoded) == lt)
+        // Older or partial files decode with zero defaults instead of being dropped.
+        #expect(try JSONDecoder().decode(E2EEShadowLifetime.self, from: Data("{}".utf8)) == E2EEShadowLifetime())
+        let partial = try JSONDecoder().decode(
+            E2EEShadowLifetime.self, from: Data(#"{"buckets":{"peer.prekey":{"matches":3}}}"#.utf8))
+        #expect(partial.buckets["peer.prekey"] == .init(matches: 3))
+
+        let line = lt.summaryLine
+        #expect(line.hasPrefix("e2ee-shadow: lifetime matches=2 mismatches=1 errors=1 bothFailed=1 skipped=1 "))
+        for bucket in ["peer.prekey=m1/x0/e0", "peer.whisper=m1/x0/e0", "own.prekey=m0/x0/e1", "own.whisper=m0/x1/e0"] {
+            #expect(line.contains(bucket))
+        }
+        #expect(line.contains("reasons=rust_error_crypto_protocol_invalidmessage:1"))
+        #expect(line.contains("since=2026-11-18T11:06:40Z last=2026-11-18T11:10:40Z"))
+        // Every standard bucket is listed even before it has events.
+        #expect(E2EEShadowLifetime().summaryLine
+            == "e2ee-shadow: lifetime matches=0 mismatches=0 errors=0 bothFailed=0 skipped=0 "
+            + "peer.prekey=m0/x0/e0 peer.whisper=m0/x0/e0 own.prekey=m0/x0/e0 own.whisper=m0/x0/e0 reasons=- since=- last=-")
+    }
+
+    @Test func lifetimeSurvivesRestartAndLogsPeriodically() throws {
+        let (dir, url) = try Self.tempLifetimeURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let first = E2EEShadowStats()
+        #expect(first.attachLifetime(at: url)?.hasPrefix("e2ee-shadow: lifetime matches=0 ") == true)
+        #expect(first.attachLifetime(at: url) == nil)  // same file: no reload, no second line
+        for verdict: E2EEShadowVerdict in [.match, .match, .mismatch(reason: "plaintext_differs")] {
+            #expect(first.tryBegin(bucket: "peer.whisper"))
+            _ = first.finish(verdict, bucket: "peer.whisper")
+        }
+        #expect(FileManager.default.fileExists(atPath: url.path))
+
+        // A new launch reads the file and keeps counting.
+        let second = E2EEShadowStats()
+        let launchLine = try #require(second.attachLifetime(at: url))
+        #expect(launchLine.hasPrefix("e2ee-shadow: lifetime matches=2 mismatches=1 "))
+        #expect(second.snapshot == E2EEShadowStats.Snapshot())  // per-launch counters start at zero
+        var periodic: [Int] = []
+        for i in 4...(2 * E2EEShadowLifetime.logEvery) {
+            #expect(second.tryBegin(bucket: "peer.prekey"))
+            if second.finish(.match, bucket: "peer.prekey") != nil { periodic.append(i) }
+        }
+        #expect(periodic == [E2EEShadowLifetime.logEvery, 2 * E2EEShadowLifetime.logEvery])
+        let reread = try #require(E2EEShadowLifetime.load(from: url))
+        #expect(reread.totals.matches == 2 * E2EEShadowLifetime.logEvery - 1)
+        #expect(reread.totals.mismatches == 1)
+
+        // After detaching (logout) nothing more is written to that account's file.
+        second.detachLifetime()
+        #expect(second.tryBegin(bucket: "peer.prekey"))
+        _ = second.finish(.match, bucket: "peer.prekey")
+        #expect(E2EEShadowLifetime.load(from: url) == reread)
+
+        // A corrupt file starts a fresh record instead of failing the launch.
+        try Data("{not json".utf8).write(to: url)
+        #expect(E2EEShadowStats().attachLifetime(at: url)?.hasPrefix("e2ee-shadow: lifetime matches=0 ") == true)
+    }
+
+    @Test func shadowModePersistsLifetimeNextToTheAccountStore() async throws {
+        let (dir, store) = try Self.makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = LogBox()
+        let mgr = ZaloE2EEManager(mode: .shadow, logSink: { log.append($0) })
+        _ = try await converse(mgr, store: store, idBase: 400)
+
+        // Own-device copy: Alice's other device ("0" sender) opens a session to this PC and sends.
+        let aliceJSON = try #require(try await store.getPreferenceString(key: ZaloE2EEManager.storePrefKey))
+        let phone = try await JSPeer.make(toward: aliceJSON, uid: aliceUid)
+        let own = try await phone.encrypt("Own copy secret-G")
+        let d3 = await mgr.decryptEnvelopeIfNeeded(
+            envelope(own.cipher, id: 403, from: "0", platformType: 1), myUid: aliceUid, store: store)
+        #expect(content(d3) == "Own copy secret-G")
+        await mgr.shadowStats.waitUntilIdle()
+
+        // Launch line before any decrypt.
+        #expect(log.lines.first { $0.hasPrefix("e2ee-shadow: lifetime ") }?.hasPrefix("e2ee-shadow: lifetime matches=0 ") == true)
+        let url = dir.appendingPathComponent(E2EEShadowLifetime.fileName)
+        let lt = try #require(E2EEShadowLifetime.load(from: url))
+        #expect(lt.buckets["peer.prekey"]?.matches == 1)
+        #expect(lt.buckets["peer.whisper"]?.matches == 1)
+        #expect(lt.buckets["own.prekey"]?.matches == 1)
+        #expect(lt.totals.mismatches == 0 && lt.totals.errors == 0)
+
+        // Shapes only on disk too: no uid, plaintext or key material.
+        let onDisk = try String(contentsOf: url, encoding: .utf8)
+        for secret in ["secret-", "Hello", "Own copy", bobUid, aliceUid] {
+            #expect(!onDisk.contains(secret))
+        }
+
+        // Next launch on the same account: the launch line carries the earlier evidence.
+        await mgr.reset()
+        let relaunchLog = LogBox()
+        let next = ZaloE2EEManager(mode: .shadow, logSink: { relaunchLog.append($0) })
+        await next.prepare(uid: aliceUid, store: store)
+        #expect(relaunchLog.lines.contains { $0.hasPrefix("e2ee-shadow: lifetime matches=3 mismatches=0 errors=0 ") })
+
+        // Authoritative mode keeps no shadow evidence.
+        let (dir2, store2) = try Self.makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir2) }
+        let rustMgr = ZaloE2EEManager(mode: .authoritative, logSink: { _ in })
+        await rustMgr.prepare(uid: aliceUid, store: store2)
+        #expect(!FileManager.default.fileExists(atPath: dir2.appendingPathComponent(E2EEShadowLifetime.fileName).path))
     }
 }
