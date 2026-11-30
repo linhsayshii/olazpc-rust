@@ -39,6 +39,130 @@ enum E2EEShadowVerdict: Equatable, Sendable {
     case mismatch(reason: String)
 }
 
+/// Cumulative shadow verdicts for one account, kept in `e2ee-shadow-lifetime.json` next to the account's
+/// `history.sqlite3` so the flip evidence survives `engine.log` rotation and restarts (U0b). Shapes only:
+/// counts per bucket (`peer` = 1-1 from another user, `own` = a copy from this account's other device;
+/// `prekey` / `whisper` cipher type), mismatch reason classes and UTC times. No uid, key or plaintext.
+struct E2EEShadowLifetime: Codable, Equatable, Sendable {
+    struct Bucket: Codable, Equatable, Sendable {
+        var matches = 0
+        var mismatches = 0
+        /// Shadow plumbing failures (task failure, snapshot export failure), not a Rust verdict.
+        var errors = 0
+        var bothFailed = 0
+        var skipped = 0
+
+        init(matches: Int = 0, mismatches: Int = 0, errors: Int = 0, bothFailed: Int = 0, skipped: Int = 0) {
+            self.matches = matches
+            self.mismatches = mismatches
+            self.errors = errors
+            self.bothFailed = bothFailed
+            self.skipped = skipped
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            matches = try c.decodeIfPresent(Int.self, forKey: .matches) ?? 0
+            mismatches = try c.decodeIfPresent(Int.self, forKey: .mismatches) ?? 0
+            errors = try c.decodeIfPresent(Int.self, forKey: .errors) ?? 0
+            bothFailed = try c.decodeIfPresent(Int.self, forKey: .bothFailed) ?? 0
+            skipped = try c.decodeIfPresent(Int.self, forKey: .skipped) ?? 0
+        }
+
+        static func + (a: Bucket, b: Bucket) -> Bucket {
+            Bucket(matches: a.matches + b.matches, mismatches: a.mismatches + b.mismatches, errors: a.errors + b.errors,
+                   bothFailed: a.bothFailed + b.bothFailed, skipped: a.skipped + b.skipped)
+        }
+    }
+
+    static let fileName = "e2ee-shadow-lifetime.json"
+    static let standardBuckets = ["peer.prekey", "peer.whisper", "own.prekey", "own.whisper"]
+    /// A `e2ee-shadow: lifetime` line is logged every this many recorded verdicts (plus at launch).
+    static let logEvery = 20
+
+    var version = 1
+    /// UTC ISO 8601 time of the first / latest recorded verdict and of the latest mismatch.
+    var since: String?
+    var last: String?
+    var lastMismatch: String?
+    var buckets: [String: Bucket] = [:]
+    /// Mismatch reason class -> count (`plaintext_differs`, `js_failed_rust_ok`, `rust_error_<kind>`).
+    var mismatchReasons: [String: Int] = [:]
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        since = try c.decodeIfPresent(String.self, forKey: .since)
+        last = try c.decodeIfPresent(String.self, forKey: .last)
+        lastMismatch = try c.decodeIfPresent(String.self, forKey: .lastMismatch)
+        buckets = try c.decodeIfPresent([String: Bucket].self, forKey: .buckets) ?? [:]
+        mismatchReasons = try c.decodeIfPresent([String: Int].self, forKey: .mismatchReasons) ?? [:]
+    }
+
+    var totals: Bucket { buckets.values.reduce(Bucket(), +) }
+
+    /// Recorded verdicts (skips are not verdicts).
+    var events: Int {
+        let t = totals
+        return t.matches + t.mismatches + t.errors + t.bothFailed
+    }
+
+    /// `verdict == nil` is a shadow plumbing error.
+    mutating func record(_ verdict: E2EEShadowVerdict?, bucket: String, at date: Date) {
+        var b = buckets[bucket] ?? Bucket()
+        let stamp = Self.stamp(date)
+        switch verdict {
+        case .match?: b.matches += 1
+        case .bothFailed?: b.bothFailed += 1
+        case .mismatch(let reason)?:
+            b.mismatches += 1
+            mismatchReasons[reason, default: 0] += 1
+            lastMismatch = stamp
+        case nil: b.errors += 1
+        }
+        buckets[bucket] = b
+        if since == nil { since = stamp }
+        last = stamp
+    }
+
+    mutating func recordSkip(bucket: String) {
+        buckets[bucket, default: Bucket()].skipped += 1
+    }
+
+    /// `e2ee-shadow: lifetime ...`; each bucket is `m<matches>/x<mismatches>/e<errors>`.
+    var summaryLine: String {
+        let t = totals
+        let names = Self.standardBuckets + buckets.keys.filter { !Self.standardBuckets.contains($0) }.sorted()
+        let perBucket = names.map { name -> String in
+            let b = buckets[name] ?? Bucket()
+            return "\(name)=m\(b.matches)/x\(b.mismatches)/e\(b.errors)"
+        }.joined(separator: " ")
+        let reasons = mismatchReasons.isEmpty ? "-"
+            : mismatchReasons.keys.sorted().map { "\($0):\(mismatchReasons[$0] ?? 0)" }.joined(separator: ",")
+        return "e2ee-shadow: lifetime matches=\(t.matches) mismatches=\(t.mismatches) errors=\(t.errors) "
+            + "bothFailed=\(t.bothFailed) skipped=\(t.skipped) \(perBucket) reasons=\(reasons) "
+            + "since=\(since ?? "-") last=\(last ?? "-")"
+    }
+
+    /// `nil` when there is no file yet or it cannot be read (a fresh record is started then).
+    static func load(from url: URL) -> E2EEShadowLifetime? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
+
+    func write(to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(self).write(to: url, options: .atomic)
+    }
+
+    private static func stamp(_ date: Date) -> String {
+        date.formatted(Date.ISO8601FormatStyle(timeZone: .gmt))
+    }
+}
+
 /// Counters readable from the engine (`ZaloEngine.e2eeShadowCounters`). Thread safe.
 final class E2EEShadowStats: @unchecked Sendable {
     struct Snapshot: Equatable, Sendable {
@@ -58,8 +182,17 @@ final class E2EEShadowStats: @unchecked Sendable {
     private let lock = NSLock()
     private var counts = Snapshot()
     private var inFlight = 0
+    /// The account's lifetime record and its file, while attached (shadow mode, account prepared).
+    private var lifetime: E2EEShadowLifetime?
+    private var lifetimeURL: URL?
+    private var revision = 0
+    /// Serialises file writes; a write older than the last one written is dropped.
+    private let writeLock = NSLock()
+    private var writtenRevision = 0
 
     var snapshot: Snapshot { lock.withLock { counts } }
+
+    var lifetimeSnapshot: E2EEShadowLifetime? { lock.withLock { lifetime } }
 
     var summaryLine: String {
         let s = snapshot
@@ -67,11 +200,32 @@ final class E2EEShadowStats: @unchecked Sendable {
             + "skipped=\(s.skipped) bothFailed=\(s.bothFailed)"
     }
 
+    /// Loads (or starts) the lifetime record kept at `url` and returns its launch line;
+    /// `nil` when that file is already attached.
+    func attachLifetime(at url: URL) -> String? {
+        lock.withLock {
+            guard lifetimeURL != url else { return nil }
+            let loaded = E2EEShadowLifetime.load(from: url) ?? E2EEShadowLifetime()
+            lifetimeURL = url
+            lifetime = loaded
+            return loaded.summaryLine
+        }
+    }
+
+    /// Stops recording into the account's file (logout / account switch). Every verdict was already written.
+    func detachLifetime() {
+        lock.withLock {
+            lifetime = nil
+            lifetimeURL = nil
+        }
+    }
+
     /// Reserves a slot, or counts a skip and returns false.
-    func tryBegin() -> Bool {
+    func tryBegin(bucket: String) -> Bool {
         lock.withLock {
             if inFlight >= Self.maxInFlight {
                 counts.skipped += 1
+                lifetime?.recordSkip(bucket: bucket)
                 return false
             }
             inFlight += 1
@@ -79,20 +233,36 @@ final class E2EEShadowStats: @unchecked Sendable {
         }
     }
 
-    func finish(_ verdict: E2EEShadowVerdict?) {
-        lock.withLock {
-            inFlight -= 1
+    /// Records a verdict (`nil` = plumbing error) and persists the lifetime record. Returns the
+    /// `e2ee-shadow: lifetime` line every `E2EEShadowLifetime.logEvery` verdicts, for the caller to log.
+    @discardableResult
+    func finish(_ verdict: E2EEShadowVerdict?, bucket: String, now: Date = Date()) -> String? {
+        // The slot is released only after the write, so `waitUntilIdle` also means "on disk".
+        defer { lock.withLock { inFlight -= 1 } }
+        let pending: (E2EEShadowLifetime, URL, Int)? = lock.withLock {
             switch verdict {
             case .match?: counts.matches += 1
             case .bothFailed?: counts.bothFailed += 1
             case .mismatch?: counts.mismatches += 1
             case nil: counts.errors += 1
             }
+            guard var record = lifetime, let url = lifetimeURL else { return nil }
+            record.record(verdict, bucket: bucket, at: now)
+            lifetime = record
+            revision += 1
+            return (record, url, revision)
         }
+        guard let (record, url, rev) = pending else { return nil }
+        writeLock.withLock {
+            guard rev > writtenRevision else { return }
+            try? record.write(to: url)
+            writtenRevision = rev
+        }
+        return record.events % E2EEShadowLifetime.logEvery == 0 ? record.summaryLine : nil
     }
 
     /// Releases a slot for a job that never started because the snapshot was unavailable.
-    func abandon() { finish(nil) }
+    func abandon(bucket: String) { finish(nil, bucket: bucket) }
 
     var isIdle: Bool { lock.withLock { inFlight == 0 } }
 
@@ -109,9 +279,13 @@ extension ZaloEngine {
     /// Shadow-mode decrypt counters (matches / mismatches / errors), for a debug view or log line.
     var e2eeShadowCounters: E2EEShadowStats.Snapshot { e2eeManager.shadowStats.snapshot }
 
-    /// Writes the counters to the engine log (`e2ee-shadow: totals ...`).
+    /// The account's cumulative shadow evidence (`e2ee-shadow-lifetime.json`), while shadow mode is on.
+    var e2eeShadowLifetime: E2EEShadowLifetime? { e2eeManager.shadowStats.lifetimeSnapshot }
+
+    /// Writes the counters to the engine log (`e2ee-shadow: totals ...`, then `e2ee-shadow: lifetime ...`).
     func logE2EEShadowTotals() {
         EngineLog.shared.write(e2eeManager.shadowStats.summaryLine)
+        if let lifetime = e2eeShadowLifetime { EngineLog.shared.write(lifetime.summaryLine) }
     }
 }
 
@@ -123,6 +297,11 @@ enum E2EEShadow {
             return "unknown"
         }
         return first == 3 ? "prekey" : "whisper"
+    }
+
+    /// Lifetime bucket: `peer` (1-1 from another user) or `own` (this account's other device), then the cipher type.
+    static func bucket(own: Bool, cipher: String) -> String {
+        "\(own ? "own" : "peer").\(cipherType(cipher))"
     }
 
     /// Short, value-free class of a Rust failure: the `CoreError` case name.
