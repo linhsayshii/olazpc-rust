@@ -3433,4 +3433,57 @@ mod tests {
             crate::media::MEDIA_CANCELLED_TOKENS_CAP
         );
     }
+
+    /// Live check 30/11: a large file was refused with "vượt quá giới hạn 100 MB.". Same rule as
+    /// old Swift `sendFiles` (beta.7.1): `max(cloud.plan.fileLimit, 100 MB)` over the plan the
+    /// bootstrap loads. A free plan (or none yet) stays at 100 MB; a paid plan's limit is used.
+    #[test]
+    fn send_files_limit_follows_the_loaded_cloud_plan_like_old_swift() {
+        let big = 150 * 1_048_576;
+        let read_big = |op_id: u64| Input::MediaOutgoingFileRead {
+            op_id,
+            probe: OutgoingFileProbe {
+                exists: true,
+                is_dir: false,
+                readable: true,
+                size: big,
+                media_type: None,
+            },
+            now_ms: 1_700_000_090_000,
+        };
+        let send = |op_id: u64| Input::OpRequest {
+            op_id,
+            cmd: Command::SendFiles {
+                conv_id: "g3001016".into(),
+                paths: vec!["/tmp/big.zip".into()],
+                now_ms: 1_700_000_090_000,
+            },
+        };
+
+        // No plan loaded yet, then the free plan: 100 MB.
+        for plan in [None, Some(crate::cloud::CloudPlan::default_free(0))] {
+            let mut state = CoreState::default();
+            state.cloud.snapshot.plan = plan;
+            let _ = reduce(&mut state, send(1000));
+            let out = reduce(&mut state, read_big(1000));
+            assert_eq!(
+                outcome_of(&out, 1000),
+                Some(ComposerOutcome::Failed(
+                    "Tệp big.zip vượt quá giới hạn 100 MB.".to_owned()
+                ))
+            );
+        }
+
+        // A paid plan with a 1 GB limit lets the same file through to the upload.
+        let mut state = CoreState::default();
+        let mut paid = crate::cloud::CloudPlan::default_free(0);
+        paid.file_limit = 1_073_741_824;
+        state.cloud.snapshot.plan = Some(paid);
+        let _ = reduce(&mut state, send(1001));
+        let out = reduce(&mut state, read_big(1001));
+        assert!(matches!(
+            out.effects.as_slice(),
+            [Effect::MediaAllocClientId { op_id: 1001 }]
+        ));
+    }
 }
