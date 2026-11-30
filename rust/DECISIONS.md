@@ -537,8 +537,8 @@ Decision:
 Consequences:
 - All 14 ported `olaz-core` case domains pass (`notify` 11/11 with only approved 16.1 & 16.2 `known-diffs`, 214/214 cases total across 14 domains).
 
-## ADR-033: Legacy Swift protocol removal (beta.9) — DRAFT
-Status: proposed (2026-11-30). Inventory and proposed end state only; nothing is deleted yet. Base: `main` 4ec4d10 (beta.8). Ticket: `rust-core-plan/legacy-removal`.
+## ADR-033: Legacy Swift protocol removal (beta.9)
+Status: accepted (2026-11-30). The inventory below was written first (base `main` 4ec4d10, beta.8) and approved with the decisions in "Decisions taken"; "What landed" records the result and where it differs from the plan. Ticket: `rust-core-plan/legacy-removal`.
 
 Context: after U1b–U16 every domain's state and logic lives in `olaz-core`, and almost every endpoint has a typed twin in `olaz-api`. The Swift protocol layer is still in the tree: `ZaloAPIService*.swift` (13 files, 4,635 lines) and `ZaloWireParser*.swift` (3 files, 1,563 lines), plus engine code that only the pre-port path used. Rule for this work: no behavior change in the app, every recorded case replays, no new known-diffs.
 
@@ -636,7 +636,7 @@ Most remaining live-looking callers of `ZaloAPIService` are not live. They sit i
 5. Small pure helpers with heavy UI use (ids, `preferredName`, `AutoDelete.label` / `remaining`, cipher checks, `normalizedMsgType`, `stickerCDNURL`): decision C.
 6. UI and host types: `AutoDelete.options`, `PrivacyKey`, `ReportReason`, `QuickMessage` (+ `matches`), `GifItem`, `GroupLink`, `GroupPendingMember`, `BlockedUser`, `SendMessageResult`, `UploadedMediaResult`, `UploadedVideoResult`, `ZaloSessionSnapshot`, `ZaloPollState`, `ParsedWireEvent`, `ZaloJSONBox`.
 
-### Decisions needed (coordinator / user)
+### Decisions asked for (answered in "Decisions taken")
 - A. Uploads stay in Swift for beta.9 as ADR-031 says (recommended). Moving the plain photo/file/video builders into `olaz-api` is a later unit: it is a large, user-visible path.
 - B. Phone sync and the WebKit migrator still parse with the Swift `parseWireMessage`. Recommended: route both to `olaz-wire` (`parseWireEvent`) after a parity test that runs every Swift parser fixture through both; any difference stops the step and goes to the user, because a fix that only exists in one parser is a behavior change. Alternative: keep the Swift parser for these two hosts only (~750 lines stay).
 - C. The id and format helpers stay in Swift in one file, pinned to `olaz-wire` by a shared golden-vector test that both test suites read (recommended: they are called synchronously from views and loops, where an FFI call per call costs more than the function). Alternative: export them through UniFFI and route every caller.
@@ -655,4 +655,32 @@ Most remaining live-looking callers of `ZaloAPIService` are not live. They sit i
 | 6 | Phone-sync / migrator parser (decision B) | ~750 | medium–high |
 | 7 | Move the kept code to named files (media upload, voice-call protocol, id helpers, models), delete the emptied `ZaloAPIService*` / `ZaloWireParser*` files, update `CLAUDE.md`, `rust/MAP.md`, this ADR | small | low |
 
-Expected end state: no `ZaloAPIService*` or `ZaloWireParser*` file. Swift keeps about 2,800 protocol-adjacent lines: uploads (~1,700), voice-call signalling (~650), id/format helpers (~150), host and UI types (~250), and the global-id cache wrappers (~80). Every other endpoint and parse runs in `olaz-api` / `olaz-wire`, and every engine action goes through `olaz-core`.
+Expected end state (as planned; see "What landed"): no `ZaloAPIService*` or `ZaloWireParser*` file. Swift keeps about 2,800 protocol-adjacent lines: uploads (~1,700), voice-call signalling (~650), id/format helpers (~150), host and UI types (~250), and the global-id cache wrappers (~80). Every other endpoint and parse runs in `olaz-api` / `olaz-wire`, and every engine action goes through `olaz-core`.
+
+### Decisions taken (coordinator, 2026-11-30)
+- A. Uploads stay in Swift (ADR-031 host calls).
+- B. Phone sync and the WebKit migrator parse with `olaz-wire`, after a parity test over every Swift fixture plus the PR #47 / #50 sync2, zinstant and ChatInfo cases; any difference stops the step.
+- C. The id / format helpers stay in one Swift namespace, pinned to `olaz-wire` by shared golden vectors.
+- D. Privacy, quick messages, report, group note and GIF move to `olaz-api` (endpoints) and `olaz-core` (validation, Vietnamese texts, error mapping); Swift keeps only a view cache. Report, group note and GIF are stateless outcomes. Privacy and quick messages take option (1): core commands return the new value or outcome and Swift assigns it. Conditions: (a) the view cache is assigned only from core command results, with no Swift defaults, merging or validation; (b) if any `olaz-core` logic ever needs to read privacy or the quick-message list, that feature moves into `CoreState` with recorded cases.
+- E. Without a core an action is a no-op returning its neutral value. Tests that ran a fallback move to a started engine, or are deleted when a recorded case covers them (each deleted test is listed with its case in the commit message).
+- D6 (phone sync through `ingest_sync_batch`) and U0b (Rust-authoritative E2EE, JS runtime removal) are out of this ticket and listed in `rust/MAP.md`.
+
+### What landed
+Commits on `feat/legacy-removal`, one per step except 4 and 5, which share the regenerated bindings and the `olaz-api` test file:
+1. No-caller code deleted (876 Swift lines).
+2. Test-only Swift twins deleted with their tests (−938 source, −566 test lines); two missing fixtures were ported first (`received_friend_request_rows_keep_big_ids_and_default_message`, `fetch_reminder_responders_is_a_group_board_get`).
+3. No-core fallbacks removed (−2,845 / +416 source lines, the additions being the `guard let core` rewrites; incl. the helpers, state and API wrappers only they used, and `ZaloAPIService+Cloud.swift`). Kept on purpose: `dispatchCoreCommand`'s pre-start queue (production), the `CoreOfflineConversations` paths (Rust offline helpers, ADR-019), `pollCapabilities`' Rust pure fallback, the `ask` / `handlePins` mirror writes. Seven tests had run fallbacks: three moved to a started core (`AutoDeleteTests.pruneRemovesExpired`, two `TypingIndicatorTests`), four deleted with their covering cases named.
+4. Live duplicates routed: the E2EE `listParams` entry and the send (`e2ee_list_param_entry`, `CoreApi.sendE2eeMessage`), profile rows (`CoreApi.fetchProfileRows`), `EngineProbe` (core calls; its sticker-count audit line is gone because the sticker endpoints exist only inside the core).
+5. Privacy, quick messages, report, group note, GIF ported (decision D). Steps 4 and 5 together: Swift −714 / +161, Rust +1,519.
+6. `parseWireMessage` parses with `olaz-wire`; the 709-line Swift parser and its helpers are deleted (−772 Swift lines). Parity before the switch: 607 tests, 2,065 parses (2,028 through `ZaloPhoneSync`), 0 differences. Decision C golden file: `rust/crates/olaz-wire/tests/golden/helpers.json`.
+7. Remaining code moved to named files (no logic change): `ZaloSessionClient+Core.swift` (host types, the global-id cache wrappers, history / preload / profile / alias wrappers, the E2EE envelope), `ZaloMediaUpload.swift` + `ZaloMediaUpload+Video.swift` (uploads), `ZaloVoiceCallProtocol.swift` (call signalling), `AutoDelete.swift`, `BlockedUser.swift`, `GroupAdminModels.swift`, `ZaloEngine+{Gif,Privacy,QuickMessage,Report,GroupNote}.swift`. No `ZaloAPIService*` file is left.
+
+Where the result differs from the plan above:
+- `ZaloWireParser.swift` / `+Rust.swift` keep their names: the namespace now holds only the pinned helpers, the `StoredMessage` codec (`encodeChatMessage` / `decodeStoredMessage` / `serializeKind`, still a duplicate of `olaz-wire` `codec`, used by the phone-sync zinstant re-encode, `+Composer` and many tests) and the adapters to the Rust parser. Renaming the namespace touches hundreds of call sites for no behavior; left as a follow-up with the codec.
+- `reactionSpec`, `reactionIcon`, `reactionClientMsgType` and `ZaloEngine.mutateReactions` are not fallback-only: the core path's optimistic reaction overlay and `pinTopicParams` still use them. They stay (twins in `olaz-wire` `message`).
+- The `olaz-api` E2EE twin was behind Swift (`83fd6df`: `VERSION_MSG` 0/0, `iid` / `sender_iid` only when known, `retry`) and had no `msgType`; it was brought to the Swift behavior (Swift fixtures as Rust tests) before routing. No production Rust code called it before.
+- Step 5 commands run off the actor (`olaz-core` `features.rs`, `CoreEngine` methods in `olaz-ffi/src/features.rs`) instead of through `reduce`: nothing in `CoreState` reads them, so there is no ordering for the reducer to own (a deliberate exception to plan decision D9, condition (b) above). Their rules are unit-tested in `olaz-core`; there are no recorded cases. `QuickMessage.matches` (the composer's "/" suggestion filter) stays in Swift as view logic.
+- Not done, listed in `rust/MAP.md`: the `ZaloWebSocket` / `ZaloPhoneSync` test-only frame and mobile-sync parsers, the `ZaloCrypto` test-only helpers (kept on purpose: they are the golden source of `olaz-crypto`, ADR-005), and the `NativeNotifier` / `CallBridge` names the reachability pass reported (they are delegate / selector entry points; not touched).
+- No WebKit-migrator row went through the migrator in the parity run (only its zdb row shape, through the `NativeProtocolTests` fixture).
+- Engine log: the `e2ee send:` line now always says `error_code=0` (a non-zero code throws before it), and the no-msgId line no longer lists the response's data keys.
+Total against `main` 4ec4d10: `Sources/Olaz` and `Tests` about −6,600 net Swift lines; `rust/crates` +2,193 (of which about 600 lines are the golden JSON).
