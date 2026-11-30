@@ -808,6 +808,11 @@ enum ZaloSyncProtobufParser {
     /// `ChatInfo` (20) becomes a system line rather than `webchat`; the official importer
     /// (`syncMessage2SVMessage`) drops it, but the phone shows these events, so Olaz keeps them as info lines.
     static func wireMsgType(for syncMsgType: Int32) -> String {
+        knownWireMsgType(for: syncMsgType) ?? "webchat"
+    }
+
+    /// `wireMsgType`, or nil for a `msgType` missing from the official enum (it then imports as `webchat`).
+    static func knownWireMsgType(for syncMsgType: Int32) -> String? {
         switch syncMsgType {
         case chatInfoMsgType: return "chat.sys"
         case 0: return "webchat"
@@ -828,7 +833,7 @@ enum ZaloSyncProtobufParser {
         case 33: return "chat.delete"
         case 36: return "chat.undo"
         case 53: return "chat.webcontent.v2"
-        default: return "webchat"
+        default: return nil
         }
     }
 
@@ -872,6 +877,14 @@ enum ZaloSyncProtobufParser {
         guard proto.timestamp > 0 else { return nil }
         let rawMapped = wireMsgType(for: proto.msgType)
         let mappedType: String = {
+            // Reminder and new-friend sticker e-cards are recognised by their params (official `Vi` /
+            // `getDataReminder` / `isCardSticker`, see `ZaloWireParser.ecardMarkerStyle`), not by `msgType`:
+            // phone sync has delivered them as text. `ChatInfo` keeps its info line (e.g. "Bạn ghim nhắc hẹn …").
+            if proto.msgType != chatInfoMsgType, rawMapped != "chat.delete", rawMapped != "chat.undo",
+               let params = proto.metaData?.attaches.first?.params,
+               ZaloWireParser.ecardMarkerStyle(params: params) != nil {
+                return "chat.ecard"
+            }
             if proto.msgType == 0, let attType = proto.metaData?.attaches.first?.typeName, !attType.isEmpty {
                 return ZaloWireParser.normalizedMsgType(attType)
             }
@@ -972,6 +985,127 @@ enum ZaloSyncProtobufParser {
             return (chatMsg, stored)
         }
         return nil
+    }
+}
+
+/// Shape-only statistics of one phone → PC transfer, written to engine.log when stage 2 ends: how many messages of
+/// each `proto.Sync2.Message.msgType` became which kind (`dropped` = not imported), and for messages that end up as
+/// text / unsupported / e-card or whose type is not in `wireMsgType`, the attach shape: action name, `params` keys,
+/// `params.actions[].actionId`, keys of each action's `data`. Never values, ids or message text: tokens outside
+/// `[A-Za-z0-9._-]` (or with a run of 5+ digits) are masked. `reminder` / `friend` only count messages whose text uses
+/// the phone's reminder ("Nhắc hẹn:", "tạo nhắc hẹn mới") or new-friend ("vừa kết bạn", "Hãy gửi lời chào") wording.
+struct SyncShapeStats: Sendable {
+    private struct ShapeKey: Hashable, Sendable {
+        let msgType: Int32
+        let kindTag: String
+        let shape: String
+    }
+
+    private struct ShapeCount: Sendable {
+        var total = 0
+        var reminder = 0
+        var friend = 0
+    }
+
+    private struct TypeKind: Hashable, Sendable {
+        let msgType: Int32
+        let kindTag: String
+    }
+
+    private var typeKinds: [TypeKind: Int] = [:]
+    private var shapes: [ShapeKey: ShapeCount] = [:]
+
+    /// `kindTag` nil = the message was not imported (delete / undo / no timestamp).
+    mutating func record(_ proto: ZaloSyncProtobufParser.ProtoMsg, kindTag: String?, text: String) {
+        typeKinds[TypeKind(msgType: proto.msgType, kindTag: kindTag ?? "dropped"), default: 0] += 1
+        guard let kindTag else { return }
+        let unmapped = ZaloSyncProtobufParser.knownWireMsgType(for: proto.msgType) == nil
+        guard unmapped || ["text", "unsupported", "ecard"].contains(kindTag) else { return }
+        let key = ShapeKey(msgType: proto.msgType, kindTag: kindTag, shape: Self.shape(of: proto))
+        var count = shapes[key] ?? ShapeCount()
+        count.total += 1
+        if text.hasPrefix("Nhắc hẹn:") || text.contains("tạo nhắc hẹn mới") { count.reminder += 1 }
+        if text.contains("vừa kết bạn") || text.contains("Hãy gửi lời chào") { count.friend += 1 }
+        shapes[key] = count
+    }
+
+    mutating func merge(_ other: SyncShapeStats) {
+        for (key, n) in other.typeKinds { typeKinds[key, default: 0] += n }
+        for (key, count) in other.shapes {
+            var merged = shapes[key] ?? ShapeCount()
+            merged.total += count.total
+            merged.reminder += count.reminder
+            merged.friend += count.friend
+            shapes[key] = merged
+        }
+    }
+
+    /// One `msg types` line, then up to `maxShapes` `msg shape` lines, most frequent first.
+    func logLines(maxShapes: Int = 40) -> [String] {
+        guard !typeKinds.isEmpty else { return [] }
+        let types = typeKinds
+            .sorted { ($0.key.msgType, $0.key.kindTag) < ($1.key.msgType, $1.key.kindTag) }
+            .map { "\($0.key.msgType)>\($0.key.kindTag)=\($0.value)" }
+        var lines = ["sync-v2: msg types " + types.joined(separator: " ")]
+        let ranked = shapes.sorted { lhs, rhs in
+            if lhs.value.total != rhs.value.total { return lhs.value.total > rhs.value.total }
+            if lhs.key.msgType != rhs.key.msgType { return lhs.key.msgType < rhs.key.msgType }
+            return (lhs.key.kindTag, lhs.key.shape) < (rhs.key.kindTag, rhs.key.shape)
+        }
+        for (key, count) in ranked.prefix(maxShapes) {
+            lines.append("sync-v2: msg shape type=\(key.msgType) kind=\(key.kindTag) n=\(count.total) reminder=\(count.reminder) friend=\(count.friend) \(key.shape)")
+        }
+        if ranked.count > maxShapes {
+            lines.append("sync-v2: msg shapes shown=\(maxShapes) total=\(ranked.count)")
+        }
+        return lines
+    }
+
+    private static func token(_ raw: String) -> String {
+        let allowed = !raw.isEmpty && raw.count <= 48 && raw.unicodeScalars.allSatisfy { scalar in
+            (scalar.isASCII && CharacterSet.alphanumerics.contains(scalar)) || "._-".unicodeScalars.contains(scalar)
+        }
+        guard allowed, raw.range(of: "[0-9]{5,}", options: .regularExpression) == nil else { return "?" }
+        return raw
+    }
+
+    private static func keyList(_ keys: some Sequence<String>) -> String {
+        let cleaned = Array(Set(keys.map(token))).sorted()
+        guard !cleaned.isEmpty else { return "-" }
+        return cleaned.count > 12 ? cleaned.prefix(12).joined(separator: ",") + ",…" : cleaned.joined(separator: ",")
+    }
+
+    private static func object(_ text: String) -> [String: Any]? {
+        guard text.hasPrefix("{"), let data = text.data(using: .utf8) else { return nil }
+        return JSONLossless.parseObject(data)
+    }
+
+    private static func shape(of proto: ZaloSyncProtobufParser.ProtoMsg) -> String {
+        let attaches = proto.metaData?.attaches ?? []
+        let content: String = {
+            let trimmed = proto.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { return "none" }
+            return trimmed.hasPrefix("{") || trimmed.hasPrefix("[") ? "json" : "text"
+        }()
+        guard let attach = attaches.first else {
+            return "attach=0 action=- keys=- ids=- data=- content=\(content)"
+        }
+        let action = attach.action.isEmpty ? "-" : token(attach.action)
+        var keys = "-", ids = "-", dataKeys = "-"
+        if !attach.params.isEmpty {
+            if let params = object(attach.params.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                keys = keyList(params.keys)
+                let actions = (params["actions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+                ids = keyList(actions.compactMap { $0["actionId"] as? String })
+                dataKeys = keyList(actions.flatMap { entry -> [String] in
+                    if let dict = entry["data"] as? [String: Any] { return Array(dict.keys) }
+                    return (entry["data"] as? String).flatMap(object).map { Array($0.keys) } ?? []
+                })
+            } else {
+                keys = "<nonjson>"
+            }
+        }
+        return "attach=\(attaches.count) action=\(action) keys=\(keys) ids=\(ids) data=\(dataKeys) content=\(content)"
     }
 }
 

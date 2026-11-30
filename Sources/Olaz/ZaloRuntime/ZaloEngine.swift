@@ -273,6 +273,8 @@ final class ZaloEngine {
     @ObservationIgnored internal var syncAttemptedProfileUids: Set<String> = []
     @ObservationIgnored internal var syncStage2Progress = SyncStage2ProgressState()
     @ObservationIgnored internal var syncInitialEmptyDB = false
+    /// Shape-only msgType / attach statistics of the running phone sync (engine.log at stage-2 end).
+    @ObservationIgnored internal var syncShapeStats = SyncShapeStats()
     @ObservationIgnored internal let phoneSync = ZaloPhoneSyncCoordinator()
     @ObservationIgnored internal let e2eeManager: ZaloE2EEManager
     @ObservationIgnored internal var isTransferHidden = false
@@ -537,6 +539,7 @@ final class ZaloEngine {
         syncAttemptedProfileUids = []
         syncStage2Progress = SyncStage2ProgressState()
         syncInitialEmptyDB = false
+        syncShapeStats = SyncShapeStats()
         navigationRequest = nil
         conversationExtras = ConversationExtras()
         conversationActions = ConversationActionsState()

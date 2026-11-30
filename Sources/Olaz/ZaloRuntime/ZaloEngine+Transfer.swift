@@ -184,6 +184,7 @@ extension ZaloEngine {
         syncAttemptedProfileUids = []
         syncStage2Progress = SyncStage2ProgressState()
         syncInitialEmptyDB = false
+        syncShapeStats = SyncShapeStats()
         lastSyncConvFlushAt = .distantPast
         isTransferHidden = false
         phoneSyncStatusSignal = nil
@@ -571,6 +572,7 @@ extension ZaloEngine {
                         } else {
                             EngineLog.shared.write("sync-v2: stage2 done partitions=\(offset)/\(totalPartitions) msgs=\(cumulativeMessages)")
                         }
+                        for line in self.syncShapeStats.logLines() { EngineLog.shared.write(line) }
                         self.syncStage2Progress = SyncStage2ProgressState()
                         self.flushSyncedConversationsNow()
                         await self.persistConversationsToSQLite()
@@ -1263,6 +1265,7 @@ extension ZaloEngine {
             storedBatch.reserveCapacity(parsed.count)
             var latestByConv: [String: ChatMessage] = [:]
             var messagesByConv: [String: [ChatMessage]] = [:]
+            var shapeStats = SyncShapeStats()
 
             for item in parsed {
                 let effectiveSenderUid: String = {
@@ -1290,8 +1293,10 @@ extension ZaloEngine {
                         personMap[ZaloWireParser.stripUserPrefix(uid)]
                     }
                 ) else {
+                    shapeStats.record(item.proto, kindTag: nil, text: "")
                     continue
                 }
+                shapeStats.record(item.proto, kindTag: stored.kindTag, text: chatMsg.text)
                 storedBatch.append(stored)
                 messagesByConv[chatMsg.conversationId, default: []].append(chatMsg)
                 if latestByConv[chatMsg.conversationId] == nil
@@ -1299,8 +1304,9 @@ extension ZaloEngine {
                     latestByConv[chatMsg.conversationId] = chatMsg
                 }
             }
-            return (storedBatch: storedBatch, latestByConv: latestByConv, messagesByConv: messagesByConv)
+            return (storedBatch: storedBatch, latestByConv: latestByConv, messagesByConv: messagesByConv, shapeStats: shapeStats)
         }.value
+        syncShapeStats.merge(built.shapeStats)
 
         // 1. Persist all messages transactionally to SQLite on its dedicated actor.
         if !built.storedBatch.isEmpty {
