@@ -1,4 +1,4 @@
-//! `file_done` / `video_done` extraction and waiter bookkeeping.
+//! `file_done` / `video_done` / `photo_success` extraction and waiter bookkeeping.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -107,7 +107,8 @@ fn object_from(v: Option<&Value>) -> Option<Map<String, Value>> {
     }
 }
 
-/// `extractFileDoneEvents`: finds `file_done` / `video_done` controls/actions in a payload.
+/// `extractFileDoneEvents`: finds `file_done` / `video_done` / `photo_success` controls/actions
+/// in a payload (a photo's `fileId` is its upload `photoId`).
 pub fn extract_file_done_events(payload: &Map<String, Value>) -> Vec<FileDone> {
     let data_node: Map<String, Value> = match payload.get("data") {
         Some(Value::Object(m)) => m.clone(),
@@ -136,18 +137,34 @@ pub fn extract_file_done_events(payload: &Map<String, Value>) -> Vec<FileDone> {
     for item in candidates {
         let content = object_from(item.get("content")).unwrap_or_else(|| item.clone());
         let act_type = string_of(content.get("act_type").or_else(|| content.get("actType")));
-        if act_type != "file_done" && act_type != "video_done" {
+        let is_photo = act_type == "photo_success";
+        if act_type != "file_done" && act_type != "video_done" && !is_photo {
+            continue;
+        }
+        // Official `_processPhotoAsyncSuccessEvent` (Zalo PC 26.11.10 compact-app-pc @ 14564338)
+        // only takes `act: "photo"` items.
+        if is_photo && string_of(content.get("act")) != "photo" {
             continue;
         }
         let d_obj = object_from(content.get("data")).unwrap_or_else(|| content.clone());
         let file_id = string_of(d_obj.get("fileId").or_else(|| content.get("fileId")));
-        let nested = d_obj.get("data").and_then(Value::as_object);
-        let url = string_of(
-            nested
-                .and_then(|n| n.get("url"))
-                .or_else(|| d_obj.get("url"))
-                .or_else(|| d_obj.get("fileUrl")),
-        );
+        let url = if is_photo {
+            // `data: {thumb, org, hd}`; any one completes the photo (the official fills the
+            // missing ones from it). Prefer the HD upload, as `uploadAndSendE2EEPhoto` does.
+            ["hd", "org", "thumb"]
+                .iter()
+                .map(|k| string_of(d_obj.get(*k)))
+                .find(|u| !u.is_empty())
+                .unwrap_or_default()
+        } else {
+            let nested = d_obj.get("data").and_then(Value::as_object);
+            string_of(
+                nested
+                    .and_then(|n| n.get("url"))
+                    .or_else(|| d_obj.get("url"))
+                    .or_else(|| d_obj.get("fileUrl")),
+            )
+        };
         if !file_id.is_empty() && !url.is_empty() {
             results.push(FileDone { file_id, url });
         }

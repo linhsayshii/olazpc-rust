@@ -592,6 +592,28 @@ extension ZaloSessionClient {
         )
     }
 
+    /// The first non-empty URL among `keys` in an upload response's `data`. Each key is checked on
+    /// its own: an empty or null `normalUrl` must not hide a present `hdUrl` (official
+    /// `getDataFromRes`, Zalo PC 26.11.10 compact-app-pc @ 8567200, accepts an HD upload by
+    /// `photoId` + `hdUrl` alone).
+    static func firstUploadURL(in data: [String: Any], keys: [String]) -> String {
+        for key in keys {
+            let value = JSONLossless.string(data[key])
+            if !value.isEmpty { return value }
+        }
+        return ""
+    }
+
+    static let photoUploadURLKeys = ["normalUrl", "hdUrl", "rawUrl", "oriUrl"]
+
+    /// engine.log shape of a photo upload response: its `data` keys and what was found, never
+    /// the values.
+    static func e2eePhotoUploadShape(step: String, chunks: Int, data: [String: Any]) -> String {
+        let hasPhotoId = !JSONLossless.string(data["photoId"]).isEmpty
+        let hasURL = !firstUploadURL(in: data, keys: photoUploadURLKeys + ["thumbUrl"]).isEmpty
+        return "e2ee photo: upload step=\(step) chunks=\(chunks) keys=[\(data.keys.sorted().joined(separator: ", "))] photo_id=\(hasPhotoId) url=\(hasURL)"
+    }
+
     /// Official `sendMsgPhotoAsync` `prmE2EE` JSON payload encrypted per device for cmd `16004`.
     static func buildPhotoMsgParamsJSON(
         width: Int,
@@ -994,6 +1016,8 @@ extension ZaloSessionClient {
         let chunkSize = 1024 * 1024
         let totalChunk = max(1, (encData.count + chunkSize - 1) / chunkSize)
         var uploadDataDict: [String: Any] = [:]
+        var lastChunkData: [String: Any] = [:]
+        var uploadedPhotoId = ""
 
         for chunkIndex in 0..<totalChunk {
             let start = chunkIndex * chunkSize
@@ -1020,9 +1044,30 @@ extension ZaloSessionClient {
                 mimeType: spec.mimeType,
                 chunkData: slice
             )
-            if let d = resp["data"] as? [String: Any],
-               !JSONLossless.string(d["normalUrl"] ?? d["hdUrl"] ?? d["rawUrl"] ?? d["oriUrl"]).isEmpty {
-                uploadDataDict = d
+            if let d = resp["data"] as? [String: Any] {
+                lastChunkData = d
+                let pid = JSONLossless.string(d["photoId"])
+                if !pid.isEmpty { uploadedPhotoId = pid }
+                if !Self.firstUploadURL(in: d, keys: Self.photoUploadURLKeys).isEmpty {
+                    uploadDataDict = d
+                }
+            }
+        }
+        await EngineLog.shared.write(Self.e2eePhotoUploadShape(step: "main", chunks: totalChunk, data: lastChunkData))
+
+        // Official `getUploadResp` (compact-app-pc @ 3962400) waits for the async photo info when
+        // the finished upload carries a `photoId` but no URL: a `photo_success` control
+        // (`_processPhotoAsyncSuccessEvent` @ 14564338) delivers it.
+        if Self.firstUploadURL(in: uploadDataDict, keys: Self.photoUploadURLKeys).isEmpty, !uploadedPhotoId.isEmpty {
+            for _ in 0..<20 where !(await webSocket.isAuthed) {
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            let asyncURL = await webSocket.isAuthed
+                ? (await webSocket.waitForFileDone(fileId: uploadedPhotoId, timeoutSeconds: 30) ?? "")
+                : ""
+            await EngineLog.shared.write("e2ee photo: async url=\(!asyncURL.isEmpty)")
+            if !asyncURL.isEmpty {
+                uploadDataDict = ["hdUrl": asyncURL, "normalUrl": asyncURL, "photoId": uploadedPhotoId]
             }
         }
 
@@ -1031,7 +1076,8 @@ extension ZaloSessionClient {
         let rawRawUrl = JSONLossless.string(uploadDataDict["rawUrl"]).isEmpty ? rawNormalUrl : JSONLossless.string(uploadDataDict["rawUrl"])
         let rawOriUrl = JSONLossless.string(uploadDataDict["oriUrl"]).isEmpty ? rawNormalUrl : JSONLossless.string(uploadDataDict["oriUrl"])
         let serverRawThumbUrl = JSONLossless.string(uploadDataDict["thumbUrl"])
-        let photoId = JSONLossless.string(uploadDataDict["photoId"])
+        let photoId = JSONLossless.string(uploadDataDict["photoId"]).isEmpty
+            ? uploadedPhotoId : JSONLossless.string(uploadDataDict["photoId"])
 
         let effectiveNormalUrl = !rawNormalUrl.isEmpty ? rawNormalUrl : (!rawHdUrl.isEmpty ? rawHdUrl : rawRawUrl)
         guard !effectiveNormalUrl.isEmpty else {
@@ -1071,9 +1117,8 @@ extension ZaloSessionClient {
                 chunkData: encThumb
             ),
                let td = thumbResp["data"] as? [String: Any] {
-                let candidate = JSONLossless.string(
-                    td["rawUrl"] ?? td["oriUrl"] ?? td["hdUrl"] ?? td["normalUrl"] ?? td["thumbUrl"]
-                )
+                let candidate = Self.firstUploadURL(in: td, keys: ["rawUrl", "oriUrl", "hdUrl", "normalUrl", "thumbUrl"])
+                await EngineLog.shared.write(Self.e2eePhotoUploadShape(step: "thumb", chunks: 1, data: td))
                 if !candidate.isEmpty {
                     rawThumbUrl = candidate
                     thumbSessionB64 = genThumbSession
