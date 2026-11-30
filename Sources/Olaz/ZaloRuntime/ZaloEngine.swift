@@ -174,7 +174,7 @@ final class ZaloEngine {
     var pins: [String: PinnedList] = [:] { didSet { pushAllCorePinsIfRunning() } }
     @ObservationIgnored internal var messageActionsBusy: Set<String> = []
 
-    @ObservationIgnored internal let mediaResolver = MediaResolver()
+    @ObservationIgnored internal let mediaHostIO = MediaHostIOState()
     @ObservationIgnored internal let sessionClient: ZaloSessionClient
     @ObservationIgnored internal let webSocket = ZaloWebSocket()
     @ObservationIgnored internal let dataDirectory: URL
@@ -224,6 +224,18 @@ final class ZaloEngine {
     @ObservationIgnored internal var sendFilesHostHandler: (([String: Any]) async -> ComposerOutcome)?
     @ObservationIgnored internal var forwardTempPhotoURL: (() -> URL)?
     @ObservationIgnored internal var sendE2EEContactCardHostHandler: (([String: Any]) async throws -> SendMessageResult)?
+    @ObservationIgnored internal var readOutgoingFileHostHandler: (([String: Any]) async -> OutgoingFileProbeResult)?
+    @ObservationIgnored internal var imageDimensionsHostHandler: (([String: Any]) async -> (width: Int, height: Int))?
+    @ObservationIgnored internal var videoMetadataHostHandler: (([String: Any]) async -> VideoMetadata)?
+    @ObservationIgnored internal var uploadPhotoHostHandler: (([String: Any]) async throws -> UploadedMediaResult)?
+    @ObservationIgnored internal var uploadVideoHostHandler: (([String: Any]) async throws -> UploadedVideoResult)?
+    @ObservationIgnored internal var uploadFileHostHandler: (([String: Any]) async throws -> UploadedMediaResult)?
+    @ObservationIgnored internal var mediaCacheLookupHostHandler: (([String: Any]) async -> URL?)?
+    @ObservationIgnored internal var videoPosterHostHandler: (([String: Any]) async -> URL?)?
+    @ObservationIgnored internal var allowedLocalFileHostHandler: (([String: Any]) async -> Bool)?
+    @ObservationIgnored internal var mediaLoaderFetchHostHandler: (([String: Any]) async throws -> MediaLoaderFetchResult)?
+    @ObservationIgnored internal var stageFileHostHandler: ((URL, String, String?) async -> URL?)?
+    @ObservationIgnored internal var simulateSharedMediaStoreErrorOnce: Bool = false
     @ObservationIgnored internal var traceU4HostEnabled: Bool = false {
         didSet {
             let active = (hostTrace != nil) && traceU4HostEnabled
@@ -354,7 +366,17 @@ final class ZaloEngine {
     /// Kept for menu toggle binding compatibility; native engine has no hidden WebKit window.
     var isDebugRendererVisible = false
     /// Remembers user-saved `~/Downloads` destinations keyed by message/file key so file cards reflect saved state across scroll.
-    var downloadedFilePaths: [String: URL] = [:]
+    var downloadedFilePaths: [String: URL] = [:] {
+        didSet {
+            if !isApplyingCoreMirror, let core = coreLifecycle.core {
+                let entries = downloadedFilePaths.keys.sorted().compactMap { key -> DownloadedFilePathEntryRecord? in
+                    guard let url = downloadedFilePaths[key] else { return nil }
+                    return DownloadedFilePathEntryRecord(key: key, path: url.path)
+                }
+                core.seedDownloadedFilePaths(entries: entries)
+            }
+        }
+    }
 
     /// Strictly side-effect-free initializer so unit tests and previews instantiate safely.
     init(
@@ -396,6 +418,7 @@ final class ZaloEngine {
     }
 
     deinit {
+        mediaHostIO.releaseAll()
         coreLifecycle.shutdown()
     }
 
@@ -568,6 +591,7 @@ final class ZaloEngine {
         resetStickers()
         resetCardState()
         resetCloud()
+        resetMedia()
         pendingDeletedMessages = [:]
         pendingLocalReactions = []
         seenReactionEventIds = []
@@ -686,6 +710,10 @@ final class ZaloEngine {
             await webSocket.seedQueueCursors(savedCursors)
         }
         await e2eeManager.loadPersistedThreads(store: store)
+        let persistedE2EE = e2eeManager.e2eeThreadIdsSync()
+        if !persistedE2EE.isEmpty {
+            coreLifecycle.core?.setE2eeThreads(threads: persistedE2EE)
+        }
         let client = sessionClient
         // The owner of an E2EE quote is nearly always one of the two people in the chat: their global ids come from
         // `/api/gid/encrypt` (cached), the same call that builds our own quotes; anyone else goes through `/api/gid/decrypt`.

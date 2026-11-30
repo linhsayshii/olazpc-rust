@@ -51,10 +51,11 @@ The oracle is what can be observed from outside the engine: the domain state the
 - `history_freshness` *(optional, `messages`, `bootstrap`, `send`, `message_actions`, `pins`, `forward`, `search`, `cloud`, `notify`)*: `null`, or map of `<convId>` to `"up_to_date" | "stale"` pre-seeded into `ZaloEngine.historyFreshness` before steps run.
 - `next_client_id` *(optional, `send`, `message_actions`, `forward`, `search`, `cloud`, `notify`)*: positive 64-bit integer seeding `nextClientId()` before steps run. Each `nextClientId()` call returns the current seeded value and increments it by 1.
 - `auto_delete` *(optional, `send`, `message_actions`)*: map of `<convId>` to positive integer TTL milliseconds pre-seeded into `ZaloEngine.autoDelete` before steps run.
-- `e2ee_threads` *(optional, `send`, `message_actions`, `forward`, `stickers`)*: array of peer uid strings pre-seeded into SQLite `e2eeThreadsV1` preference before boot (`loadLocalAccountState` loads them into `e2eeManager`).
+- `e2ee_threads` *(optional, `send`, `message_actions`, `forward`, `stickers`, `media`)*: array of peer uid strings pre-seeded into SQLite `e2eeThreadsV1` preference before boot (`loadLocalAccountState` loads them into `e2eeManager`).
 - `host_results` *(optional, `send`, `message_actions`, `forward`, `cloud`, `stickers`, `notify`)*: map of host call name to an ordered queue of scripted outcomes consumed in order when the host boundary runs:
   - `send_e2ee_text`: `{"msg_id": "<str>", "cli_msg_id": "<str>", "ts_ms": <int64>}` on success, or `{"error": {"code": <int>, "message": "<str>", "url": "<str>"}}` (or `{"error": "<message>"}`) on failure.
   - `send_e2ee_sticker` (`stickers`): `{"msg_id": "<str>", "cli_msg_id": "<str>", "ts_ms": <int64>}` on success, `"e2ee_failed"` (or `{"status": "e2ee_failed"}`) for pre-send Signal failure, or `{"error": {"code": <int>, "message": "<str>", "url": "<str>"}}` (or `{"error": "<message>"}`) on API failure.
+  - `send_e2ee_contact_card` (`stickers`, `forward`): `{"msg_id": "<str>", "cli_msg_id": "<str>", "ts_ms": <int64>}` on success, `"e2ee_failed"` (or `{"status": "e2ee_failed"}`) for pre-send Signal failure, or `{"error": ...}` on API failure; if omitted from `host_results`, deterministic replay returns `{msg_id: client_id, cli_msg_id: client_id, ts_ms: now_ms}`.
   - `resolve_media` (`forward`, `cloud`): `{"state": "file", "path": "<str>"}` (also accepts `"state": "ok"`), or `{"state": "expired" | "unavailable" | "unsupported"}`.
   - `resolve_file` (`forward`, `cloud`): `{"state": "ready", "path": "<str>"}`, `{"state": "expired"}`, or `{"state": "failed", "message": "<str>"}`.
   - `fetch_media_data` (`forward`): `{"ok": true}` (or `{"data_utf8": "<str>"}`) on success, or `{"ok": false}` (or `{"error": "<str>"}`) on failure.
@@ -69,14 +70,16 @@ The oracle is what can be observed from outside the engine: the domain state the
 - `board_raw_topics` *(optional, `polls`, `pins`)*: map of `<convId>` to `{"version": <int64>, "topics": {"<topicId>": <raw topic JSON>}}` pre-seeding `ZaloEngine.cachedBoardRawTopics` before steps run.
 - `poll_clock` *(optional, `polls`)*: `{"watched": {"<pollId>": "<convId>"}, "last_attempt_ms": {"<pollId>": <int64>}, "seen_messages": ["<msgId>", ...]}` pre-seeding `PollClock` (`watched`, `lastAttempt`, `seenMessages`) before steps run.
 - `watched_check_ids` *(optional, `polls`)*: array of poll id strings (`["<pollId>", ...]`) used when `watchPoll` exceeds 500 watched entries and drops an arbitrary key; see `## Polls domain state`.
-- `e2ee_threads` *(optional, `send`, `message_actions`)*: array of peer uid strings pre-seeded into SQLite `e2eeThreadsV1` preference before boot (`loadLocalAccountState` loads them into `e2eeManager`).
-- `host_results` *(optional, `send`, `message_actions`)*: map of host call name (e.g. `"send_e2ee_text"`) to an ordered queue of scripted outcomes: `{"msg_id": "<str>", "cli_msg_id": "<str>", "ts_ms": <int64>}` on success, or `{"error": {"code": <int>, "message": "<str>", "url": "<str>"}}` (or `{"error": "<message>"}`) on failure. Consumed in order when the host boundary runs.
-  - `send_e2ee_sticker` (`stickers`): `{"msg_id": "<str>", "cli_msg_id": "<str>", "ts_ms": <int64>}` on success, `"e2ee_failed"` (or `{"status": "e2ee_failed"}`) for pre-send Signal failure, or `{"error": {"code": <int>, "message": "<str>", "url": "<str>"}}` (or `{"error": "<message>"}`) on API failure.
-  - `send_e2ee_contact_card` (`stickers`, `forward`): `{"msg_id": "<str>", "cli_msg_id": "<str>", "ts_ms": <int64>}` on success, `"e2ee_failed"` (or `{"status": "e2ee_failed"}`) for pre-send Signal failure, or `{"error": ...}` on API failure; if omitted from `host_results`, deterministic replay returns `{msg_id: client_id, cli_msg_id: client_id, ts_ms: now_ms}`.
 - `recent_stickers` *(optional, `stickers`)*: array of `{"id": <int>, "cateId": <int>, "type": <int>, "url": "<str>"}` seeded into SQLite `recentStickers` preference before boot.
 - `sticker_suggest` *(optional, `stickers`)*: boolean seeded into SQLite `stickerSuggest` preference before boot.
 - `composer_confirm` *(optional, `stickers`)*: `null` or `{"id", "conv_id", "title", "message", "ok", "cancel"}` pre-seeding `ZaloEngine.composerConfirm` before steps run.
 - `queued_composer_confirms` *(optional, `stickers`)*: array of confirm objects pre-seeding `ZaloEngine.queuedComposerConfirms` before steps run.
+- `cloud_plan` *(optional, `media`)*: `{"kind": "<str>", "name": "<str>", "file_limit": <int64>}` pre-seeding `ZaloEngine.cloud.plan` before steps run.
+- `memory_messages` *(optional, `media`)*: map of `<convId>` to `[<raw message JSON>]` pre-seeded directly into `ZaloEngine.messages` (used when `saved_session` is `null` and SQLite is absent).
+- `preseeded_media_cache` *(optional, `media`)*: array of `{"key", "ext", "data_b64" | "data_utf8"}` written into `<data>/MediaCache/<stableHash(key)>.<ext>`.
+- `allowed_local_files` *(optional, `media`)*: array of `{"rel_path", "data_b64" | "data_utf8"}` written under `<data>/` and registered in the allowed local-file set for `file://` resolution.
+- `existing_download_files` *(optional, `media`)*: array of filenames created under `<downloads>/` for `file_keys` testing.
+- `downloaded_file_paths` *(optional, `media`)*: map of `<fileKey>` to `"<downloads>/..."` pre-seeded into `ZaloEngine.downloadedFilePaths`.
 
 ### server
 
@@ -296,6 +299,16 @@ Run in order:
   - `advance_confirm_ms`: `{"ms": <int>}` — advances the virtual 300 ms confirm promotion clock by `ms` milliseconds and flushes any due confirm promotion.
   - `drop_confirms`: `{}` — calls `dropComposerConfirms()`.
   - `composer_report`: `{"conv_id": "<str>", "outcome": {"status": "done"|"cancelled"|"failed"|"pending", "text": <str, optional>}}` — calls `report(outcome, in: conv_id)`.
+- Media `cmd` steps (`media` domain):
+  - Optional `"now_ms": <int64>` on `cmd` steps seeds `nowMs` (and `MediaResolver.now`) for the duration of that step.
+  - Inherits `start`, `open`, `await_send` (awaits an async `send_files` task).
+  - `send_media`: `{"conv_id": "<convId>", "files": [{"name", "type"?: "image"|"video"|"file", "size", "readable", "is_dir"?: <bool>, "exists"?: <bool>}]}` — calls `sendMedia(_:to:)`, settles Core, and records the `ComposerOutcome` JSON in `results["<stepIndex>"]`.
+  - `send_files`: `{"conv_id": "<convId>", "files": [...], "async"?: <bool>}` — calls `sendFiles(_:to:)`; when `"async": true`, returns immediately so `await_host upload_file` and `{"snapshot": "optimistic"}` can inspect the `.sending` row before `{"upload_release": k}` + `await_send`.
+  - `resolve_media`: `{"conv_id": "<convId>", "msg_id": "<msgId>", "kind": "photo"|"video"|"videoThumb", "force"?: <bool>}` — awaits `resolveMedia(...)` and records `MediaResolution` in `results["<stepIndex>"]`.
+  - `resolve_file`: `{"conv_id"?: "<convId>", "msg_id"?: "<msgId>", "name": "<str>", "url"?: "<str>", "force"?: <bool>}` — awaits `resolveFile(...)` and records `FileResolution` in `results["<stepIndex>"]`.
+  - `shared_media`: `{"conv_id": "<convId>", "kind": "images"|"files"|"links", "after"?: "<str>", "after_prev"?: <bool>, "limit"?: <int>, "simulate_store_error"?: <bool>}` — awaits `sharedMedia(in:kind:after:limit:)` and records `SharedMediaPage?` in `results["<stepIndex>"]`.
+  - `file_key`: `{"conv_id": "<convId>", "msg_id": "<msgId>", "url"?: "<str>", "name": "<str>"}` — evaluates `fileDownloadKey` and `rememberedDownloadedFile(for:)` and records `{"key", "path"}` in `results["<stepIndex>"]`.
+- `{"upload_release": k}` *(`media` domain)*: resumes the next `k` held `upload_file` host handlers (`"hold": true` in `seed.host_results.upload_file`).
 - Notify `cmd` steps (`notify` domain):
   - Optional `"now_ms": <int64>` on `cmd` steps temporarily overrides `nowMs` for the duration of that step.
   - Inherits `start`, `open`, `close`.
@@ -377,6 +390,17 @@ Run in order:
     - `fetch_media_data {url}` *(photo CDN download fallback; scripted by `seed.host_results.fetch_media_data`)*
     - `send_media {conv_id, paths}` *(scripted by `seed.host_results.send_media`; temp CDN fallback photo paths are normalized to `"<tmp>/fwd-<n>.jpg"`)*
     - `send_files {conv_id, paths}` *(scripted by `seed.host_results.send_files`)*
+  - Media domain names (Swift-owned U15 I/O boundaries):
+    - `read_file {path, name, mode}` *(bytes length, readability, directory/existence, and media type; `mode` is `"media"` or `"file"`)*
+    - `image_dimensions {path, name, size}` *(scripted by `seed.host_results.image_dimensions`)*
+    - `video_metadata {path, name, size}` *(scripted by `seed.host_results.video_metadata`)*
+    - `video_poster {path}` *(extracts a poster image when `videoThumb` resolves to video bytes; scripted by `seed.host_results.video_poster`)*
+    - `upload_photo {conv_id, file_name, size, width, height}` *(scripted by `seed.host_results.upload_photo`)*
+    - `upload_video {conv_id, file_name, size, duration_ms, width, height, has_thumb}` *(scripted by `seed.host_results.upload_video`)*
+    - `upload_file {conv_id, file_name, size, client_id, is_e2ee}` *(scripted by `seed.host_results.upload_file`; supports `"hold": true`)*
+    - `media_cache_lookup {key, hash_prefix, conv_id, msg_id, kind}` *(cache-first lookup when `!force`)*
+    - `check_local_file {url}` *(local `file://` allowlist + existence check)*
+    - `loader_fetch {mode, url, force}` *(media/file loader fetch per URL; scripted by `seed.host_results.loader_fetch`)*
   - Notification and call domain names (Swift-owned U16 boundaries):
     - `notify_banner {conv_id, sender_id, is_group, has_avatar, silent, title_len, sender_name_len, body_len}` *(shape-only host trace in `notifyIncomingBatchMessages`; plaintext title, body, and sender name are never traced here and are recorded separately in `NotifySnapshot.banners` via `notifyBannerHook`)*
     - `request_notif_auth {}` *(UNUserNotificationCenter authorization request in `requestNotificationAuthorization`; scripted by `seed.host_results.request_notif_auth`, default `"authorized"`)*
@@ -1046,6 +1070,28 @@ Cases in `stickers` extend the Message actions domain state with `sticker_sugges
 - `sticker_suggest_state`: `null` or `{"enabled": <bool>, "debounce": <int>}` mirroring `StickerSuggestState.shared.setting`.
 - `composer_confirm`, `queued_composer_confirms`: mirror `ZaloEngine.composerConfirm` and `ZaloEngine.queuedComposerConfirms`.
 - `results`: map of 0-based `steps` index string (`"0"`, `"1"`, ...) for each query/action step executed so far.
+
+## Media domain state
+
+Cases in `media` extend the `message_actions` domain state object with `kind_detail` and `fallback_urls` on `messages[convId][]` and `store.messages[]`, plus:
+
+```json
+{
+  "cloud_file_limit": 209715200,
+  "downloaded_file_paths": {
+    "3000901|m1": "<downloads>/exists.pdf"
+  },
+  "results": {
+    "3": { "status": "done" },
+    "4": { "state": "file", "path": "<data>/MediaCache/37cb8a6d2fa50453.png" },
+    "5": { "state": "ready", "path": "<data>/zcloud-preview/Report-Q1.png" },
+    "6": { "items": [], "cursor": null, "more": false },
+    "7": { "key": "3000901|m1", "path": "<downloads>/exists.pdf" }
+  }
+}
+```
+
+- Path normalization: temporary per-run directories are normalized to `"<input>"` (outgoing files), `"<downloads>"` (saved downloads), and `"<data>"` (per-run engine data directory including `MediaCache` and `zcloud-preview`).
 
 ## Notify domain state
 

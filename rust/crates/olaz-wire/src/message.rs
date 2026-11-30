@@ -362,7 +362,8 @@ fn content_dict_of(raw_content: Option<&Value>) -> Option<Map<String, Value>> {
 /// - Voice mapper `hP` (`main-startup` @ 1322586) and voice bubble `zV`/`HV`/`XV`
 ///   (`main-startup` @ 1486777, 1493721, 1498282) round milliseconds to the nearest second
 ///   (`Math.round(ms / 1e3)`).
-fn video_duration_seconds(raw_ms: i64) -> i64 {
+#[must_use]
+pub fn video_duration_seconds(raw_ms: i64) -> i64 {
     if raw_ms <= 0 { 0 } else { raw_ms / 1000 }
 }
 

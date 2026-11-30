@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import ImageIO
+import OlazCore
 import UniformTypeIdentifiers
 
 // Native composer "+" actions — Ảnh hoặc Video, Tệp, Danh thiếp, Nhắc hẹn.
@@ -135,6 +136,15 @@ struct VideoMetadata: Sendable, Equatable {
     var thumbnailData: Data
 }
 
+struct OutgoingFileProbeResult: Sendable {
+    var exists: Bool = true
+    var isDirectory: Bool = false
+    var readable: Bool = true
+    var size: Int64 = 0
+    var mediaType: String? = nil
+    var data: Data = Data()
+}
+
 extension ZaloEngine {
     // MARK: Attachments
 
@@ -223,86 +233,43 @@ extension ZaloEngine {
             _ = traceHost("send_media", args: args)
             return await sendMediaHostHandler(args)
         }
-        guard !urls.isEmpty, !id.isEmpty else { return .cancelled }
-        var sentAny = false
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else { continue }
-            let utType = UTType(filenameExtension: url.pathExtension)
-            let isImage = utType?.conforms(to: .image) ?? false
-            let isVideo = !isImage && Self.isVideoURL(url)
-            do {
-                if isImage {
-                    let dims = imageDimensions(data)
-                    let res = try await sessionClient.uploadAndSendPhoto(
-                        convId: id, fileName: url.lastPathComponent, data: data, width: dims.width, height: dims.height
-                    )
-                    await recordUploadedMessage(
-                        convId: id, msgId: res.msgId, cliId: res.cliMsgId,
-                        kind: .photo(url: URL(string: res.url), width: res.width, height: res.height),
-                        text: ""
-                    )
-                } else if isVideo {
-                    let meta = await Self.extractVideoMetadata(from: url)
-                    let res = try await sessionClient.uploadAndSendVideo(
-                        convId: id,
-                        fileName: url.lastPathComponent,
-                        data: data,
-                        thumbnailData: meta.thumbnailData,
-                        durationMs: meta.durationMs,
-                        width: meta.width,
-                        height: meta.height,
-                        webSocket: webSocket
-                    )
-                    let thumbURL = res.thumbUrl.isEmpty ? nil : URL(string: res.thumbUrl)
-                    let videoURL = res.url.isEmpty ? nil : URL(string: res.url)
-                    let durSec = ZaloWireParser.videoDurationSeconds(Int64(res.durationMs))
-                    await recordUploadedMessage(
-                        convId: id, msgId: res.msgId, cliId: res.cliMsgId,
-                        kind: .video(thumbnail: thumbURL, duration: durSec, url: videoURL),
-                        text: ""
-                    )
-                } else {
-                    let res = try await sessionClient.uploadAndSendFile(
-                        convId: id, fileName: url.lastPathComponent, data: data, webSocket: webSocket
-                    )
-                    await recordUploadedMessage(
-                        convId: id, msgId: res.msgId, cliId: res.cliMsgId,
-                        kind: .file(name: url.lastPathComponent, size: Int64(data.count), url: URL(string: res.url)),
-                        text: url.lastPathComponent
-                    )
-                }
-                sentAny = true
-            } catch {
-                EngineLog.shared.write("sendMedia failed: \(error.localizedDescription)")
+        guard let core = await ensureCoreEngine() else {
+            return .failed(ComposerOutcome.genericFailure)
+        }
+        if !ZaloWireParser.isGroupId(id) {
+            let loaded = await e2eeManager.hasLoadedPersistedThreads()
+            let threads = e2eeManager.e2eeThreadIdsSync()
+            if loaded || !threads.isEmpty {
+                core.setE2eeThreads(threads: threads)
             }
         }
-        return sentAny ? .done : .failed(ComposerOutcome.genericFailure)
+        let outcome = await core.sendMediaCore(
+            convId: id,
+            paths: urls.map(\.path),
+            nowMs: nowMs()
+        )
+        await waitForCoreMirrorDrain()
+        return ComposerOutcome(coreRecord: outcome)
     }
 
     nonisolated static func validateOutgoingFile(_ url: URL, maxBytes: Int64) -> String? {
         var isDir: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
-        if isDir.boolValue {
-            return "Chưa hỗ trợ gửi thư mục (\(url.lastPathComponent)). Hãy nén thành .zip trước."
-        }
-        guard exists,
-              let vals = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey]) else {
-            return "Không đọc được tệp \(url.lastPathComponent)."
-        }
-        if vals.isDirectory == true {
-            return "Chưa hỗ trợ gửi thư mục (\(url.lastPathComponent)). Hãy nén thành .zip trước."
-        }
-        let size = Int64(vals.fileSize ?? 0)
-        if size <= 0 {
-            return "Tệp \(url.lastPathComponent) rỗng (0 byte) nên không thể gửi."
-        }
-        if maxBytes > 0 && size > maxBytes {
-            let limitMB = max(1, maxBytes / 1_048_576)
-            return "Tệp \(url.lastPathComponent) vượt quá giới hạn \(limitMB) MB."
-        }
-        return nil
+        let vals = exists
+            ? (try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey]))
+            : nil
+        let probe = OutgoingFileProbeRecord(
+            exists: exists && vals != nil,
+            isDir: isDir.boolValue || (vals?.isDirectory == true),
+            readable: true,
+            size: Int64(vals?.fileSize ?? 0),
+            mediaType: nil
+        )
+        return mediaValidateOutgoingFileProbe(
+            name: url.lastPathComponent,
+            probe: probe,
+            maxBytes: maxBytes
+        )
     }
 
     func sendFiles(_ urls: [URL], to id: String) async -> ComposerOutcome {
@@ -314,135 +281,29 @@ extension ZaloEngine {
             _ = traceHost("send_files", args: args)
             return await sendFilesHostHandler(args)
         }
-        guard !urls.isEmpty, !id.isEmpty else { return .cancelled }
-        let maxBytes = max(cloud.plan?.fileLimit ?? 0, 100 * 1_048_576)
-        let isGroup = ZaloWireParser.isGroupId(id)
-        let isE2EE = isGroup ? false : await e2eeManager.isE2EEConversation(id)
-        var sentAny = false
-        var lastFailure: String?
-
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-
-            if let reason = Self.validateOutgoingFile(url, maxBytes: maxBytes) {
-                lastFailure = reason
-                continue
-            }
-
-            let data: Data
-            do {
-                data = try Data(contentsOf: url)
-            } catch {
-                lastFailure = "Không đọc được tệp \(url.lastPathComponent)."
-                continue
-            }
-            guard !data.isEmpty else {
-                lastFailure = "Tệp \(url.lastPathComponent) rỗng (0 byte) nên không thể gửi."
-                continue
-            }
-
-            let cliInt = await sessionClient.nextClientId()
-            let cliId = "\(cliInt)"
-            let isSelf = (id == selfConversationId)
-            let optimistic = ChatMessage(
-                id: cliId,
-                conversationId: id,
-                senderId: profile?.userId ?? "",
-                senderName: profile?.displayName ?? "Bạn",
-                senderAvatar: profile?.avatar,
-                isMine: true,
-                kind: .file(name: url.lastPathComponent, size: Int64(data.count), url: nil),
-                text: url.lastPathComponent,
-                date: Date(),
-                status: .sending,
-                quote: nil,
-                reactions: [],
-                isE2EE: isE2EE,
-                mentions: [],
-                cardButtons: [],
-                suggestsStickers: false,
-                menu: MessageMenu(json: [
-                    "forward": "ok",
-                    "recall": !isSelf,
-                    "delete": isSelf ? "plain" : "forMe",
-                    "pin": isGroup && !isSelf,
-                    "star": "star",
-                ]),
-                clientId: cliId
-            )
-            mergeMessageIntoMemory(optimistic)
-
-            func removeOptimistic() {
-                var removed: [String] = [cliId]
-                if var list = messages[id] {
-                    removed.append(contentsOf: list.filter { $0.id == cliId || $0.clientId == cliId }.map(\.id))
-                    list.removeAll { $0.id == cliId || $0.clientId == cliId }
-                    messages[id] = list
-                }
-                coreLifecycle.core?.writeThroughRemoveMessages(convId: id, ids: Array(Set(removed)))
-            }
-
-            do {
-                let res: UploadedMediaResult
-                if isE2EE {
-                    res = try await sessionClient.uploadAndSendE2EEFile(
-                        convId: id,
-                        fileName: url.lastPathComponent,
-                        plaintextData: data,
-                        clientId: cliInt,
-                        e2eeManager: e2eeManager,
-                        store: sqliteStore,
-                        webSocket: webSocket
-                    )
-                } else {
-                    res = try await sessionClient.uploadAndSendFile(
-                        convId: id,
-                        fileName: url.lastPathComponent,
-                        data: data,
-                        clientId: cliInt,
-                        webSocket: webSocket
-                    )
-                }
-                await recordUploadedMessage(
-                    convId: id,
-                    msgId: res.msgId,
-                    cliId: res.cliMsgId,
-                    kind: .file(name: url.lastPathComponent, size: Int64(data.count), url: URL(string: res.url)),
-                    text: url.lastPathComponent,
-                    isE2EE: isE2EE
-                )
-                sentAny = true
-            } catch let sessionErr as ZaloSessionError {
-                removeOptimistic()
-                EngineLog.shared.write("sendFiles failed: code=\(sessionErr.code) msg=\(sessionErr.message)")
-                if !sessionErr.message.isEmpty {
-                    lastFailure = sessionErr.message
-                } else if sessionErr.code == -108 || sessionErr.code == -104 || sessionErr.code == 401 {
-                    lastFailure = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
-                } else {
-                    lastFailure = "Gửi tệp \(url.lastPathComponent) thất bại (mã \(sessionErr.code))."
-                }
-            } catch is URLError {
-                removeOptimistic()
-                EngineLog.shared.write("sendFiles failed: network error")
-                lastFailure = "Không có kết nối mạng. Vui lòng kiểm tra và thử lại."
-            } catch {
-                removeOptimistic()
-                EngineLog.shared.write("sendFiles failed: \(error.localizedDescription)")
-                lastFailure = "Không thể gửi tệp \(url.lastPathComponent)."
+        guard let core = await ensureCoreEngine() else {
+            return .failed(ComposerOutcome.genericFailure)
+        }
+        if !ZaloWireParser.isGroupId(id) {
+            let loaded = await e2eeManager.hasLoadedPersistedThreads()
+            let threads = e2eeManager.e2eeThreadIdsSync()
+            if loaded || !threads.isEmpty {
+                core.setE2eeThreads(threads: threads)
             }
         }
-        if sentAny {
-            if let lastFailure {
-                CardActionCenter.shared.show(lastFailure, in: id)
-            }
-            return .done
+        if let fileLimit = cloud.plan?.fileLimit {
+            core.seedMediaCloudFileLimit(limit: fileLimit)
         }
-        return .failed(lastFailure ?? ComposerOutcome.genericFailure)
+        let outcome = await core.sendFilesCore(
+            convId: id,
+            paths: urls.map(\.path),
+            nowMs: nowMs()
+        )
+        await waitForCoreMirrorDrain()
+        return ComposerOutcome(coreRecord: outcome)
     }
 
-    private func imageDimensions(_ data: Data) -> (width: Int, height: Int) {
+    nonisolated internal static func computeImageDimensions(_ data: Data) -> (width: Int, height: Int) {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
               let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,

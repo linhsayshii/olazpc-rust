@@ -9,8 +9,15 @@
     reason = "shared test helper used selectively by each test binary"
 )]
 
+mod media;
+
+use olaz_core::media::{
+    FileFetchOutcome, MediaCacheHit, MediaFetchOutcome, MediaKind, OutgoingFileMode,
+    OutgoingFileProbe, SharedMediaKind, UploadFileError, UploadedFileResult, UploadedPhotoResult,
+    UploadedVideoResult, VideoMetadata, file_download_key,
+};
 use olaz_core::runner::{BatchHookOutcome, ParsedEventsHookOutcome};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -241,6 +248,19 @@ pub struct Seed {
     pub composer_confirm: Option<Value>,
     #[serde(default)]
     pub queued_composer_confirms: Option<Vec<Value>>,
+    // U15
+    #[serde(default)]
+    pub cloud_plan: Option<Value>,
+    #[serde(default)]
+    pub memory_messages: Option<Map<String, Value>>,
+    #[serde(default)]
+    pub existing_download_files: Vec<String>,
+    #[serde(default)]
+    pub downloaded_file_paths: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub preseeded_media_cache: Vec<Value>,
+    #[serde(default)]
+    pub allowed_local_files: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -322,6 +342,9 @@ pub enum Step {
     },
     HttpRelease {
         http_release: usize,
+    },
+    UploadRelease {
+        upload_release: usize,
     },
     Snapshot {
         snapshot: String,
@@ -1410,12 +1433,16 @@ pub struct RecordingHost {
     is_u7: bool,
     is_u12: bool,
     is_u13: bool,
+    is_u15: bool,
     data_dir: Option<PathBuf>,
+    core_handle: Mutex<Option<Arc<CoreHandle>>>,
+    session_client: Mutex<Option<Arc<SessionClient<ArcTransport>>>>,
     virtual_now_ms: Mutex<i64>,
+    /// U15: the step clock for per-file media timestamps (Swift `nowMs()` is fixed per step).
+    media_now_ms: Mutex<i64>,
     virtual_poll_timers: Mutex<Vec<(String, u64, i64)>>,
     shared_store_slot: Mutex<Option<SharedStoreSlot>>,
     store: Mutex<Option<Arc<Mutex<Store>>>>,
-    core_handle: Mutex<Option<Arc<CoreHandle>>>,
     e2ee_send_results: Mutex<VecDeque<Result<SendMessageResult, String>>>,
     notif_auth_results: Mutex<VecDeque<NotifAuthorization>>,
     banners: Mutex<Vec<NotifyBannerPayload>>,
@@ -1424,6 +1451,7 @@ pub struct RecordingHost {
     core_slot: Mutex<Option<Arc<CoreHandle>>>,
     resolve_media_results: Mutex<VecDeque<MediaResolutionOutcome>>,
     resolve_file_results: Mutex<VecDeque<FileResolutionOutcome>>,
+    has_fetch_media_data_hook: bool,
     fetch_media_data_results: Mutex<VecDeque<bool>>,
     send_media_results: Mutex<VecDeque<ComposerSendOutcome>>,
     send_files_results: Mutex<VecDeque<ComposerSendOutcome>>,
@@ -1434,6 +1462,7 @@ pub struct RecordingHost {
     messages: Mutex<HashMap<String, Vec<ChatMessage>>>,
     open_conversation_id: Mutex<Option<String>>,
     identities: Mutex<IdentityTable>,
+    media: Mutex<media::MediaTestState>,
 }
 
 impl RecordingHost {
@@ -1742,6 +1771,11 @@ impl RecordingHost {
                 resolve_file_results.push_back(outcome);
             }
         }
+        let has_fetch_media_data_hook = seed
+            .host_results
+            .as_ref()
+            .and_then(|hr| hr.get("fetch_media_data"))
+            .is_some();
         let mut fetch_media_data_results = VecDeque::new();
         if let Some(arr) = seed
             .host_results
@@ -1816,12 +1850,15 @@ impl RecordingHost {
             is_u7,
             is_u12: false,
             is_u13,
+            is_u15: false,
             data_dir,
+            core_handle: Mutex::new(None),
+            session_client: Mutex::new(None),
             virtual_now_ms: Mutex::new(1_700_000_000_000),
+            media_now_ms: Mutex::new(1_700_000_000_000),
             virtual_poll_timers: Mutex::new(Vec::new()),
             shared_store_slot: Mutex::new(None),
             store: Mutex::new(None),
-            core_handle: Mutex::new(None),
             e2ee_send_results: Mutex::new(e2ee_send_results),
             notif_auth_results: Mutex::new(notif_auth_results),
             banners: Mutex::new(Vec::new()),
@@ -1830,6 +1867,7 @@ impl RecordingHost {
             core_slot: Mutex::new(None),
             resolve_media_results: Mutex::new(resolve_media_results),
             resolve_file_results: Mutex::new(resolve_file_results),
+            has_fetch_media_data_hook,
             fetch_media_data_results: Mutex::new(fetch_media_data_results),
             send_media_results: Mutex::new(send_media_results),
             send_files_results: Mutex::new(send_files_results),
@@ -1840,7 +1878,27 @@ impl RecordingHost {
             messages: Mutex::new(HashMap::new()),
             open_conversation_id: Mutex::new(open_conv),
             identities: Mutex::new(identities),
+            media: Mutex::new(media::MediaTestState::from_seed(
+                seed.host_results.as_ref(),
+                &seed.existing_download_files,
+                &seed.preseeded_media_cache,
+                &seed.allowed_local_files,
+            )),
         }
+    }
+
+    pub fn register_media_step_files(&self, files: &[Value]) -> Vec<String> {
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .register_step_files(files)
+    }
+
+    pub fn release_media_uploads(&self, count: usize) {
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .release_uploads(count);
     }
 
     fn bind_u16_handles(&self, client: Arc<SessionClient<ArcTransport>>, core: Arc<CoreHandle>) {
@@ -1905,11 +1963,37 @@ impl RecordingHost {
         self
     }
 
+    pub fn enable_u15(mut self) -> Self {
+        self.is_u15 = true;
+        self
+    }
+
+    pub fn bind_core(&self, core: Arc<CoreHandle>) {
+        *self
+            .core_handle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(core);
+    }
+
+    fn bind_client(&self, client: Arc<SessionClient<ArcTransport>>) {
+        *self
+            .session_client
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(client);
+    }
+
     pub fn virtual_now_ms(&self) -> i64 {
         *self
             .virtual_now_ms
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_media_now_ms(&self, now_ms: i64) {
+        *self
+            .media_now_ms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = now_ms;
     }
 
     pub fn set_virtual_now_ms(&self, now_ms: i64) {
@@ -2524,6 +2608,15 @@ impl Host for RecordingHost {
             let _ = std::fs::create_dir_all(&acc_dir);
             let db_path = acc_dir.join("history.sqlite3");
             if let Ok(store) = Store::open(&db_path) {
+                let persisted_e2ee: BTreeSet<String> = if self.is_u15 {
+                    store
+                        .get_preference_strings("e2eeThreadsV1")
+                        .unwrap_or_default()
+                        .into_iter()
+                        .collect()
+                } else {
+                    BTreeSet::new()
+                };
                 let shared = Arc::new(Mutex::new(store));
                 *self.store.lock().unwrap_or_else(PoisonError::into_inner) =
                     Some(Arc::clone(&shared));
@@ -2534,6 +2627,18 @@ impl Host for RecordingHost {
                     .as_ref()
                 {
                     *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(shared);
+                }
+                if self.is_u15 && !persisted_e2ee.is_empty() {
+                    let core = self
+                        .core_handle
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone();
+                    if let Some(core) = core {
+                        let _ = core
+                            .send_and_ack(Command::SetE2eeThreads(persisted_e2ee))
+                            .await;
+                    }
                 }
             }
         }
@@ -2747,6 +2852,37 @@ impl Host for RecordingHost {
         msg_id: String,
         kind: String,
     ) -> MediaResolutionOutcome {
+        let u15_core = if self.is_u15 {
+            self.core_handle
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        } else {
+            None
+        };
+        if let Some(core) = u15_core {
+            let media_kind = MediaKind::from_str_tag(&kind).unwrap_or(MediaKind::Photo);
+            let now_ms = *self
+                .virtual_now_ms
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let res = core
+                .request_media_resolution(Command::ResolveMedia {
+                    conv_id,
+                    msg_id,
+                    kind: media_kind,
+                    force: false,
+                    now_ms,
+                    request_token: 0,
+                })
+                .await;
+            return match res {
+                olaz_core::MediaResolution::File(path) => MediaResolutionOutcome::File(path),
+                olaz_core::MediaResolution::Expired => MediaResolutionOutcome::Expired,
+                olaz_core::MediaResolution::Unsupported => MediaResolutionOutcome::Unsupported,
+                olaz_core::MediaResolution::Unavailable => MediaResolutionOutcome::Unavailable,
+            };
+        }
         self.record(
             "resolve_media",
             json!({
@@ -2788,7 +2924,9 @@ impl Host for RecordingHost {
     }
 
     async fn fetch_media_data(&self, url: String) -> Option<String> {
-        self.record("fetch_media_data", json!({ "url": url }));
+        if self.has_fetch_media_data_hook {
+            self.record("fetch_media_data", json!({ "url": url }));
+        }
         let ok = self
             .fetch_media_data_results
             .lock()
@@ -2812,6 +2950,34 @@ impl Host for RecordingHost {
         paths: Vec<String>,
         _cleanup_after: bool,
     ) -> ComposerSendOutcome {
+        let u15_core = if self.is_u15 {
+            self.core_handle
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        } else {
+            None
+        };
+        if let Some(core) = u15_core {
+            let now_ms = *self
+                .virtual_now_ms
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.set_media_now_ms(now_ms);
+            let outcome = core
+                .request_composer_outcome(Command::SendMedia {
+                    conv_id,
+                    paths,
+                    now_ms,
+                })
+                .await;
+            return match outcome {
+                ComposerOutcome::Done => ComposerSendOutcome::Done,
+                ComposerOutcome::Cancelled => ComposerSendOutcome::Cancelled,
+                ComposerOutcome::Pending(t) => ComposerSendOutcome::Pending(t),
+                ComposerOutcome::Failed(t) => ComposerSendOutcome::Failed(t),
+            };
+        }
         self.record(
             "send_media",
             json!({
@@ -2913,6 +3079,648 @@ impl Host for RecordingHost {
         } else {
             tokio::time::sleep(delay).await;
         }
+    }
+
+    // U15 media host methods
+    async fn media_load_persisted_e2ee_threads(&self, my_uid: String) -> Option<Vec<String>> {
+        if let Some(store_arc) = self
+            .store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            let store = store_arc.lock().unwrap_or_else(PoisonError::into_inner);
+            return store.get_preference_strings("e2eeThreadsV1").ok();
+        }
+        let dir = self.data_dir.as_ref()?;
+        // Mirrors the Swift host: the core session uid first, then the session's own account.
+        let uid = if my_uid.is_empty() {
+            let raw = if let Some(saved) = &self.saved_session {
+                saved.clone()
+            } else {
+                std::fs::read_to_string(dir.join("native-session.json")).ok()?
+            };
+            let val = serde_json::from_str::<Value>(&raw).ok()?;
+            val.get("plainAccount")
+                .and_then(|p| p.get("userId"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        } else {
+            my_uid
+        };
+        if uid.is_empty() || !uid.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let db_path = dir.join("accounts").join(&uid).join("history.sqlite3");
+        if !db_path.exists() {
+            // No history database for this account: nothing can be persisted.
+            return Some(Vec::new());
+        }
+        let store = Store::open(&db_path).ok()?;
+        store.get_preference_strings("e2eeThreadsV1").ok()
+    }
+
+    async fn media_now_ms(&self) -> i64 {
+        *self
+            .media_now_ms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn media_read_outgoing_file(
+        &self,
+        _op_id: u64,
+        path: String,
+        name: String,
+        mode: OutgoingFileMode,
+    ) -> OutgoingFileProbe {
+        self.record(
+            "read_file",
+            media::normalize_media_paths(&json!({
+                "mode": mode.as_str(),
+                "name": name,
+                "path": path,
+            })),
+        );
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .probe_outgoing(&path, mode.as_str())
+    }
+
+    async fn media_image_dimensions(
+        &self,
+        _op_id: u64,
+        path: String,
+        name: String,
+        size: i64,
+    ) -> (i64, i64) {
+        self.record(
+            "image_dimensions",
+            media::normalize_media_paths(&json!({
+                "name": name,
+                "path": path,
+                "size": size,
+            })),
+        );
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_image_dims()
+    }
+
+    async fn media_video_metadata(
+        &self,
+        _op_id: u64,
+        path: String,
+        name: String,
+        size: i64,
+    ) -> VideoMetadata {
+        self.record(
+            "video_metadata",
+            media::normalize_media_paths(&json!({
+                "name": name,
+                "path": path,
+                "size": size,
+            })),
+        );
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_video_meta()
+    }
+
+    async fn media_upload_photo(
+        &self,
+        _op_id: u64,
+        conv_id: String,
+        file_name: String,
+        size: i64,
+        width: i64,
+        height: i64,
+        is_e2ee: bool,
+    ) -> Result<UploadedPhotoResult, UploadFileError> {
+        let has_hook = self
+            .media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .has_upload_photo_hook;
+        if has_hook {
+            let mut args = json!({
+                "conv_id": conv_id,
+                "file_name": file_name,
+                "size": size,
+                "width": width,
+                "height": height,
+            });
+            if is_e2ee && let Some(obj) = args.as_object_mut() {
+                obj.insert("is_e2ee".to_owned(), Value::Bool(true));
+            }
+            self.record("upload_photo", args);
+            return self
+                .media
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_upload_photo();
+        }
+        if is_e2ee {
+            // Fail closed when no E2EE Signal session is available (never silently upload plaintext).
+            return Err(UploadFileError::Session {
+                code: -1,
+                message: "Chưa có phiên mã hóa đầu cuối với người nhận.".to_owned(),
+            });
+        }
+        let Some(client) = self
+            .session_client
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return Err(UploadFileError::Other(
+                "Missing SessionClient for HTTP photo upload".to_owned(),
+            ));
+        };
+        let is_group = conv_id.starts_with('g');
+        let target_id = conv_id.strip_prefix('g').unwrap_or(&conv_id).to_owned();
+        let cli_int = client.next_client_id();
+        let imei = client.imei();
+        let upload_path = if is_group {
+            "/api/group/photo_original/upload"
+        } else {
+            "/api/message/photo_original/upload"
+        };
+        let mut upload_payload = json!({
+            "totalChunk": 1,
+            "fileName": file_name,
+            "clientId": cli_int,
+            "totalSize": size,
+            "imei": imei,
+            "isE2EE": 0,
+            "jxl": 0,
+            "chunkId": 1,
+        });
+        if let Value::Object(m) = &mut upload_payload {
+            if is_group {
+                m.insert("grid".to_owned(), Value::String(target_id.clone()));
+            } else {
+                m.insert("toid".to_owned(), Value::String(target_id.clone()));
+            }
+        }
+        let upload_req = olaz_net::ApiRequest::new("file", upload_path)
+            .query("type", if is_group { "11" } else { "2" })
+            .payload(upload_payload);
+        let part = olaz_net::MultipartPart {
+            field_name: "chunkContent".to_owned(),
+            file_name: file_name.clone(),
+            mime_type: "image/jpeg".to_owned(),
+            data: vec![0u8; usize::try_from(size.max(0)).unwrap_or(0)],
+        };
+        let upload_resp = client
+            .post_multipart(&upload_req, &part)
+            .await
+            .map_err(|e| UploadFileError::Other(e.to_string()))?;
+        let d = upload_resp
+            .get("data")
+            .and_then(Value::as_object)
+            .ok_or_else(|| UploadFileError::Other("Photo upload returned no data".to_owned()))?;
+        let str_field = |k: &str| {
+            d.get(k)
+                .and_then(|v| match v {
+                    Value::String(s) => Some(s.clone()),
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        };
+        let normal_url = str_field("normalUrl");
+        let hd_url = {
+            let s = str_field("hdUrl");
+            if s.is_empty() { normal_url.clone() } else { s }
+        };
+        let thumb_url = {
+            let s = str_field("thumbUrl");
+            if s.is_empty() { normal_url.clone() } else { s }
+        };
+        let raw_url = {
+            let s = str_field("rawUrl");
+            if s.is_empty() { normal_url.clone() } else { s }
+        };
+        let ori_url = {
+            let s = str_field("oriUrl");
+            if s.is_empty() { normal_url.clone() } else { s }
+        };
+        let photo_id: i64 = str_field("photoId").parse().unwrap_or(0);
+
+        let send_path = if is_group {
+            "/api/group/photo_original/send"
+        } else {
+            "/api/message/photo_original/send"
+        };
+        let mut send_payload = json!({
+            "photoId": photo_id,
+            "clientId": cli_int,
+            "desc": "",
+            "width": width,
+            "height": height,
+            "rawUrl": raw_url,
+            "normalUrl": normal_url,
+            "hdUrl": hd_url,
+            "thumbUrl": thumb_url,
+            "oriUrl": ori_url,
+            "hdSize": size,
+            "zsource": -1,
+            "jcp": "{\"convertible\":true}",
+            "ttl": 0,
+            "imei": imei,
+        });
+        if let Value::Object(m) = &mut send_payload {
+            if is_group {
+                m.insert("grid".to_owned(), Value::String(target_id));
+            } else {
+                m.insert("toid".to_owned(), Value::String(target_id));
+            }
+        }
+        let send_req = olaz_net::ApiRequest::new("file", send_path).payload(send_payload);
+        let send_resp = client
+            .post(&send_req)
+            .await
+            .map_err(|e| UploadFileError::Other(e.to_string()))?;
+        let msg_id = send_resp
+            .get("data")
+            .and_then(|v| v.get("msgId"))
+            .and_then(|v| match v {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        Ok(UploadedPhotoResult {
+            url: if hd_url.is_empty() {
+                normal_url
+            } else {
+                hd_url
+            },
+            msg_id,
+            cli_msg_id: cli_int.to_string(),
+            width,
+            height,
+        })
+    }
+
+    async fn media_upload_video(
+        &self,
+        _op_id: u64,
+        conv_id: String,
+        file_name: String,
+        size: i64,
+        duration_ms: i64,
+        width: i64,
+        height: i64,
+        has_thumb: bool,
+        is_e2ee: bool,
+    ) -> Result<UploadedVideoResult, UploadFileError> {
+        let has_hook = self
+            .media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .has_upload_video_hook;
+        if has_hook {
+            let mut args = json!({
+                "conv_id": conv_id,
+                "file_name": file_name,
+                "size": size,
+                "duration_ms": duration_ms,
+                "width": width,
+                "height": height,
+                "has_thumb": has_thumb,
+            });
+            if is_e2ee && let Some(obj) = args.as_object_mut() {
+                obj.insert("is_e2ee".to_owned(), Value::Bool(true));
+            }
+            self.record("upload_video", args);
+            return self
+                .media
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_upload_video();
+        }
+        if is_e2ee {
+            // Fail closed when no E2EE Signal session is available (never silently upload plaintext).
+            return Err(UploadFileError::Session {
+                code: -1,
+                message: "Chưa có phiên mã hóa đầu cuối với người nhận.".to_owned(),
+            });
+        }
+        let Some(client) = self
+            .session_client
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return Err(UploadFileError::Other(
+                "Missing SessionClient for HTTP video upload".to_owned(),
+            ));
+        };
+        let is_group = conv_id.starts_with('g');
+        let target_id = conv_id.strip_prefix('g').unwrap_or(&conv_id).to_owned();
+        let cli_int = client.next_client_id();
+        let imei = client.imei();
+        let file_upload_path = if is_group {
+            "/api/group/video/file/upload"
+        } else {
+            "/api/message/video/file/upload"
+        };
+        let mut video_payload = json!({
+            "totalChunk": 1,
+            "fileName": file_name,
+            "clientId": cli_int,
+            "totalSize": size,
+            "imei": imei,
+            "isE2EE": 0,
+            "chunkId": 1,
+        });
+        if let Value::Object(m) = &mut video_payload {
+            if is_group {
+                m.insert("grid".to_owned(), Value::String(target_id.clone()));
+            } else {
+                m.insert("toid".to_owned(), Value::String(target_id.clone()));
+            }
+        }
+        let video_req = olaz_net::ApiRequest::new("file", file_upload_path)
+            .query("type", if is_group { "11" } else { "2" })
+            .payload(video_payload);
+        let video_part = olaz_net::MultipartPart {
+            field_name: "chunkContent".to_owned(),
+            file_name: file_name.clone(),
+            mime_type: "video/mp4".to_owned(),
+            data: vec![0u8; usize::try_from(size.max(0)).unwrap_or(0)],
+        };
+        let video_resp = client
+            .post_multipart(&video_req, &video_part)
+            .await
+            .map_err(|e| UploadFileError::Other(e.to_string()))?;
+        let vd = video_resp
+            .get("data")
+            .and_then(Value::as_object)
+            .ok_or_else(|| UploadFileError::Other("Video upload returned no data".to_owned()))?;
+        let file_url = vd
+            .get("fileUrl")
+            .or_else(|| vd.get("videoUrl"))
+            .or_else(|| vd.get("url"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+
+        let mut thumb_url = String::new();
+        if has_thumb && !file_url.is_empty() {
+            let thumb_cli_int = client.next_client_id();
+            let thumb_path = if is_group {
+                "/api/group/video/thumb/upload"
+            } else {
+                "/api/message/video/thumb/upload"
+            };
+            let mut thumb_payload = json!({
+                "totalChunk": 1,
+                "fileName": "thumb.jpg",
+                "clientId": thumb_cli_int,
+                "totalSize": 5,
+                "imei": imei,
+                "isE2EE": 0,
+                "chunkId": 1,
+            });
+            if let Value::Object(m) = &mut thumb_payload {
+                if is_group {
+                    m.insert("grid".to_owned(), Value::String(target_id.clone()));
+                } else {
+                    m.insert("toid".to_owned(), Value::String(target_id.clone()));
+                }
+            }
+            let thumb_req = olaz_net::ApiRequest::new("file", thumb_path)
+                .query("type", if is_group { "11" } else { "2" })
+                .payload(thumb_payload);
+            let thumb_part = olaz_net::MultipartPart {
+                field_name: "chunkContent".to_owned(),
+                file_name: "thumb.jpg".to_owned(),
+                mime_type: "image/jpeg".to_owned(),
+                data: b"thumb".to_vec(),
+            };
+            let thumb_resp = client
+                .post_multipart(&thumb_req, &thumb_part)
+                .await
+                .map_err(|e| UploadFileError::Other(e.to_string()))?;
+            if let Some(td) = thumb_resp.get("data").and_then(Value::as_object) {
+                thumb_url = td
+                    .get("thumbUrl")
+                    .or_else(|| td.get("url"))
+                    .or_else(|| td.get("normalUrl"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+            }
+        }
+
+        let msg_info = canonical_json_string(&json!({
+            "videoUrl": file_url,
+            "thumbUrl": thumb_url,
+            "duration": duration_ms,
+            "width": width,
+            "height": height,
+            "fileSize": size,
+            "title": "",
+        }));
+        let send_path = if is_group {
+            "/api/group/forward"
+        } else {
+            "/api/message/forward"
+        };
+        let mut send_payload = json!({
+            "msgType": 5,
+            "msgInfo": msg_info,
+            "clientId": cli_int,
+            "ttl": 0,
+            "imei": imei,
+        });
+        if let Value::Object(m) = &mut send_payload {
+            if is_group {
+                m.insert("grid".to_owned(), Value::String(target_id));
+            } else {
+                m.insert("toId".to_owned(), Value::String(target_id));
+            }
+        }
+        let send_req = olaz_net::ApiRequest::new("chat", send_path).payload(send_payload);
+        let send_resp = client
+            .post(&send_req)
+            .await
+            .map_err(|e| UploadFileError::Other(e.to_string()))?;
+        let msg_id = send_resp
+            .get("data")
+            .and_then(|v| v.get("msgId"))
+            .and_then(|v| match v {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        Ok(UploadedVideoResult {
+            url: file_url,
+            thumb_url,
+            msg_id,
+            cli_msg_id: cli_int.to_string(),
+            width,
+            height,
+            duration_ms,
+        })
+    }
+
+    async fn media_upload_file(
+        &self,
+        _op_id: u64,
+        conv_id: String,
+        file_name: String,
+        size: i64,
+        client_id: Option<String>,
+        is_e2ee: bool,
+    ) -> Result<UploadedFileResult, UploadFileError> {
+        let (spec, hold_rx) = self
+            .media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_upload_file_spec();
+        self.record(
+            "upload_file",
+            json!({
+                "conv_id": conv_id,
+                "file_name": file_name,
+                "size": size,
+                "client_id": client_id,
+                "is_e2ee": is_e2ee,
+            }),
+        );
+        if let Some(rx) = hold_rx {
+            let _ = rx.await;
+        }
+        media::MediaTestState::resolve_upload_file_spec(spec, client_id.as_deref())
+    }
+
+    async fn media_remove_own_local_file(&self, path: String) {
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .virtual_files
+            .remove(&path);
+    }
+
+    async fn media_file_exists(&self, path: String) -> bool {
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .virtual_files
+            .contains_key(&path)
+    }
+
+    async fn media_cache_lookup(
+        &self,
+        key: String,
+        hash_prefix: String,
+        conv_id: String,
+        msg_id: String,
+        kind: MediaKind,
+    ) -> Option<MediaCacheHit> {
+        self.record(
+            "media_cache_lookup",
+            json!({
+                "key": key,
+                "hash_prefix": hash_prefix,
+                "conv_id": conv_id,
+                "msg_id": msg_id,
+                "kind": kind.as_str(),
+            }),
+        );
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cache_lookup(&hash_prefix, kind)
+    }
+
+    async fn media_check_local_file(&self, url: String) -> (bool, String, bool) {
+        self.record(
+            "check_local_file",
+            media::normalize_media_paths(&json!({ "url": url })),
+        );
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .check_local_file(&url)
+    }
+
+    async fn media_loader_fetch_media(
+        &self,
+        url: String,
+        kind: MediaKind,
+        hash_prefix: String,
+        force: bool,
+    ) -> MediaFetchOutcome {
+        let mode = if kind == MediaKind::Video {
+            "file"
+        } else {
+            "data"
+        };
+        self.record(
+            "loader_fetch",
+            json!({
+                "url": url,
+                "mode": mode,
+                "force": force,
+            }),
+        );
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .loader_fetch_media(&url, kind, &hash_prefix)
+    }
+
+    async fn media_video_poster(&self, path: String) -> Option<String> {
+        self.record(
+            "video_poster",
+            media::normalize_media_paths(&json!({ "path": path })),
+        );
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_video_poster()
+    }
+
+    async fn media_loader_fetch_file(
+        &self,
+        url: String,
+        force: bool,
+        _request_token: u64,
+    ) -> FileFetchOutcome {
+        self.record(
+            "loader_fetch",
+            json!({
+                "url": url,
+                "mode": "file",
+                "force": force,
+            }),
+        );
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .loader_fetch_file(&url)
+    }
+
+    async fn media_stage_file(
+        &self,
+        source_path: String,
+        stem: String,
+        ext: Option<String>,
+    ) -> Option<String> {
+        self.media
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stage_file(&source_path, &stem, ext.as_deref())
     }
 
     async fn apply_remote_reaction(
@@ -5536,6 +6344,7 @@ struct SnapshotOpts<'a> {
     is_u11: bool,
     is_u13: bool,
     is_u14: bool,
+    is_u15: bool,
     last_send_result: Option<bool>,
     send_logs: &'a Mutex<Vec<String>>,
     prune_next_expiry_ms: Option<i64>,
@@ -5748,6 +6557,7 @@ async fn capture_case_snapshot(
         is_u11,
         is_u13,
         is_u14,
+        is_u15,
         last_send_result,
         send_logs,
         prune_next_expiry_ms,
@@ -6304,6 +7114,17 @@ async fn capture_case_snapshot(
     if is_u14 {
         obj.insert("results".to_owned(), Value::Object(search_results.clone()));
     }
+    if is_u15 {
+        media::enrich_media_snapshot(
+            &mut obj,
+            &full.messages.windows,
+            host.attached_store(),
+            full.media_cloud_file_limit,
+            &full.downloaded_file_paths,
+            results,
+        );
+        return Some(media::normalize_media_paths(&Value::Object(obj)));
+    }
     if is_u13 {
         if let Some(Value::Object(msgs_obj)) = obj.get_mut("messages") {
             for (conv_id, list) in &full.messages.windows {
@@ -6783,6 +7604,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
     let is_u11 = case.domain == "cloud";
     let is_u13 = case.domain == "stickers";
     let is_u14 = case.domain == "search";
+    let is_u15 = case.domain == "media";
     let is_u6 = case.domain == "message_actions"
         || is_u7
         || is_u8
@@ -6790,6 +7612,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
         || is_u11
         || is_u13
         || is_u14
+        || is_u15
         || is_u16;
     let is_u5 = case.domain == "send" || is_u6 || is_u12;
     let is_u4 = case.domain == "bootstrap" || case.domain == "messages" || is_u5;
@@ -6811,7 +7634,13 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
             .and_then(Value::as_str)
         && !uid.is_empty()
     {
-        seed_sqlite_store(uid, dir.path(), &case.seed)?;
+        let mut seeded_copy = case.seed.clone();
+        if is_u15 && let Some(msgs) = seeded_copy.local_messages.as_mut() {
+            for m in msgs.iter_mut() {
+                *m = media::substitute_media_paths(m);
+            }
+        }
+        seed_sqlite_store(uid, dir.path(), &seeded_copy)?;
     }
 
     let seed_domains = extract_seed_domains(&case.seed);
@@ -6859,11 +7688,20 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
         is_u16,
         temp_dir.as_ref().map(|d| d.path().to_path_buf()),
     );
-    let host = Arc::new(if is_u12 {
+    let base_host = if is_u12 {
         base_host.enable_u12_virtual_clock()
     } else {
         base_host
-    });
+    };
+    let base_host = if is_u15 {
+        base_host.enable_u15()
+    } else {
+        base_host
+    };
+    let host = Arc::new(base_host);
+    if is_u15 {
+        host.bind_client(Arc::clone(&client));
+    }
     let inner_runner = Arc::new(SessionEffectRunner::with_options(
         Arc::clone(&client),
         Arc::clone(&host) as Arc<dyn Host>,
@@ -6909,9 +7747,81 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                 .insert(cid.clone(), f);
         }
     }
-    for tid in &case.seed.e2ee_threads {
-        initial_state.send.e2ee_threads.insert(tid.clone());
+    if !is_u15 {
+        for tid in &case.seed.e2ee_threads {
+            initial_state.send.e2ee_threads.insert(tid.clone());
+        }
     }
+    if is_u15 {
+        if let Some(plan) = case.seed.cloud_plan.as_ref().and_then(Value::as_object) {
+            let limit = plan
+                .get("file_limit")
+                .and_then(Value::as_i64)
+                .unwrap_or(100 * 1_048_576);
+            initial_state.media.seeded_cloud_file_limit = Some(limit);
+        }
+        if let Some(mem_map) = &case.seed.memory_messages {
+            for (conv_id, arr_val) in mem_map {
+                let Some(arr) = arr_val.as_array() else {
+                    continue;
+                };
+                let mut msgs = Vec::new();
+                for item in arr {
+                    let Some(obj) = item.as_object() else {
+                        continue;
+                    };
+                    let id = obj.get("id").and_then(Value::as_str).unwrap_or_default();
+                    let sender_id = obj
+                        .get("sender_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let text = obj.get("text").and_then(Value::as_str).unwrap_or_default();
+                    let ts_ms = obj.get("ts_ms").and_then(Value::as_i64).unwrap_or(0);
+                    let kind = obj
+                        .get("kind")
+                        .cloned()
+                        .unwrap_or_else(|| json!({ "type": "text" }));
+                    let mut raw = json!({
+                        "id": id,
+                        "conversationId": conv_id,
+                        "clientId": format!("cli_{id}"),
+                        "senderId": sender_id,
+                        "senderName": "Peer",
+                        "isMine": false,
+                        "text": text,
+                        "date": ts_ms,
+                        "status": "sent",
+                        "isE2EE": false,
+                        "kind": kind,
+                    });
+                    if let Some(fbs) = obj.get("fallback_urls")
+                        && let Value::Object(m) = &mut raw
+                    {
+                        m.insert("fallbacks".to_owned(), fbs.clone());
+                    }
+                    let raw_sub = media::substitute_media_paths(&raw);
+                    if let Value::Object(dict) = raw_sub
+                        && let Some(msg) = ChatMessage::from_json(&dict, conv_id)
+                    {
+                        msgs.push(msg);
+                    }
+                }
+                initial_state.messages.windows.insert(conv_id.clone(), msgs);
+            }
+        }
+        if let Some(dl_map) = &case.seed.downloaded_file_paths {
+            for (k, v) in dl_map {
+                let sub = media::substitute_media_paths(&Value::String(v.clone()));
+                if let Value::String(path) = sub {
+                    initial_state
+                        .media
+                        .downloaded_file_paths
+                        .insert(k.clone(), path);
+                }
+            }
+        }
+    }
+
     if let Some(auto_del) = &case.seed.auto_delete {
         let mut map = BTreeMap::new();
         for (conv_id, ttl) in auto_del {
@@ -7538,6 +8448,9 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
         runner,
         Handle::current(),
     ));
+    if is_u15 {
+        host.bind_core(Arc::clone(&core));
+    }
     host.bind_u16_handles(Arc::clone(&client), Arc::clone(&core));
     host.attach_core_handle(Arc::clone(&core));
 
@@ -7548,6 +8461,9 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
     let mut prune_next_expiry_ms: Option<i64> = None;
     let mut pending_send_task: Option<tokio::task::JoinHandle<bool>> = None;
     let mut pending_action_task: Option<tokio::task::JoinHandle<()>> = None;
+    let mut pending_media_send_task: Option<(usize, tokio::task::JoinHandle<ComposerOutcome>)> =
+        None;
+    let mut last_shared_media_cursor: Option<String> = None;
     let mut baseline_now_ms: i64 = case.seed.now_ms.unwrap_or(1_700_000_000_000);
     let mut u16_results: Map<String, Value> = Map::new();
     let mut pending_watch_task: Option<(usize, tokio::task::JoinHandle<Value>)> = None;
@@ -8089,6 +9005,15 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                     }
                 }
                 "await_send" => {
+                    if let Some((idx, handle)) = pending_media_send_task.take() {
+                        let outcome = handle
+                            .await
+                            .map_err(|e| format!("await_send join error: {e}"))?;
+                        results.insert(
+                            idx.to_string(),
+                            media::normalize_media_paths(&media::encode_composer_outcome(&outcome)),
+                        );
+                    }
                     if let Some(handle) = pending_send_task.take() {
                         let ok = handle
                             .await
@@ -8335,6 +9260,9 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                                 .cloned()
                         })
                         .ok_or_else(|| format!("forward missing msg {msg_id} in {conv_id}"))?;
+                    if is_u15 {
+                        host.set_virtual_now_ms(ts_ms);
+                    }
                     let outcome = core
                         .request_forward_outcome(Command::Forward {
                             message: Box::new(msg),
@@ -8343,8 +9271,11 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                         })
                         .await;
                     let _ = tokio::time::timeout(Duration::from_secs(5), core.wait_idle()).await;
-                    forward_results
-                        .insert(step_idx.to_string(), encode_forward_outcome_json(&outcome));
+                    let encoded_fwd = encode_forward_outcome_json(&outcome);
+                    forward_results.insert(step_idx.to_string(), encoded_fwd.clone());
+                    if is_u15 {
+                        results.insert(step_idx.to_string(), encoded_fwd);
+                    }
                 }
                 "forward_all" => {
                     let targets = str_vec_arg(args, "targets");
@@ -9855,6 +10786,178 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                         .await;
                     let _ = tokio::time::timeout(Duration::from_secs(5), core.wait_idle()).await;
                 }
+                "send_media" => {
+                    let conv_id = str_arg(args, "conv_id");
+                    let files = args
+                        .get("files")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let paths = host.register_media_step_files(&files);
+                    let ms = now_ms.unwrap_or(1_700_000_000_000);
+                    host.set_media_now_ms(ms);
+                    let outcome = core
+                        .request_composer_outcome(Command::SendMedia {
+                            conv_id,
+                            paths,
+                            now_ms: ms,
+                        })
+                        .await;
+                    let _ = tokio::time::timeout(Duration::from_secs(5), core.wait_idle()).await;
+                    results.insert(
+                        step_idx.to_string(),
+                        media::normalize_media_paths(&media::encode_composer_outcome(&outcome)),
+                    );
+                }
+                "send_files" => {
+                    let conv_id = str_arg(args, "conv_id");
+                    let files = args
+                        .get("files")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let paths = host.register_media_step_files(&files);
+                    let ms = now_ms.unwrap_or(1_700_000_000_000);
+                    host.set_media_now_ms(ms);
+                    let is_async = args.get("async").and_then(Value::as_bool).unwrap_or(false);
+                    if is_async {
+                        let core_clone = core.clone();
+                        let handle = tokio::spawn(async move {
+                            core_clone
+                                .request_composer_outcome(Command::SendFiles {
+                                    conv_id,
+                                    paths,
+                                    now_ms: ms,
+                                })
+                                .await
+                        });
+                        pending_media_send_task = Some((step_idx, handle));
+                    } else {
+                        let outcome = core
+                            .request_composer_outcome(Command::SendFiles {
+                                conv_id,
+                                paths,
+                                now_ms: ms,
+                            })
+                            .await;
+                        let _ =
+                            tokio::time::timeout(Duration::from_secs(5), core.wait_idle()).await;
+                        results.insert(
+                            step_idx.to_string(),
+                            media::normalize_media_paths(&media::encode_composer_outcome(&outcome)),
+                        );
+                    }
+                }
+                "resolve_media" => {
+                    let conv_id = str_arg(args, "conv_id");
+                    let msg_id = str_arg(args, "msg_id");
+                    let kind = args
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .and_then(MediaKind::from_str_tag)
+                        .unwrap_or(MediaKind::Photo);
+                    let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+                    let ms = now_ms.unwrap_or(1_700_000_000_000);
+                    let res = core
+                        .request_resolve_media(Command::ResolveMedia {
+                            conv_id,
+                            msg_id,
+                            kind,
+                            force,
+                            now_ms: ms,
+                            request_token: 0,
+                        })
+                        .await;
+                    results.insert(
+                        step_idx.to_string(),
+                        media::normalize_media_paths(&media::encode_media_resolution(&res)),
+                    );
+                }
+                "resolve_file" => {
+                    let conv_id = str_arg(args, "conv_id");
+                    let msg_id = str_arg(args, "msg_id");
+                    let name = str_arg(args, "name");
+                    let url = args.get("url").and_then(Value::as_str).map(str::to_owned);
+                    let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+                    let res = core
+                        .request_resolve_file(Command::ResolveFile {
+                            conv_id,
+                            msg_id,
+                            name,
+                            url,
+                            force,
+                            request_token: 0,
+                        })
+                        .await;
+                    results.insert(
+                        step_idx.to_string(),
+                        media::normalize_media_paths(&media::encode_file_resolution(&res)),
+                    );
+                }
+                "shared_media" => {
+                    let conv_id = str_arg(args, "conv_id");
+                    let kind = args
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .and_then(SharedMediaKind::from_str_tag)
+                        .unwrap_or(SharedMediaKind::Images);
+                    let use_prev = args
+                        .get("after_prev")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let after_cursor = if use_prev {
+                        last_shared_media_cursor.clone()
+                    } else {
+                        args.get("after").and_then(Value::as_str).map(str::to_owned)
+                    };
+                    let limit = args
+                        .get("limit")
+                        .and_then(Value::as_u64)
+                        .map_or(60, |n| usize::try_from(n).unwrap_or(60));
+                    // `simulate_store_error` is a recorder seam (Swift returns nil before asking the
+                    // core); the core itself has no test-only error switch.
+                    let simulate_store_error = args
+                        .get("simulate_store_error")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let page = if simulate_store_error {
+                        None
+                    } else {
+                        core.request_shared_media(Command::SharedMedia {
+                            conv_id,
+                            kind,
+                            after_cursor,
+                            limit,
+                        })
+                        .await
+                    };
+                    last_shared_media_cursor = page.as_ref().and_then(|p| p.cursor.clone());
+                    results.insert(
+                        step_idx.to_string(),
+                        media::normalize_media_paths(&media::encode_shared_media_page(
+                            page.as_ref(),
+                        )),
+                    );
+                }
+                "file_key" => {
+                    let conv_id = str_arg(args, "conv_id");
+                    let msg_id = str_arg(args, "msg_id");
+                    let name = str_arg(args, "name");
+                    let url = args.get("url").and_then(Value::as_str);
+                    let key = file_download_key(&conv_id, &msg_id, url, &name);
+                    let remembered = core
+                        .request_optional_string(Command::CheckRememberedDownloadedFile {
+                            key: key.clone(),
+                        })
+                        .await;
+                    results.insert(
+                        step_idx.to_string(),
+                        media::normalize_media_paths(&json!({
+                            "key": key,
+                            "path": remembered,
+                        })),
+                    );
+                }
                 // U10 groups
                 "create_group" => {
                     let name = str_arg(args, "name");
@@ -10170,10 +11273,14 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
             Step::HttpRelease { http_release } => {
                 transport.release_http(*http_release);
             }
+            Step::UploadRelease { upload_release } => {
+                host.release_media_uploads(*upload_release);
+            }
             Step::Snapshot { snapshot } => {
                 if is_u3 {
                     if pending_send_task.is_some()
                         || pending_action_task.is_some()
+                        || pending_media_send_task.is_some()
                         || pending_contacts_task.is_some()
                         || pending_watch_task.is_some()
                     {
@@ -10204,6 +11311,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                         is_u11,
                         is_u13,
                         is_u14,
+                        is_u15,
                         last_send_result,
                         send_logs: &send_logs,
                         prune_next_expiry_ms,
@@ -10289,6 +11397,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
             is_u11,
             is_u13,
             is_u14,
+            is_u15,
             last_send_result,
             send_logs: &send_logs,
             prune_next_expiry_ms,

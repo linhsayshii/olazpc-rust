@@ -10,6 +10,7 @@ pub mod contacts;
 pub mod conversations;
 pub mod forward;
 pub mod groups;
+pub mod media;
 pub mod messages;
 pub mod notify;
 pub mod pins;
@@ -351,6 +352,34 @@ pub fn reduce(state: &mut CoreState, input: Input) -> ReduceOutput {
         | Input::ReminderPinDone { .. }
         | Input::ConfirmPromoteExpired { .. } => {
             composer::reduce_composer(state, input, &mut out);
+        }
+
+        // U15
+        Input::Command(ref cmd) if media::is_media_command(cmd) => {
+            media::reduce_media(state, input, &mut out);
+        }
+        Input::OpRequest { ref cmd, .. } if media::is_media_command(cmd) => {
+            media::reduce_media(state, input, &mut out);
+        }
+        Input::MediaE2eeThreadsLoaded { .. }
+        | Input::MediaOutgoingFileRead { .. }
+        | Input::MediaImageDimensionsDone { .. }
+        | Input::MediaVideoMetadataDone { .. }
+        | Input::MediaUploadPhotoDone { .. }
+        | Input::MediaUploadVideoDone { .. }
+        | Input::MediaClientIdAllocated { .. }
+        | Input::MediaUploadFileDone { .. }
+        | Input::MediaFileExistsChecked { .. }
+        | Input::MediaStoreMessageLoaded { .. }
+        | Input::MediaCacheLookupDone { .. }
+        | Input::MediaLocalFileChecked { .. }
+        | Input::MediaLoaderFetchMediaDone { .. }
+        | Input::MediaVideoPosterDone { .. }
+        | Input::MediaFileMessageLoaded { .. }
+        | Input::MediaLoaderFetchFileDone { .. }
+        | Input::MediaFileStaged { .. }
+        | Input::MediaSharedMediaLoaded { .. } => {
+            media::reduce_media(state, input, &mut out);
         }
 
         // U11

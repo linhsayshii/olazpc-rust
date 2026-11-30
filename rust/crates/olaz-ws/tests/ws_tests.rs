@@ -179,6 +179,37 @@ fn ws_extract_file_done_controls() {
     assert_eq!(events[0].url, "https://cdn.example/f.pdf");
 }
 
+/// Official `_processPhotoAsyncSuccessEvent` (Zalo PC 26.11.10 compact-app-pc @ 14564338): an
+/// async photo upload finishes with a `photo_success` control (`act: "photo"`, `fileId` = the
+/// upload's `photoId`, `data: {thumb, org, hd, ...}`), possibly with `data` as a JSON string.
+/// Any of the three URLs completes the wait (the official fills the others from it).
+#[test]
+fn extract_photo_success_controls() {
+    let payload = obj(json!({
+        "data": {"controls": [
+            {"content": {"act_type": "photo_success", "act": "photo", "fileId": "p1",
+                "data": {"thumb": "https://cdn.example.test/p1_t.jpg", "org": "https://cdn.example.test/p1_o.jpg", "hd": "https://cdn.example.test/p1_hd.jpg"}}},
+            {"content": {"act_type": "photo_success", "act": "photo", "fileId": "p2",
+                "data": r#"{"org":"https://cdn.example.test/p2_o.jpg"}"#}},
+            {"content": {"act_type": "photo_success", "act": "other", "fileId": "p3",
+                "data": {"hd": "https://cdn.example.test/p3.jpg"}}},
+            {"content": {"act_type": "photo_success", "act": "photo", "fileId": "p4", "data": {}}}
+        ]}
+    }));
+    let events = files::extract_file_done_events(&payload);
+    let got: Vec<(&str, &str)> = events
+        .iter()
+        .map(|e| (e.file_id.as_str(), e.url.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("p1", "https://cdn.example.test/p1_hd.jpg"),
+            ("p2", "https://cdn.example.test/p2_o.jpg"),
+        ]
+    );
+}
+
 #[test]
 fn extract_file_done_nested_url_and_video_done_json_string() {
     let payload = obj(json!({
