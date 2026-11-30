@@ -955,7 +955,8 @@ fn apply_fetched_history_page(
     pass1.new_visible_count
 }
 
-/// The rows of a history page for the engine log: `msgType` counts and the field names they carry.
+/// The rows of a history page for the engine log: `msgType` counts (most pages of "Cloud của tôi" are
+/// `chat.delete` records).
 fn history_rows_shape(page: &Map<String, Value>) -> String {
     let rows = page
         .get("data")
@@ -964,7 +965,6 @@ fn history_rows_shape(page: &Map<String, Value>) -> String {
         .map(Vec::as_slice)
         .unwrap_or_default();
     let mut types: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    let mut keys: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for row in rows {
         let Some(obj) = row.as_object() else {
             *types.entry("<not-object>".to_owned()).or_default() += 1;
@@ -974,14 +974,9 @@ fn history_rows_shape(page: &Map<String, Value>) -> String {
         *types
             .entry(if t.is_empty() { "<none>".to_owned() } else { t })
             .or_default() += 1;
-        keys.extend(obj.keys().map(String::as_str));
     }
     let types: Vec<String> = types.into_iter().map(|(t, n)| format!("{t}:{n}")).collect();
-    format!(
-        "types={} rowkeys={}",
-        types.join(","),
-        keys.into_iter().collect::<Vec<_>>().join(",")
-    )
+    format!("types={}", types.join(","))
 }
 
 /// What the parse made of a page: event kind and whether it targets `conv_id`, a group or another chat.
@@ -1023,7 +1018,7 @@ fn page_paging(page: &Map<String, Value>) -> (Option<bool>, String) {
     (has_more, last)
 }
 
-/// Shape of one fetched history page for the engine log: counts, flags and key names, never an id or text.
+/// Shape of one fetched history page for the engine log: counts, flags and id kinds, never an id or text.
 fn history_page_shape(page: &Map<String, Value>, before_msg_id: Option<&str>) -> String {
     fn id_shape(id: &str) -> &'static str {
         match id.len() {
@@ -1045,17 +1040,12 @@ fn history_page_shape(page: &Map<String, Value>, before_msg_id: Option<&str>) ->
     let last = data.map_or_else(String::new, |d| {
         olaz_wire::lossless::string(d.get("lastMsgId"))
     });
-    let mut keys: Vec<&str> = data
-        .map(|d| d.keys().map(String::as_str).collect())
-        .unwrap_or_default();
-    keys.sort_unstable();
     format!(
-        "page cursor={} msgs={msgs} hasMore={} isOld={} last={} keys={}",
+        "page cursor={} msgs={msgs} hasMore={} isOld={} last={}",
         before_msg_id.map_or("none", id_shape),
         flag("hasMore"),
         flag("isOld"),
-        id_shape(&last),
-        keys.join(",")
+        id_shape(&last)
     )
 }
 
