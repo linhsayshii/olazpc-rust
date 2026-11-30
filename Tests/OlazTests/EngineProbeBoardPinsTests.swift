@@ -8,9 +8,7 @@ import Testing
 @Suite struct EngineProbeBoardPinsTests {
     /// No session, so no request can succeed: the check must fail.
     @Test func failsWithoutASession() async throws {
-        let engine = ZaloEngine.isolated()
-        defer { try? FileManager.default.removeItem(at: engine.dataDirectory) }
-        _ = try #require(await engine.ensureCoreEngine())
+        let engine = try await ZaloEngine.isolatedWithCore()
         #expect(await EngineProbe.boardPinsOk(engine, convId: "g4000001") == false)
         #expect(await EngineProbe.boardPinsOk(engine, convId: "3000202") == false)
     }
@@ -18,7 +16,6 @@ import Testing
     /// A server error on either board fails the check; a board answer passes it.
     @Test func followsTheServerAnswer() async throws {
         let engine = ZaloEngine.isolated()
-        defer { try? FileManager.default.removeItem(at: engine.dataDirectory) }
         let key = Data("0123456789abcdef".utf8)
         let failing = OSAllocatedUnfairLock(initialState: false)
         let server = try FakeZaloServer { req in

@@ -6,13 +6,6 @@ import Testing
 /// `data` is a JSON object body without its braces).
 @MainActor
 @Suite struct TypingIndicatorTests {
-    /// A started core on a throwaway data directory (never the real profile or Keychain).
-    private func startedEngine() async -> ZaloEngine {
-        let engine = ZaloEngine.isolated()
-        _ = await engine.ensureCoreEngine()
-        return engine
-    }
-
     /// Waits until the core applied the typing command and the mirror caught up.
     private func settle(_ engine: ZaloEngine) async {
         if let v = try? await engine.coreLifecycle.core?.settle() { await engine.waitForMirrorVersion(v) }
@@ -22,8 +15,8 @@ import Testing
         ["data": ["actions": [["act_type": "typing", "act": act, "data": body]]]]
     }
 
-    @Test func oneOneTypingOnPhoneAndPC() async {
-        let engine = await startedEngine()
+    @Test func oneOneTypingOnPhoneAndPC() async throws {
+        let engine = try await ZaloEngine.isolatedWithCore()
         await engine.processControlEnvelope(action("typing", #""uid":"200","ts":"1700000000000","isPC":0"#), cmd: 602)
         await settle(engine)
         #expect(engine.typingStatus(in: "200") == TypingStatus(name: "Ai đó", onPC: false))
@@ -34,8 +27,8 @@ import Testing
         #expect(engine.typingStatus(in: "200")?.label(isGroup: false) == "Đang soạn tin trên máy tính")
     }
 
-    @Test func groupTypingUsesGroupConversationAndName() async {
-        let engine = await startedEngine()
+    @Test func groupTypingUsesGroupConversationAndName() async throws {
+        let engine = try await ZaloEngine.isolatedWithCore()
         await engine.processControlEnvelope(
             action("gtyping", #""uid":"200","gid":"555","ts":"1700000000000","isPC":1"#), cmd: 602)
         await settle(engine)

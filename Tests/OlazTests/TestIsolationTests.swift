@@ -52,4 +52,13 @@ import Testing
         #expect(a.dataDirectory != b.dataDirectory)
         #expect(!a.useKeychain && !b.useKeychain)
     }
+
+    /// `ZaloEngine.isolated()` directories sit under one folder per test process, which is deleted when it exits.
+    @Test @MainActor func isolatedEnginesShareOneFolderPerProcess() {
+        let a = ZaloEngine.isolated().dataDirectory
+        let b = ZaloEngine.isolated().dataDirectory
+        #expect(a != b)
+        #expect(a.deletingLastPathComponent() == b.deletingLastPathComponent())
+        #expect(a.deletingLastPathComponent().lastPathComponent == "olaz-test-engines-\(getpid())")
+    }
 }
