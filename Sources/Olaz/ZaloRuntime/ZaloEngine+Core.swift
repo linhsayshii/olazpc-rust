@@ -2947,31 +2947,6 @@ extension ZaloEngine {
         }
     }
 
-    internal func messageConfirmRecord(for confirm: MessageActionConfirm) -> MessageConfirmRecord {
-        let actionRecord: MessageConfirmActionRecord
-        switch confirm.action {
-        case .deleteForMe(let msg):
-            actionRecord = .deleteForMe(msgId: msg.id)
-        case .deleteMany(let list):
-            actionRecord = .deleteMany(msgIds: list.map(\.id))
-        case .recallMany(let list):
-            actionRecord = .recallMany(msgIds: list.map(\.id))
-        case .pin(let msg, let replacing):
-            actionRecord = .pin(msgId: msg.id, replacingRef: replacing.isEmpty ? nil : replacing)
-        case .unpin(let ref):
-            actionRecord = .unpin(topicRef: ref)
-        }
-        return MessageConfirmRecord(
-            id: 0,
-            convId: confirm.conversationId,
-            action: actionRecord,
-            title: confirm.title,
-            message: confirm.message,
-            ok: confirm.ok,
-            destructive: confirm.destructive
-        )
-    }
-
     internal func syncAutoDeleteToCore(from oldValue: [String: Int64]?, to newValue: [String: Int64]?) {
         guard !isApplyingCoreMirror, let core = coreLifecycle.core else { return }
         let oldMap = oldValue ?? [:]
@@ -3913,41 +3888,6 @@ extension ZaloEngine {
         )
         offline.syncConversations(list: conversations.map(\.coreRecord))
         return offline
-    }
-
-    internal func commitPreviewOverrideToCore(
-        _ overrideRec: ConvPreviewOverrideRecord,
-        persistConversations: Bool = true
-    ) async {
-        if let core = coreLifecycle.core {
-            if let v = try? await core.applyPreviewOverride(
-                overrideRec: overrideRec,
-                persistConversations: persistConversations
-            ) {
-                await waitForMirrorVersion(v)
-            }
-            return
-        }
-        let prevBefore = conversations.first(where: { $0.id == overrideRec.convId })?.preview
-        let batch = offlineConversationsCore().applyPreviewOverride(
-            overrideRec: overrideRec,
-            persistConversations: persistConversations
-        )
-        applyCoreChanges(batch)
-        if persistConversations {
-            await persistConversationsToSQLite()
-            if let conv = conversations.first(where: { $0.id == overrideRec.convId }), prevBefore != conv.preview {
-                let previewText = conv.preview?.text ?? ""
-                let previewTsMs = conv.preview?.date.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } ?? 0
-                let previewFromMe = conv.preview?.fromMe ?? false
-                try? await sqliteStore?.setConversationPreview(
-                    id: overrideRec.convId,
-                    previewText: previewText,
-                    previewTsMs: previewTsMs,
-                    previewFromMe: previewFromMe
-                )
-            }
-        }
     }
 
     internal func messagePreviewInputRecord(for msg: ChatMessage) -> MessagePreviewInputRecord {

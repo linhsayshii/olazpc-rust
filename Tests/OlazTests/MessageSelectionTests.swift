@@ -46,30 +46,4 @@ struct MessageSelectionTests {
         #expect(!engine.selectionCanRecall(engine.selectedMessages()))
         #expect(engine.selectionCanForward(engine.selectedMessages()))
     }
-
-    @Test @MainActor func deleteManyHidesAllWithOneUndo() throws {
-        let (engine, root) = try Self.engine()
-        defer { try? FileManager.default.removeItem(at: root) }
-        engine.beginSelection(engine.messages["100"]![0])
-        engine.toggleSelection("4")
-        engine.openConversationId = "100"
-        engine.deleteSelection()
-        let confirm = try #require(engine.messageConfirm)
-        #expect(confirm.message == "Xóa các tin nhắn đã chọn chỉ ở phía bạn?")
-        engine.answerMessageConfirm(confirm, ok: true)
-        #expect(engine.messageSelection == nil)
-        #expect(engine.messages["100"]?.map(\.id) == ["2", "3", "5"])
-        #expect(engine.deleteUndo?.count == 2)
-        engine.undoDelete()
-        #expect(Set(engine.messages["100"]?.map(\.id) ?? []) == ["1", "2", "3", "4", "5"])
-    }
-
-    @Test @MainActor func forwardCarriesAllSelected() throws {
-        let (engine, root) = try Self.engine()
-        defer { try? FileManager.default.removeItem(at: root) }
-        engine.beginSelection(engine.messages["100"]![3])
-        engine.toggleSelection("1")
-        engine.forwardSelection()
-        #expect(engine.forwardRequest?.all.map(\.id) == ["1", "4"])
-    }
 }

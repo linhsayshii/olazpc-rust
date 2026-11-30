@@ -201,24 +201,6 @@ actor ZaloSQLiteStore {
         } catch { throw RustCore.mapError(error) }
     }
 
-    func setConversationPreview(
-        id: String,
-        previewText: String,
-        previewTsMs: Int64,
-        previewFromMe: Bool,
-        updatedAtMs: Int64 = Int64((Date().timeIntervalSince1970 * 1000).rounded())
-    ) async throws {
-        do {
-            try await core.setConversationPreview(
-                id: id,
-                previewText: previewText,
-                previewTsMs: previewTsMs,
-                previewFromMe: previewFromMe,
-                updatedAtMs: updatedAtMs
-            )
-        } catch { throw RustCore.mapError(error) }
-    }
-
     func deleteConversation(id: String) async throws {
         do {
             try await core.deleteConversation(id: id)
@@ -723,145 +705,6 @@ actor ZaloSQLiteStore {
     END
     """
 
-    /// Aggregates stored photo/video/file/voice media bytes and counts across all persisted conversations.
-    func cloudMediaAggregation() throws -> [StoredCloudConversationSummary] {
-        let sizeExpr = Self.cloudItemSizeSQL
-        let sql = """
-        SELECT
-            m.conv_id,
-            COALESCE(c.name, ''),
-            COALESCE(c.avatar, ''),
-            c.is_group,
-            SUM(CASE WHEN m.kind_tag = 'photo' THEN (\(sizeExpr)) ELSE 0 END) AS photo_bytes,
-            SUM(CASE WHEN m.kind_tag = 'video' THEN (\(sizeExpr)) ELSE 0 END) AS video_bytes,
-            SUM(CASE WHEN m.kind_tag = 'file' THEN (\(sizeExpr)) ELSE 0 END) AS file_bytes,
-            SUM(CASE WHEN m.kind_tag = 'voice' THEN (\(sizeExpr)) ELSE 0 END) AS voice_bytes,
-            COUNT(*) AS item_count,
-            MAX(m.ts_ms) AS last_ts_ms
-        FROM messages m
-        LEFT JOIN conversations c ON c.id = m.conv_id
-        WHERE m.kind_tag IN ('photo', 'video', 'file', 'voice')
-          AND m.status != 'e2ee_locked'
-        GROUP BY m.conv_id
-        ORDER BY (photo_bytes + video_bytes + file_bytes + voice_bytes) DESC, last_ts_ms DESC;
-        """
-        let stmt = try prepare(sql)
-        defer { sqlite3_finalize(stmt) }
-        var out: [StoredCloudConversationSummary] = []
-        while true {
-            let rc = sqlite3_step(stmt)
-            if rc == SQLITE_DONE { break }
-            guard rc == SQLITE_ROW else { throw ZaloSQLiteError.stepFailed(lastError) }
-            let convId = columnText(stmt, 0)
-            let isGroupCol = sqlite3_column_type(stmt, 3) != SQLITE_NULL ? (sqlite3_column_int(stmt, 3) != 0) : ZaloWireParser.isGroupId(convId)
-            out.append(StoredCloudConversationSummary(
-                convId: convId,
-                convName: columnText(stmt, 1),
-                convAvatar: columnText(stmt, 2),
-                isGroup: isGroupCol,
-                photoBytes: sqlite3_column_int64(stmt, 4),
-                videoBytes: sqlite3_column_int64(stmt, 5),
-                fileBytes: sqlite3_column_int64(stmt, 6),
-                voiceBytes: sqlite3_column_int64(stmt, 7),
-                itemCount: Int(sqlite3_column_int64(stmt, 8)),
-                lastActivityMs: sqlite3_column_int64(stmt, 9)
-            ))
-        }
-        return out
-    }
-
-    /// Queries stored media items across all (or a single) persisted conversations with SQL-level sorting and pagination.
-    func cloudMediaItems(
-        convId: String? = nil,
-        excludingConvId: String? = nil,
-        kindTags: [String] = ["photo", "video", "file", "voice"],
-        sortBySize: Bool = false,
-        ascending: Bool = false,
-        offset: Int = 0,
-        limit: Int = 60
-    ) throws -> (items: [StoredCloudMediaItem], hasMore: Bool) {
-        let validTags = kindTags.filter { ["photo", "video", "file", "voice"].contains($0) }
-        guard !validTags.isEmpty, limit > 0 else { return ([], false) }
-        let clampedLimit = max(1, min(limit, 500))
-        let safeOffset = max(0, offset)
-        let fetchLimit = clampedLimit + 1
-
-        var whereClauses = ["m.status != 'e2ee_locked'"]
-        let tagPlaceholders = Array(repeating: "?", count: validTags.count).joined(separator: ",")
-        whereClauses.append("m.kind_tag IN (\(tagPlaceholders))")
-        if let convId, !convId.isEmpty {
-            whereClauses.append("m.conv_id = ?")
-        } else if let excludingConvId, !excludingConvId.isEmpty {
-            whereClauses.append("m.conv_id != ?")
-        }
-
-        let dir = ascending ? "ASC" : "DESC"
-        let orderClause = sortBySize
-            ? "size_bytes \(dir), m.ts_ms DESC, m.id \(dir)"
-            : "m.ts_ms \(dir), m.id \(dir)"
-        let sizeExpr = Self.cloudItemSizeSQL
-
-        let sql = """
-        SELECT
-            m.id,
-            m.client_id,
-            m.conv_id,
-            COALESCE(c.name, ''),
-            m.kind_tag,
-            m.text,
-            m.ts_ms,
-            CASE WHEN json_valid(m.raw_json) THEN COALESCE(json_extract(m.raw_json, '$.kind.name'), '') ELSE '' END AS file_name,
-            (\(sizeExpr)) AS size_bytes,
-            CASE WHEN json_valid(m.raw_json) THEN COALESCE(CAST(json_extract(m.raw_json, '$.kind.duration') AS INTEGER), 0) ELSE 0 END AS dur_sec,
-            CASE WHEN json_valid(m.raw_json) THEN COALESCE(CAST(json_extract(m.raw_json, '$.kind.width') AS INTEGER), 0) ELSE 0 END AS width_px,
-            CASE WHEN json_valid(m.raw_json) THEN COALESCE(CAST(json_extract(m.raw_json, '$.kind.height') AS INTEGER), 0) ELSE 0 END AS height_px,
-            CASE WHEN json_valid(m.raw_json) THEN COALESCE(json_extract(m.raw_json, '$.kind.url'), '') ELSE '' END AS media_url
-        FROM messages m
-        LEFT JOIN conversations c ON c.id = m.conv_id
-        WHERE \(whereClauses.joined(separator: " AND "))
-        ORDER BY \(orderClause)
-        LIMIT ? OFFSET ?;
-        """
-
-        let stmt = try prepare(sql)
-        defer { sqlite3_finalize(stmt) }
-        var idx: Int32 = 1
-        for tag in validTags {
-            bindText(stmt, idx, tag); idx += 1
-        }
-        if let convId, !convId.isEmpty {
-            bindText(stmt, idx, convId); idx += 1
-        } else if let excludingConvId, !excludingConvId.isEmpty {
-            bindText(stmt, idx, excludingConvId); idx += 1
-        }
-        sqlite3_bind_int(stmt, idx, Int32(fetchLimit)); idx += 1
-        sqlite3_bind_int(stmt, idx, Int32(safeOffset))
-
-        var collected: [StoredCloudMediaItem] = []
-        while true {
-            let rc = sqlite3_step(stmt)
-            if rc == SQLITE_DONE { break }
-            guard rc == SQLITE_ROW else { throw ZaloSQLiteError.stepFailed(lastError) }
-            collected.append(StoredCloudMediaItem(
-                id: columnText(stmt, 0),
-                clientId: columnText(stmt, 1),
-                convId: columnText(stmt, 2),
-                convName: columnText(stmt, 3),
-                kindTag: columnText(stmt, 4),
-                text: columnText(stmt, 5),
-                tsMs: sqlite3_column_int64(stmt, 6),
-                fileName: columnText(stmt, 7),
-                sizeBytes: sqlite3_column_int64(stmt, 8),
-                durationSec: max(0, Int(sqlite3_column_int64(stmt, 9))),
-                width: max(0, Int(sqlite3_column_int64(stmt, 10))),
-                height: max(0, Int(sqlite3_column_int64(stmt, 11))),
-                url: columnText(stmt, 12)
-            ))
-        }
-        let hasMore = collected.count > clampedLimit
-        return (Array(collected.prefix(clampedLimit)), hasMore)
-    }
-
     /// Returns the subset of `ids` (matching either `id` or `client_id`) already persisted in `convId`.
     func existingMessageIds(convId: String, ids: [String]) async throws -> Set<String> {
         do {
@@ -937,30 +780,6 @@ actor ZaloSQLiteStore {
             return try await core.messageChat(convId: convId, idOrClientId: idOrClientId).map {
                 DecodedMessageRow(message: ChatMessage(record: $0.message), rowId: $0.rowId, rowClientId: $0.rowClientId)
             }
-        } catch { throw RustCore.mapError(error) }
-    }
-
-    /// `searchMessages(...)` decoded to `ChatMessage`s.
-    func decodedSearch(conversationId: String, query: String, limit: Int = 50) async throws -> [DecodedMessageRow] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !conversationId.isEmpty, !trimmed.isEmpty, limit > 0 else { return [] }
-        do { return Self.decoded(try await core.searchMessagesChat(convId: conversationId, query: query, limit: Int64(limit))) }
-        catch { throw RustCore.mapError(error) }
-    }
-
-    /// `messagesAround(...)` decoded to `ChatMessage`s.
-    func decodedMessagesAround(
-        convId: String,
-        targetTsMs: Int64,
-        beforeOldestTsMs: Int64?,
-        contextBefore: Int = 25,
-        maxWindow: Int = 3000
-    ) async throws -> (rows: [DecodedMessageRow], hasMoreOlder: Bool) {
-        do {
-            let r = try await core.messagesAroundChat(
-                convId: convId, targetTsMs: targetTsMs, beforeOldestTsMs: beforeOldestTsMs,
-                contextBefore: Int64(contextBefore), maxWindow: Int64(maxWindow))
-            return (Self.decoded(r.messages), r.hasMoreOlder)
         } catch { throw RustCore.mapError(error) }
     }
 

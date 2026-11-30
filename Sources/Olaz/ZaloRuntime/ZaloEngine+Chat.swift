@@ -64,112 +64,31 @@ extension ZaloEngine {
                   styles: [TextStyle] = [], urgency: Int = 0) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !id.isEmpty else { return false }
-        if let core = coreLifecycle.core {
-            let cliInt = core.nextClientId()
-            let cliId = "\(cliInt)"
-            let isE2EE = ZaloWireParser.isGroupId(id) ? false : e2eeManager.isE2EEConversationSync(id)
-            let tsMs = nowMs()
-            let ttlMs = autoDeleteTTL(id)
-            let quote = quoteId.flatMap { qid in messages[id]?.first(where: { $0.id == qid }) }
-            let quoteBlock = quote.map {
-                ChatMessage.Quote(
-                    senderName: $0.isMine ? "Bạn" : $0.senderName,
-                    text: $0.text.isEmpty ? "[Tin nhắn]" : $0.text,
-                    msgId: $0.id,
-                    cliMsgId: $0.clientId
-                )
-            }
-            var optimistic = ChatMessage(
-                id: cliId,
-                conversationId: id,
-                senderId: profile?.userId ?? "",
-                senderName: profile?.displayName ?? "Bạn",
-                senderAvatar: profile?.avatar,
-                isMine: true,
-                kind: .text,
-                text: text,
-                date: Date(timeIntervalSince1970: Double(tsMs) / 1000.0),
-                status: .sending,
-                quote: quoteBlock,
-                reactions: [],
-                isE2EE: isE2EE,
-                mentions: mentions,
-                cardButtons: [],
-                suggestsStickers: false,
-                menu: MessageMenu(json: [
-                    "forward": "ok",
-                    "recall": id != selfConversationId,
-                    "delete": id == selfConversationId ? "plain" : "forMe",
-                    "pin": ZaloWireParser.isGroupId(id) && id != selfConversationId,
-                    "star": "star"
-                ]),
-                clientId: cliId
-            )
-            if !isE2EE { optimistic.textStyles = styles }
-            optimistic.ttlMs = isE2EE ? 0 : ttlMs
-            optimistic.urgency = isE2EE ? 0 : urgency
-            // Mirror optimistic row immediately on MainActor so composer-to-row-visible
-            // avoids the extra async FFI -> Tokio -> ChangeHub hop; Core's WindowDelta::Patch
-            // reconciles identical optimistic, ack, echo-first, or failure removal idempotently.
-            isSuppressingDirectMessageSync = true
-            mergeMessageIntoMemory(optimistic)
-            isSuppressingDirectMessageSync = false
-
-            let mentionRecords = mentions.map {
-                MessageMention(uid: $0.uid, pos: Int64($0.pos), len: Int64($0.len), isAll: $0.isAll)
-            }
-            let styleRecords = styles.map {
-                TextStyleRecord(start: Int64($0.start), len: Int64($0.len), st: $0.st)
-            }
-            guard let outcome = try? await core.sendText(
-                convId: id,
-                text: text,
-                quoteId: quoteId,
-                mentions: mentionRecords,
-                styles: styleRecords,
-                urgency: Int64(urgency),
-                clientId: cliInt,
-                nowMs: tsMs,
-                isE2ee: isE2EE,
-                ttlMs: ttlMs
-            ) else {
-                isSuppressingDirectMessageSync = true
-                if var list = messages[id] {
-                    list.removeAll { $0.id == cliId }
-                    messages[id] = list
-                }
-                isSuppressingDirectMessageSync = false
-                return false
-            }
-            await waitForMirrorVersion(outcome.version)
-            return outcome.ok
-        }
-        resetOutgoingTyping(in: id)
-
-        let quote = quoteId.flatMap { qid in messages[id]?.first(where: { $0.id == qid }) }
-        let cliInt = await sessionClient.nextClientId()
+        guard let core = coreLifecycle.core else { return false }
+        let cliInt = core.nextClientId()
         let cliId = "\(cliInt)"
-        let myUid = profile?.userId ?? ""
-        let myName = profile?.displayName ?? "Bạn"
+        let isE2EE = ZaloWireParser.isGroupId(id) ? false : e2eeManager.isE2EEConversationSync(id)
+        let tsMs = nowMs()
+        let ttlMs = autoDeleteTTL(id)
+        let quote = quoteId.flatMap { qid in messages[id]?.first(where: { $0.id == qid }) }
         let quoteBlock = quote.map {
-            ChatMessage.Quote(senderName: $0.isMine ? "Bạn" : $0.senderName, text: $0.text.isEmpty ? "[Tin nhắn]" : $0.text,
-                              msgId: $0.id, cliMsgId: $0.clientId)
+            ChatMessage.Quote(
+                senderName: $0.isMine ? "Bạn" : $0.senderName,
+                text: $0.text.isEmpty ? "[Tin nhắn]" : $0.text,
+                msgId: $0.id,
+                cliMsgId: $0.clientId
+            )
         }
-        var isE2EE = false
-        if !ZaloWireParser.isGroupId(id) {
-            isE2EE = await e2eeManager.isE2EEConversation(id)
-        }
-
         var optimistic = ChatMessage(
             id: cliId,
             conversationId: id,
-            senderId: myUid,
-            senderName: myName,
+            senderId: profile?.userId ?? "",
+            senderName: profile?.displayName ?? "Bạn",
             senderAvatar: profile?.avatar,
             isMine: true,
             kind: .text,
             text: text,
-            date: Date(timeIntervalSince1970: Double(nowMs()) / 1000.0),
+            date: Date(timeIntervalSince1970: Double(tsMs) / 1000.0),
             status: .sending,
             quote: quoteBlock,
             reactions: [],
@@ -186,179 +105,44 @@ extension ZaloEngine {
             ]),
             clientId: cliId
         )
-        // Rich text goes out on the plain path only (E2EE text is sent unstyled).
         if !isE2EE { optimistic.textStyles = styles }
-        // "Tin nhắn tự xóa": the conversation's lifetime rides on the message.
-        let ttl = isE2EE ? 0 : autoDeleteTTL(id)
-        optimistic.ttlMs = ttl
-        // "Quan trọng" / "Khẩn cấp" (plain path only, like the styles).
-        let urgency = isE2EE ? 0 : urgency
-        optimistic.urgency = urgency
+        optimistic.ttlMs = isE2EE ? 0 : ttlMs
+        optimistic.urgency = isE2EE ? 0 : urgency
+        // Mirror optimistic row immediately on MainActor so composer-to-row-visible
+        // avoids the extra async FFI -> Tokio -> ChangeHub hop; Core's WindowDelta::Patch
+        // reconciles identical optimistic, ack, echo-first, or failure removal idempotently.
+        isSuppressingDirectMessageSync = true
         mergeMessageIntoMemory(optimistic)
+        isSuppressingDirectMessageSync = false
 
-        func removeOptimistic() {
+        let mentionRecords = mentions.map {
+            MessageMention(uid: $0.uid, pos: Int64($0.pos), len: Int64($0.len), isAll: $0.isAll)
+        }
+        let styleRecords = styles.map {
+            TextStyleRecord(start: Int64($0.start), len: Int64($0.len), st: $0.st)
+        }
+        guard let outcome = try? await core.sendText(
+            convId: id,
+            text: text,
+            quoteId: quoteId,
+            mentions: mentionRecords,
+            styles: styleRecords,
+            urgency: Int64(urgency),
+            clientId: cliInt,
+            nowMs: tsMs,
+            isE2ee: isE2EE,
+            ttlMs: ttlMs
+        ) else {
+            isSuppressingDirectMessageSync = true
             if var list = messages[id] {
                 list.removeAll { $0.id == cliId }
                 messages[id] = list
             }
-            coreLifecycle.core?.writeThroughRemoveMessages(convId: id, ids: [cliId])
-        }
-
-        do {
-            let quoteTsMs = quote.map { Int64(($0.date.timeIntervalSince1970 * 1000).rounded()) }
-            let res: SendMessageResult
-            if isE2EE {
-                if let sendE2EETextHostHandler {
-                    let quoteArgs: Any = quote.map { q -> [String: Any] in
-                        [
-                            "msg_id": q.id,
-                            "cli_msg_id": q.clientId,
-                            "sender_id": q.senderId,
-                            "sender_name": q.senderName,
-                            "text": q.text,
-                            "ts_ms": quoteTsMs ?? Int64(0),
-                        ]
-                    } ?? NSNull()
-                    let args: [String: Any] = [
-                        "conv_id": id,
-                        "text": text,
-                        "client_id": cliId,
-                        "quote": quoteArgs,
-                    ]
-                    _ = traceHost("send_e2ee_text", args: args)
-                    res = try await sendE2EETextHostHandler(args)
-                } else {
-                guard !myUid.isEmpty else {
-                    EngineLog.shared.write("sendText e2ee failed: missing local uid")
-                    removeOptimistic()
-                    return false
-                }
-                let ready = await e2eeManager.ensureSessions(
-                    forPeer: id,
-                    myUid: myUid,
-                    webSocket: webSocket,
-                    store: sqliteStore
-                )
-                guard ready else {
-                    EngineLog.shared.write("sendText e2ee failed: no open Signal session for peer=\(id)")
-                    removeOptimistic()
-                    return false
-                }
-
-                let qMsgInt = quote.flatMap { Int64($0.id.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                // The peer decrypts the quoted message's owner as an encrypted global id; without one the whole message
-                // fails on their side ("tạm thời chưa hiển thị"), so a quote whose owner has none goes out as a plain text.
-                let quoteOwner = quote.map { ZaloWireParser.stripUserPrefix($0.senderId.isEmpty ? myUid : $0.senderId) } ?? ""
-                var ownerGlobalId = ""
-                if quote != nil, qMsgInt != nil, qMsgInt != 0, !quoteOwner.isEmpty {
-                    if let cached = cachedFriendGlobalIds[quoteOwner] {
-                        ownerGlobalId = cached
-                    } else {
-                        ownerGlobalId = await sessionClient.encryptGlobalIds([quoteOwner])[quoteOwner] ?? ""
-                    }
-                    if ownerGlobalId.isEmpty { EngineLog.shared.write("sendText e2ee: quote owner has no global id, sending without quote") }
-                }
-                let hasValidQuote = (quote != nil && qMsgInt != nil && qMsgInt != 0 && !ownerGlobalId.isEmpty)
-                let quotePlain = hasValidQuote ? (quote!.text.isEmpty ? "[Tin nhắn]" : quote!.text) : nil
-                let ownerName = quote.map { $0.isMine ? (profile?.displayName ?? $0.senderName) : $0.senderName } ?? ""
-                let encryptedDevices = await e2eeManager.encryptTextMessage(
-                    peerUid: id,
-                    myUid: myUid,
-                    text: text,
-                    quoteText: quotePlain,
-                    quoteExtras: hasValidQuote ? ["{}", "", ownerName, ownerGlobalId] : [],
-                    store: sqliteStore
-                )
-                guard !encryptedDevices.isEmpty else {
-                    EngineLog.shared.write("sendText e2ee failed: encryption produced no peer payloads for peer=\(id)")
-                    removeOptimistic()
-                    return false
-                }
-
-                let senderIid = await e2eeManager.localRegistrationId()
-                let imei = await sessionClient.imei
-                let listParams: [[String: Any]] = encryptedDevices.compactMap { dev in
-                    guard let msgCipher = dev.ciphers.first else { return nil }
-                    var extra: [String: Any] = ["message": msgCipher]
-                    if hasValidQuote, let qMsgInt, let quote {
-                        guard let fields = Self.e2eeQuoteFields(
-                            ciphers: dev.ciphers, msgId: qMsgInt, cliMsgId: Int64(quote.clientId) ?? qMsgInt,
-                            ts: quoteTsMs ?? Int64(Date().timeIntervalSince1970 * 1000)) else { return nil }
-                        extra.merge(fields) { _, new in new }
-                    }
-                    return ZaloSessionClient.buildE2EEListParamEntry(
-                        toId: dev.toId,
-                        platform: dev.platform,
-                        clientId: cliInt,
-                        imei: imei,
-                        registrationId: dev.registrationId,
-                        senderIid: senderIid,
-                        extraFields: extra
-                    )
-                }
-                guard !listParams.isEmpty else {
-                    EngineLog.shared.write("sendText e2ee failed: empty listParams for peer=\(id)")
-                    removeOptimistic()
-                    return false
-                }
-                res = try await sessionClient.sendE2EEMessageAPI(
-                    endpoint: hasValidQuote ? "quote" : "sms",
-                    threadId: id,
-                    isGroup: false,
-                    clientId: cliInt,
-                    listParams: ZaloJSONArrayBox(listParams)
-                )
-                }
-            } else {
-                res = try await sessionClient.sendTextAPI(
-                    convId: id,
-                    text: text,
-                    cliMsgId: cliId,
-                    quoteMsgId: quote?.id,
-                    quoteCliMsgId: quote?.id,
-                    quoteOwnerId: quote?.senderId,
-                    quoteText: quote?.text,
-                    quoteTsMs: quoteTsMs,
-                    mentions: mentions,
-                    textProperties: TextStyle.textProperties(styles),
-                    ttl: ttl,
-                    urgency: urgency
-                )
-            }
-            // Replace temporary client id with server msgId while avoiding duplicates.
-            let finalCliId = res.cliMsgId.isEmpty ? cliId : res.cliMsgId
-            // 1-1 E2EE replies carry no msgId (it falls back to the client id); the websocket echo may already have
-            // brought the server copy, which then stands for this message.
-            if res.msgId == cliId,
-               let echoed = messages[id]?.first(where: { $0.clientId == finalCliId && $0.id != cliId }) {
-                if var list = messages[id] {
-                    list.removeAll { $0.id == cliId }
-                    messages[id] = list
-                }
-                coreLifecycle.core?.writeThroughRemoveMessages(convId: id, ids: [cliId])
-                updateConversationOnMessage(echoed, incrementUnread: false)
-                return true
-            }
-            optimistic.id = res.msgId
-            optimistic.clientId = finalCliId
-            optimistic.status = .sent
-            if var list = messages[id] {
-                list.removeAll { $0.id == cliId || $0.id == res.msgId }
-                list.append(optimistic)
-                list.sort { a, b in a.date == b.date ? a.id < b.id : a.date < b.date }
-                messages[id] = list
-            }
-            coreLifecycle.core?.writeThroughUpsertMessage(msg: ChatMessageRecord(message: optimistic), replacingClientId: cliId)
-            if let stored = ZaloWireParser.encodeChatMessage(optimistic, clientId: finalCliId) {
-                try? await sqliteStore?.saveMessages([stored])
-            }
-            updateConversationOnMessage(optimistic, incrementUnread: false)
-            return true
-        } catch {
-            EngineLog.shared.write("sendText failed: \(error.localizedDescription)")
-            removeOptimistic()
+            isSuppressingDirectMessageSync = false
             return false
         }
+        await waitForMirrorVersion(outcome.version)
+        return outcome.ok
     }
 
     func mentionCandidates(in id: String, query: String, excluding: [String] = []) async -> [MentionCandidate] {
@@ -565,41 +349,8 @@ extension ZaloEngine {
 
     func markRead(_ id: String) {
         guard !id.isEmpty else { return }
-        if let core = coreLifecycle.core {
-            core.markRead(id: id)
-            return
-        }
-        var extrasChanged = false
-        if let idx = conversations.firstIndex(where: { $0.id == id }), conversations[idx].unread > 0 {
-            conversations[idx].unread = 0
-            extrasChanged = true
-        }
-        let hadUnreadMark = cachedUnreadMarks.remove(id) != nil
-        if hadUnreadMark {
-            rebuildConversationFlags()
-            extrasChanged = true
-            let key = UUID()
-            let t = Task { @MainActor [weak self] in
-                defer { self?.markReadTasks.removeValue(forKey: key) }
-                guard let self else { return }
-                try? await self.sqliteStore?.setPreferenceStrings(key: "unreadMarks", value: Array(self.cachedUnreadMarks))
-                try? await self.sessionClient.setUnreadMarkAPI(convId: id, unread: false)
-            }
-            markReadTasks[key] = t
-        }
-        if extrasChanged {
-            rebuildConversationExtras()
-        }
-        let key = UUID()
-        let t = Task { @MainActor [weak self] in
-            defer { self?.markReadTasks.removeValue(forKey: key) }
-            guard let self else { return }
-            try? await self.sqliteStore?.setConversationUnread(id: id, unread: 0)
-            if let last = self.messages[id]?.last, !last.isMine {
-                await self.sessionClient.sendSeenAPI(convId: id, msgId: last.id, cliMsgId: last.id, senderId: last.senderId)
-            }
-        }
-        markReadTasks[key] = t
+        guard let core = coreLifecycle.core else { return }
+        core.markRead(id: id)
     }
 
     func react(_ emoji: String, to messageId: String, in conversationId: String) {
@@ -628,77 +379,17 @@ extension ZaloEngine {
         guard reactionBusyKeys.insert(busyKey).inserted else { return }
         defer { reactionBusyKeys.remove(busyKey) }
 
-        if let core = coreLifecycle.core {
-            let spec = ZaloWireParser.reactionSpec(forEmoji: emoji)
-            if removeAll && !initialMsg.reactions.contains(where: \.includesMe) { return }
-            let alreadyMine = removeAll || initialMsg.reactions.contains(where: { $0.includesMe && $0.icon.type == "\(spec.rType)" })
-            let effectiveType = alreadyMine ? -1 : spec.rType
-            let effectiveIcon = alreadyMine ? "" : spec.rIcon
-            let myUid = profile?.userId ?? ""
-            var overlayToken: UUID?
-            if var list = messages[conversationId],
-               let idx = list.firstIndex(where: { $0.id == initialMsg.id }) {
-                var updated = list[idx]
-                Self.mutateReactions(
-                    &updated.reactions,
-                    actorUid: myUid,
-                    myUid: myUid,
-                    isMe: true,
-                    rType: "\(effectiveType)",
-                    rIcon: effectiveIcon,
-                    allowDuplicateSameUser: true,
-                    nameLookup: { _ in "Bạn" }
-                )
-                list[idx] = updated
-                overlayToken = beginOptimisticReactionOverlay(
-                    convId: conversationId,
-                    msgId: updated.id,
-                    clientId: updated.clientId,
-                    reactions: updated.reactions
-                )
-                isSuppressingDirectMessageSync = true
-                messages[conversationId] = list
-                isSuppressingDirectMessageSync = false
-            }
-            if let v = try? await core.react(
-                convId: conversationId,
-                msgId: messageId,
-                emoji: emoji,
-                removeAll: removeAll,
-                nowMs: nowMs()
-            ) {
-                if let token = overlayToken {
-                    resolveOptimisticOverlay(token: token, targetVersion: v)
-                }
-                await waitForMirrorVersion(v)
-            } else if let token = overlayToken {
-                cancelOptimisticOverlay(token: token)
-            }
-            return
-        }
-
+        guard let core = coreLifecycle.core else { return }
         let spec = ZaloWireParser.reactionSpec(forEmoji: emoji)
         if removeAll && !initialMsg.reactions.contains(where: \.includesMe) { return }
         let alreadyMine = removeAll || initialMsg.reactions.contains(where: { $0.includesMe && $0.icon.type == "\(spec.rType)" })
         let effectiveType = alreadyMine ? -1 : spec.rType
         let effectiveIcon = alreadyMine ? "" : spec.rIcon
-        let msgType = ZaloWireParser.reactionClientMsgType(for: initialMsg.kind)
-
-        let resolvedIds = await resolveServerAndClientIds(for: initialMsg)
-        let effectiveMsgId = resolvedIds.msgId
-        let resolvedCliId = resolvedIds.cliMsgId
-
-        var reactClientIdInt = await sessionClient.nextClientId()
-        var reactClientId = "\(reactClientIdInt)"
         let myUid = profile?.userId ?? ""
-
-        var previousReactions = initialMsg.reactions
+        var overlayToken: UUID?
         if var list = messages[conversationId],
-           let idx = list.firstIndex(where: {
-               $0.id == initialMsg.id || $0.id == effectiveMsgId || (!resolvedCliId.isEmpty && $0.clientId == resolvedCliId)
-           }) {
+           let idx = list.firstIndex(where: { $0.id == initialMsg.id }) {
             var updated = list[idx]
-            previousReactions = updated.reactions
             Self.mutateReactions(
                 &updated.reactions,
                 actorUid: myUid,
@@ -710,133 +401,49 @@ extension ZaloEngine {
                 nameLookup: { _ in "Bạn" }
             )
             list[idx] = updated
+            overlayToken = beginOptimisticReactionOverlay(
+                convId: conversationId,
+                msgId: updated.id,
+                clientId: updated.clientId,
+                reactions: updated.reactions
+            )
+            isSuppressingDirectMessageSync = true
             messages[conversationId] = list
-            coreLifecycle.core?.writeThroughUpsertMessage(msg: ChatMessageRecord(message: updated), replacingClientId: nil)
+            isSuppressingDirectMessageSync = false
         }
-
-        let pendingId = UUID()
-        pendingLocalReactions.append(PendingLocalReaction(
-            id: pendingId,
+        if let v = try? await core.react(
             convId: conversationId,
-            msgId: effectiveMsgId,
-            cliMsgId: resolvedCliId,
-            rType: "\(effectiveType)",
-            reactClientId: reactClientId,
-            createdAt: Date()
-        ))
-
-        func rollbackOnError() {
-            pendingLocalReactions.removeAll { $0.id == pendingId }
-            if var list = messages[conversationId],
-               let idx = list.firstIndex(where: {
-                   $0.id == effectiveMsgId || $0.id == initialMsg.id || (!resolvedCliId.isEmpty && $0.clientId == resolvedCliId)
-               }) {
-                list[idx].reactions = previousReactions
-                messages[conversationId] = list
-                coreLifecycle.core?.writeThroughUpsertMessage(msg: ChatMessageRecord(message: list[idx]), replacingClientId: nil)
+            msgId: messageId,
+            emoji: emoji,
+            removeAll: removeAll,
+            nowMs: nowMs()
+        ) {
+            if let token = overlayToken {
+                resolveOptimisticOverlay(token: token, targetVersion: v)
             }
-        }
-
-        do {
-            do {
-                try await sessionClient.sendReactionAPI(
-                    convId: conversationId,
-                    msgId: effectiveMsgId,
-                    cliMsgId: resolvedCliId,
-                    rIcon: effectiveIcon,
-                    rType: effectiveType,
-                    msgType: msgType,
-                    clientId: reactClientIdInt
-                )
-            } catch let err as ZaloSessionError where !err.isAuthError && msgType != 1 {
-                reactClientIdInt = await sessionClient.nextClientId()
-                reactClientId = "\(reactClientIdInt)"
-                if let pIdx = pendingLocalReactions.firstIndex(where: { $0.id == pendingId }) {
-                    pendingLocalReactions[pIdx].reactClientId = reactClientId
-                }
-                try await sessionClient.sendReactionAPI(
-                    convId: conversationId,
-                    msgId: effectiveMsgId,
-                    cliMsgId: resolvedCliId,
-                    rIcon: effectiveIcon,
-                    rType: effectiveType,
-                    msgType: 1,
-                    clientId: reactClientIdInt
-                )
-            }
-
-            let dedupConv = ZaloWireParser.isGroupId(conversationId)
-                ? conversationId
-                : (ZaloWireParser.sanitizeProfileUid(conversationId) ?? conversationId)
-            var seenKeys = ["\(dedupConv)|\(effectiveMsgId)|cli:\(reactClientId)|\(effectiveType)"]
-            if !resolvedCliId.isEmpty && resolvedCliId != effectiveMsgId {
-                seenKeys.append("\(dedupConv)|\(resolvedCliId)|cli:\(reactClientId)|\(effectiveType)")
-            }
-            await recordSeenReactionKeys(seenKeys)
-
-            if let current = messages[conversationId]?.first(where: {
-                $0.id == effectiveMsgId || $0.id == initialMsg.id || (!resolvedCliId.isEmpty && $0.clientId == resolvedCliId)
-            }), let stored = ZaloWireParser.encodeChatMessage(current) {
-                try? await sqliteStore?.saveMessages([stored], preserveExistingReactions: false)
-            }
-        } catch let err as ZaloSessionError {
-            rollbackOnError()
-            let msgNote = err.message.isEmpty ? "-" : err.message
-            EngineLog.shared.write(
-                "react failed: code=\(err.code) msg=\(msgNote) msgId=\(effectiveMsgId) cliId=\(resolvedCliId) msgType=\(msgType)"
-            )
-            CardActionCenter.shared.show("Không thể thả biểu cảm. Vui lòng thử lại.", in: conversationId)
-        } catch {
-            rollbackOnError()
-            EngineLog.shared.write(
-                "react failed: \(error.localizedDescription) msgId=\(effectiveMsgId) cliId=\(resolvedCliId) msgType=\(msgType)"
-            )
-            CardActionCenter.shared.show("Không thể thả biểu cảm. Vui lòng thử lại.", in: conversationId)
+            await waitForMirrorVersion(v)
+        } else if let token = overlayToken {
+            cancelOptimisticOverlay(token: token)
         }
     }
 
     func handleTyping(state: [String: Any]) {
-        if let core = coreLifecycle.core {
-            core.handleTyping(stateJson: Self.jsonString(for: state))
-            return
-        }
-        if let info = state["typing"] as? [String: Any],
-           let convId = info["convId"] as? String,
-           let name = info["name"] as? String {
-            showTyping(convId: convId, name: name, onPC: info["isPC"] as? Bool ?? false)
-        }
+        guard let core = coreLifecycle.core else { return }
+        core.handleTyping(stateJson: Self.jsonString(for: state))
     }
 
     @MainActor
     func notifyTyping(in convId: String) {
-        if let core = coreLifecycle.core {
-            let enabled = userDefaults.object(forKey: OlazPrefs.sendTyping) as? Bool ?? true
-            core.setSendTypingEnabled(enabled: enabled)
-            core.notifyTyping(convId: convId, nowMs: nowMs())
-            return
-        }
-        let target = convId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty, phase == .ready else { return }
-        // Cài đặt ▸ Quyền riêng tư: "Hiển thị trạng thái đang soạn tin" off sends nothing.
-        guard userDefaults.object(forKey: OlazPrefs.sendTyping) as? Bool ?? true else { return }
-        let now = Date(timeIntervalSince1970: Double(nowMs()) / 1000.0)
-        guard OutgoingTypingStore.throttle(for: self).shouldSend(in: target, now: now) else { return }
-        let client = sessionClient
-        notifyTypingTask = Task {
-            guard await client.isAuthenticated else { return }
-            await client.sendTypingAPI(convId: target)
-        }
+        guard let core = coreLifecycle.core else { return }
+        let enabled = userDefaults.object(forKey: OlazPrefs.sendTyping) as? Bool ?? true
+        core.setSendTypingEnabled(enabled: enabled)
+        core.notifyTyping(convId: convId, nowMs: nowMs())
     }
 
     @MainActor
     func resetOutgoingTyping(in convId: String) {
-        if let core = coreLifecycle.core {
-            core.resetOutgoingTyping(convId: convId)
-            return
-        }
-        let target = convId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else { return }
-        OutgoingTypingStore.throttle(for: self).reset(in: target)
+        guard let core = coreLifecycle.core else { return }
+        core.resetOutgoingTyping(convId: convId)
     }
 }
 

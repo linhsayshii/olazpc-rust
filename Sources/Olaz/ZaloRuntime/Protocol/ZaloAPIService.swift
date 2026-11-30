@@ -189,13 +189,6 @@ extension ZaloSessionClient {
         } catch { throw RustCore.mapError(error) }
     }
 
-    func setUnreadMarkAPI(convId: String, unread: Bool) async throws {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            try await core.setUnreadMark(convId: convId, unread: unread)
-        } catch { throw RustCore.mapError(error) }
-    }
-
     func fetchMuteList() async throws -> ZaloJSONArrayBox {
         guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
         do {
@@ -226,31 +219,6 @@ extension ZaloSessionClient {
     }
 
     // MARK: - Messaging, Quote, Typing, Seen, Reaction, Delete, Recall
-
-    func sendTextAPI(
-        convId: String,
-        text: String,
-        cliMsgId: String,
-        quoteMsgId: String? = nil,
-        quoteCliMsgId: String? = nil,
-        quoteOwnerId: String? = nil,
-        quoteText: String? = nil,
-        quoteTsMs: Int64? = nil,
-        mentions: [Mention] = [],
-        textProperties: String? = nil,
-        ttl: Int64 = 0,
-        urgency: Int = 0
-    ) async throws -> SendMessageResult {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            let r = try await core.sendText(args: SendTextRecord(
-                convId: convId, text: text, cliMsgId: cliMsgId, quoteMsgId: quoteMsgId, quoteCliMsgId: quoteCliMsgId,
-                quoteOwnerId: quoteOwnerId, quoteText: quoteText, quoteTsMs: quoteTsMs,
-                mentions: mentions.map { MentionRecord(uid: $0.uid, pos: Int64($0.pos), len: Int64($0.len), isAll: $0.isAll) },
-                textProperties: textProperties, ttl: ttl, urgency: Int64(urgency)))
-            return SendMessageResult(msgId: r.msgId, cliMsgId: r.cliMsgId, tsMs: r.tsMs)
-        } catch { throw RustCore.mapError(error) }
-    }
 
     /// Official `VERSION_MSG` (text, sticker, file, photo, link, gif: `{version:0, compat_version:0}`). A receiver drops
     /// any message whose `compat_version` is above the one it knows before decrypting it: Zalo PC 26.10 shows a text sent
@@ -699,16 +667,6 @@ extension ZaloSessionClient {
         )
     }
 
-    func sendTypingAPI(convId: String) async {
-        guard let core = coreApi() else { return }
-        try? await core.sendTyping(convId: convId)
-    }
-
-    func sendSeenAPI(convId: String, msgId: String, cliMsgId: String, senderId: String) async {
-        guard let core = coreApi() else { return }
-        try? await core.sendSeen(convId: convId, msgId: msgId, cliMsgId: cliMsgId, senderId: senderId)
-    }
-
     @discardableResult
     func sendReactionAPI(
         convId: String,
@@ -727,25 +685,10 @@ extension ZaloSessionClient {
         } catch { throw RustCore.mapError(error) }
     }
 
-    func recallMessageAPI(convId: String, msgId: String, cliMsgId: String, isE2EE: Bool = false) async throws {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            try await core.recallMessage(convId: convId, msgId: msgId, cliMsgId: cliMsgId, isE2ee: isE2EE)
-        } catch { throw RustCore.mapError(error) }
-    }
-
     func deleteMessageForMeAPI(convId: String, msgId: String, cliMsgId: String, senderId: String) async throws {
         guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
         do {
             try await core.deleteMessageForMe(convId: convId, msgId: msgId, cliMsgId: cliMsgId, senderId: senderId)
-        } catch { throw RustCore.mapError(error) }
-    }
-
-    func sendContactCardAPI(convId: String, cardUid: String, phone: String?) async throws -> SendMessageResult {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            let r = try await core.sendContactCard(convId: convId, cardUid: cardUid, phone: phone)
-            return SendMessageResult(msgId: r.msgId, cliMsgId: r.cliMsgId, tsMs: r.tsMs)
         } catch { throw RustCore.mapError(error) }
     }
 
@@ -1546,56 +1489,6 @@ extension ZaloSessionClient {
         // Official topic controller keeps `pinLimit` of this response as the board's limit.
         let limit = JSONLossless.int64(d["pinLimit"] ?? d["pin_limit"]) ?? 0
         return ZaloJSONBox(["items": items, "boardVersion": ver, "pinLimit": limit])
-    }
-
-    /// Pins a message topic. `params` = `ZaloWireParser.pinTopicParams` (official `getTopicDataFromMessage`).
-    /// Group: `group_board /api/board/topic/createv2`; 1-1: `friend_board /api/friendboard/create` (cmd 12067).
-    func pinBoardMessage(convId: String, params: [String: Any], boardVersion: Int64 = 0) async throws -> ZaloJSONBox {
-        let paramsStr = (try? JSONSerialization.data(withJSONObject: params, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        let isGroup = ZaloWireParser.isGroupId(convId)
-        if !isGroup {
-            let topic: [String: Any] = [
-                "type": 2,
-                "color": -16_777_216,
-                "emoji": "",
-                "startTime": -1,
-                "duration": -1,
-                "params": paramsStr,
-                "pinAct": 1,
-                "isCreated": true,
-                "src": -1
-            ]
-            let resp = try await get(
-                service: "friend_board",
-                path: "/api/friendboard/create",
-                encryptedPayload: [
-                    "conversationId": ZaloWireParser.stripUserPrefix(convId),
-                    "topic": topic,
-                    "version": boardVersion,
-                    "lang": "vi"
-                ]
-            )
-            return ZaloJSONBox(resp)
-        }
-        let grid = ZaloWireParser.cleanGroupId(convId)
-        let resp = try await post(
-            service: "group_board",
-            path: "/api/board/topic/createv2",
-            encryptedPayload: [
-                "grid": grid,
-                "type": 2,
-                "color": -16_777_216,
-                "emoji": "",
-                "startTime": -1,
-                "duration": -1,
-                "params": paramsStr,
-                "pinAct": 1,
-                "repeat": 0,
-                "src": -1,
-                "imei": imei
-            ]
-        )
-        return ZaloJSONBox(resp)
     }
 
     /// Group: `group_board /api/board/unpinv2`; 1-1: `friend_board /api/friendboard/multi_unpin` (cmd 12069).

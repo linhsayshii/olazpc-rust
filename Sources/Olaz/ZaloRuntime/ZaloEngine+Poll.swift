@@ -703,12 +703,6 @@ extension ZaloEngine {
                 self.trackPollTask { [weak self] in
                     await self?.drainCorePollWork(core)
                 }
-            } else {
-                self.trackPollTask { [weak self] in
-                    guard let self, let core = await self.ensureCoreEngine() else { return }
-                    core.firePollDebounce(pollId: pollId, seq: seq, nowMs: ts)
-                    await self.drainCorePollWork(core)
-                }
             }
         }
     }
@@ -721,12 +715,6 @@ extension ZaloEngine {
             trackPollTask { [weak self] in
                 await self?.drainCorePollWork(core)
             }
-        } else {
-            trackPollTask { [weak self] in
-                guard let self, let core = await self.ensureCoreEngine() else { return }
-                core.watchPoll(id: id, convId: conversationId, nowMs: ts)
-                await self.drainCorePollWork(core)
-            }
         }
     }
 
@@ -736,12 +724,6 @@ extension ZaloEngine {
             core.retryPoll(id: id, convId: conversationId, nowMs: ts)
             trackPollTask { [weak self] in
                 await self?.drainCorePollWork(core)
-            }
-        } else {
-            trackPollTask { [weak self] in
-                guard let self, let core = await self.ensureCoreEngine() else { return }
-                core.retryPoll(id: id, convId: conversationId, nowMs: ts)
-                await self.drainCorePollWork(core)
             }
         }
     }
@@ -753,12 +735,6 @@ extension ZaloEngine {
             trackPollTask { [weak self] in
                 await self?.drainCorePollWork(core)
             }
-        } else {
-            trackPollTask { [weak self] in
-                guard let self, let core = await self.ensureCoreEngine() else { return }
-                core.rewatchPolls(nowMs: ts)
-                await self.drainCorePollWork(core)
-            }
         }
     }
 
@@ -769,12 +745,6 @@ extension ZaloEngine {
             core.refreshPoll(id: id, nowMs: ts)
             trackPollTask { [weak self] in
                 await self?.drainCorePollWork(core)
-            }
-        } else {
-            trackPollTask { [weak self] in
-                guard let self, let core = await self.ensureCoreEngine() else { return }
-                core.refreshPoll(id: id, nowMs: ts)
-                await self.drainCorePollWork(core)
             }
         }
     }

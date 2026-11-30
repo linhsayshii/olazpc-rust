@@ -360,10 +360,6 @@ actor ZaloSessionClient {
         return true
     }
 
-    func commonParams() -> String {
-        "zpw_ver=\(ZaloDomains.zpwVer)&zpw_type=\(ZaloDomains.zpwType)"
-    }
-
     func seedNextClientId(_ next: Int64) {
         seededNextClientId = next
         lastClientIdMs = next - 1
@@ -1100,15 +1096,6 @@ actor ZaloSessionClient {
         do {
             return try Self.coreAnswer(try await http.postMultipart(request: record, part: part, data: chunkData))
         } catch { throw RustCore.mapError(error, path: path) }
-    }
-
-    static func shouldFailover(_ error: Error) -> Bool {
-        if error is ZaloSessionError { return false }
-        if let transport = error as? ZaloTransportError {
-            if case .httpError(let status, _) = transport { return status == 404 || status >= 500 }
-            return false
-        }
-        return error is URLError
     }
 
     func maybeDecrypt(_ response: [String: Any], key: Data?) -> [String: Any] {
