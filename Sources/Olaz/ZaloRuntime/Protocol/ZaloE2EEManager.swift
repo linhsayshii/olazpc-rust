@@ -108,6 +108,11 @@ actor ZaloE2EEManager {
         registrationId
     }
 
+    /// The cmd 540 `SUBMIT_BUNDLE` inner data for the loaded identity; empty before the store loads.
+    func submitBundleInnerData() -> ZaloJSONBox {
+        ZaloJSONBox(bundlePayload.isEmpty ? [:] : Self.buildSubmitBundleInnerData(bundlePayload: bundlePayload))
+    }
+
     // MARK: - Wire Inner-Data Builders (for `ZaloWebSocket.sendRequestFrame`)
 
     static func buildGetKeyIdInnerData() -> [String: Any] {
@@ -585,7 +590,7 @@ actor ZaloE2EEManager {
             cmd: Self.cmdSubmitBundle,
             subCmd: 0,
             version: 1,
-            innerData: ZaloJSONBox(Self.buildSubmitBundleInnerData(bundlePayload: bundlePayload)),
+            innerData: submitBundleInnerData(),
             timeoutSeconds: 10
         )
         let subD1 = submitResp?.dict["data"] as? [String: Any]

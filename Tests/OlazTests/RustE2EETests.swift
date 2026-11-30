@@ -162,6 +162,63 @@ private func converse(_ mgr: ZaloE2EEManager, store: ZaloSQLiteStore, idBase: In
         }
     }
 
+    /// First QR login on a new account: E2EE calls may come before the account store is attached and
+    /// race once it is. Exactly one identity is made, and it is the one saved, the one in the cmd 540
+    /// bundle, and the one a relaunch restores (a peer that used the submitted bundle reaches it).
+    @Test func newAccountSubmitsTheOneSavedIdentity() async throws {
+        let (dir, store) = try Self.makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = LogBox()
+        let mgr = ZaloE2EEManager(logSink: { log.append($0) })
+        await mgr.prepare(uid: aliceUid, store: nil)
+        #expect(await mgr.submitBundleInnerData().dict.isEmpty)  // nothing to submit before the store
+        await withTaskGroup(of: Void.self) { group in
+            for i in 0..<8 { group.addTask { await mgr.prepare(uid: aliceUid, store: i % 2 == 0 ? store : nil) } }
+        }
+        await mgr.prepare(uid: aliceUid, store: store)
+        #expect(log.lines.filter { $0.hasPrefix("e2ee: rust authoritative restored=") } == ["e2ee: rust authoritative restored=false"])
+
+        let savedJSON = try #require(try await store.getPreferenceString(key: ZaloE2EEManager.storePrefKey))
+        let saved = try #require(JSONLossless.parseObject(Data(savedJSON.utf8)))
+        let savedRegId = try #require(saved["registrationId"] as? Int)
+        let savedIdentity = try #require((saved["identity"] as? [String: Any])?["pubKey"] as? String)
+        #expect(await mgr.localRegistrationId() == savedRegId)
+
+        // cmd 540 SUBMIT_BUNDLE: official `{delSS: 0, key: {deviceId: 2, preKey: {iKey, signature, spKey}, opKeys}}`.
+        let submit = await mgr.submitBundleInnerData().dict
+        #expect(JSONLossless.int64(submit["delSS"]) == 0)
+        let key = try #require(submit["key"] as? [String: Any])
+        #expect(JSONLossless.int64(key["deviceId"]) == 2)
+        let preKey = try #require(key["preKey"] as? [String: Any])
+        let iKey = try #require(preKey["iKey"] as? [String: Any])
+        #expect(JSONLossless.int64(iKey["id"]) == Int64(savedRegId))
+        #expect(iKey["key"] as? String == savedIdentity)
+        let spKey = try #require(preKey["spKey"] as? [String: Any])
+        let savedSpk = try #require((saved["signedPreKeys"] as? [String: Any])?[JSONLossless.string(spKey["id"])] as? [String: Any])
+        #expect(spKey["key"] as? String == savedSpk["pubKey"] as? String)
+        #expect(preKey["signature"] as? String == savedSpk["signature"] as? String)
+        let opKeys = try #require(key["opKeys"] as? [[String: Any]])
+        let savedPreKeys = try #require(saved["preKeys"] as? [String: Any])
+        #expect(!opKeys.isEmpty)
+        for op in opKeys {
+            #expect((savedPreKeys[JSONLossless.string(op["id"])] as? [String: Any])?["pubKey"] as? String == op["key"] as? String)
+        }
+
+        // A peer opens a session from the submitted bundle (as cmd 541 would serve it); the next
+        // launch, restored from the saved store, reads its message.
+        let served: [String: Any] = ["deviceId": 2, "preKey": preKey, "opKey": opKeys[0]]
+        let peer = try await signalInitOrRestore(savedJson: "")
+        _ = try await peer.processPrekeyBundle(
+            remoteUid: aliceUid, device: 2,
+            bundleJson: String(decoding: try JSONSerialization.data(withJSONObject: served), as: UTF8.self))
+        let first = try await peer.encryptCipher(remoteUid: aliceUid, device: 2, plaintext: Data("first secret-H".utf8))
+        await mgr.reset()
+        let relaunched = ZaloE2EEManager(logSink: { _ in })
+        let d = await relaunched.decryptEnvelopeIfNeeded(envelope(first.cipher, id: 601), myUid: aliceUid, store: store)
+        #expect(content(d) == "first secret-H")
+        #expect(await relaunched.localRegistrationId() == savedRegId)
+    }
+
     @Test func noAccountStoreMakesNoIdentity() async throws {
         let (dir, store) = try Self.makeTempStore()
         defer { try? FileManager.default.removeItem(at: dir) }
