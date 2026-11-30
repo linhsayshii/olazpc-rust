@@ -158,7 +158,13 @@ pub(crate) fn reduce_transport(state: &mut CoreState, input: Input, out: &mut Re
                 PlainChatParse::NotPlain => {}
             }
             let routes = classify(cmd, payload, my_uid, now_unix_secs);
-            let _ = emit_routes(state, routes, None, out);
+            let _ = emit_routes(
+                state,
+                routes,
+                None,
+                now_unix_secs.saturating_mul(1_000),
+                out,
+            );
         }
 
         Input::WsTypedChat {
@@ -279,7 +285,13 @@ pub(crate) fn reduce_transport(state: &mut CoreState, input: Input, out: &mut Re
                         .map(|p| p.user_id.as_str())
                         .unwrap_or("");
                     let routes = classify_poll(payload, my_uid, now_unix_secs, notify_incoming);
-                    let _ = emit_routes(state, routes, Some((lp_gen, drain_id)), out);
+                    let _ = emit_routes(
+                        state,
+                        routes,
+                        Some((lp_gen, drain_id)),
+                        now_unix_secs.saturating_mul(1_000),
+                        out,
+                    );
                 }
                 Err(PollBatchError::Auth) => {
                     session::enter_session_expired(state, LP_EXPIRED_REASON.to_owned(), out);
@@ -402,10 +414,13 @@ fn finish_all_drains(state: &mut CoreState, out: &mut ReduceOutput) {
     }
 }
 
+/// `now_ms` is the event's arrival time (`now_unix_secs * 1000`); a group notice without a `ts`
+/// takes it, as Swift `handleGroupEventNotice` took `nowMs()`.
 fn emit_routes(
     state: &mut CoreState,
     routes: Vec<Route>,
     poll_batch_done: Option<(u64, u64)>,
+    now_ms: i64,
     out: &mut ReduceOutput,
 ) -> bool {
     for route in routes {
@@ -494,6 +509,9 @@ fn emit_routes(
                     .push(Effect::Host(HostCall::PinTopic { conv_id }));
             }
             Route::GroupNotice { act, data, ts } => {
+                let _ = crate::reduce::groups::handle_group_event_notice(
+                    state, &act, &data, ts, now_ms, out,
+                );
                 out.effects
                     .push(Effect::Host(HostCall::GroupNotice { act, data, ts }));
             }

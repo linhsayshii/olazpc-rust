@@ -16,6 +16,7 @@ use crate::composer::{ComposerOutcome, MyCardInfo, ReminderComposeInfo};
 use crate::conversations::{ConversationActionResult, IdentityTable, PinBoard};
 use crate::effect::{Effect, OpResult};
 use crate::forward::ForwardOutcome;
+use crate::groups::{GroupCreateOutcome, MentionCandidate};
 use crate::input::{Command, Input};
 use crate::messages::IdentitySnapshot;
 use crate::reduce::reduce;
@@ -222,7 +223,7 @@ impl CoreHandle {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
                 let mut next = (**guard).clone();
-                let mut merged = contacts.to_identity_table();
+                let mut merged = contacts.to_identity_table(&crate::groups::GroupsState::default());
                 if merged.aliases.is_empty() && !next.identities.aliases.is_empty() {
                     merged.aliases = next.identities.aliases.clone();
                 }
@@ -239,6 +240,18 @@ impl CoreHandle {
                 next.identities = merged;
                 next.rebuild_identity_indexes();
                 *guard = Arc::new(next);
+            }
+            Command::SeedGroups(groups) => {
+                let mut guard = self
+                    .identity_snapshot
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let mut next = (**guard).clone();
+                if !groups.cached_groups.is_empty() {
+                    next.identities.cached_groups = groups.cached_groups.clone();
+                    next.rebuild_identity_indexes();
+                    *guard = Arc::new(next);
+                }
             }
             Command::ApplyAccountProfile(acc) => {
                 let mut guard = self
@@ -614,6 +627,42 @@ impl CoreHandle {
     pub async fn request_reminder_info(&self, conv_id: String) -> Option<ReminderComposeInfo> {
         match self.request(Command::ReminderComposeInfo { conv_id }).await {
             Some(OpResult::ReminderComposeInfo(r)) => r,
+            _ => None,
+        }
+    }
+
+    // U10 groups
+    pub async fn request_group_create(&self, command: Command) -> GroupCreateOutcome {
+        match self.request(command).await {
+            Some(OpResult::GroupCreate(o)) => o,
+            _ => GroupCreateOutcome::Failed {
+                title: None,
+                message: "Tạo nhóm không thành công.".to_owned(),
+                closes: false,
+            },
+        }
+    }
+
+    pub async fn request_mention_candidates(&self, command: Command) -> Vec<MentionCandidate> {
+        match self.request(command).await {
+            Some(OpResult::MentionCandidates(v)) => v,
+            _ => Vec::new(),
+        }
+    }
+
+    pub async fn request_group_pending(
+        &self,
+        group_id: String,
+    ) -> Option<Vec<olaz_api::GroupPendingMember>> {
+        match self.request(Command::FetchGroupPending { group_id }).await {
+            Some(OpResult::GroupPending(m)) => m,
+            _ => None,
+        }
+    }
+
+    pub async fn request_group_link(&self, command: Command) -> Option<olaz_api::GroupLink> {
+        match self.request(command).await {
+            Some(OpResult::GroupLink(l)) => l,
             _ => None,
         }
     }
@@ -1111,6 +1160,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn loading_group_with_n_polls_coalesces_to_at_most_one_identity_update() {
+        let core = CoreHandle::start(Arc::new(NoopRunner), Handle::current());
+        let before = core.settle().await.expect("initial settle");
+        // Simulate loading a group with 25 polls where each poll mirrors an identity update burst.
+        for i in 0..25usize {
+            let mut tbl = IdentityTable::default();
+            tbl.cached_groups.insert(
+                "g500303".to_owned(),
+                crate::conversations::CachedGroup {
+                    name: format!("Group v{i}"),
+                    avatar: String::new(),
+                    members: i64::try_from(i + 1).unwrap_or(1),
+                },
+            );
+            core.send(Command::UpdateIdentities(tbl));
+        }
+        let after = core.settle().await.expect("settled");
+        core.wait_idle().await;
+        // Coalesced UpdateIdentities must not advance the change hub (no dirty push storm)
+        // and must settle to the latest table in a single coalesced pass.
+        assert_eq!(after, before);
+        let full = core.full_snapshot().await.expect("full snapshot");
+        let cached = full
+            .groups
+            .cached_groups
+            .get("g500303")
+            .expect("cached group retained in GroupsState");
+        assert_eq!(cached.name, "Group v24");
+        assert_eq!(cached.members, 25);
+        core.stop();
+    }
+
+    #[tokio::test]
     async fn update_identities_does_not_overtake_intervening_seed_contacts() {
         let mut initial = CoreState::default();
         initial
@@ -1136,7 +1218,7 @@ mod tests {
             .aliases
             .insert("3000902".to_owned(), "Alias 902".to_owned());
 
-        let old_table = old_contacts.to_identity_table();
+        let old_table = old_contacts.to_identity_table(&crate::groups::GroupsState::default());
         let mut new_table = old_table.clone();
         new_table
             .aliases
@@ -1196,7 +1278,7 @@ mod tests {
             .aliases
             .insert("3000902".to_owned(), "Alias 902".to_owned());
 
-        let mut new_table = old_contacts.to_identity_table();
+        let mut new_table = old_contacts.to_identity_table(&crate::groups::GroupsState::default());
         new_table
             .aliases
             .insert("3000902".to_owned(), "Updated Alias 902".to_owned());
