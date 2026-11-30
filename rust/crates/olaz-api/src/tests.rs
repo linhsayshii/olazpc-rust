@@ -887,6 +887,24 @@ async fn fetch_history_group_first_page_payload_and_output_shape() {
 }
 
 #[tokio::test]
+async fn fetch_history_sends_local_server_ids_as_msg_ids() {
+    let api = api_with(|_| ok(json!({"groupMsgs": [], "isOld": 1, "hasMore": 0})));
+    let local = vec![
+        "7412345678901234001".to_owned(),
+        "7412345678901234002".to_owned(),
+    ];
+    api.fetch_history_with("g555", Some("7412345678901230000"), 50, Some(true), &local)
+        .await
+        .unwrap();
+    let p = params_of(&sent(&api)[0]);
+    assert_eq!(
+        p["msgIds"],
+        json!(["7412345678901234001", "7412345678901234002"])
+    );
+    assert_eq!(p["globalMsgId"], "7412345678901230000");
+}
+
+#[tokio::test]
 async fn fetch_history_group_pages_until_enough_and_tracks_direction() {
     let mut page = 0;
     let api = api_with(move |_| {

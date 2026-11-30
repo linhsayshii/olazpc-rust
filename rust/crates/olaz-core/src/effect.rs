@@ -1333,6 +1333,8 @@ pub enum Effect {
     FetchHistoryPageApi {
         conv_id: String,
         before_msg_id: Option<String>,
+        /// Server ids of the local rows of the requested range (official `localMsgIds`), cloud pages only.
+        local_msg_ids: Vec<String>,
         count: i64,
         is_old: Option<bool>,
         purpose: HistoryFetchPurpose,

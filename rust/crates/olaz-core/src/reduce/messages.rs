@@ -199,15 +199,30 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
             }
 
             if added_count == 0 {
-                let before_msg_id = state
-                    .messages
-                    .windows
-                    .get(&conv_id)
-                    .and_then(|l| l.first())
-                    .and_then(|m| numeric_msg_cursor(&m.id));
+                let is_cloud = is_group_id(&conv_id)
+                    || state.session.self_conversation_id.as_deref() == Some(conv_id.as_str());
+                // Cloud conversations page from a server id (official `_getMoreMsgFromCloud` refuses a fake id)
+                // and name the local rows of that range (`localMsgIds`).
+                let (before_msg_id, local_msg_ids) = if is_cloud {
+                    let local = rows
+                        .iter()
+                        .filter(|r| r.id != r.client_id && r.id.parse::<u64>().is_ok())
+                        .map(|r| r.id.clone())
+                        .collect();
+                    (state.messages.cloud_history_cursor(&conv_id), local)
+                } else {
+                    let first = state
+                        .messages
+                        .windows
+                        .get(&conv_id)
+                        .and_then(|l| l.first())
+                        .and_then(|m| numeric_msg_cursor(&m.id));
+                    (first, Vec::new())
+                };
                 out.effects.push(Effect::FetchHistoryPageApi {
                     conv_id,
                     before_msg_id,
+                    local_msg_ids,
                     count: 50,
                     is_old: None,
                     purpose: crate::effect::HistoryFetchPurpose::LoadOlder { load_seq, op_id },
@@ -249,6 +264,14 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                     "history: self-cloud older page=none".to_owned(),
                 ));
             }
+            // A cloud page whose rows were all on screen already still moves the cursor older while the server
+            // says there is more (official client keeps paging with `lastMsgId`).
+            let cursor_moves_on = page.as_ref().is_some_and(|p| {
+                let (more, last) = page_paging(p);
+                more == Some(true)
+                    && last.parse::<u64>().is_ok_and(|n| n > 0)
+                    && before_msg_id.as_deref() != Some(last.as_str())
+            });
             let fetched = match page {
                 None => {
                     if before_msg_id.is_none() {
@@ -283,7 +306,10 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                     out,
                 ),
             };
+            let is_cloud = is_group_id(&conv_id)
+                || state.session.self_conversation_id.as_deref() == Some(conv_id.as_str());
             if fetched == 0
+                && !(is_cloud && cursor_moves_on)
                 && state
                     .messages
                     .has_more_history
@@ -615,6 +641,7 @@ fn reduce_message_command(
                 out.effects.push(Effect::FetchHistoryPageApi {
                     conv_id: id,
                     before_msg_id: None,
+                    local_msg_ids: Vec::new(),
                     count: 50,
                     is_old: None,
                     purpose: crate::effect::HistoryFetchPurpose::LoadOlder { load_seq, op_id },
@@ -823,6 +850,7 @@ fn begin_open_step2(
         out.effects.push(Effect::FetchHistoryPageApi {
             conv_id: conv_id.to_owned(),
             before_msg_id: None,
+            local_msg_ids: Vec::new(),
             count: 50,
             is_old: Some(false),
             purpose: crate::effect::HistoryFetchPurpose::Open { open_seq, op_id },
@@ -858,6 +886,7 @@ fn apply_fetched_history_page(
 
     let snap = state.identity_snapshot();
     let page_shape = is_self.then(|| history_page_shape(&page_obj, before_msg_id));
+    let (server_has_more, last_msg_id) = page_paging(&page_obj);
     let events = parse_batch_events(
         &Value::Object(page_obj),
         &my_uid,
@@ -873,9 +902,15 @@ fn apply_fetched_history_page(
         &events,
         before_msg_id,
         count,
+        server_has_more,
         self_conv_id.as_deref(),
         &snap,
     );
+    if is_grp || is_self {
+        state
+            .messages
+            .remember_history_cursor(conv_id, &last_msg_id);
+    }
     if pass1.windows_changed {
         out.dirty.insert(DirtyKey::Messages);
     }
@@ -911,6 +946,18 @@ fn apply_fetched_history_page(
     );
 
     pass1.new_visible_count
+}
+
+/// A history page's `hasMore` (when present) and `lastMsgId`.
+fn page_paging(page: &Map<String, Value>) -> (Option<bool>, String) {
+    let data = page.get("data").and_then(Value::as_object);
+    let has_more = data.and_then(|d| d.get("hasMore")).map(|v| {
+        olaz_wire::lossless::int64(Some(v)).unwrap_or(0) != 0 || v.as_bool() == Some(true)
+    });
+    let last = data.map_or_else(String::new, |d| {
+        olaz_wire::lossless::string(d.get("lastMsgId"))
+    });
+    (has_more, last)
 }
 
 /// Shape of one fetched history page for the engine log: counts, flags and key names, never an id or text.

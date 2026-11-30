@@ -38,6 +38,20 @@ impl<T: Transport> ZaloApi<T> {
         count: i64,
         is_old: Option<bool>,
     ) -> Result<JsonObject, ApiError> {
+        self.fetch_history_with(conv_id, last_msg_id, count, is_old, &[])
+            .await
+    }
+
+    /// [`Self::fetch_history`] naming the local rows of the requested range: cloud pages send them as `msgIds`
+    /// (official `getCM` `localMsgIds`, server ids only).
+    pub async fn fetch_history_with(
+        &self,
+        conv_id: &str,
+        last_msg_id: Option<&str>,
+        count: i64,
+        is_old: Option<bool>,
+        local_msg_ids: &[String],
+    ) -> Result<JsonObject, ApiError> {
         let (is_group, clean_id) = conv_target(conv_id);
         let account = self.client().account();
         let send2me = account.as_ref().map(|a| a.send2me_id.clone());
@@ -112,7 +126,7 @@ impl<T: Transport> ZaloApi<T> {
                 "groupId": cloud_id,
                 "globalMsgId": current_cursor,
                 "count": count,
-                "msgIds": [],
+                "msgIds": local_msg_ids,
                 "imei": imei,
                 "src": src_val,
             });
