@@ -92,8 +92,7 @@ pub use polls::*;
 pub use raw_http::{CoreRawHttp, RawRequestRecord, RawResponseRecord};
 pub use session::{CoreSession, CoreSessionStatus, QrListener, QrScanRecord, QrTicketRecord};
 pub use signal::{
-    CoreSignal, SignalCipherRecord, SignalPreKeyRecord, SignalSessionRecord,
-    signal_init_or_restore,
+    CoreSignal, SignalCipherRecord, SignalPreKeyRecord, SignalSessionRecord, signal_init_or_restore,
 };
 pub use store::{
     ConversationRow, CoreStore, MessageRow, MessagesAroundRow, StoredChat, StoredChatAround,
