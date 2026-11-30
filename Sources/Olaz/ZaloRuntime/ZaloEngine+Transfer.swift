@@ -224,13 +224,14 @@ extension ZaloEngine {
             do {
                 _ = try await self.sessionClient.fetchAliases()
             } catch let err as ZaloSessionError where err.isAuthError {
+                EngineLog.shared.write("sync-v2: transfer stop reason=session_expired")
                 self.handleSessionExpiredNotice("Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng quét mã QR để đăng nhập lại.")
                 return
             } catch {}
-            if Task.isCancelled { return }
+            if Task.isCancelled { EngineLog.shared.write("sync-v2: transfer stop reason=cancelled at=after_alias_check"); return }
 
             await self.performContactsSync()
-            if Task.isCancelled { return }
+            if Task.isCancelled { EngineLog.shared.write("sync-v2: transfer stop reason=cancelled at=after_contacts_sync"); return }
 
             let myUid = self.profile?.userId ?? ""
             if !myUid.isEmpty {
@@ -243,20 +244,21 @@ extension ZaloEngine {
             var phoneImportedTotal = 0
             var phoneSyncedConvCount = 0
             var plannedPartitionCount = 0
-            var msgAckFailureCode: Int64?
+            /// Set when stage 2 stopped before every partition was requested: the transfer then ends as failed.
+            var stage2Incomplete: (name: String, done: Int, total: Int)?
             var ussidx = 0
 
             if requestPhoneSync {
                 // Ensure WS is authenticated (wait up to 8s if just connecting) and give transfer_after_login a brief window.
                 let wsWaitDeadline = Date().addingTimeInterval(8.0)
                 while !(await self.webSocket.isAuthed), Date() < wsWaitDeadline {
-                    if Task.isCancelled { return }
+                    if Task.isCancelled { EngineLog.shared.write("sync-v2: transfer stop reason=cancelled at=waiting_ws"); return }
                     try? await Task.sleep(for: .milliseconds(200))
                 }
                 if await self.webSocket.isAuthed, await self.phoneSync.latestTempKey.isEmpty {
                     let tkDeadline = Date().addingTimeInterval(1.0)
                     while await self.phoneSync.latestTempKey.isEmpty, Date() < tkDeadline {
-                        if Task.isCancelled { return }
+                        if Task.isCancelled { EngineLog.shared.write("sync-v2: transfer stop reason=cancelled at=waiting_temp_key"); return }
                         try? await Task.sleep(for: .milliseconds(150))
                     }
                 }
@@ -337,11 +339,17 @@ extension ZaloEngine {
                             await self.ackDeleteSyncSession(syncId: convReg.syncId, reason: 0)
                             await self.phoneSync.removeRequest(syncId: convReg.syncId)
                         } else {
+                            EngineLog.shared.write("sync-v2: conv request failed ack_code=\(ackCode), planning from known conversations")
                             await self.phoneSync.removeRequest(syncId: convReg.syncId)
                         }
+                    } else {
+                        EngineLog.shared.write("sync-v2: conv request register failed, planning from known conversations")
                     }
 
-                    if Task.isCancelled { return }
+                    if Task.isCancelled {
+                        EngineLog.shared.write("sync-v2: stage1 stop reason=cancelled")
+                        return
+                    }
 
                     // Build ordered conversation list (now enriched by Stage 1 phone conversations!).
                     let selfConv = self.selfConversationId
@@ -400,10 +408,35 @@ extension ZaloEngine {
                         var chunkIndex = 0
                         var cumulativeMessages = 0
                         var cumulativeConvs = Set<String>()
+                        var reauthResends = 0
+                        var stage2StopName: String?
+                        let totalPartitions = plan.partitions.count
 
                         while offset < plan.partitions.count {
-                            if Task.isCancelled { return }
-                            guard await self.webSocket.isAuthed else { break }
+                            if Task.isCancelled {
+                                EngineLog.shared.write("sync-v2: stage2 stop reason=cancelled done=\(offset)/\(totalPartitions)")
+                                return
+                            }
+                            if !(await self.webSocket.isAuthed) {
+                                // The socket dropped (it reconnects on its own): wait for it, then send the pending chunk.
+                                EngineLog.shared.write("sync-v2: ws not authed before msg request done=\(offset)/\(totalPartitions), waiting")
+                                let started = Date()
+                                let socket = self.webSocket
+                                let back = await Self.waitForWebSocketAuth(timeout: Self.stage2ReauthTimeout) {
+                                    await socket.isAuthed
+                                }
+                                let waited = Int(Date().timeIntervalSince(started))
+                                guard back else {
+                                    EngineLog.shared.write("sync-v2: stage2 stop reason=ws_not_authed waited=\(waited)s done=\(offset)/\(totalPartitions)")
+                                    stage2StopName = "REQUEST_SOCKET_CLOSED"
+                                    break
+                                }
+                                EngineLog.shared.write("sync-v2: ws authed again after \(waited)s, resuming done=\(offset)/\(totalPartitions)")
+                                if Task.isCancelled {
+                                    EngineLog.shared.write("sync-v2: stage2 stop reason=cancelled done=\(offset)/\(totalPartitions)")
+                                    return
+                                }
+                            }
 
                             let end = min(offset + effectiveBatchSize, plan.partitions.count)
                             let chunk = Array(plan.partitions[offset..<end])
@@ -422,6 +455,8 @@ extension ZaloEngine {
                                 ussidx += 1
                             } catch {
                                 EngineLog.shared.write("sync-v2: registerChunk failed \(error.localizedDescription)")
+                                EngineLog.shared.write("sync-v2: stage2 stop reason=register_failed done=\(offset)/\(totalPartitions)")
+                                stage2StopName = "REGISTER_FAILED"
                                 break
                             }
 
@@ -448,15 +483,28 @@ extension ZaloEngine {
                             EngineLog.shared.write("sync-v2: msg request sync=\(String(reg.syncId.prefix(8))) ussidx=\(chunkUssidx) parts=\(chunk.count) ack_code=\(ackCode) msg=\(ackMsg)")
                             guard ackBox != nil, ackCode == 0 else {
                                 await self.phoneSync.removeRequest(syncId: reg.syncId)
-                                if effectiveBatchSize > 10 && ackCode != 211 {
-                                    effectiveBatchSize = 10
+                                let wsAuthed = await self.webSocket.isAuthed
+                                switch Self.stage2AckFailureAction(
+                                    ackCode: ackCode,
+                                    wsAuthed: wsAuthed,
+                                    batchSize: effectiveBatchSize,
+                                    reauthResends: reauthResends
+                                ) {
+                                case .awaitReauthAndResend:
+                                    reauthResends += 1
+                                    EngineLog.shared.write("sync-v2: msg request not sent (ws_authed=false), resend \(reauthResends)/\(Self.stage2MaxReauthResends) after reconnect")
+                                    continue
+                                case .retrySmallerBatch(let size):
+                                    effectiveBatchSize = size
                                     EngineLog.shared.write("sync-v2: retrying msg request with smaller batchSize=\(effectiveBatchSize)")
                                     continue
+                                case .fail(let code):
+                                    stage2StopName = wsAuthed ? (code == 211 ? "MOBILE_BUSY" : "NET_ERROR_\(code)") : "REQUEST_SOCKET_CLOSED"
+                                    EngineLog.shared.write("sync-v2: stage2 stop reason=ack_failed code=\(code) ws_authed=\(wsAuthed) done=\(offset)/\(totalPartitions)")
                                 }
-                                msgAckFailureCode = ackCode
                                 break
                             }
-                            msgAckFailureCode = nil
+                            reauthResends = 0
                             offset = end
 
                             let initialProg = Self.computeStage2BatchProgress(
@@ -502,27 +550,43 @@ extension ZaloEngine {
 
                             switch waitResult.outcome {
                             case .rejected:
+                                EngineLog.shared.write("sync-v2: stage2 stop reason=user_rejected done=\(offset)/\(totalPartitions)")
                                 await self.failTransfer(name: "USER_REJECT_BACKUP", synced: phoneSyncedConvCount, total: plan.partitions.count, received: phoneImportedTotal)
                                 return
                             case .busy:
+                                EngineLog.shared.write("sync-v2: stage2 stop reason=mobile_busy done=\(offset)/\(totalPartitions)")
                                 await self.failTransfer(name: "MOBILE_BUSY", synced: phoneSyncedConvCount, total: plan.partitions.count, received: phoneImportedTotal)
                                 return
                             case .timedOutUnconfirmed:
+                                EngineLog.shared.write("sync-v2: stage2 stop reason=unconfirmed_timeout done=\(offset)/\(totalPartitions)")
                                 await self.failTransfer(name: "USER_DONT_CONFIRM", synced: phoneSyncedConvCount, total: plan.partitions.count, received: phoneImportedTotal)
                                 return
                             case .completed:
                                 phoneAnswered = true
                             }
                         }
+                        if offset < totalPartitions {
+                            stage2Incomplete = (stage2StopName ?? "STAGE2_INCOMPLETE", offset, totalPartitions)
+                            EngineLog.shared.write("sync-v2: stage2 incomplete name=\(stage2StopName ?? "STAGE2_INCOMPLETE") done=\(offset)/\(totalPartitions) msgs=\(cumulativeMessages)")
+                        } else {
+                            EngineLog.shared.write("sync-v2: stage2 done partitions=\(offset)/\(totalPartitions) msgs=\(cumulativeMessages)")
+                        }
                         self.syncStage2Progress = SyncStage2ProgressState()
                         self.flushSyncedConversationsNow()
                         await self.persistConversationsToSQLite()
                     }
                     await self.phoneSync.resetAll()
+                } else {
+                    // Phone sync never started: the WebSocket was not authenticated within the wait above.
+                    EngineLog.shared.write("sync-v2: phone sync skipped reason=ws_not_authed")
+                    stage2Incomplete = ("REQUEST_SOCKET_CLOSED", 0, 0)
                 }
             }
 
-            if Task.isCancelled { return }
+            if Task.isCancelled {
+                EngineLog.shared.write("sync-v2: transfer stop reason=cancelled before stage3")
+                return
+            }
 
             // --- STAGE 3: Drain HTTP long-polling + Preload + Fast Group Cloud Batch (`/api/cm/mget`) ---
             var received = phoneImportedTotal
@@ -540,7 +604,7 @@ extension ZaloEngine {
             let allGroups = self.contacts.groups.map(\.id)
             let groupBatchSize = 8
             for offset in stride(from: 0, to: allGroups.count, by: groupBatchSize) {
-                if Task.isCancelled { return }
+                if Task.isCancelled { EngineLog.shared.write("sync-v2: transfer stop reason=cancelled at=stage3_groups"); return }
                 let end = min(offset + groupBatchSize, allGroups.count)
                 let slice = Array(allGroups[offset..<end])
                 let client = self.sessionClient
@@ -579,11 +643,13 @@ extension ZaloEngine {
             self.rebuildConversationFlags()
             self.rebuildConversationExtras()
             await self.persistConversationsToSQLite()
-            if Task.isCancelled { return }
+            if Task.isCancelled { EngineLog.shared.write("sync-v2: transfer stop reason=cancelled at=after_stage3"); return }
 
-            if requestPhoneSync, plannedPartitionCount > 0, phoneImportedTotal == 0, let failCode = msgAckFailureCode {
+            // Stage 2 stopped early: what arrived stays saved, but the transfer must not read as complete.
+            if requestPhoneSync, let incomplete = stage2Incomplete {
+                EngineLog.shared.write("sync-v2: transfer failed name=\(incomplete.name) done=\(incomplete.done)/\(incomplete.total) phone_msgs=\(phoneImportedTotal)")
                 await self.failTransfer(
-                    name: failCode == 211 ? "MOBILE_BUSY" : "NET_ERROR_\(failCode)",
+                    name: incomplete.name,
                     synced: phoneSyncedConvCount,
                     total: plannedPartitionCount,
                     received: received
@@ -610,6 +676,51 @@ extension ZaloEngine {
                 officialSuggestion: nil
             ))
             self.transferTask = nil
+        }
+    }
+
+    /// What stage 2 does after a message `sync request` whose ack is missing or non-zero.
+    internal enum Stage2AckFailureAction: Sendable, Equatable {
+        /// The WebSocket was down, so the request never left: send the same chunk once it is authenticated again.
+        case awaitReauthAndResend
+        /// The socket is up but the request failed: retry the same offset with fewer partitions.
+        case retrySmallerBatch(Int)
+        /// Give up: the transfer ends as failed, keeping what was already imported.
+        case fail(code: Int64)
+    }
+
+    /// How long stage 2 waits for the WebSocket to authenticate again before failing the transfer.
+    nonisolated static let stage2ReauthTimeout: TimeInterval = 45
+    /// Resends of one chunk after reconnects; reset after every acknowledged chunk.
+    nonisolated static let stage2MaxReauthResends = 3
+
+    nonisolated static func stage2AckFailureAction(
+        ackCode: Int64,
+        wsAuthed: Bool,
+        batchSize: Int,
+        reauthResends: Int,
+        maxReauthResends: Int = stage2MaxReauthResends
+    ) -> Stage2AckFailureAction {
+        if !wsAuthed {
+            return reauthResends < maxReauthResends ? .awaitReauthAndResend : .fail(code: ackCode)
+        }
+        if batchSize > 10 && ackCode != 211 {
+            return .retrySmallerBatch(10)
+        }
+        return .fail(code: ackCode)
+    }
+
+    /// Polls `isAuthed` until it reports true or `timeout` passes. Returns whether the socket is authenticated.
+    nonisolated static func waitForWebSocketAuth(
+        timeout: TimeInterval,
+        pollInterval: Duration = .milliseconds(500),
+        isAuthed: @Sendable () async -> Bool
+    ) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if await isAuthed() { return true }
+            if Task.isCancelled || Date() >= deadline { return false }
+            try? await Task.sleep(for: pollInterval)
         }
     }
 

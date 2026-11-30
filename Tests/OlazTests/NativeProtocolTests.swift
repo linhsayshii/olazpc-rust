@@ -862,6 +862,75 @@ import Testing
         }
     }
 
+    /// `proto.Sync2.Message.msgType` 20 is `ChatInfo` (official `sync2-data-encoder` maps zdb `MSG_INFO_CHAT`
+    /// -1909 to it): group / community events such as a member leaving. They are info lines, not text bubbles.
+    @Test func sync2ChatInfoBuildsSystemLine() throws {
+        let leave = ZaloSyncProtobufParser.ProtoMsg(
+            senderId: "G_MEMBER",
+            clientId: 4242,
+            msgStatus: 1,
+            msgType: 20,
+            timestamp: 1_760_000_000_000,
+            globalId: "7001",
+            content: "Thành viên A rời khỏi cộng đồng."
+        )
+        let built = try #require(ZaloSyncProtobufParser.buildChatMessage(
+            from: leave,
+            convId: "g123",
+            senderUid: "555",
+            senderName: "Thành viên A",
+            senderAvatar: nil,
+            isMine: false,
+            myUid: "999"
+        ))
+        #expect(built.0.kind == .system)
+        #expect(built.0.kind.isStandalone)
+        #expect(built.0.text == "Thành viên A rời khỏi cộng đồng.")
+        #expect(built.1.kindTag == "system")
+
+        // No content string: the official text chain falls back to `params.msg.vi` with `%N$s` filled from
+        // `highLightsV2[N-1].dpn`.
+        let att = ZaloSyncProtobufParser.ProtoAttach(
+            params: #"{"msg":{"vi":"%1$s đã rời nhóm.","en":"%1$s left the group."},"highLightsV2":[{"dpn":"Thành viên B"}]}"#
+        )
+        let templated = ZaloSyncProtobufParser.ProtoMsg(
+            senderId: "G_MEMBER",
+            clientId: 4243,
+            msgStatus: 1,
+            msgType: 20,
+            timestamp: 1_760_000_001_000,
+            globalId: "7002",
+            content: "",
+            metaData: .init(attaches: [att])
+        )
+        let builtTemplated = try #require(ZaloSyncProtobufParser.buildChatMessage(
+            from: templated,
+            convId: "g123",
+            senderUid: "556",
+            senderName: "Thành viên B",
+            senderAvatar: nil,
+            isMine: false,
+            myUid: "999"
+        ))
+        #expect(builtTemplated.0.kind == .system)
+        #expect(builtTemplated.0.text == "Thành viên B đã rời nhóm.")
+
+        // Plain text (`msgType` 0) is unchanged.
+        var text = leave
+        text.msgType = 0
+        text.content = "xin chào"
+        let builtText = try #require(ZaloSyncProtobufParser.buildChatMessage(
+            from: text,
+            convId: "g123",
+            senderUid: "555",
+            senderName: "Thành viên A",
+            senderAvatar: nil,
+            isMine: false,
+            myUid: "999"
+        ))
+        #expect(builtText.0.kind == .text)
+    }
+
     @Test func e2eSessionGCMAndCTRUrlParsingAndDecryption() throws {
         #expect(MediaLoader.isZaloCDN("file-stal-f5.dlfl.vn"))
         #expect(MediaLoader.isZaloCDN("photo-stal-f10.zdn.vn"))
