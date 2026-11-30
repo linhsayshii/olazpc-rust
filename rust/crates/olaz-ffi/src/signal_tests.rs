@@ -10,10 +10,10 @@ fn scenario() -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// Every JS ciphertext of the 6b fixtures decrypts through the FFI object (and the shadow entry
-/// point) from the JS snapshot taken just before it.
+/// Every JS ciphertext of the 6b fixtures decrypts through the FFI object from the JS snapshot
+/// taken just before it.
 #[tokio::test]
-async fn fixtures_decrypt_through_ffi_and_shadow() {
+async fn fixtures_decrypt_through_ffi() {
     let sc = scenario();
     let mut count = 0;
     for (j, step) in sc["steps"].as_array().unwrap().iter().enumerate() {
@@ -30,12 +30,6 @@ async fn fixtures_decrypt_through_ffi_and_shadow() {
         let device = u32::try_from(step["device"].as_u64().unwrap()).unwrap();
         let cipher = step["cipher"].as_str().unwrap().to_owned();
         let expected = step["plaintext"].as_str().unwrap().as_bytes().to_vec();
-
-        let shadow =
-            signal_shadow_decrypt(snapshot.clone(), sender.clone(), device, cipher.clone())
-                .await
-                .unwrap();
-        assert_eq!(shadow, expected, "shadow step {j}");
 
         let obj = signal_init_or_restore(snapshot).await.unwrap();
         assert!(obj.restored());

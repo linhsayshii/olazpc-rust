@@ -13,9 +13,6 @@
 //! | `hasSession` / `listSessions` | [`CoreSignal::has_session`] / [`CoreSignal::list_sessions`] |
 //! | `processPreKeyBundle` | [`CoreSignal::process_prekey_bundle`] |
 //!
-//! [`signal_shadow_decrypt`] is the shadow-mode entry point: load a store snapshot, decrypt one
-//! cipher, drop the store. Nothing is persisted.
-//!
 //! # Threading and cancellation
 //!
 //! The libsignal store traits are `?Send` futures that never actually suspend (in-memory
@@ -125,26 +122,6 @@ pub async fn signal_init_or_restore(saved_json: String) -> Result<Arc<CoreSignal
         restored,
         registration_id,
     }))
-}
-
-/// Shadow decrypt: loads `store_json` into a throw-away store, decrypts one cipher as
-/// `decryptCipher(sender_uid, device, cipher)` would and returns the plaintext bytes. The store
-/// is dropped afterwards; nothing is written anywhere.
-#[uniffi::export]
-pub async fn signal_shadow_decrypt(
-    store_json: String,
-    sender_uid: String,
-    device: u32,
-    cipher_b64: String,
-) -> Result<Vec<u8>, CoreError> {
-    let handle = runtime()?.handle().clone();
-    blocking(move || {
-        let mut store = ZaloSignalStore::from_js_json(&store_json, now_ms().unsigned_abs())?;
-        let mut rng = rand::rng();
-        handle.block_on(store.decrypt_cipher(&sender_uid, device, &cipher_b64, &mut rng))
-    })
-    .await?
-    .map_err(map_err)
 }
 
 #[uniffi::export]

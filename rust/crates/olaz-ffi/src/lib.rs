@@ -15,7 +15,7 @@
 //! | media | [`CoreMedia`] (image bytes, files cache, header/staged downloads, DoH + pinned TLS), [`MediaCancel`] |
 //! | wire | [`parse_wire_event`], [`parse_wire_batch`] -> [`WireEvent`] |
 //! | crypto | [`decrypt_ws_frame`], [`inflate`] |
-//! | signal | [`CoreSignal`], [`signal_init_or_restore`], [`signal_shadow_decrypt`] (1-1 E2EE, ADR-015) |
+//! | signal | [`CoreSignal`], [`signal_init_or_restore`] (1-1 E2EE, ADR-015, ADR-034) |
 //! | websocket | [`ws_start`] -> [`WsSession`], callbacks via [`WsListener`] |
 //!
 //! # Threading
@@ -93,7 +93,7 @@ pub use raw_http::{CoreRawHttp, RawRequestRecord, RawResponseRecord};
 pub use session::{CoreSession, CoreSessionStatus, QrListener, QrScanRecord, QrTicketRecord};
 pub use signal::{
     CoreSignal, SignalCipherRecord, SignalPreKeyRecord, SignalSessionRecord,
-    signal_init_or_restore, signal_shadow_decrypt,
+    signal_init_or_restore,
 };
 pub use store::{
     ConversationRow, CoreStore, MessageRow, MessagesAroundRow, StoredChat, StoredChatAround,

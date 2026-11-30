@@ -39244,25 +39244,6 @@ public func signalInitOrRestore(savedJson: String)async throws  -> CoreSignal  {
         )
 }
 /**
- * Shadow decrypt: loads `store_json` into a throw-away store, decrypts one cipher as
- * `decryptCipher(sender_uid, device, cipher)` would and returns the plaintext bytes. The store
- * is dropped afterwards; nothing is written anywhere.
- */
-public func signalShadowDecrypt(storeJson: String, senderUid: String, device: UInt32, cipherB64: String)async throws  -> Data  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_func_signal_shadow_decrypt(FfiConverterString.lower(storeJson),FfiConverterString.lower(senderUid),FfiConverterUInt32.lower(device),FfiConverterString.lower(cipherB64)
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterData.lift,
-            errorHandler: FfiConverterTypeCoreError_lift
-        )
-}
-/**
  * Walks a whole envelope (history response, push body, polling result) and parses every message
  * and live reaction in it (`extractBatchEvents`).
  */
@@ -39537,9 +39518,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_signal_init_or_restore() != 8413) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_func_signal_shadow_decrypt() != 52930) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_parse_wire_batch() != 55226) {
