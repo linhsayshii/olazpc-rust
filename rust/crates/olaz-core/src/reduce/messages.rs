@@ -95,6 +95,13 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 complete_op(op_id, out);
                 return;
             }
+            if page.is_none()
+                && state.session.self_conversation_id.as_deref() == Some(conv_id.as_str())
+            {
+                out.effects.push(Effect::EngineLog(
+                    "history: self-cloud open page=none".to_owned(),
+                ));
+            }
             let fetched_count = match page {
                 None => {
                     if matches!(
@@ -234,6 +241,13 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
             {
                 complete_op(op_id, out);
                 return;
+            }
+            if page.is_none()
+                && state.session.self_conversation_id.as_deref() == Some(conv_id.as_str())
+            {
+                out.effects.push(Effect::EngineLog(
+                    "history: self-cloud older page=none".to_owned(),
+                ));
             }
             let fetched = match page {
                 None => {
@@ -843,6 +857,7 @@ fn apply_fetched_history_page(
     };
 
     let snap = state.identity_snapshot();
+    let page_shape = is_self.then(|| history_page_shape(&page_obj, before_msg_id));
     let events = parse_batch_events(
         &Value::Object(page_obj),
         &my_uid,
@@ -867,6 +882,14 @@ fn apply_fetched_history_page(
     if pass1.meta_changed {
         out.dirty.insert(DirtyKey::MessageMeta);
     }
+    if let Some(shape) = page_shape {
+        let window = state.messages.windows.get(conv_id).map_or(0, Vec::len);
+        let more = state.messages.has_more_history.get(conv_id).copied();
+        out.effects.push(Effect::EngineLog(format!(
+            "history: self-cloud {shape} parsed={} new={} window={window} more={more:?}",
+            pass1.total_parsed_messages, pass1.new_visible_count
+        )));
+    }
     if !pass1.stored_rows.is_empty() {
         out.effects.push(Effect::Store(StoreOp::SaveMessages {
             rows: pass1.stored_rows,
@@ -888,6 +911,42 @@ fn apply_fetched_history_page(
     );
 
     pass1.new_visible_count
+}
+
+/// Shape of one fetched history page for the engine log: counts, flags and key names, never an id or text.
+fn history_page_shape(page: &Map<String, Value>, before_msg_id: Option<&str>) -> String {
+    fn id_shape(id: &str) -> &'static str {
+        match id.len() {
+            0 => "none",
+            _ if id == "0" => "0",
+            n if n >= 15 => "server",
+            _ => "short",
+        }
+    }
+    let data = page.get("data").and_then(Value::as_object);
+    let msgs = data
+        .and_then(|d| d.get("groupMsgs"))
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let flag = |k: &str| {
+        data.and_then(|d| d.get(k))
+            .map_or_else(|| "-".to_owned(), |v| olaz_wire::lossless::string(Some(v)))
+    };
+    let last = data.map_or_else(String::new, |d| {
+        olaz_wire::lossless::string(d.get("lastMsgId"))
+    });
+    let mut keys: Vec<&str> = data
+        .map(|d| d.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    keys.sort_unstable();
+    format!(
+        "page cursor={} msgs={msgs} hasMore={} isOld={} last={} keys={}",
+        before_msg_id.map_or("none", id_shape),
+        flag("hasMore"),
+        flag("isOld"),
+        id_shape(&last),
+        keys.join(",")
+    )
 }
 
 fn begin_sender_profile_resolution(
