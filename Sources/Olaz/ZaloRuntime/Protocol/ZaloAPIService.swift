@@ -142,22 +142,6 @@ extension ZaloSessionClient {
         } catch { throw RustCore.mapError(error) }
     }
 
-    /// Flattens `recommendsv2/list` items with `recommType == 2` into the row shape the contacts sync reads
-    /// (`userId`, `displayName`, `zaloName`, `avatar`, `message`, `time`), newest first like the official list.
-    static func receivedFriendRequestRows(_ data: Any?) -> [[String: Any]] {
-        let items = ((data as? [String: Any])?["recommItems"] as? [[String: Any]]) ?? []
-        var rows: [[String: Any]] = []
-        for item in items {
-            guard let info = item["dataInfo"] as? [String: Any], JSONLossless.int64(info["recommType"]) == 2 else { continue }
-            var row = info
-            let recomm = info["recommInfo"] as? [String: Any]
-            row["message"] = JSONLossless.string(recomm?["message"] ?? info["message"])
-            row["time"] = JSONLossless.int64(info["recommTime"] ?? info["friendRequestFetchTime"]) ?? 0
-            rows.append(row)
-        }
-        return rows.sorted { (JSONLossless.int64($0["time"]) ?? 0) > (JSONLossless.int64($1["time"]) ?? 0) }
-    }
-
     // MARK: - Conversations, Pins, Archive, Mute, Polling, History
 
     func fetchChatFromPolling(state: ZaloPollState) async throws -> (box: ZaloJSONBox, nextState: ZaloPollState, more: Bool) {

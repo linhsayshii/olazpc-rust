@@ -10,40 +10,6 @@ import Testing
         FileManager.default.temporaryDirectory.appendingPathComponent("olaz-cutover-\(UUID().uuidString)")
     }
 
-    private static func render(_ ev: ParsedWireEvent) -> String {
-        switch ev {
-        case .message(let chat, let stored):
-            let raw = (try? JSONSerialization.jsonObject(with: stored.rawJSONData)) as? NSDictionary
-            return "message \(chat) | \(stored.id) \(stored.convId) \(stored.clientId) \(stored.senderId) \(stored.senderName) "
-                + "\(stored.senderAvatar) \(stored.isMine) \(stored.text) \(stored.kindTag) \(stored.tsMs) \(stored.status) | "
-                + "raw=\(raw?.description ?? "nil")"
-        default:
-            return "\(ev)"
-        }
-    }
-
-    private static func equalEvents(_ a: [ParsedWireEvent], _ b: [ParsedWireEvent]) -> Bool {
-        guard a.count == b.count else { return false }
-        for (x, y) in zip(a, b) {
-            switch (x, y) {
-            case (.message(let c1, let s1), .message(let c2, let s2)):
-                guard c1 == c2, s1.id == s2.id, s1.convId == s2.convId, s1.clientId == s2.clientId, s1.senderId == s2.senderId,
-                      s1.senderName == s2.senderName, s1.senderAvatar == s2.senderAvatar, s1.isMine == s2.isMine,
-                      s1.text == s2.text, s1.kindTag == s2.kindTag, s1.tsMs == s2.tsMs, s1.status == s2.status else { return false }
-                let r1 = (try? JSONSerialization.jsonObject(with: s1.rawJSONData)) as? NSDictionary
-                let r2 = (try? JSONSerialization.jsonObject(with: s2.rawJSONData)) as? NSDictionary
-                guard let r1, let r2, r1.isEqual(r2) else { return false }
-            default:
-                guard Self.render(x) == Self.render(y) else { return false }
-            }
-        }
-        return true
-    }
-
-    private static let lookup: @Sendable (String) -> (name: String, avatar: String)? = { uid in
-        uid == "u1" ? (name: "An", avatar: "https://ava.example/an.jpg") : nil
-    }
-
     // MARK: wire parser
 
     @Test func wireBigIdsSurviveTheBridge() {
@@ -56,16 +22,6 @@ import Testing
         }
         #expect(msg.id == "7412345678901234567")
         #expect(stored.clientId == "7412345678901234568")
-    }
-
-    @MainActor
-    @Test func asyncBatchEntryPointMatchesSync() async {
-        let root: [String: Any] = ["data": ["msgs": [
-            ["msgId": "1", "cliMsgId": "c1", "uidFrom": "u1", "idTo": "me", "msgType": "webchat", "content": "hi", "ts": 1000]
-        ]]]
-        let sync = ZaloWireParser.extractBatchEvents(root, myUid: "me", nameLookup: Self.lookup)
-        let async = await ZaloWireParser.extractBatchEventsAsync(root, myUid: "me", nameLookup: Self.lookup)
-        #expect(Self.equalEvents(sync, async))
     }
 
     // MARK: websocket cursors
@@ -141,11 +97,6 @@ import Testing
         #expect(!rustPage.isOld)
         #expect(rustPage.lastMsgId == "7412345678901234500")
         #expect(rustPage.uids == ["me", "u1"])
-        for fallback in [("g1", true), ("g:g1", true)] {
-            let events = await ZaloWireParser.historyEventsAsync(
-                rustPage, myUid: "me", selfConvId: "cloud999", fallbackConvId: fallback.0, isGroupHint: fallback.1, nameLookup: Self.lookup)
-            #expect(events.count >= 3)
-        }
         // Raw JSON view still yields the whole answer (ids intact).
         let raw = rustPage.box.dict["data"] as? [String: Any]
         #expect(JSONLossless.string(raw?["lastMsgId"]) == "7412345678901234500")

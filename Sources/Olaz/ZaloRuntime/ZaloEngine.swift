@@ -357,7 +357,6 @@ final class ZaloEngine {
     @ObservationIgnored internal var cachedActivityRanks: [String: Int64] = [:] { didSet { pushCoreIdentitiesIfRunning() } }
     /// Per-conversation result of the launch preload probe (see `ZaloEngine+HistoryFreshness.swift`).
     @ObservationIgnored internal var historyFreshness: [String: HistoryFreshness] = [:] { didSet { pushCoreHistoryFreshnessIfRunning() } }
-    @ObservationIgnored internal var historyFullRefreshDue = false
     @ObservationIgnored internal var cachedBoardRawTopics: [String: (version: Int64, topics: [String: [String: Any]])] = [:]
 
     @ObservationIgnored internal var webkitMigrateTask: Task<Void, Never>?
@@ -604,7 +603,6 @@ final class ZaloEngine {
         cachedFriendGlobalIds = [:]
         phoneSyncConvTimestamps = [:]
         historyFreshness = [:]
-        historyFullRefreshDue = false
         isTransferHidden = false
         phoneSyncStatusSignal = nil
         cachedPinnedIds = []

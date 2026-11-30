@@ -1,7 +1,7 @@
 import Foundation
 import OlazCore
 
-/// Rust-core path of `ZaloWireParser.extractBatchEvents` and `historyEventsAsync`.
+/// Rust-core path of `ZaloWireParser.extractBatchEvents`.
 extension ZaloWireParser {
     /// Keys whose string values are sender / quote-owner uids; the Swift parser resolves each through `nameLookup`.
     private static let uidKeys: Set<String> = ["uidFrom", "senderId", "ownerId"]
@@ -132,51 +132,5 @@ extension ZaloWireParser {
             fallbackConvId: fallbackConvId, isGroupHint: isGroupHint, nameLookup: nameLookup
         ) else { return nil }
         return rustParseBatch(input)
-    }
-
-    /// Same result as `extractBatchEvents`, but the parse and the `ChatMessage` decoding run off the
-    /// caller's actor (only serialization and the name lookup stay on it).
-    @MainActor
-    static func extractBatchEventsAsync(
-        _ root: Any,
-        myUid: String,
-        selfConvId: String? = nil,
-        defaultCmd: UInt16 = 0,
-        fallbackConvId: String? = nil,
-        isGroupHint: Bool? = nil,
-        nameLookup: ((String) -> (name: String, avatar: String)?)? = nil
-    ) async -> [ParsedWireEvent] {
-        guard let input = rustBatchInput(
-            root, myUid: myUid, selfConvId: selfConvId, defaultCmd: defaultCmd,
-            fallbackConvId: fallbackConvId, isGroupHint: isGroupHint, nameLookup: nameLookup
-        ) else {
-            return []
-        }
-        return await Task.detached(priority: .userInitiated, operation: { rustParseBatch(input) }).value ?? []
-    }
-
-    /// Typed events of a history page. The core already holds the parsed body, so only the contact-name lookup
-    /// (on the caller's actor) and the typed mapping happen here, no JSON and no dictionary.
-    @MainActor
-    static func historyEventsAsync(
-        _ page: ZaloHistoryPage,
-        myUid: String,
-        selfConvId: String? = nil,
-        fallbackConvId: String? = nil,
-        isGroupHint: Bool? = nil,
-        nameLookup: ((String) -> (name: String, avatar: String)?)? = nil
-    ) async -> [ParsedWireEvent] {
-        let batch = page.rustBatch
-        var names: [NameEntry] = []
-        if let nameLookup {
-            for uid in page.uids {
-                if let hit = nameLookup(uid) { names.append(NameEntry(uid: uid, name: hit.name, avatar: hit.avatar)) }
-            }
-        }
-        let options = WireOptions(
-            cmd: 0, fallbackConvId: fallbackConvId, isGroupHint: isGroupHint, selfConvId: selfConvId, names: names)
-        return await Task.detached(priority: .userInitiated) {
-            parsedEvents(from: batch.events(myUid: myUid, options: options))
-        }.value
     }
 }

@@ -2091,3 +2091,39 @@ async fn legacy_200_gid_get_exceeds_common_path_limit() {
     // Same encrypted query builder before/after #27: this is independent of HTTP version.
     assert!(last(&api).url.len() > 8192);
 }
+
+/// Port of Swift `FriendRequestListTests` (deleted with `ZaloSessionClient.receivedFriendRequestRows`):
+/// 64-bit ids survive, items without `dataInfo` are skipped, a missing message reads as "".
+#[test]
+fn received_friend_request_rows_keep_big_ids_and_default_message() {
+    let data = parse_any(
+        br#"{"recommItems":[
+          {"dataInfo":{"userId":"111","displayName":"A","avatar":"a.jpg","recommType":1,"recommTime":5}},
+          {"dataInfo":{"userId":"222","displayName":"B","zaloName":"b","avatar":"b.jpg","recommType":2,
+                       "recommTime":100,"recommInfo":{"message":"Xin chào","source":3}}},
+          {"dataInfo":{"userId":"8000000000000000001","displayName":"C","recommType":2,"recommTime":300}},
+          {"noData":true}
+        ]}"#,
+    )
+    .unwrap();
+    let rows = received_friend_request_rows(Some(&data));
+    let ids: Vec<String> = rows.iter().map(|r| r["userId"].to_string()).collect();
+    assert_eq!(ids, ["\"8000000000000000001\"", "\"222\""]);
+    assert_eq!(rows[1]["message"], "Xin chào");
+    assert_eq!(rows[1]["time"], 100);
+    assert_eq!(rows[0]["message"], "");
+    assert!(received_friend_request_rows(Some(&json!({"recommItems": "x"}))).is_empty());
+}
+
+/// Port of Swift `Stage4FeaturesTests.reminderRespondersBuilderAndNetworkPayload` (deleted with
+/// `ZaloAPIService+Features.swift`): a GET to `group_board` with `{eventId}`.
+#[tokio::test]
+async fn fetch_reminder_responders_is_a_group_board_get() {
+    let api = api_with(|_| ok(json!({"accept": ["100", "201"], "reject": ["202"]})));
+    api.fetch_reminder_responders("evt_99").await.unwrap();
+    let req = last(&api);
+    assert_eq!(req.method, olaz_net::Method::Get);
+    assert_service(&api, &req, "group_board");
+    assert_eq!(req.path(), "/api/board/topic/listResponseEvent");
+    assert_eq!(params_of(&req), json!({"eventId": "evt_99"}));
+}

@@ -553,3 +553,9 @@ extension ZaloEngine {
         applyCoreChanges(batch)
     }
 }
+
+/// The server's hidden-chat list (`/api/hiddenconvers/get-all`), handed to the core by the recorder hook.
+struct HiddenConversationsSnapshot: Equatable, Sendable {
+    var pin: String
+    var threadIds: [String]
+}
