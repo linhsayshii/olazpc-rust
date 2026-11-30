@@ -18,6 +18,7 @@ use crate::effect::{Effect, OpResult};
 use crate::forward::ForwardOutcome;
 use crate::groups::{GroupCreateOutcome, MentionCandidate};
 use crate::input::{Command, Input};
+use crate::media::{FileResolution, MediaResolution, SharedMediaPage};
 use crate::messages::IdentitySnapshot;
 use crate::reduce::reduce;
 use crate::runner::EffectRunner;
@@ -631,6 +632,30 @@ impl CoreHandle {
         }
     }
 
+    // U15 typed request helpers
+    pub async fn request_resolve_media(&self, command: Command) -> MediaResolution {
+        match self.request(command).await {
+            Some(OpResult::MediaResolution(r)) => r,
+            _ => MediaResolution::Unavailable,
+        }
+    }
+
+    pub async fn request_resolve_file(&self, command: Command) -> FileResolution {
+        match self.request(command).await {
+            Some(OpResult::FileResolution(r)) => r,
+            _ => FileResolution::Failed(
+                "Không tải được tệp. Kiểm tra kết nối mạng và thử lại.".to_owned(),
+            ),
+        }
+    }
+
+    pub async fn request_shared_media(&self, command: Command) -> Option<SharedMediaPage> {
+        match self.request(command).await {
+            Some(OpResult::SharedMedia(p)) => p,
+            _ => None,
+        }
+    }
+
     // U10 groups
     pub async fn request_group_create(&self, command: Command) -> GroupCreateOutcome {
         match self.request(command).await {
@@ -656,6 +681,13 @@ impl CoreHandle {
     ) -> Option<Vec<olaz_api::GroupPendingMember>> {
         match self.request(Command::FetchGroupPending { group_id }).await {
             Some(OpResult::GroupPending(m)) => m,
+            _ => None,
+        }
+    }
+
+    pub async fn request_optional_string(&self, command: Command) -> Option<String> {
+        match self.request(command).await {
+            Some(OpResult::OptionalString(s)) => s,
             _ => None,
         }
     }

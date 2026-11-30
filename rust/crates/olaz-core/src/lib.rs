@@ -17,6 +17,7 @@ pub mod effect;
 pub mod forward;
 pub mod groups;
 pub mod input;
+pub mod media;
 pub mod messages;
 pub mod notify;
 pub mod pins;
@@ -88,10 +89,23 @@ pub use groups::{
     group_member_ids, mention_member_fetch_ids, merge_fetched_group_metadata, not_added_text,
     preferred_profile_name,
 };
-pub use input::StickerSendError;
 pub use input::{
     BootstrapAliasesError, Command, CompletedLogin, E2eeQuoteArg, HiddenPinSyncKind, Input,
     LegacyCookie, PollBatchError, PollBatchOutcome, SeenTarget, SessionFailure, StoreToken,
+};
+pub use input::{SharedMediaLoadOutcome, StickerSendError};
+// U15
+pub use media::{
+    CandidateScheme, FileExistsPurpose, FileFetchOutcome, FileLoadError, FileResolution,
+    MEDIA_DEFAULT_MAX_CONCURRENT, MEDIA_SETTLED_PRUNE_THRESHOLD, MEDIA_UNAVAILABLE_TTL_MS,
+    MediaCacheHit, MediaFetchOutcome, MediaKind, MediaResolution, MediaState,
+    OUTGOING_FILE_LIMIT_FLOOR_BYTES, OutgoingFileMode, OutgoingFileProbe, SettledMedia,
+    SharedMediaKind, SharedMediaPage, UploadFileError, UploadedFileResult, UploadedPhotoResult,
+    UploadedVideoResult, VideoMetadata, classify_candidate_scheme, e2ee_media_failure_text,
+    extract_media_candidates, file_download_key, file_url_path, format_upload_file_error,
+    is_image_extension, is_video_extension, last_path_component, sanitized_file_name,
+    shared_media_memory, split_sanitized_stem_ext, stable_hash, swift_path_extension,
+    validate_outgoing_file_probe,
 };
 pub use messages::{
     BatchPass1Outcome, BlockedUserState, BootstrapFlowState, ContactNotice, ContactSearchState,
