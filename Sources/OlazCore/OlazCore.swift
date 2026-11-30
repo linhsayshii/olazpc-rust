@@ -718,6 +718,12 @@ public protocol CoreApiProtocol: AnyObject, Sendable {
     func fetchArchivedChats() async throws  -> [String]
     
     /**
+     * Board pins of one conversation (`fetch_board_pins`: 1-1 on `friend_board`, a group on `group_board`) as
+     * lossless JSON `{items, boardVersion, pinLimit}`. A server error is an error, never an empty board.
+     */
+    func fetchBoardPins(convId: String) async throws  -> String
+    
+    /**
      * One HTTP long-poll of the chat queue.
      */
     func fetchChatFromPolling(state: PollStateRecord) async throws  -> PollOutcomeRecord
@@ -963,6 +969,26 @@ open func fetchArchivedChats()async throws  -> [String]  {
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterSequenceString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Board pins of one conversation (`fetch_board_pins`: 1-1 on `friend_board`, a group on `group_board`) as
+     * lossless JSON `{items, boardVersion, pinLimit}`. A server error is an error, never an empty board.
+     */
+open func fetchBoardPins(convId: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreapi_fetch_board_pins(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -40611,6 +40637,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_archived_chats() != 19789) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_board_pins() != 42476) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_chat_from_polling() != 31467) {

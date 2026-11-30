@@ -275,8 +275,7 @@ enum EngineProbe {
             check("group_history_v2", totalGroupMsgs > 0, detail: "group=\(sampleGroupId.prefix(12))… msgs=\(totalGroupMsgs)")
 
             let targetBoardGroup = sampleGroupId.isEmpty ? activeGroups[0].id : sampleGroupId
-            let boardOk = (try? await engine.coreLifecycle.core?.refreshBoardPins(convId: targetBoardGroup)) != nil
-            check("group_board_pins", boardOk)
+            check("group_board_pins", await boardPinsOk(engine, convId: targetBoardGroup))
         }
 
         // Verify `/api/gid/encrypt` -> `/api/gid/decrypt` round-trip and `/api/convlabel/get`
@@ -288,8 +287,7 @@ enum EngineProbe {
             } else {
                 check("gid_encrypt_decrypt", false, detail: "encrypt_empty")
             }
-            let oneOneBoardOk = (try? await engine.coreLifecycle.core?.refreshBoardPins(convId: sampleFriend.id)) != nil
-            check("oneone_board_pins", oneOneBoardOk)
+            check("oneone_board_pins", await boardPinsOk(engine, convId: sampleFriend.id))
         }
         let labelsOk = (try? await engine.sessionClient.coreApi()?.fetchConversationLabels()) != nil
         check("conv_labels_api", labelsOk, detail: "labels=\(engine.conversationExtras.labels.count)")
@@ -314,6 +312,13 @@ enum EngineProbe {
         await engine.webSocket.stop()
         print("selftest: summary passed=\(passed) failed=\(failed)")
         return failed == 0 ? 0 : 1
+    }
+
+    /// The `group_board_pins` / `oneone_board_pins` check: did the board pin list come back? Asks `olaz-api` directly,
+    /// so a server or network error fails the check (`refreshBoardPins` answers a `Bool` either way).
+    static func boardPinsOk(_ engine: ZaloEngine, convId: String) async -> Bool {
+        guard let api = await engine.sessionClient.coreApi() else { return false }
+        return (try? await api.fetchBoardPins(convId: convId)) != nil
     }
 
     // MARK: - Live Window Computer-Use GUI Smoke Harness

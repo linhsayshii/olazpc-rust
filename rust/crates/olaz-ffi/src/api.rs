@@ -321,6 +321,14 @@ impl CoreApi {
         })
     }
 
+    /// Board pins of one conversation (`fetch_board_pins`: 1-1 on `friend_board`, a group on `group_board`) as
+    /// lossless JSON `{items, boardVersion, pinLimit}`. A server error is an error, never an empty board.
+    pub async fn fetch_board_pins(&self, conv_id: String) -> Result<String, CoreError> {
+        let api = Arc::clone(&self.api);
+        let pins = run(async move { api.fetch_board_pins(&conv_id).await }).await??;
+        Ok(blob(&pins))
+    }
+
     pub async fn fetch_pinned_conversations(&self) -> Result<Vec<String>, CoreError> {
         let api = Arc::clone(&self.api);
         Ok(run(async move { api.fetch_pinned_conversations().await }).await??)
