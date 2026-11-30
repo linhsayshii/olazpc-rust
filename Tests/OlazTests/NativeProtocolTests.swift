@@ -1040,6 +1040,21 @@ import Testing
         #expect(odd.logLines().contains("sync-v2: msg shape type=99 kind=unsupported n=1 reminder=0 friend=0 attach=1 action=? keys=<nonjson> ids=- data=- content=json"))
     }
 
+    /// Webcontent (24) params one level down: `pcItem` presence, `type` / `layoutType` / `collapse` values and the
+    /// key sets of `customMsg` and `item`. Still no values beyond those protocol scalars.
+    @Test func syncShapeStatsLogZinstantShapes() {
+        let params = #"{"type":3,"layoutType":1,"collapse":true,"customMsg":"{\"msg\":{\"vi\":\"%1$s tạo nhắc hẹn mới %2$s – %3$s\",\"en\":\"x\"},\"highLightsV2\":[{\"uid\":\"123456789\",\"dpn\":\"Bạn\",\"ts\":1760000000000}],\"actions\":[{\"actionType\":\"action.open.calendar.event\",\"actionData\":\"{\\\"entry\\\":1,\\\"eventId\\\":\\\"7401\\\"}\"}]}","item":{"layout":"Họp nhóm"}}"#
+        let msg = Self.syncECardMessage(msgType: 24, globalId: "7401", content: "Bạn tạo nhắc hẹn mới Họp nhóm – Thứ hai, 2 Tháng 3 lúc 9:05", params: params)
+        var stats = SyncShapeStats()
+        stats.record(msg, kindTag: "text", text: msg.content)
+        let lines = stats.logLines()
+        #expect(lines.contains("sync-v2: msg zinstant type=24 kind=text n=1 reminder=1 friend=0 pc=0 ztype=3 layout=1 collapse=true force=- cmsg=actions,highLightsV2,msg msg=en,vi hl=dpn,ts,uid act=action.open.calendar.event actdata=entry,eventId item=layout"))
+        let all = lines.joined(separator: "\n")
+        for leaked in ["123456789", "Bạn", "7401", "Họp nhóm", "1760000000000"] {
+            #expect(!all.contains(leaked), "leaked \(leaked)")
+        }
+    }
+
     @Test func e2eSessionGCMAndCTRUrlParsingAndDecryption() throws {
         #expect(MediaLoader.isZaloCDN("file-stal-f5.dlfl.vn"))
         #expect(MediaLoader.isZaloCDN("photo-stal-f10.zdn.vn"))

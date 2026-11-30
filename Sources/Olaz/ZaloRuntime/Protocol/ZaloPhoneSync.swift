@@ -1014,51 +1014,108 @@ struct SyncShapeStats: Sendable {
 
     private var typeKinds: [TypeKind: Int] = [:]
     private var shapes: [ShapeKey: ShapeCount] = [:]
+    /// Webcontent (24) / WebcontentV2 (53), one level deeper: see `zinstantShape(of:)`.
+    private var zinstants: [ShapeKey: ShapeCount] = [:]
 
     /// `kindTag` nil = the message was not imported (delete / undo / no timestamp).
     mutating func record(_ proto: ZaloSyncProtobufParser.ProtoMsg, kindTag: String?, text: String) {
         typeKinds[TypeKind(msgType: proto.msgType, kindTag: kindTag ?? "dropped"), default: 0] += 1
         guard let kindTag else { return }
+        if proto.msgType == 24 || proto.msgType == 53 {
+            Self.bump(&zinstants, ShapeKey(msgType: proto.msgType, kindTag: kindTag, shape: Self.zinstantShape(of: proto)), text: text)
+        }
         let unmapped = ZaloSyncProtobufParser.knownWireMsgType(for: proto.msgType) == nil
         guard unmapped || ["text", "unsupported", "ecard"].contains(kindTag) else { return }
-        let key = ShapeKey(msgType: proto.msgType, kindTag: kindTag, shape: Self.shape(of: proto))
-        var count = shapes[key] ?? ShapeCount()
+        Self.bump(&shapes, ShapeKey(msgType: proto.msgType, kindTag: kindTag, shape: Self.shape(of: proto)), text: text)
+    }
+
+    private static func bump(_ table: inout [ShapeKey: ShapeCount], _ key: ShapeKey, text: String) {
+        var count = table[key] ?? ShapeCount()
         count.total += 1
         if text.hasPrefix("Nhắc hẹn:") || text.contains("tạo nhắc hẹn mới") { count.reminder += 1 }
         if text.contains("vừa kết bạn") || text.contains("Hãy gửi lời chào") { count.friend += 1 }
-        shapes[key] = count
+        table[key] = count
     }
 
     mutating func merge(_ other: SyncShapeStats) {
         for (key, n) in other.typeKinds { typeKinds[key, default: 0] += n }
-        for (key, count) in other.shapes {
-            var merged = shapes[key] ?? ShapeCount()
-            merged.total += count.total
-            merged.reminder += count.reminder
-            merged.friend += count.friend
-            shapes[key] = merged
+        for (table, theirs) in [(\SyncShapeStats.shapes, other.shapes), (\SyncShapeStats.zinstants, other.zinstants)] {
+            for (key, count) in theirs {
+                var merged = self[keyPath: table][key] ?? ShapeCount()
+                merged.total += count.total
+                merged.reminder += count.reminder
+                merged.friend += count.friend
+                self[keyPath: table][key] = merged
+            }
         }
     }
 
-    /// One `msg types` line, then up to `maxShapes` `msg shape` lines, most frequent first.
+    /// One `msg types` line, then up to `maxShapes` `msg shape` lines and up to `maxShapes` `msg zinstant` lines,
+    /// most frequent first.
     func logLines(maxShapes: Int = 40) -> [String] {
         guard !typeKinds.isEmpty else { return [] }
         let types = typeKinds
             .sorted { ($0.key.msgType, $0.key.kindTag) < ($1.key.msgType, $1.key.kindTag) }
             .map { "\($0.key.msgType)>\($0.key.kindTag)=\($0.value)" }
         var lines = ["sync-v2: msg types " + types.joined(separator: " ")]
-        let ranked = shapes.sorted { lhs, rhs in
-            if lhs.value.total != rhs.value.total { return lhs.value.total > rhs.value.total }
-            if lhs.key.msgType != rhs.key.msgType { return lhs.key.msgType < rhs.key.msgType }
-            return (lhs.key.kindTag, lhs.key.shape) < (rhs.key.kindTag, rhs.key.shape)
-        }
-        for (key, count) in ranked.prefix(maxShapes) {
-            lines.append("sync-v2: msg shape type=\(key.msgType) kind=\(key.kindTag) n=\(count.total) reminder=\(count.reminder) friend=\(count.friend) \(key.shape)")
-        }
-        if ranked.count > maxShapes {
-            lines.append("sync-v2: msg shapes shown=\(maxShapes) total=\(ranked.count)")
+        for (label, table) in [("shape", shapes), ("zinstant", zinstants)] {
+            let ranked = table.sorted { lhs, rhs in
+                if lhs.value.total != rhs.value.total { return lhs.value.total > rhs.value.total }
+                if lhs.key.msgType != rhs.key.msgType { return lhs.key.msgType < rhs.key.msgType }
+                return (lhs.key.kindTag, lhs.key.shape) < (rhs.key.kindTag, rhs.key.shape)
+            }
+            for (key, count) in ranked.prefix(maxShapes) {
+                lines.append("sync-v2: msg \(label) type=\(key.msgType) kind=\(key.kindTag) n=\(count.total) reminder=\(count.reminder) friend=\(count.friend) \(key.shape)")
+            }
+            if ranked.count > maxShapes {
+                lines.append("sync-v2: msg \(label)s shown=\(maxShapes) total=\(ranked.count)")
+            }
         }
         return lines
+    }
+
+    /// A scalar as a masked token: numbers and booleans as written, strings through `token`, else `<obj>` / `<arr>`.
+    private static func scalar(_ value: Any?) -> String {
+        switch value {
+        case nil, is NSNull: return "-"
+        case let n as NSNumber: return CFGetTypeID(n) == CFBooleanGetTypeID() ? (n.boolValue ? "true" : "false") : token(n.stringValue)
+        case let s as String: return token(s)
+        case is [Any]: return "<arr>"
+        default: return "<obj>"
+        }
+    }
+
+    /// An object, or a JSON string holding one.
+    private static func objectValue(_ value: Any?) -> [String: Any]? {
+        if let dict = value as? [String: Any] { return dict }
+        return (value as? String).flatMap { object($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    /// Webcontent params one level down: whether `pcItem` is there (the official importer needs it), the `type` /
+    /// `layoutType` / `collapse` / `forceShowMsgInfo` values, the keys of `customMsg`, `customMsg.msg`, the
+    /// `customMsg.highLightsV2` entries and `item`, and `customMsg.actions[].actionType` with its `actionData` keys.
+    private static func zinstantShape(of proto: ZaloSyncProtobufParser.ProtoMsg) -> String {
+        guard let attach = proto.metaData?.attaches.first,
+              let params = object(attach.params.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return "params=-"
+        }
+        func keys(_ dict: [String: Any]?) -> [String] { dict.map { Array($0.keys) } ?? [] }
+        let custom = objectValue(params["customMsg"])
+        let highlights = (custom?["highLightsV2"] ?? custom?["highLights"]) as? [Any] ?? []
+        let actions = (custom?["actions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        return [
+            "pc=\(params["pcItem"] == nil ? 0 : 1)",
+            "ztype=\(scalar(params["type"]))",
+            "layout=\(scalar(params["layoutType"]))",
+            "collapse=\(scalar(params["collapse"]))",
+            "force=\(scalar(params["forceShowMsgInfo"]))",
+            "cmsg=\(keyList(keys(custom)))",
+            "msg=\(keyList(keys(objectValue(custom?["msg"]))))",
+            "hl=\(keyList(highlights.flatMap { keys($0 as? [String: Any]) }))",
+            "act=\(keyList(actions.compactMap { ($0["actionType"] ?? $0["actionId"]) as? String }))",
+            "actdata=\(keyList(actions.flatMap { keys(objectValue($0["actionData"] ?? $0["data"])) }))",
+            "item=\(keyList(keys(objectValue(params["item"]))))",
+        ].joined(separator: " ")
     }
 
     private static func token(_ raw: String) -> String {
