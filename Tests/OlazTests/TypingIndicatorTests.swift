@@ -8,9 +8,7 @@ import Testing
 @Suite struct TypingIndicatorTests {
     /// A started core on a throwaway data directory (never the real profile or Keychain).
     private func startedEngine() async -> ZaloEngine {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-typing-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let engine = ZaloEngine(dataDirectory: root, useKeychain: false)
+        let engine = ZaloEngine.isolated()
         _ = await engine.ensureCoreEngine()
         return engine
     }

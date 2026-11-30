@@ -58,7 +58,7 @@ import Testing
 
     @MainActor
     @Test func pollCanCloseAllowsPollCreatorAndGroupCreatorOrAdmin() async throws {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         var acc = ZaloLoginAccount()
         acc.userId = "100"
         await engine.applyAccountProfile(acc)

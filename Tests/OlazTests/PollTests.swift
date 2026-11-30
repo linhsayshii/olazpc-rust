@@ -183,7 +183,7 @@ import Foundation
     }
 
     @MainActor @Test func engineKeepsLatestSnapshotAndFailures() throws {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.handlePoll(state: ["page": "main", "poll": ["id": "77", "error": "fetch"]])
         #expect(engine.polls.failed == ["77"] && engine.polls.details.isEmpty)
         let snapshot = try object(#"{"id":"77","groupId":"g9","question":"Q","creator":"5","creatorName":"Lan","created":0,"expired":0,"closed":false,"joined":false,"multi":true,"allowAdd":true,"anonymous":false,"hidePreview":false,"voters":0,"canClose":false,"options":[{"id":"1","content":"A","votes":0,"voted":false}]}"#)
@@ -197,7 +197,7 @@ import Foundation
     }
 
     @MainActor @Test func numericFlagsBridgeLikeSwiftAsBool() throws {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         let numericOn = engine.normalizePollDetail(
             [
                 "group_id": "500101",

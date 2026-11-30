@@ -110,7 +110,7 @@ import AppKit
     }
 
     @MainActor @Test func hiddenChatLocksTheViewerUntilItsPINUnlocks() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         // No hidden-chat state and no account yet: nothing may be shown.
         #expect(MediaViewer.mustClose(conversationId: "h1", engine: engine))
         engine.conversationActions.apply(json: ["hidden": ["enabled": true, "hasPin": true, "ids": ["h1"]]])
@@ -130,7 +130,7 @@ import AppKit
         _ = NSApplication.shared
         let item = MediaViewerItem(media: .photo(url: nil, width: 10, height: 10, encrypted: false),
                                    conversationId: "h1", messageId: "m", senderName: "An", date: Date())
-        MediaViewer.shared.show(item, engine: ZaloEngine(), shell: ShellModel())   // no account yet: must close
+        MediaViewer.shared.show(item, engine: ZaloEngine.isolated(), shell: ShellModel())   // no account yet: must close
         #expect(!NSApp.windows.contains { $0 is MediaViewerWindow })
     }
 

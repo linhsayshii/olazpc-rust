@@ -155,7 +155,7 @@ struct GifTests {
     }
 
     @Test @MainActor func gifRowsDoNotOverlapDaySeparatorOrNeighboursInChatList() throws {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         var env = EnvironmentValues()
         env[ZaloEngine.self] = engine
 

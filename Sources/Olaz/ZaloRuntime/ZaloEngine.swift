@@ -377,20 +377,26 @@ final class ZaloEngine {
     }
 
     /// Strictly side-effect-free initializer so unit tests and previews instantiate safely.
+    /// `dataDirectory` / `useKeychain` default to the real profile and the Keychain; under tests they never reach either
+    /// (`TestEnvironment.storage`).
     init(
-        dataDirectory: URL = ZaloPlatform.defaultUserData,
-        useKeychain: Bool = true,
+        dataDirectory: URL? = nil,
+        useKeychain: Bool? = nil,
         domains: ZaloDomains = ZaloDomains(),
         userDefaultsSuiteName: String? = nil,
         cookieStorage: HTTPCookieStorage = .shared
     ) {
+        let storage = TestEnvironment.storage(dataDirectory: dataDirectory, useKeychain: useKeychain)
+        if storage.redirected {
+            EngineLog.shared.write("test-isolation: ZaloEngine asked for the real profile; using a temp directory, no Keychain")
+        }
         let resolvedDefaults = userDefaultsSuiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
-        self.dataDirectory = dataDirectory
+        self.dataDirectory = storage.dataDirectory
         self.userDefaults = resolvedDefaults
         self.e2eeManager = ZaloE2EEManager(mode: E2EERustMode.resolve(defaults: resolvedDefaults))
         self.sessionClient = ZaloSessionClient(
-            dataDirectory: dataDirectory,
-            useKeychain: useKeychain,
+            dataDirectory: storage.dataDirectory,
+            useKeychain: storage.useKeychain,
             domains: domains,
             userDefaultsSuiteName: userDefaultsSuiteName,
             cookieStorage: cookieStorage

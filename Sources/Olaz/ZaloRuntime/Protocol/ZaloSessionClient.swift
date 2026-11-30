@@ -83,7 +83,7 @@ private struct StoredNativeSession: Codable {
 
 actor ZaloSessionClient {
     let dataDirectory: URL
-    private let useKeychain: Bool
+    let useKeychain: Bool
     private let userDefaults: UserDefaults
     private let cookieStorage: HTTPCookieStorage
     /// Rust chat path (ADR-011). Swift stays the owner of Keychain persistence; the core session mirrors our state.
@@ -120,15 +120,18 @@ actor ZaloSessionClient {
     private static let keychainIdentifier = "olaz.native.session"
     private static let imeiDefaultsKey = "olaz.native.pc.imei"
 
+    /// `dataDirectory` / `useKeychain` default to the real profile and the Keychain; under tests they never reach either
+    /// (`TestEnvironment.storage`).
     init(
-        dataDirectory: URL = ZaloPlatform.defaultUserData,
-        useKeychain: Bool = true,
+        dataDirectory: URL? = nil,
+        useKeychain: Bool? = nil,
         domains: ZaloDomains = ZaloDomains(),
         userDefaultsSuiteName: String? = nil,
         cookieStorage: HTTPCookieStorage = .shared
     ) {
-        self.dataDirectory = dataDirectory
-        self.useKeychain = useKeychain
+        let storage = TestEnvironment.storage(dataDirectory: dataDirectory, useKeychain: useKeychain)
+        self.dataDirectory = storage.dataDirectory
+        self.useKeychain = storage.useKeychain
         self.domains = domains
         let defaults = userDefaultsSuiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
         self.userDefaults = defaults
