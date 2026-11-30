@@ -562,6 +562,7 @@ Decision:
 4. `libsignal-protocol.js` and `zalo-e2ee.js` move to `rust/crates/olaz-signal/tests/js/vendor/` (outside the SwiftPM resource bundle; `JSModules/` now holds only `zalo-zproto-sync.js`). They remain the node interop oracle of ADR-015 step 4 (`tests/js/harness.js`, `rust_to_js.rs`, `round_trip.rs`, `gen_fixtures.js`).
 5. Also removed: `JSBridge/SignalE2EE.swift`, the unused `Message.e2ee` field, the `crypto.subtle` WebCrypto shim and its CommonCrypto / CryptoKit host functions in `JSRuntime` (the zproto WASM glue uses only `crypto.getRandomValues`), and the dead `signal_shadow_decrypt` FFI export.
 6. Tests use a Rust peer (`Tests/OlazTests/RustSignalPeer.swift`, a second `CoreSignal` store) where they used a JavaScriptCore Bob.
+7. One store load at a time: concurrent first `prepare` calls (an envelope and a send at launch) wait for the load in flight instead of each loading, so the identity in memory is the one saved (before, each could generate its own on a fresh account, in both engines). A load that finishes after `reset()` (logout) is dropped unwritten.
 Consequences:
 - One Signal implementation, one writer of `zaloE2EEPCStoreV1`. Flipping back to JS is no longer possible from the app; the JS-format JSON keeps an older build able to read the store after a downgrade.
 - The shadow's coverage gaps (ADR-015 "U0b phase 1") are closed only by the live check: send and receive text, sticker, photo, video, file and contact card with a phone and a second device, delivery reports err=0, sessions survive a restart.

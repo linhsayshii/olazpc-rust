@@ -144,6 +144,24 @@ private func converse(_ mgr: ZaloE2EEManager, store: ZaloSQLiteStore, idBase: In
         #expect(log.lines.filter { $0.hasPrefix("e2ee: rust init failed") }.count == 2)
     }
 
+    /// Several first calls at once (an incoming envelope and a send) load one store, not one each:
+    /// the identity in memory is the one saved.
+    @Test func concurrentFirstPreparesMakeOneIdentity() async throws {
+        for _ in 0..<5 {
+            let (dir, store) = try Self.makeTempStore()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let log = LogBox()
+            let mgr = ZaloE2EEManager(logSink: { log.append($0) })
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<8 { group.addTask { await mgr.prepare(uid: aliceUid, store: store) } }
+            }
+            let persisted = try #require(try await store.getPreferenceString(key: ZaloE2EEManager.storePrefKey))
+            let savedRegId = try #require(JSONLossless.parseObject(Data(persisted.utf8))?["registrationId"] as? Int)
+            #expect(await mgr.localRegistrationId() == savedRegId)
+            #expect(log.lines.filter { $0.hasPrefix("e2ee: rust authoritative restored=") }.count == 1)
+        }
+    }
+
     @Test func noAccountStoreMakesNoIdentity() async throws {
         let (dir, store) = try Self.makeTempStore()
         defer { try? FileManager.default.removeItem(at: dir) }

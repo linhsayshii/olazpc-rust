@@ -35,6 +35,10 @@ actor ZaloE2EEManager {
     /// The saved store could not be read or loaded this launch: E2EE stays off (fail closed, ADR-034)
     /// until `reset()`; the saved JSON is never overwritten and no new identity is made.
     private var initFailed = false
+    /// The store load in progress; concurrent `prepare` calls wait for it instead of loading again.
+    private var initInFlight: Task<Void, Never>?
+    /// Bumped by `reset()` so a load that finishes after logout is dropped.
+    private var resetEpoch = 0
     private let logSink: @Sendable (String) -> Void
     private struct ThreadCache: Sendable {
         var loadedUid: String = ""
@@ -79,6 +83,8 @@ actor ZaloE2EEManager {
     var debugHasRustStore: Bool { rust != nil }
 
     func reset() async {
+        resetEpoch += 1
+        initInFlight = nil
         rust = nil
         initFailed = false
         loadedUid = ""
@@ -381,19 +387,34 @@ actor ZaloE2EEManager {
         if loadedUid == uid, registrationId > 0, rust != nil { return }
         // No account store yet: wait for it instead of making an identity that would never be saved.
         guard !initFailed, let store else { return }
+        // Callers race here (an envelope and a send at launch): one load, the rest wait for it, so
+        // the identity in memory is the one saved.
+        if let pending = initInFlight {
+            await pending.value
+            return
+        }
+        let epoch = resetEpoch
+        let task = Task { await self.loadStore(uid: uid, store: store, epoch: epoch) }
+        initInFlight = task
+        await task.value
+        if resetEpoch == epoch { initInFlight = nil }
+    }
+
+    private func loadStore(uid: String, store: ZaloSQLiteStore, epoch: Int) async {
         let saved: String
         do {
             saved = try await store.getPreferenceString(key: Self.storePrefKey) ?? ""
         } catch {
-            failInit(kind: "store_read")
+            if resetEpoch == epoch { failInit(kind: "store_read") }
             return
         }
-        guard !Task.isCancelled else { return }
         do {
             // `""` generates a new identity (first E2EE use on this account); anything else must load.
             let sig = try await signalInitOrRestore(savedJson: saved)
             let exported = try await sig.exportStoreJson()
             let bundleJSON = try await sig.bundlePayloadJson()
+            // Logged out (or switched account) meanwhile: drop it, nothing is written.
+            guard resetEpoch == epoch else { return }
             rust = sig
             loadedUid = uid
             e2eeThreads.remove(uid)
@@ -407,7 +428,7 @@ actor ZaloE2EEManager {
             }
             logSink("e2ee: rust authoritative restored=\(sig.restored())")
         } catch {
-            failInit(kind: Self.errorKind(error))
+            if resetEpoch == epoch { failInit(kind: Self.errorKind(error)) }
         }
     }
 
