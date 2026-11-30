@@ -154,7 +154,7 @@ import Foundation
     // MARK: hidden-chat lock (the bypass belongs to the one conversation opened with the PIN)
 
     @Test func unlockIsScopedToOneConversation() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.conversationActions.apply(json: ["hidden": ["enabled": true, "hasPin": true, "ids": ["h1", "h2"]]])
         #expect(engine.isConversationLocked("h1") && engine.isConversationLocked("h2") && !engine.isConversationLocked("c1"))
         // A PIN search lists the hidden chats but opens none of them.
@@ -171,7 +171,7 @@ import Foundation
     }
 
     @Test func newUnlockReplacesTheOldOne() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.conversationActions.apply(json: ["hidden": ["enabled": true, "hasPin": true, "ids": ["h1", "h2"]]])
         engine.unlockHiddenConversation("h1")
         engine.unlockHiddenConversation("h2")
@@ -179,7 +179,7 @@ import Foundation
     }
 
     @Test func relockClearsUnlockAndSearch() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.conversationActions.apply(json: ["hidden": ["enabled": true, "hasPin": true, "ids": ["h1"]]])
         engine.conversationUI.setPinSearch(["h1"])
         _ = engine.unlockFromPINSearch("h1")
@@ -195,7 +195,7 @@ import Foundation
     }
 
     @Test func logoutResetsEverything() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.conversationActions.apply(json: ["flags": ["a": 1], "hidden": ["enabled": true, "hasPin": true, "ids": ["h1"]]])
         engine.conversationPrompt = .hide(id: "a")
         engine.unlockHiddenConversation("h1")
@@ -217,7 +217,7 @@ import Foundation
     }
 
     @Test func lateOutcomeIsReportedOnce() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         let late: [String: Any] = ["seq": 1, "ok": true, "text": "Đã chuyển sang mục Khác", "neutral": true, "removedId": ""]
         engine.handleConversationActions(state: ["convActions": ["hidden": ["enabled": false, "hasPin": false, "ids": [String]()], "late": late]])
         #expect(engine.conversationUI.toast?.kind == .neutral && engine.conversationActions.lateSeq == 1)
@@ -230,7 +230,7 @@ import Foundation
     }
 
     @Test func contactsAndMutesHideHiddenChats() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         #expect(engine.visibleFriends.isEmpty)   // unknown hidden state: nothing leaks
         engine.conversationActions.apply(json: ["hidden": ["enabled": true, "hasPin": true, "ids": ["h1"]]])
         #expect(engine.visibleFriends.isEmpty && engine.visibleGroups.isEmpty)
@@ -367,7 +367,7 @@ import JavaScriptCore
     }
 
     @Test func stalledStateKeepsEverythingLocked() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         // Never published: nothing is known, nothing is visible, nothing is counted.
         #expect(!engine.conversationActions.hiddenKnown)
         #expect(engine.visibleFriends.isEmpty && engine.visibleGroups.isEmpty && engine.visibleConversations.isEmpty)
@@ -381,7 +381,7 @@ import JavaScriptCore
     }
 
     @Test func newPageEpochRestartsTheLateSequence() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         func late(epoch: Int, seq: Int, text: String) -> [String: Any] {
             ["convActions": ["epoch": epoch, "hidden": ["enabled": false, "hasPin": false, "ids": [String]()],
                              "late": ["seq": seq, "ok": true, "text": text, "removedId": ""]]]

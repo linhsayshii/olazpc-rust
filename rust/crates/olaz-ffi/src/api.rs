@@ -10,7 +10,7 @@ use std::sync::Arc;
 use olaz_api::{
     JsonObject, PollQueueCursor, PollState, SendContactCardParams, SendTextArgs, ZaloApi,
 };
-use olaz_json::{parse_object_str, to_swift_json_string};
+use olaz_json::to_swift_json_string;
 use olaz_net::ReqwestTransport;
 use olaz_wire::{Mention, collect_name_uids, extract_batch_events};
 use serde_json::Value;
@@ -298,6 +298,14 @@ impl CoreApi {
         Ok(blob(&o))
     }
 
+    /// [`Self::fetch_profiles`] flattened by `olaz_wire::extract_profiles_map`: `{uid: row}` as lossless JSON
+    /// (Swift `fetchProfiles` + `ZaloWireParser.extractProfilesMap`).
+    pub async fn fetch_profile_rows(&self, uids: Vec<String>) -> Result<String, CoreError> {
+        let api = Arc::clone(&self.api);
+        let o = run(async move { api.fetch_profiles(&uids).await }).await??;
+        Ok(blob(&olaz_wire::extract_profiles_map(&o)))
+    }
+
     /// One HTTP long-poll of the chat queue.
     pub async fn fetch_chat_from_polling(
         &self,
@@ -311,6 +319,14 @@ impl CoreApi {
             next_state: (&out.next_state).into(),
             more: out.more,
         })
+    }
+
+    /// Board pins of one conversation (`fetch_board_pins`: 1-1 on `friend_board`, a group on `group_board`) as
+    /// lossless JSON `{items, boardVersion, pinLimit}`. A server error is an error, never an empty board.
+    pub async fn fetch_board_pins(&self, conv_id: String) -> Result<String, CoreError> {
+        let api = Arc::clone(&self.api);
+        let pins = run(async move { api.fetch_board_pins(&conv_id).await }).await??;
+        Ok(blob(&pins))
     }
 
     pub async fn fetch_pinned_conversations(&self) -> Result<Vec<String>, CoreError> {
@@ -514,7 +530,11 @@ impl CoreApi {
     }
 
     /// Sends a pre-built E2EE envelope. `list_params_json` holds one JSON object per entry
-    /// (`olaz_api::build_e2ee_list_param_entry` shape, built by the Signal layer in Swift).
+    /// ([`e2ee_list_param_entry`] around the Signal ciphers Swift produced); `msg_type` goes on 1-1 sends only.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per field of Swift sendE2EEMessageAPI"
+    )]
     pub async fn send_e2ee_message(
         &self,
         endpoint: String,
@@ -523,17 +543,13 @@ impl CoreApi {
         client_id: i64,
         list_params_json: Vec<String>,
         dest_type: i64,
+        msg_type: Option<i64>,
     ) -> Result<SendResultRecord, CoreError> {
-        let mut params: Vec<JsonObject> = Vec::with_capacity(list_params_json.len());
-        for p in &list_params_json {
-            params.push(parse_object_str(p).ok_or_else(|| CoreError::Parse {
-                message: "e2ee list param is not a JSON object".to_owned(),
-            })?);
-        }
+        let params = parse_list_params(&list_params_json)?;
         let api = Arc::clone(&self.api);
         let r = run(async move {
             api.send_e2ee_message(
-                &endpoint, &thread_id, is_group, client_id, &params, dest_type,
+                &endpoint, &thread_id, is_group, client_id, &params, dest_type, msg_type,
             )
             .await
         })
@@ -544,4 +560,70 @@ impl CoreApi {
             ts_ms: r.ts_ms,
         })
     }
+}
+
+/// Exact reader for JSON Swift serialised for a request: numbers keep every digit (`arbitrary_precision`), so a
+/// 64-bit id stays a number on the wire. `olaz_json::parse_object_str` is the reader for server answers and would quote it.
+fn parse_request_object(s: &str) -> Option<JsonObject> {
+    match serde_json::from_str::<Value>(s).ok()? {
+        Value::Object(map) => Some(map),
+        _ => None,
+    }
+}
+
+/// The `listParams` entries of an E2EE send, as [`e2ee_list_param_entry`] built them.
+pub(crate) fn parse_list_params(list_params_json: &[String]) -> Result<Vec<JsonObject>, CoreError> {
+    list_params_json
+        .iter()
+        .map(|p| {
+            parse_request_object(p).ok_or_else(|| CoreError::Parse {
+                message: "e2ee list param is not a JSON object".to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Inputs of [`e2ee_list_param_entry`] (Swift `ZaloSessionClient.buildE2EEListParamEntry`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct E2eeListParamRecord {
+    pub to_id: String,
+    pub platform: i64,
+    pub client_id: i64,
+    pub imei: String,
+    pub registration_id: i64,
+    pub sender_iid: i64,
+    pub ttl: i64,
+    pub use_legacy_e2ee_key: bool,
+    pub version: i64,
+    pub compat_version: i64,
+    pub retry: i64,
+    /// A JSON object merged last (ciphers, quote fields, `msgInfo`), overriding the standard keys.
+    pub extra_fields_json: String,
+}
+
+/// One `listParams` entry of an E2EE send (`olaz_api::build_e2ee_list_param_entry`) as lossless JSON.
+#[uniffi::export]
+pub fn e2ee_list_param_entry(params: E2eeListParamRecord) -> Result<String, CoreError> {
+    let extra = if params.extra_fields_json.trim().is_empty() {
+        JsonObject::new()
+    } else {
+        parse_request_object(&params.extra_fields_json).ok_or_else(|| CoreError::Parse {
+            message: "e2ee extra fields are not a JSON object".to_owned(),
+        })?
+    };
+    let mut p = olaz_api::E2eeListParams::new(
+        &params.to_id,
+        params.platform,
+        params.client_id,
+        &params.imei,
+        params.registration_id,
+        params.sender_iid,
+    );
+    p.ttl = params.ttl;
+    p.use_legacy_e2ee_key = params.use_legacy_e2ee_key;
+    p.version = params.version;
+    p.compat_version = params.compat_version;
+    p.retry = params.retry;
+    p.extra_fields = extra;
+    Ok(blob(&olaz_api::build_e2ee_list_param_entry(&p)))
 }

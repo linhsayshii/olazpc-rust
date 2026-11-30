@@ -167,47 +167,21 @@ extension ZaloEngine {
 
     /// "Ghim tin nhắn" from the message menu: the official limit check first (`checkPinTopic`), then the pin.
     func pinMessage(_ message: ChatMessage) {
-        if let core = coreLifecycle.core {
-            let conversation = message.conversationId
-            guard !isPinned(message) else { return }
-            let list = pins[conversation]
-            let items = list?.items ?? []
-            let limit = list?.limit ?? ZaloWireParser.defaultPinLimit
-            if case .allowed = PinLimitDecision.decide(count: items.count, limit: limit) {
-                pin(message)
-                return
-            }
-            trackMessageActionTask { [weak self] in
-                guard let self else { return }
-                if let v = try? await core.pinMessageAsync(convId: conversation, msgId: message.id) {
-                    await self.waitForMirrorVersion(v)
-                }
-            }
-            return
-        }
+        guard let core = coreLifecycle.core else { return }
         let conversation = message.conversationId
         guard !isPinned(message) else { return }
         let list = pins[conversation]
         let items = list?.items ?? []
         let limit = list?.limit ?? ZaloWireParser.defaultPinLimit
-        switch PinLimitDecision.decide(count: items.count, limit: limit) {
-        case .allowed:
+        if case .allowed = PinLimitDecision.decide(count: items.count, limit: limit) {
             pin(message)
-        case .replaceOldest:
-            guard let oldest = items.last, openConversationId == conversation, messageConfirm == nil else { return }
-            let what = oldest.title.isEmpty ? oldest.label : "\(oldest.label): \(oldest.title)"
-            messageConfirm = MessageActionConfirm(
-                conversationId: conversation,
-                action: .pin(message, replacing: oldest.ref),
-                title: "Cập nhật danh sách ghim",
-                message: "Đã đạt giới hạn \(limit) ghim. Ghim cũ dưới đây sẽ được bỏ để cập nhật nội dung mới.\n\(what)",
-                ok: "Xác nhận"
-            )
-        case .chooseMany(let need):
-            showActionCard(
-                "Đã đạt giới hạn \(limit) ghim. Vui lòng chọn ít nhất \(need) ghim cần bỏ để cập nhật ghim mới.",
-                in: conversation
-            )
+            return
+        }
+        trackMessageActionTask { [weak self] in
+            guard let self else { return }
+            if let v = try? await core.pinMessageAsync(convId: conversation, msgId: message.id) {
+                await self.waitForMirrorVersion(v)
+            }
         }
     }
 
@@ -235,39 +209,20 @@ extension ZaloEngine {
 
     /// Loads the pinned message into the open chat (from the local store when it is older than what is shown); its row id, or nil.
     func loadPinnedMessage(_ item: PinnedItem, in conversationId: String) async -> String? {
-        if let core = coreLifecycle.core {
-            let loaded = try? await core.loadPinnedMessage(convId: conversationId, topicRef: item.ref)
-            await waitForCoreMirrorDrain()
-            return loaded ?? nil
-        }
-        if let loaded = item.message(in: messages[conversationId] ?? []) { return loaded.id }
-        guard item.kind == .message, let store = sqliteStore else { return nil }
-        for key in [item.msgId, item.cliMsgId] where !key.isEmpty {
-            if let row = try? await store.decodedMessage(convId: conversationId, idOrClientId: key) {
-                if await ensureMessageLoaded(row.message, in: conversationId) { return row.message.id }
-            }
-        }
-        return nil
+        guard let core = coreLifecycle.core else { return nil }
+        let loaded = try? await core.loadPinnedMessage(convId: conversationId, topicRef: item.ref)
+        await waitForCoreMirrorDrain()
+        return loaded ?? nil
     }
 
     /// A pin control event: re-read the board of the open chat; others are dropped so their next open reads it fresh.
     func handlePinTopicEvent(conversationId: String) {
-        if let core = coreLifecycle.core {
-            trackMessageActionTask { [weak self] in
-                guard let self else { return }
-                if let v = try? await core.handlePinTopicEvent(convId: conversationId) {
-                    await self.waitForMirrorVersion(v)
-                }
+        guard let core = coreLifecycle.core else { return }
+        trackMessageActionTask { [weak self] in
+            guard let self else { return }
+            if let v = try? await core.handlePinTopicEvent(convId: conversationId) {
+                await self.waitForMirrorVersion(v)
             }
-            return
-        }
-        EngineLog.shared.write("pins: event group=\(ZaloWireParser.isGroupId(conversationId)) open=\(openConversationId == conversationId)")
-        if openConversationId == conversationId {
-            trackMessageActionTask { [weak self] in
-                await self?.refreshBoardPins(for: conversationId)
-            }
-        } else {
-            pins[conversationId] = nil
         }
     }
 }

@@ -19,13 +19,7 @@ final class EngineLog {
     }()
 
     /// `swift test` must not rotate the running app's log out from under it.
-    private static var isTestProcess: Bool {
-        let process = ProcessInfo.processInfo
-        return process.environment["XCTestConfigurationFilePath"] != nil
-            || ["xctest", "swiftpm-testing-helper"].contains(process.processName)
-            || Bundle.main.bundlePath.hasSuffix(".xctest")
-            || NSClassFromString("XCTestCase") != nil
-    }
+    private static var isTestProcess: Bool { TestEnvironment.isTestProcess }
 
     private init() {
         let dir = Self.isTestProcess

@@ -1109,3 +1109,45 @@ fn history_batch_with_quote_photo_and_undo_matches_parse_wire_batch() {
         assert_eq!(typed, via_json);
     }
 }
+
+/// 64-bit ids in an E2EE entry (a quoted message id, a photo or file id) stay JSON numbers from the Swift extra
+/// fields through `e2ee_list_param_entry` and `send_e2ee_message` to the request, like the official client sends
+/// them. The lossless reader would quote every 15+ digit run.
+#[test]
+fn e2ee_list_params_keep_big_ids_as_numbers() {
+    use crate::api::{E2eeListParamRecord, e2ee_list_param_entry, parse_list_params};
+    let entry = e2ee_list_param_entry(E2eeListParamRecord {
+        to_id: "222".into(),
+        platform: 0,
+        client_id: 1_795_000_000_123,
+        imei: "IMEI_TEST".into(),
+        registration_id: 3001,
+        sender_iid: 9002,
+        ttl: 0,
+        use_legacy_e2ee_key: false,
+        version: 0,
+        compat_version: 0,
+        retry: 0,
+        extra_fields_json:
+            r#"{"message":"AzM_CIPHER","photoId":123456789012345678,"qmsgId":7412345678901234567}"#
+                .into(),
+    })
+    .unwrap();
+    assert!(entry.contains(r#""qmsgId":7412345678901234567"#), "{entry}");
+    assert!(entry.contains(r#""photoId":123456789012345678"#), "{entry}");
+
+    let params = parse_list_params(&[entry]).unwrap();
+    let spec = olaz_api::build_e2ee_message_request_payload(
+        "quote",
+        "222",
+        false,
+        1_795_000_000_123,
+        &params,
+        3,
+        None,
+    );
+    let list = spec.payload["listParams"].as_str().unwrap();
+    assert!(list.contains(r#""qmsgId":7412345678901234567"#), "{list}");
+    assert!(list.contains(r#""photoId":123456789012345678"#), "{list}");
+    assert!(!list.contains(r#""qmsgId":""#), "{list}");
+}

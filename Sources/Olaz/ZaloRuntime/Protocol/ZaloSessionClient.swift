@@ -83,7 +83,7 @@ private struct StoredNativeSession: Codable {
 
 actor ZaloSessionClient {
     let dataDirectory: URL
-    private let useKeychain: Bool
+    let useKeychain: Bool
     private let userDefaults: UserDefaults
     private let cookieStorage: HTTPCookieStorage
     /// Rust chat path (ADR-011). Swift stays the owner of Keychain persistence; the core session mirrors our state.
@@ -103,8 +103,6 @@ actor ZaloSessionClient {
     var zpwSek: String?
     var account: ZaloLoginAccount?
     var expiredAt: TimeInterval?
-    var archivedVersion: Int64 = 0
-    var labelVersion: Int64 = 0
     var cachedStickerCategories: [[String: Any]]?
     var globalIdToUidCache: [String: String] = [:]
     var uidToGlobalIdCache: [String: String] = [:]
@@ -122,15 +120,18 @@ actor ZaloSessionClient {
     private static let keychainIdentifier = "olaz.native.session"
     private static let imeiDefaultsKey = "olaz.native.pc.imei"
 
+    /// `dataDirectory` / `useKeychain` default to the real profile and the Keychain; under tests they never reach either
+    /// (`TestEnvironment.storage`).
     init(
-        dataDirectory: URL = ZaloPlatform.defaultUserData,
-        useKeychain: Bool = true,
+        dataDirectory: URL? = nil,
+        useKeychain: Bool? = nil,
         domains: ZaloDomains = ZaloDomains(),
         userDefaultsSuiteName: String? = nil,
         cookieStorage: HTTPCookieStorage = .shared
     ) {
-        self.dataDirectory = dataDirectory
-        self.useKeychain = useKeychain
+        let storage = TestEnvironment.storage(dataDirectory: dataDirectory, useKeychain: useKeychain)
+        self.dataDirectory = storage.dataDirectory
+        self.useKeychain = storage.useKeychain
         self.domains = domains
         let defaults = userDefaultsSuiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
         self.userDefaults = defaults
@@ -358,10 +359,6 @@ actor ZaloSessionClient {
             corePushedSnapshot = json
         }
         return true
-    }
-
-    func commonParams() -> String {
-        "zpw_ver=\(ZaloDomains.zpwVer)&zpw_type=\(ZaloDomains.zpwType)"
     }
 
     func seedNextClientId(_ next: Int64) {
@@ -678,27 +675,6 @@ actor ZaloSessionClient {
         return true
     }
 
-    /// Migrates an existing `zpw_sek` cookie from Olaz's legacy WKWebView/HTTPCookieStorage if present (only if minted for PC `type=23`).
-    func tryRestoreLegacyCookieSession() async -> Bool {
-        let authURL = URL(string: domains.auth)!
-        guard let sek = cookieStorage.cookies(for: authURL)?.first(where: { $0.name == "zpw_sek" && !$0.value.isEmpty })?.value else {
-            return false
-        }
-        if let legacyIMEI = userDefaults.string(forKey: "olaz.imei"), legacyIMEI.count == 69 {
-            self.imei = legacyIMEI
-        }
-        self.zpwSek = sek
-        do {
-            _ = try await completeLogin()
-            return isAuthenticated
-        } catch {
-            self.zpwSek = nil
-            self.account = nil
-            self.secretKey = nil
-            return false
-        }
-    }
-
     func markExpired(persist: Bool = true) {
         self.expiredAt = Date().timeIntervalSince1970
         if persist {
@@ -844,134 +820,6 @@ actor ZaloSessionClient {
         )
     }
 
-    func waitForQRScan(
-        _ ticket: ZaloQRTicket,
-        onTicketRotated: (@Sendable (ZaloQRTicket) async -> Void)? = nil
-    ) async throws -> (displayName: String, avatar: URL?, activeTicket: ZaloQRTicket) {
-        var current = ticket
-        var deadline = Date().addingTimeInterval(TimeInterval(max(60, current.qrTimeoutSeconds * max(1, current.qrRetry))))
-        var errorAttempts = 0
-
-        while Date() < deadline {
-            try Task.checkCancellation()
-            let separator = current.chkWaitScan.contains("?") ? "&" : "?"
-            guard let url = URL(string: "\(current.chkWaitScan)\(separator)lang=vi") else {
-                throw ZaloTransportError.invalidURL(current.chkWaitScan)
-            }
-            let reqTimeout = TimeInterval(max(70, current.qrTimeoutSeconds + 12))
-            let status: Int
-            let data: Data
-            do {
-                let resp = try await rawRequest(method: "GET", url: url, timeout: reqTimeout)
-                status = resp.0
-                data = resp.1
-            } catch let urlErr as URLError where urlErr.code == .timedOut || urlErr.code == .networkConnectionLost {
-                if Date() < deadline {
-                    try await Task.sleep(for: .milliseconds(500))
-                    continue
-                }
-                throw ZaloTransportError.qrTimeout
-            }
-
-            if status == 408 {
-                try await Task.sleep(for: .milliseconds(500))
-                continue
-            }
-            guard status == 200 else {
-                throw ZaloTransportError.httpError(status, String(decoding: data.prefix(200), as: UTF8.self))
-            }
-            if let json = JSONLossless.parseObject(data) {
-                let code = JSONLossless.int64(json["error_code"]).map(Int.init) ?? 0
-                if code == 0, let d = json["data"] as? [String: Any] {
-                    let name = JSONLossless.string(d["display_name"] ?? d["displayName"])
-                    let avatarStr = JSONLossless.string(d["avatar"])
-                    return (name, avatarStr.isEmpty ? nil : URL(string: avatarStr), current)
-                } else if code == -20, let d = json["data"] as? [String: Any],
-                          let rotated = try? Self.parseQRTicket(from: d, fallbackCfirm: current.chkWaitCfirm) {
-                    // Multi-layer QR verification on untrusted device: rotate to second QR seamlessly.
-                    current = rotated
-                    deadline = Date().addingTimeInterval(TimeInterval(max(90, rotated.qrTimeoutSeconds * max(1, rotated.qrRetry))))
-                    errorAttempts = 0
-                    Task { @MainActor in
-                        EngineLog.shared.write("login: rotated to multi-layer second QR")
-                    }
-                    await onTicketRotated?(rotated)
-                    continue
-                } else if code == 8 || code == 13 || code == -13 {
-                    // Long-poll cycle timeout on server; keep polling until overall deadline.
-                    try await Task.sleep(for: .milliseconds(500))
-                    continue
-                } else if code != 0 {
-                    errorAttempts += 1
-                    if errorAttempts > max(1, current.qrRetry) {
-                        let msg = JSONLossless.string(json["error_message"])
-                        throw ZaloTransportError.qrFailed(msg.isEmpty ? "Mã QR đã hết hạn (mã \(code))." : msg)
-                    }
-                }
-            }
-            try await Task.sleep(for: .milliseconds(600))
-        }
-        throw ZaloTransportError.qrTimeout
-    }
-
-    func waitForQRConfirm(_ ticket: ZaloQRTicket) async throws -> String {
-        guard !ticket.chkWaitCfirm.isEmpty, let url = URL(string: ticket.chkWaitCfirm) else {
-            throw ZaloTransportError.qrFailed("Thiếu endpoint xác nhận QR.")
-        }
-        let deadline = Date().addingTimeInterval(TimeInterval(max(120, ticket.qrTimeoutSeconds)))
-        let reqTimeout = TimeInterval(max(70, ticket.qrTimeoutSeconds + 12))
-
-        while Date() < deadline {
-            try Task.checkCancellation()
-            let status: Int
-            let data: Data
-            let cookieSek: String?
-            do {
-                let resp = try await rawRequest(method: "GET", url: url, timeout: reqTimeout)
-                status = resp.0
-                data = resp.1
-                cookieSek = resp.2
-            } catch let urlErr as URLError where urlErr.code == .timedOut || urlErr.code == .networkConnectionLost {
-                if Date() < deadline {
-                    try await Task.sleep(for: .milliseconds(500))
-                    continue
-                }
-                throw ZaloTransportError.qrTimeout
-            }
-
-            if status == 408 {
-                try await Task.sleep(for: .milliseconds(500))
-                continue
-            }
-            guard status == 200 else {
-                throw ZaloTransportError.httpError(status, String(decoding: data.prefix(200), as: UTF8.self))
-            }
-            guard let json = JSONLossless.parseObject(data) else {
-                throw ZaloTransportError.invalidJSON
-            }
-            let code = JSONLossless.int64(json["error_code"]).map(Int.init) ?? 0
-            if code == 0 {
-                let sek = cookieSek ?? Self.extractZpwSek(from: json)
-                guard Self.isValidZpwSek(sek), let sek else {
-                    throw ZaloTransportError.qrFailed("Xác nhận QR thành công nhưng thiếu phiên zpw_sek.")
-                }
-                self.zpwSek = sek
-                if let d = json["data"] as? [String: Any] {
-                    applyLoginConfig(d)
-                }
-                return sek
-            } else if code == 18012 || code == -13 || code == 13 || code == 8 {
-                // Scanned; waiting for user to tap Confirm on phone.
-                try await Task.sleep(for: .milliseconds(700))
-                continue
-            } else {
-                let msg = JSONLossless.string(json["error_message"])
-                throw ZaloTransportError.qrFailed(msg.isEmpty ? "Đăng nhập bị từ chối (mã \(code))." : msg)
-            }
-        }
-        throw ZaloTransportError.qrTimeout
-    }
-
     func getLoginInfo(zpwType: String = ZaloDomains.zpwType) async throws -> [String: Any] {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let cipher = try ZaloCrypto.ParamCipher(apiType: zpwType, imei: imei, firstLaunchTimeMs: nowMs)
@@ -1017,26 +865,6 @@ actor ZaloSessionClient {
             }
         }
         throw lastError
-    }
-
-    func completeLogin() async throws -> ZaloLoginAccount {
-        let info = try await getLoginInfo(zpwType: ZaloDomains.zpwType)
-        if let cfg = info["data"] as? [String: Any] {
-            applyLoginConfig(cfg)
-        }
-        let sekDots = (zpwSek ?? "").filter { $0 == "." }.count
-        let keyLen = secretKey?.count ?? 0
-        let wsCount = domains.ws.count
-        Task { @MainActor in
-            EngineLog.shared.write("login: complete type=\(ZaloDomains.zpwType) key_len=\(keyLen) sek_dots=\(sekDots) ws=\(wsCount)")
-        }
-        _ = await syncProfileMe()
-        guard let account, !account.userId.isEmpty, Self.isValidZpwSek(zpwSek) else {
-            throw ZaloTransportError.notAuthenticated
-        }
-        self.expiredAt = nil
-        await persistSessionIfAllowed()
-        return account
     }
 
     func applyLoginConfig(_ cfg: [String: Any]) {
@@ -1127,36 +955,6 @@ actor ZaloSessionClient {
         } catch {
             return .unreachable
         }
-    }
-
-    @discardableResult
-    func syncProfileMe() async -> ZaloLoginAccount? {
-        guard let resp = try? await get(
-            service: "profile",
-            path: "/api/social/profile/me-v2",
-            queryParams: ["os": "8"],
-            encryptedPayload: ["avatar_size": 160, "imei": imei]
-        ) else {
-            return nil
-        }
-        let dataNode = resp["data"] as? [String: Any]
-        guard let profile = (dataNode?["profile"] as? [String: Any]) ?? (resp["profile"] as? [String: Any]) else {
-            return nil
-        }
-        let uid = JSONLossless.string(profile["userId"] ?? profile["uid"])
-        let name = JSONLossless.string(profile["displayName"] ?? profile["zaloName"])
-        let avatar = JSONLossless.string(profile["avatar"] ?? profile["avt"])
-        let phone = JSONLossless.string(profile["phoneNumber"] ?? profile["phone"])
-
-        var updated = self.account ?? ZaloLoginAccount()
-        if !uid.isEmpty { updated.userId = uid }
-        if !name.isEmpty { updated.displayName = name }
-        if !avatar.isEmpty { updated.avatar = avatar }
-        if !phone.isEmpty { updated.phone = phone }
-        if let sek = self.zpwSek, !sek.isEmpty { updated.zpwSek = sek }
-        self.account = updated
-        await persistSessionIfAllowed()
-        return updated
     }
 
     // MARK: Authenticated Requests
@@ -1299,15 +1097,6 @@ actor ZaloSessionClient {
         do {
             return try Self.coreAnswer(try await http.postMultipart(request: record, part: part, data: chunkData))
         } catch { throw RustCore.mapError(error, path: path) }
-    }
-
-    static func shouldFailover(_ error: Error) -> Bool {
-        if error is ZaloSessionError { return false }
-        if let transport = error as? ZaloTransportError {
-            if case .httpError(let status, _) = transport { return status == 404 || status >= 500 }
-            return false
-        }
-        return error is URLError
     }
 
     func maybeDecrypt(_ response: [String: Any], key: Data?) -> [String: Any] {

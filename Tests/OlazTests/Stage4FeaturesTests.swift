@@ -13,39 +13,6 @@ import Testing
         let payload: ZaloJSONBox
     }
 
-    private func makeMockClient(
-        root: URL,
-        key: Data,
-        routes: @escaping @Sendable (RecordedHTTP) -> (Int, [String: Any])
-    ) async throws -> (client: ZaloSessionClient, server: FakeZaloServer, recorded: OSAllocatedUnfairLock<[RecordedHTTP]>) {
-        let recorded = OSAllocatedUnfairLock<[RecordedHTTP]>(initialState: [])
-        let server = try FakeZaloServer { req in
-            let hasParams = req.query.split(separator: "&").contains { $0.hasPrefix("params=") }
-            let payload = req.decodeEncryptedParams(key: key) ?? [:]
-            let call = RecordedHTTP(
-                method: req.method,
-                host: req.header("host") ?? "",
-                path: req.path,
-                query: req.query,
-                hasParamsQuery: hasParams,
-                payload: ZaloJSONBox(payload)
-            )
-            recorded.withLock { $0.append(call) }
-            let (status, jsonObj) = routes(call)
-            return .json(status, jsonObj)
-        }
-        try await server.start()
-
-        let client = ZaloSessionClient(dataDirectory: root, useKeychain: false)
-        let domains = server.domains(for: ["group_board", "conversation", "group_poll", "profile", "group", "label", "chat"])
-        var account = ZaloLoginAccount()
-        account.userId = "100"
-        account.displayName = "Minh"
-        account.send2MeId = "999"
-        await client.updateCredentials(account: account, secretKey: key, zpwSek: "sek.1.2", domains: domains)
-        return (client, server, recorded)
-    }
-
     @MainActor
     private func makeMockEngine(
         root: URL,
@@ -87,137 +54,11 @@ import Testing
 
     // MARK: 1. Feature Request Builders & Network Payloads
 
-    @Test func pinBoardItemBuilderAndNetworkPayload() async throws {
-        let spec = try #require(ZaloSessionClient.buildPinBoardItemRequest(groupId: "g998877", topicId: "poll_42"))
-        #expect(spec.service == "group_board")
-        #expect(spec.path == "/api/board/pinv2")
-        #expect(spec.encryptedPayload?["grid"] as? String == "998877")
-        #expect(spec.encryptedPayload?["topicId"] as? String == "poll_42")
-        #expect(spec.encryptedPayload?["type"] as? Int == 3)
-        #expect(ZaloSessionClient.buildPinBoardItemRequest(groupId: "g0", topicId: "poll_42") == nil)
-        #expect(ZaloSessionClient.buildPinBoardItemRequest(groupId: "g998877", topicId: "  ") == nil)
-
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-s4-pin-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let key = Data("0123456789abcdef".utf8)
-        let (client, server, recorded) = try await makeMockClient(root: root, key: key) { _ in
-            (200, ["error_code": 0, "data": ["ok": true]])
-        }
-        defer { server.stop() }
-
-        _ = try await client.pinBoardItemAPI(groupId: "g998877", topicId: "poll_42", topicType: 3)
-        let calls = recorded.withLock { $0 }
-        #expect(calls.count == 1)
-        #expect(calls[0].method == "GET")
-        #expect(calls[0].path == "/api/board/pinv2")
-        #expect(JSONLossless.string(calls[0].payload.dict["grid"]) == "998877")
-        #expect(JSONLossless.string(calls[0].payload.dict["topicId"]) == "poll_42")
-        #expect(JSONLossless.int64(calls[0].payload.dict["type"]) == 3)
-    }
-
-    @Test func hiddenConversationsBuildersParserAndNetworkPayloads() async throws {
-        let imei = "test-imei-hidden"
-        let getAllSpec = ZaloSessionClient.buildFetchHiddenConversationsRequest(imei: imei)
-        #expect(getAllSpec.service == "conversation")
-        #expect(getAllSpec.path == "/api/hiddenconvers/get-all")
-        #expect(getAllSpec.encryptedPayload?["imei"] as? String == imei)
-
-        let parsed = ZaloSessionClient.parseHiddenConversationsResponse([
-            "error_code": 0,
-            "data": [
-                "pin": "81DC9BDB52D04DC20036DBD8313ED055",
-                "threads": [
-                    ["thread_id": "201", "is_group": 0],
-                    ["thread_id": "777", "is_group": 1],
-                    ["thread_id": "g888", "is_group": true],
-                    ["thread_id": "777", "is_group": 1],
-                    ["thread_id": "0", "is_group": 0]
-                ]
-            ]
-        ])
-        #expect(parsed.pin == "81dc9bdb52d04dc20036dbd8313ed055")
-        #expect(parsed.threadIds == ["201", "g777", "g888"])
-
-        let updateSpec = try #require(ZaloSessionClient.buildUpdateHiddenPinRequest(pin: "1234", imei: imei))
-        #expect(updateSpec.service == "conversation")
-        #expect(updateSpec.path == "/api/hiddenconvers/update-pin")
-        #expect(updateSpec.encryptedPayload?["new_pin"] as? String == "81dc9bdb52d04dc20036dbd8313ed055")
-        #expect(updateSpec.encryptedPayload?["imei"] as? String == imei)
-        #expect(ZaloSessionClient.buildUpdateHiddenPinRequest(pin: "", imei: imei) == nil)
-
-        let resetSpec = ZaloSessionClient.buildResetHiddenPinRequest()
-        #expect(resetSpec.service == "conversation")
-        #expect(resetSpec.path == "/api/hiddenconvers/reset")
-        #expect(resetSpec.encryptedPayload == nil)
-
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-s4-hidden-net-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let key = Data("0123456789abcdef".utf8)
-        let (client, server, recorded) = try await makeMockClient(root: root, key: key) { call in
-            if call.path == "/api/hiddenconvers/get-all" {
-                return (200, [
-                    "error_code": 0,
-                    "data": [
-                        "pin": "81dc9bdb52d04dc20036dbd8313ed055",
-                        "threads": [
-                            ["thread_id": "555", "is_group": 1],
-                            ["thread_id": "222", "is_group": 0]
-                        ]
-                    ]
-                ])
-            }
-            return (200, ["error_code": 0, "data": [:]])
-        }
-        defer { server.stop() }
-
-        let snap = try await client.fetchHiddenConversationsAPI()
-        #expect(snap.pin == "81dc9bdb52d04dc20036dbd8313ed055")
-        #expect(snap.threadIds == ["g555", "222"])
-        _ = try await client.updateHiddenPinAPI(pin: "1234")
-        _ = try await client.resetHiddenPinAPI()
-
-        let calls = recorded.withLock { $0 }
-        #expect(calls.count == 3)
-        #expect(calls[0].path == "/api/hiddenconvers/get-all" && calls[0].hasParamsQuery)
-        #expect(calls[1].path == "/api/hiddenconvers/update-pin" && calls[1].hasParamsQuery)
-        #expect(JSONLossless.string(calls[1].payload.dict["new_pin"]) == "81dc9bdb52d04dc20036dbd8313ed055")
-        #expect(calls[2].path == "/api/hiddenconvers/reset" && !calls[2].hasParamsQuery)
-    }
-
-    @Test func reminderRespondersBuilderAndNetworkPayload() async throws {
-        let spec = try #require(ZaloSessionClient.buildFetchReminderRespondersRequest(reminderId: "evt_99"))
-        #expect(spec.service == "group_board")
-        #expect(spec.path == "/api/board/topic/listResponseEvent")
-        #expect(spec.encryptedPayload?["eventId"] as? String == "evt_99")
-        #expect(ZaloSessionClient.buildFetchReminderRespondersRequest(reminderId: "  ") == nil)
-
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-s4-rmd-net-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let key = Data("0123456789abcdef".utf8)
-        let (client, server, recorded) = try await makeMockClient(root: root, key: key) { _ in
-            (200, ["error_code": 0, "data": ["accept": ["100", "201"], "reject": ["202"]]])
-        }
-        defer { server.stop() }
-
-        _ = try await client.fetchReminderRespondersAPI(reminderId: "evt_99")
-        let calls = recorded.withLock { $0 }
-        #expect(calls.count == 1)
-        #expect(calls[0].method == "GET")
-        #expect(calls[0].path == "/api/board/topic/listResponseEvent")
-        #expect(JSONLossless.string(calls[0].payload.dict["eventId"]) == "evt_99")
-    }
-
     // MARK: 2. Poll Pin, Post-Create Pin & Admin canClose
 
     @MainActor
     @Test func pollCanCloseAllowsPollCreatorAndGroupCreatorOrAdmin() async throws {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         var acc = ZaloLoginAccount()
         acc.userId = "100"
         await engine.applyAccountProfile(acc)
@@ -384,7 +225,7 @@ import Testing
                 return (200, [
                     "error_code": 0,
                     "data": [
-                        "pin": ZaloSessionClient.hiddenPinMD5Hex("4321"),
+                        "pin": "d93591bdf7860e1e4ee2fca799911215", // MD5 of "4321"
                         "threads": [
                             ["thread_id": "201", "is_group": 0],
                             ["thread_id": "777", "is_group": 1]

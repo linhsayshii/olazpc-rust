@@ -4,22 +4,6 @@ import Testing
 
 @Suite("Tin nhắn tự xóa")
 struct AutoDeleteTests {
-    @Test func settingsFromConvers() {
-        let map = AutoDelete.settings(from: ["convers": [
-            ["destId": "200", "isGroup": 0, "ttl": 86_400_000],
-            ["destId": "5000101", "isGroup": 1, "ttl": 3_600_000],
-            ["destId": "300", "isGroup": 0, "ttl": 0],
-        ]])
-        #expect(map == ["200": 86_400_000, "g5000101": 3_600_000])
-    }
-
-    @Test func updatePayloadMatchesOfficial() {
-        let p = AutoDelete.updatePayload(convId: "g123", ttl: 604_800_000)
-        #expect(p["threadId"] as? String == "123")
-        #expect(p["isGroup"] as? Int == 1)
-        #expect(p["ttl"] as? Int64 == 604_800_000)
-        #expect(AutoDelete.updatePayload(convId: "200", ttl: 0)["isGroup"] as? Int == 0)
-    }
 
     @Test func labels() {
         #expect(AutoDelete.label(86_400_000) == "1 ngày")
@@ -38,11 +22,12 @@ struct AutoDeleteTests {
         #expect(ZaloWireParser.decodeStoredMessage(stored)?.ttlMs == 86_400_000)
     }
 
-    @Test @MainActor func pruneRemovesExpired() throws {
+    @Test @MainActor func pruneRemovesExpired() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-ttl-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let engine = ZaloEngine(dataDirectory: root, useKeychain: false)
+        _ = try #require(await engine.ensureCoreEngine())
         func msg(_ id: String, age: TimeInterval, ttl: Int64) -> ChatMessage {
             var m = ChatMessage(id: id, conversationId: "200", senderId: "2", senderName: "An", senderAvatar: nil, isMine: false,
                                 kind: .text, text: id, date: Date().addingTimeInterval(-age), status: .sent, quote: nil,

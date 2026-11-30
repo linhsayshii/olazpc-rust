@@ -235,14 +235,27 @@ run_quiet 4 "build-rust.sh + OlazCore.swift bindings drift check" zsh -c '
 ' _ "$ROOT"
 echo "check 4 PASS: build-rust and OlazCore.swift bindings"
 
-# 5. Swift build + Swift test suite
+# 5. Swift build + Swift test suite.
+# `swift test` can exit 0 on a run that stopped early (the swift-testing helper vanished mid-run and printed no
+# summary; seen with parallel runs on `main` 4ec4d10 and later). So the swift-testing tests run serially, and the log
+# must carry both summaries with at least the floor counts below (the counts of the last full run with this skip list;
+# lower a floor on purpose, in the same commit, when tests are deleted). scripts/check-test-summary.py --self-test
+# shows what it accepts.
+SWIFT_TESTING_FLOOR=637
+XCTEST_FLOOR=19
 run_quiet 5 "swift build && swift test" zsh -c '
     set -euo pipefail
     cd "$1"
     swift build
-    swift test --skip "$2"
+    swift test --no-parallel --skip "$2"
 ' _ "$ROOT" "$TIMING_SWIFT"
-echo "check 5 PASS: swift build and swift test (timing tests run in check 7)"
+if ! SUMMARY_5="$(python3 "$ROOT/scripts/check-test-summary.py" "$TMPDIR_GATE/check_5.log" \
+        --min-swift-testing "$SWIFT_TESTING_FLOOR" --min-xctest "$XCTEST_FLOOR")"; then
+    echo "check 5 FAIL: swift test exited 0 but the run is incomplete or short: ${SUMMARY_5#summary FAIL: }"
+    tail -n 40 "$TMPDIR_GATE/check_5.log" >&2
+    exit 1
+fi
+echo "check 5 PASS: swift build and swift test, ${SUMMARY_5#summary OK: } (timing tests run in check 7)"
 
 # 6. Recorder freshness (including slow cases), per domain
 for DOMAIN in "${DOMAINS[@]}"; do

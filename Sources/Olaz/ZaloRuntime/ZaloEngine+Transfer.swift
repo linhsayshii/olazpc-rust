@@ -1237,8 +1237,8 @@ extension ZaloEngine {
             var profileCacheDirty = false
             for offset in stride(from: 0, to: uidsToFetch.count, by: 50) {
                 let slice = Array(uidsToFetch[offset..<min(offset + 50, uidsToFetch.count)])
-                if let profBox = try? await sessionClient.fetchProfiles(uids: slice) {
-                    for (uid, row) in ZaloWireParser.extractProfilesMap(profBox.dict) {
+                if let profileRows = try? await sessionClient.fetchProfileRows(uids: slice) {
+                    for (uid, row) in profileRows.objectValues {
                         let clean = ZaloWireParser.stripUserPrefix(uid)
                         let n = ZaloWireParser.preferredName(row)
                         let a = JSONLossless.string(row["avatar"] ?? row["avt"])
@@ -1400,57 +1400,6 @@ extension ZaloEngine {
         case "WASM_UNAVAILABLE": "Thiếu mô-đun giải mã đồng bộ Zalo (libzproto_wasm_bg.wasm). Hãy cài đặt lại ứng dụng Zalo trên Mac rồi thử lại."
         default: "Chưa thể đồng bộ lúc này, hãy thử lại sau."
         }
-    }
-
-    /// `{page:'main', transferAvailable:{canStart, reason}}` from the adapter.
-    func handleTransferAvailability(state: [String: Any]) {
-        let json = state["transferAvailable"] as? [String: Any] ?? [:]
-        canStartTransfer = json["canStart"] as? Bool ?? false
-        transferStartBlockedReason = json["reason"] as? String
-    }
-
-    func handleTransfer(state: [String: Any]) {
-        guard let json = state["transfer"] as? [String: Any],
-              let phaseName = json["phase"] as? String else {
-            transfer = nil
-            return
-        }
-        let errorName = json["errorName"] as? String
-        let errorCode = Self.int(json["errorCode"])
-        let phase: MessageTransferState.Phase
-        switch phaseName {
-        case "offer": phase = .offer
-        case "waitingForPhone": phase = .waitingForPhone
-        case "transferring": phase = .transferring
-        case "finished": phase = .finished
-        case "failed": phase = .failed(Self.transferErrorText(code: errorCode, name: errorName))
-        default:
-            EngineLog.shared.write("transfer: unknown phase \(phaseName)")
-            return
-        }
-        func text(_ key: String) -> String? {
-            guard let value = json[key] as? String, !value.isEmpty else { return nil }
-            return value
-        }
-        let next = MessageTransferState(
-            phase: phase,
-            progress: Self.double(json["progress"]).map { min(1, max(0, $0)) },
-            syncedConversations: Self.int(json["syncedConversations"]) ?? 0,
-            totalConversations: Self.int(json["totalConversations"]),
-            message: text("message"),
-            stage: text("stage"),
-            stageIndex: Self.int(json["stageIndex"]),
-            stageCount: Self.int(json["stageCount"]),
-            stageProgress: Self.double(json["stageProgress"]).map { min(1, max(0, $0)) },
-            receivedMessages: Self.int(json["receivedMessages"]),
-            errorCode: errorCode,
-            errorName: errorName,
-            canRetry: json["canRetry"] as? Bool ?? false,
-            officialTitle: text("officialTitle"),
-            officialDescription: text("officialDescription"),
-            officialSuggestion: text("officialSuggestion")
-        )
-        if transfer != next { transfer = next }
     }
 
     private static func int(_ value: Any?) -> Int? {

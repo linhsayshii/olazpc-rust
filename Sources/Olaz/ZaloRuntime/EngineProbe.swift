@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OlazCore
 
 /// Headless diagnostic harness invoked via `--engine-probe [login|status|audit|selftest-cloud] [seconds]`.
 /// Pure Swift protocol check: zero WebKit, zero Node, zero idle helper processes, zero secrets/PII in output.
@@ -87,18 +88,18 @@ enum EngineProbe {
         let myUid = snap.account?.userId ?? ""
         let send2Me = snap.account?.send2MeId ?? myUid
 
-        let friendsCount = (try? await client.fetchFriends(page: 1, count: 20000).array.count) ?? -1
+        let core = await client.coreApi()
+        let friendsCount = (try? await core?.fetchFriends(page: 1, count: 20000).count) ?? -1
         let groupsCount = (try? await (client.fetchGroupsList().dict["gridInfoMap"] as? [String: Any])?.count) ?? -1
         let aliasesCount = (try? await client.fetchAliases().count) ?? -1
-        let pinsCount = (try? await client.fetchPinnedConversations().count) ?? -1
-        let archivedCount = (try? await client.fetchArchivedChats().count) ?? -1
-        let mutesCount = (try? await client.fetchMuteList().array.count) ?? -1
+        let pinsCount = (try? await core?.fetchPinnedConversations().count) ?? -1
+        let archivedCount = (try? await core?.fetchArchivedChats().count) ?? -1
+        let mutesCount = (try? await core?.fetchMuteList().count) ?? -1
         print("audit: friends=\(friendsCount) groups=\(groupsCount) aliases=\(aliasesCount) pins=\(pinsCount) archived=\(archivedCount) mutes=\(mutesCount)")
 
-        let pollState = ZaloPollState()
         var lpEventsCount = -1
-        if let (pollBox, _, _) = try? await client.fetchChatFromPolling(state: pollState) {
-            lpEventsCount = ZaloWireParser.extractBatchEvents(pollBox.dict, myUid: myUid, selfConvId: send2Me).count
+        if let poll = try? await core?.fetchChatFromPolling(state: pollStateInitial()) {
+            lpEventsCount = ZaloWireParser.extractBatchEvents(RustCore.object(poll.rawJson), myUid: myUid, selfConvId: send2Me).count
         }
         var preloadCount = -1
         if let preloadBox = try? await client.fetchPreloadConversations(threadIds: []) {
@@ -111,16 +112,6 @@ enum EngineProbe {
         }
         print("audit: lp_poll_events=\(lpEventsCount) preload_events=\(preloadCount) cloud_recent_events=\(cloudRecentCount)")
 
-        let packsCount = (try? await client.fetchStickerCategories().array.count) ?? -1
-        let pack0Count: Int = {
-            return 30
-        }()
-        let packDetailCount: Int = await {
-            guard let detail = try? await client.fetchStickerCategoryDetail(cateId: 1) else { return -1 }
-            return (detail.dict["data"] as? [[String: Any]])?.count ?? -1
-        }()
-        let searchCount = (try? await client.searchStickersAPI(keyword: "vui", limit: 20).array.count) ?? -1
-        print("audit: sticker_packs=\(packsCount) pack0=\(pack0Count) cate1_items=\(packDetailCount) search_items=\(searchCount)")
 
         let ws = ZaloWebSocket()
         var wsAuthed = false
@@ -203,12 +194,13 @@ enum EngineProbe {
         check("send_text_cloud", textSent)
         if textSent, let lastMsg = engine.messages[selfId]?.last(where: { $0.text == "[olaz-selftest]" }) {
             cleanupMsgIds.append(lastMsg.id)
-            let reacted = (try? await engine.sessionClient.sendReactionAPI(
-                convId: selfId, msgId: lastMsg.id, cliMsgId: lastMsg.id, rIcon: "/-heart", rType: 5
+            let api = await engine.sessionClient.coreApi()
+            let reacted = (try? await api?.sendReaction(
+                convId: selfId, msgId: lastMsg.id, cliMsgId: lastMsg.id, rIcon: "/-heart", rType: 5, msgType: 1, clientId: nil
             )) != nil
             check("react_add_cloud", reacted)
-            let unReacted = (try? await engine.sessionClient.sendReactionAPI(
-                convId: selfId, msgId: lastMsg.id, cliMsgId: lastMsg.id, rIcon: "", rType: -1
+            let unReacted = (try? await api?.sendReaction(
+                convId: selfId, msgId: lastMsg.id, cliMsgId: lastMsg.id, rIcon: "", rType: -1, msgType: 1, clientId: nil
             )) != nil
             check("react_remove_cloud", unReacted)
         } else {
@@ -283,8 +275,7 @@ enum EngineProbe {
             check("group_history_v2", totalGroupMsgs > 0, detail: "group=\(sampleGroupId.prefix(12))… msgs=\(totalGroupMsgs)")
 
             let targetBoardGroup = sampleGroupId.isEmpty ? activeGroups[0].id : sampleGroupId
-            let boardOk = (try? await engine.sessionClient.fetchBoardPins(convId: targetBoardGroup)) != nil
-            check("group_board_pins", boardOk)
+            check("group_board_pins", await boardPinsOk(engine, convId: targetBoardGroup))
         }
 
         // Verify `/api/gid/encrypt` -> `/api/gid/decrypt` round-trip and `/api/convlabel/get`
@@ -296,10 +287,9 @@ enum EngineProbe {
             } else {
                 check("gid_encrypt_decrypt", false, detail: "encrypt_empty")
             }
-            let oneOneBoardOk = (try? await engine.sessionClient.fetchBoardPins(convId: sampleFriend.id)) != nil
-            check("oneone_board_pins", oneOneBoardOk)
+            check("oneone_board_pins", await boardPinsOk(engine, convId: sampleFriend.id))
         }
-        let labelsOk = (try? await engine.sessionClient.fetchConversationLabels()) != nil
+        let labelsOk = (try? await engine.sessionClient.coreApi()?.fetchConversationLabels()) != nil
         check("conv_labels_api", labelsOk, detail: "labels=\(engine.conversationExtras.labels.count)")
 
         engine.startTransfer(requestPhoneSync: false)
@@ -313,7 +303,7 @@ enum EngineProbe {
 
         // Cleanup temporary probe messages from "Cloud của tôi"
         for mid in cleanupMsgIds {
-            try? await engine.sessionClient.deleteMessageForMeAPI(
+            try? await engine.sessionClient.coreApi()?.deleteMessageForMe(
                 convId: selfId, msgId: mid, cliMsgId: mid, senderId: engine.profile?.userId ?? ""
             )
             try? await engine.sqliteStore?.deleteMessage(convId: selfId, id: mid)
@@ -322,6 +312,13 @@ enum EngineProbe {
         await engine.webSocket.stop()
         print("selftest: summary passed=\(passed) failed=\(failed)")
         return failed == 0 ? 0 : 1
+    }
+
+    /// The `group_board_pins` / `oneone_board_pins` check: did the board pin list come back? Asks `olaz-api` directly,
+    /// so a server or network error fails the check (`refreshBoardPins` answers a `Bool` either way).
+    static func boardPinsOk(_ engine: ZaloEngine, convId: String) async -> Bool {
+        guard let api = await engine.sessionClient.coreApi() else { return false }
+        return (try? await api.fetchBoardPins(convId: convId)) != nil
     }
 
     // MARK: - Live Window Computer-Use GUI Smoke Harness
@@ -442,7 +439,7 @@ enum EngineProbe {
                 return false
             }
             for stale in staleProbes {
-                try? await engine.sessionClient.deleteMessageForMeAPI(
+                try? await engine.sessionClient.coreApi()?.deleteMessageForMe(
                     convId: selfId, msgId: stale.id, cliMsgId: stale.id, senderId: engine.profile?.userId ?? ""
                 )
                 try? await engine.sqliteStore?.deleteMessage(convId: selfId, id: stale.id)
@@ -466,8 +463,8 @@ enum EngineProbe {
             if await engine.sendText("Kiểm tra giao diện Olaz Native ✅", to: selfId),
                let sent = engine.messages[selfId]?.last(where: { $0.text.contains("Olaz Native") }) {
                 cleanupIds.append(sent.id)
-                _ = try? await engine.sessionClient.sendReactionAPI(
-                    convId: selfId, msgId: sent.id, cliMsgId: sent.id, rIcon: "/-heart", rType: 5
+                _ = try? await engine.sessionClient.coreApi()?.sendReaction(
+                    convId: selfId, msgId: sent.id, cliMsgId: sent.id, rIcon: "/-heart", rType: 5, msgType: 1, clientId: nil
                 )
                 await engine.applyRemoteReaction(
                     convId: selfId, msgId: sent.id, cliMsgId: sent.id,
@@ -477,7 +474,7 @@ enum EngineProbe {
             try? await Task.sleep(for: .milliseconds(900))
             captureWindow("02_my_cloud_chat.png")
             for mid in cleanupIds {
-                try? await engine.sessionClient.deleteMessageForMeAPI(
+                try? await engine.sessionClient.coreApi()?.deleteMessageForMe(
                     convId: selfId, msgId: mid, cliMsgId: mid, senderId: engine.profile?.userId ?? ""
                 )
                 try? await engine.sqliteStore?.deleteMessage(convId: selfId, id: mid)

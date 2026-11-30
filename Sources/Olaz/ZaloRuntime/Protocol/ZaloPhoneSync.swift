@@ -1653,10 +1653,6 @@ actor ZaloPhoneSyncCoordinator {
         }
     }
 
-    func clearLatestTempKey() {
-        latestTempKey = ""
-    }
-
     func setOwnGlobalId(_ gid: String) {
         if !gid.isEmpty {
             ownGlobalId = gid

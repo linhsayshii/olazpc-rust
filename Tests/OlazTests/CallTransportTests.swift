@@ -480,7 +480,7 @@ private final class CallHarness {
     }
 
     @Test func stubsAreReplacedByRealState() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.call.helperInstalled = true
         #expect(!engine.canCall)               // nothing reported yet
         status(engine)
@@ -490,7 +490,7 @@ private final class CallHarness {
     }
 
     @Test func headerAvailabilityFollowsOfficialRules() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.call.helperInstalled = true
         status(engine)
         #expect(engine.callAvailability(for: conversation("u1"), video: false) == .available)
@@ -513,7 +513,7 @@ private final class CallHarness {
     }
 
     @Test func missingHelperDisablesWithReason() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         status(engine)
         engine.call.helperInstalled = false
         guard case .disabled(let reason) = engine.callAvailability(for: conversation("u1"), video: false) else {
@@ -523,7 +523,7 @@ private final class CallHarness {
     }
 
     @Test func groupHeaderIsVideoOnlyAndFollowsTheRendererGate() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.call.helperInstalled = true
         let group = conversation("g1", group: true)
         // No gate (member count above the remote threshold, calls hidden, status not here yet): no button at all.
@@ -549,7 +549,7 @@ private final class CallHarness {
     }
 
     @Test func startCallNeverTouchesTheRendererWhenUnavailable() {
-        let engine = ZaloEngine()          // no host: callChat would be a no-op anyway
+        let engine = ZaloEngine.isolated()          // no host: callChat would be a no-op anyway
         engine.startCall(to: "u1", video: false)
         #expect(engine.call.notice != nil)     // told why, not silently ignored
         engine.call.notice = nil
@@ -563,7 +563,7 @@ private final class CallHarness {
     }
 
     @Test func incomingGroupCallBannerShowsGroupName() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.call.helperInstalled = true
         engine.handleCall(state: ["call": ["kind": "incoming", "name": "Nhóm A", "caller": "Người A", "avatar": "", "group": true, "busy": false]])
         #expect(engine.call.incoming?.name == "Nhóm A")
@@ -582,7 +582,7 @@ private final class CallHarness {
     }
 
     @Test func pickerRequestsOpenAndCloseTheSheet() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         let request: [String: Any] = [
             "kind": "picker", "token": "t1", "add": false, "video": true,
             "group": ["id": "g1", "name": "Nhóm A", "avatar": ""],
@@ -651,7 +651,7 @@ private final class CallHarness {
     }
 
     @Test func confirmWithoutRendererStillClosesPicker() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         let picker = GroupCallPicker(id: "t", adding: false, video: true, groupName: "G", maxSelectable: 2,
                                      members: [.init(id: "a", name: "A", avatar: nil)])
         engine.call.picker = picker
@@ -665,7 +665,7 @@ private final class CallHarness {
     }
 
     @Test func incomingCallBannerAndBusyCall() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.call.helperInstalled = true          // independent of whether this Mac has the Zalo runtime
         engine.handleCall(state: ["call": ["kind": "incoming", "name": "Người A", "avatar": "", "group": false, "busy": true]])
         #expect(engine.call.incoming == nil)       // already in a call: the client auto-declines, nothing rings
@@ -676,7 +676,7 @@ private final class CallHarness {
     }
 
     @Test func nativePopupSurfacesAsNotice() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.handleCall(event: .popup(header: "Lỗi", content: "Không tìm thấy micro"))
         #expect(engine.call.notice?.message == "Không tìm thấy micro")
         engine.handleCall(event: .helperUnavailable("thiếu"))

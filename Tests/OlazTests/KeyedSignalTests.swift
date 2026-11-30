@@ -20,21 +20,21 @@ private final class Flag: @unchecked Sendable {
     }
 
     @Test func typingInOtherChatDoesNotInvalidate() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         #expect(!invalidates({ _ = engine.typingStatus(in: "a") }, by: { engine.typing["b"] = TypingStatus(name: "Lan", onPC: false) }))
         #expect(invalidates({ _ = engine.typingStatus(in: "a") }, by: { engine.typing["a"] = TypingStatus(name: "Lan", onPC: false) }))
         #expect(engine.typingStatus(in: "a") == TypingStatus(name: "Lan", onPC: false))
     }
 
     @Test func sameValueWriteDoesNotInvalidate() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         engine.typing["a"] = TypingStatus(name: "Lan", onPC: false)
         #expect(!invalidates({ _ = engine.typingStatus(in: "a") }, by: { engine.typing["a"] = TypingStatus(name: "Lan", onPC: false) }))
         #expect(invalidates({ _ = engine.typingStatus(in: "a") }, by: { engine.typing["a"] = nil }))
     }
 
     @Test func messagesAndHistoryAreObservedPerConversation() {
-        let engine = ZaloEngine()
+        let engine = ZaloEngine.isolated()
         #expect(!invalidates({ _ = engine.messages(in: "a") }, by: { engine.messages["b"] = [] }))
         #expect(invalidates({ _ = engine.messages(in: "a") }, by: { engine.messages["a"] = [] }))
         #expect(!invalidates({ _ = engine.hasMoreHistory(in: "a") }, by: { engine.hasMoreHistory["b"] = true }))

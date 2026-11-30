@@ -95,6 +95,13 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 complete_op(op_id, out);
                 return;
             }
+            if page.is_none()
+                && state.session.self_conversation_id.as_deref() == Some(conv_id.as_str())
+            {
+                out.effects.push(Effect::EngineLog(
+                    "history: self-cloud open page=none".to_owned(),
+                ));
+            }
             let fetched_count = match page {
                 None => {
                     if matches!(
@@ -192,15 +199,30 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
             }
 
             if added_count == 0 {
-                let before_msg_id = state
-                    .messages
-                    .windows
-                    .get(&conv_id)
-                    .and_then(|l| l.first())
-                    .and_then(|m| numeric_msg_cursor(&m.id));
+                let is_cloud = is_group_id(&conv_id)
+                    || state.session.self_conversation_id.as_deref() == Some(conv_id.as_str());
+                // Cloud conversations page from a server id (official `_getMoreMsgFromCloud` refuses a fake id)
+                // and name the local rows of that range (`localMsgIds`).
+                let (before_msg_id, local_msg_ids) = if is_cloud {
+                    let local = rows
+                        .iter()
+                        .filter(|r| r.id != r.client_id && r.id.parse::<u64>().is_ok())
+                        .map(|r| r.id.clone())
+                        .collect();
+                    (state.messages.cloud_history_cursor(&conv_id), local)
+                } else {
+                    let first = state
+                        .messages
+                        .windows
+                        .get(&conv_id)
+                        .and_then(|l| l.first())
+                        .and_then(|m| numeric_msg_cursor(&m.id));
+                    (first, Vec::new())
+                };
                 out.effects.push(Effect::FetchHistoryPageApi {
                     conv_id,
                     before_msg_id,
+                    local_msg_ids,
                     count: 50,
                     is_old: None,
                     purpose: crate::effect::HistoryFetchPurpose::LoadOlder { load_seq, op_id },
@@ -235,6 +257,21 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 complete_op(op_id, out);
                 return;
             }
+            if page.is_none()
+                && state.session.self_conversation_id.as_deref() == Some(conv_id.as_str())
+            {
+                out.effects.push(Effect::EngineLog(
+                    "history: self-cloud older page=none".to_owned(),
+                ));
+            }
+            // A cloud page whose rows were all on screen already still moves the cursor older while the server
+            // says there is more (official client keeps paging with `lastMsgId`).
+            let cursor_moves_on = page.as_ref().is_some_and(|p| {
+                let (more, last) = page_paging(p);
+                more == Some(true)
+                    && last.parse::<u64>().is_ok_and(|n| n > 0)
+                    && before_msg_id.as_deref() != Some(last.as_str())
+            });
             let fetched = match page {
                 None => {
                     if before_msg_id.is_none() {
@@ -269,7 +306,10 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                     out,
                 ),
             };
+            let is_cloud = is_group_id(&conv_id)
+                || state.session.self_conversation_id.as_deref() == Some(conv_id.as_str());
             if fetched == 0
+                && !(is_cloud && cursor_moves_on)
                 && state
                     .messages
                     .has_more_history
@@ -601,6 +641,7 @@ fn reduce_message_command(
                 out.effects.push(Effect::FetchHistoryPageApi {
                     conv_id: id,
                     before_msg_id: None,
+                    local_msg_ids: Vec::new(),
                     count: 50,
                     is_old: None,
                     purpose: crate::effect::HistoryFetchPurpose::LoadOlder { load_seq, op_id },
@@ -809,6 +850,7 @@ fn begin_open_step2(
         out.effects.push(Effect::FetchHistoryPageApi {
             conv_id: conv_id.to_owned(),
             before_msg_id: None,
+            local_msg_ids: Vec::new(),
             count: 50,
             is_old: Some(false),
             purpose: crate::effect::HistoryFetchPurpose::Open { open_seq, op_id },
@@ -843,6 +885,14 @@ fn apply_fetched_history_page(
     };
 
     let snap = state.identity_snapshot();
+    let page_shape = is_self.then(|| {
+        format!(
+            "{} {}",
+            history_page_shape(&page_obj, before_msg_id),
+            history_rows_shape(&page_obj)
+        )
+    });
+    let (server_has_more, last_msg_id) = page_paging(&page_obj);
     let events = parse_batch_events(
         &Value::Object(page_obj),
         &my_uid,
@@ -858,14 +908,29 @@ fn apply_fetched_history_page(
         &events,
         before_msg_id,
         count,
+        server_has_more,
         self_conv_id.as_deref(),
         &snap,
     );
+    if is_grp || is_self {
+        state
+            .messages
+            .remember_history_cursor(conv_id, &last_msg_id);
+    }
     if pass1.windows_changed {
         out.dirty.insert(DirtyKey::Messages);
     }
     if pass1.meta_changed {
         out.dirty.insert(DirtyKey::MessageMeta);
+    }
+    if let Some(shape) = page_shape {
+        let shape = format!("{shape} events={}", history_events_shape(&events, conv_id));
+        let window = state.messages.windows.get(conv_id).map_or(0, Vec::len);
+        let more = state.messages.has_more_history.get(conv_id).copied();
+        out.effects.push(Effect::EngineLog(format!(
+            "history: self-cloud {shape} parsed={} new={} window={window} more={more:?}",
+            pass1.total_parsed_messages, pass1.new_visible_count
+        )));
     }
     if !pass1.stored_rows.is_empty() {
         out.effects.push(Effect::Store(StoreOp::SaveMessages {
@@ -888,6 +953,100 @@ fn apply_fetched_history_page(
     );
 
     pass1.new_visible_count
+}
+
+/// The rows of a history page for the engine log: `msgType` counts (most pages of "Cloud của tôi" are
+/// `chat.delete` records).
+fn history_rows_shape(page: &Map<String, Value>) -> String {
+    let rows = page
+        .get("data")
+        .and_then(|d| d.get("groupMsgs"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut types: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for row in rows {
+        let Some(obj) = row.as_object() else {
+            *types.entry("<not-object>".to_owned()).or_default() += 1;
+            continue;
+        };
+        let t = olaz_wire::lossless::string(obj.get("msgType"));
+        *types
+            .entry(if t.is_empty() { "<none>".to_owned() } else { t })
+            .or_default() += 1;
+    }
+    let types: Vec<String> = types.into_iter().map(|(t, n)| format!("{t}:{n}")).collect();
+    format!("types={}", types.join(","))
+}
+
+/// What the parse made of a page: event kind and whether it targets `conv_id`, a group or another chat.
+fn history_events_shape(events: &[ParsedWireEvent], conv_id: &str) -> String {
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for ev in events {
+        let key = match ev {
+            ParsedWireEvent::Message(m, _) if m.conversation_id == conv_id => {
+                "message:self".to_owned()
+            }
+            ParsedWireEvent::Message(m, _) if m.conversation_id.starts_with('g') => {
+                "message:group".to_owned()
+            }
+            ParsedWireEvent::Message(..) => "message:other".to_owned(),
+            other => format!("{other:?}")
+                .split([' ', '(', '{'])
+                .next()
+                .unwrap_or("?")
+                .to_owned(),
+        };
+        *counts.entry(key).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .map(|(k, n)| format!("{k}:{n}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// A history page's `hasMore` (when present) and `lastMsgId`.
+fn page_paging(page: &Map<String, Value>) -> (Option<bool>, String) {
+    let data = page.get("data").and_then(Value::as_object);
+    let has_more = data.and_then(|d| d.get("hasMore")).map(|v| {
+        olaz_wire::lossless::int64(Some(v)).unwrap_or(0) != 0 || v.as_bool() == Some(true)
+    });
+    let last = data.map_or_else(String::new, |d| {
+        olaz_wire::lossless::string(d.get("lastMsgId"))
+    });
+    (has_more, last)
+}
+
+/// Shape of one fetched history page for the engine log: counts, flags and id kinds, never an id or text.
+fn history_page_shape(page: &Map<String, Value>, before_msg_id: Option<&str>) -> String {
+    fn id_shape(id: &str) -> &'static str {
+        match id.len() {
+            0 => "none",
+            _ if id == "0" => "0",
+            n if n >= 15 => "server",
+            _ => "short",
+        }
+    }
+    let data = page.get("data").and_then(Value::as_object);
+    let msgs = data
+        .and_then(|d| d.get("groupMsgs"))
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let flag = |k: &str| {
+        data.and_then(|d| d.get(k))
+            .map_or_else(|| "-".to_owned(), |v| olaz_wire::lossless::string(Some(v)))
+    };
+    let last = data.map_or_else(String::new, |d| {
+        olaz_wire::lossless::string(d.get("lastMsgId"))
+    });
+    format!(
+        "page cursor={} msgs={msgs} hasMore={} isOld={} last={}",
+        before_msg_id.map_or("none", id_shape),
+        flag("hasMore"),
+        flag("isOld"),
+        id_shape(&last)
+    )
 }
 
 fn begin_sender_profile_resolution(

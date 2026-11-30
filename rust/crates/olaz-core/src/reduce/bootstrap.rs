@@ -408,6 +408,17 @@ pub(crate) fn reduce_bootstrap(state: &mut CoreState, input: Input, out: &mut Re
             if !matches_stage(state, boot_gen, BootstrapStage::SelfCloud) {
                 return;
             }
+            let msgs = payload
+                .as_ref()
+                .and_then(|p| p.get("data"))
+                .and_then(|d| d.get("groupMsgs"))
+                .and_then(Value::as_array)
+                .map(Vec::len);
+            out.effects.push(Effect::EngineLog(format!(
+                "history: self-cloud bootstrap page={} msgs={}",
+                if payload.is_some() { "some" } else { "none" },
+                msgs.unwrap_or(0)
+            )));
             if let Some(root_map) = payload {
                 let root_val = Value::Object(root_map);
                 let _ = ingest_bootstrap_batch(

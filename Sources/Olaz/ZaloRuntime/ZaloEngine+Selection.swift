@@ -81,15 +81,8 @@ extension ZaloEngine {
     func forwardSelection() {
         let list = selectedMessages()
         guard let first = list.first else { return }
-        if let core = coreLifecycle.core {
-            core.forwardSelection(messages: list.map(ChatMessageRecord.init(message:)))
-            return
-        }
-        guard selectionCanForward(list) else {
-            showActionCard("Có tin nhắn không thể chia sẻ", in: first.conversationId)
-            return
-        }
-        forwardRequest = ForwardRequest(conversationId: first.conversationId, message: first, more: Array(list.dropFirst()))
+        guard let core = coreLifecycle.core else { return }
+        core.forwardSelection(messages: list.map(ChatMessageRecord.init(message:)))
     }
 
     func recallSelection() {
@@ -103,20 +96,17 @@ extension ZaloEngine {
             ok: "Thu hồi",
             destructive: true
         )
-        if let core = coreLifecycle.core {
-            if openConversationId == confirm.conversationId, messageConfirm == nil {
-                mirroredMessageConfirmCoreId = nil
-                messageConfirm = confirm
-            }
-            core.recallMany(
-                convId: first.conversationId,
-                msgIds: list.map(\.id),
-                confirm: true,
-                nowMs: nowMs()
-            )
-            return
+        guard let core = coreLifecycle.core else { return }
+        if openConversationId == confirm.conversationId, messageConfirm == nil {
+            mirroredMessageConfirmCoreId = nil
+            messageConfirm = confirm
         }
-        ask(confirm)
+        core.recallMany(
+            convId: first.conversationId,
+            msgIds: list.map(\.id),
+            confirm: true,
+            nowMs: nowMs()
+        )
     }
 
     func deleteSelection() {
@@ -130,39 +120,30 @@ extension ZaloEngine {
             ok: "Xóa chỉ ở phía tôi",
             destructive: true
         )
-        if let core = coreLifecycle.core {
-            if openConversationId == confirm.conversationId, messageConfirm == nil {
-                mirroredMessageConfirmCoreId = nil
-                messageConfirm = confirm
-            }
-            core.deleteMany(
-                convId: first.conversationId,
-                msgIds: list.map(\.id),
-                confirm: true,
-                nowMs: nowMs()
-            )
-            return
+        guard let core = coreLifecycle.core else { return }
+        if openConversationId == confirm.conversationId, messageConfirm == nil {
+            mirroredMessageConfirmCoreId = nil
+            messageConfirm = confirm
         }
-        ask(confirm)
+        core.deleteMany(
+            convId: first.conversationId,
+            msgIds: list.map(\.id),
+            confirm: true,
+            nowMs: nowMs()
+        )
     }
 
     func recallMessages(_ list: [ChatMessage]) {
         endSelection()
-        if let core = coreLifecycle.core {
-            guard let convId = list.first?.conversationId else { return }
-            let tsMs = nowMs()
-            let ids = list.map(\.id)
-            trackMessageActionTask { [weak self] in
-                guard let self else { return }
-                if let v = try? await core.recallManyAsync(convId: convId, msgIds: ids, nowMs: tsMs) {
-                    await self.waitForMirrorVersion(v)
-                }
-            }
-            return
-        }
+        guard let core = coreLifecycle.core else { return }
+        guard let convId = list.first?.conversationId else { return }
+        let tsMs = nowMs()
+        let ids = list.map(\.id)
         trackMessageActionTask { [weak self] in
             guard let self else { return }
-            for message in list { await self.performRecall(message) }
+            if let v = try? await core.recallManyAsync(convId: convId, msgIds: ids, nowMs: tsMs) {
+                await self.waitForMirrorVersion(v)
+            }
         }
     }
 }

@@ -234,10 +234,6 @@ actor ZaloWebSocket {
         }
     }
 
-    func setQueueCursorObserver(_ observer: (@Sendable ([String: ZaloWSQueueCursorSnapshot]) -> Void)?) {
-        rustCursors.setObserver(observer)
-    }
-
     func seedQueueCursors(_ snapshots: [String: ZaloWSQueueCursorSnapshot]) {
         rustCursors.seed(snapshots)
         let entries = RustWSCursorBox.entries(snapshots)
@@ -324,15 +320,6 @@ actor ZaloWebSocket {
             completedFileURLs.removeValue(forKey: completedFileURLs.keys.first ?? fileId)
         }
         coreEngine?.wsRecordFileDone(fileId: fileId, url: url)
-    }
-
-    func sendFrame(cmd: UInt16, subCmd: UInt8 = 0, version: UInt8 = 1, payloadJSON: Data? = nil) async -> Bool {
-        let text = payloadJSON.flatMap { String(data: $0, encoding: .utf8) }
-        if let core = coreEngine {
-            return (try? await core.wsSendFrame(cmd: cmd, subCmd: subCmd, version: version, payloadJson: text)) ?? false
-        }
-        guard let session = rustSession else { return false }
-        return (try? await session.sendFrame(cmd: cmd, subCmd: subCmd, version: version, payloadJson: text)) ?? false
     }
 
     /// Sends a `requestAsyncV2`-compatible request frame (`{"data": ..., "reqId": "req_..."}`) and awaits its response.

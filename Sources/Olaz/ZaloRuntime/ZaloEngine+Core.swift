@@ -1816,10 +1816,6 @@ extension ZaloEngine {
         coreLifecycle.finishGate(.cleanup)
     }
 
-    internal func finishAllCorePhaseGates() {
-        coreLifecycle.finishAllGates()
-    }
-
     /// Applies an account profile update through `olaz-core` and suspends until the resulting
     /// state change has been reflected in the Swift mirror (`profile`, `selfConversationId`).
     internal func applyCoreAccountProfile(_ account: ZaloLoginAccount) async {
@@ -2951,31 +2947,6 @@ extension ZaloEngine {
         }
     }
 
-    internal func messageConfirmRecord(for confirm: MessageActionConfirm) -> MessageConfirmRecord {
-        let actionRecord: MessageConfirmActionRecord
-        switch confirm.action {
-        case .deleteForMe(let msg):
-            actionRecord = .deleteForMe(msgId: msg.id)
-        case .deleteMany(let list):
-            actionRecord = .deleteMany(msgIds: list.map(\.id))
-        case .recallMany(let list):
-            actionRecord = .recallMany(msgIds: list.map(\.id))
-        case .pin(let msg, let replacing):
-            actionRecord = .pin(msgId: msg.id, replacingRef: replacing.isEmpty ? nil : replacing)
-        case .unpin(let ref):
-            actionRecord = .unpin(topicRef: ref)
-        }
-        return MessageConfirmRecord(
-            id: 0,
-            convId: confirm.conversationId,
-            action: actionRecord,
-            title: confirm.title,
-            message: confirm.message,
-            ok: confirm.ok,
-            destructive: confirm.destructive
-        )
-    }
-
     internal func syncAutoDeleteToCore(from oldValue: [String: Int64]?, to newValue: [String: Int64]?) {
         guard !isApplyingCoreMirror, let core = coreLifecycle.core else { return }
         let oldMap = oldValue ?? [:]
@@ -3073,7 +3044,7 @@ extension ZaloEngine {
 
                 let senderIid = await e2eeManager.localRegistrationId()
                 let imei = await sessionClient.imei
-                let listParams: [[String: Any]] = encryptedDevices.compactMap { dev in
+                let listParams: [E2EEListParamEntry] = encryptedDevices.compactMap { dev in
                     guard let msgCipher = dev.ciphers.first else { return nil }
                     var extra: [String: Any] = ["message": msgCipher]
                     if hasValidQuote, let qMsgInt, let quote {
@@ -3104,7 +3075,7 @@ extension ZaloEngine {
                     threadId: id,
                     isGroup: false,
                     clientId: cliInt,
-                    listParams: ZaloJSONArrayBox(listParams)
+                    listParams: listParams
                 )
             }
             return .sent(msgId: res.msgId, cliMsgId: res.cliMsgId, tsMs: res.tsMs)
@@ -3165,7 +3136,7 @@ extension ZaloEngine {
                 } else {
                     cliInt = await sessionClient.nextClientId()
                 }
-                let listParams: [[String: Any]] = encryptedDevices.compactMap { dev in
+                let listParams: [E2EEListParamEntry] = encryptedDevices.compactMap { dev in
                     guard dev.ciphers.count >= 3 else { return nil }
                     let extra: [String: Any] = [
                         "stickerId": dev.ciphers[0],
@@ -3192,7 +3163,7 @@ extension ZaloEngine {
                     threadId: convId,
                     isGroup: false,
                     clientId: cliInt,
-                    listParams: ZaloJSONArrayBox(listParams)
+                    listParams: listParams
                 )
             }
             return .sent(msgId: res.msgId, cliMsgId: res.cliMsgId, tsMs: res.tsMs)
@@ -3274,7 +3245,7 @@ extension ZaloEngine {
                 }
                 let senderIid = await e2eeManager.localRegistrationId()
                 let imei = await sessionClient.imei
-                let listParams: [[String: Any]] = encryptedDevices.compactMap { dev in
+                let listParams: [E2EEListParamEntry] = encryptedDevices.compactMap { dev in
                     guard dev.ciphers.count >= 4 else { return nil }
                     let msgInfo: [String: Any] = [
                         "title": dev.ciphers[0],
@@ -3305,7 +3276,7 @@ extension ZaloEngine {
                     threadId: convId,
                     isGroup: false,
                     clientId: cliInt,
-                    listParams: ZaloJSONArrayBox(listParams),
+                    listParams: listParams,
                     destType: 3,
                     msgType: 6
                 )
@@ -3917,41 +3888,6 @@ extension ZaloEngine {
         )
         offline.syncConversations(list: conversations.map(\.coreRecord))
         return offline
-    }
-
-    internal func commitPreviewOverrideToCore(
-        _ overrideRec: ConvPreviewOverrideRecord,
-        persistConversations: Bool = true
-    ) async {
-        if let core = coreLifecycle.core {
-            if let v = try? await core.applyPreviewOverride(
-                overrideRec: overrideRec,
-                persistConversations: persistConversations
-            ) {
-                await waitForMirrorVersion(v)
-            }
-            return
-        }
-        let prevBefore = conversations.first(where: { $0.id == overrideRec.convId })?.preview
-        let batch = offlineConversationsCore().applyPreviewOverride(
-            overrideRec: overrideRec,
-            persistConversations: persistConversations
-        )
-        applyCoreChanges(batch)
-        if persistConversations {
-            await persistConversationsToSQLite()
-            if let conv = conversations.first(where: { $0.id == overrideRec.convId }), prevBefore != conv.preview {
-                let previewText = conv.preview?.text ?? ""
-                let previewTsMs = conv.preview?.date.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } ?? 0
-                let previewFromMe = conv.preview?.fromMe ?? false
-                try? await sqliteStore?.setConversationPreview(
-                    id: overrideRec.convId,
-                    previewText: previewText,
-                    previewTsMs: previewTsMs,
-                    previewFromMe: previewFromMe
-                )
-            }
-        }
     }
 
     internal func messagePreviewInputRecord(for msg: ChatMessage) -> MessagePreviewInputRecord {

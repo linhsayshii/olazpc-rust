@@ -366,8 +366,18 @@ fn remove_reaction_wire_format() {
 #[test]
 fn build_e2ee_ext_json_matches_swift_sorted_golden() {
     assert_eq!(
-        build_e2ee_ext_json(3001, 9002, 1, 1),
+        build_e2ee_ext_json(3001, 9002, 1, 1, 0),
         r#"{"compat_version":1,"iid":3001,"sender_iid":9002,"version":1}"#
+    );
+    // Swift `buildE2EEExtJSON` (83fd6df): official VERSION_MSG 0/0; `iid` / `sender_iid` only when known;
+    // `retry` only when > 0 (NativeProtocolTests resend + list-entry fixtures).
+    assert_eq!(
+        build_e2ee_ext_json(5, 6, 0, 0, 1),
+        r#"{"compat_version":0,"iid":5,"retry":1,"sender_iid":6,"version":0}"#
+    );
+    assert_eq!(
+        build_e2ee_ext_json(0, 0, 0, 0, 0),
+        r#"{"compat_version":0,"version":0}"#
     );
 }
 
@@ -385,9 +395,10 @@ fn e2ee_list_param_entry_and_request_payload() {
     assert_eq!(entry["ttl"], 0);
     assert_eq!(entry["message"], "AzM_CIPHER");
     let ext = parsed_json_string(&entry["e2eeExt"]);
+    // Official VERSION_MSG.TEXT_MSG: Zalo PC drops anything with a higher compat_version before decrypting.
     assert_eq!(
         ext,
-        json!({"version": 1, "compat_version": 1, "iid": 3001, "sender_iid": 9002})
+        json!({"version": 0, "compat_version": 0, "iid": 3001, "sender_iid": 9002})
     );
 
     let one = build_e2ee_message_request_payload(
@@ -397,7 +408,19 @@ fn e2ee_list_param_entry_and_request_payload() {
         1_795_000_000_123,
         std::slice::from_ref(&entry),
         3,
+        None,
     );
+    assert!(one.payload.get("msgType").is_none());
+    let typed = build_e2ee_message_request_payload(
+        "file",
+        "222",
+        false,
+        9,
+        std::slice::from_ref(&entry),
+        3,
+        Some(46),
+    );
+    assert_eq!(typed.payload["msgType"], 46);
     assert_eq!(one.service, "chat_e2e");
     assert_eq!(one.path, "/api/e2ee/pc/message/sms");
     assert_eq!(one.payload["destType"], 3);
@@ -414,7 +437,9 @@ fn e2ee_list_param_entry_and_request_payload() {
         1_795_000_000_123,
         std::slice::from_ref(&entry),
         3,
+        Some(46),
     );
+    assert!(grp.payload.get("msgType").is_none());
     assert_eq!(grp.service, "group_e2e");
     assert_eq!(grp.path, "/api/e2ee/pc/group/sms");
     assert_eq!(grp.payload["clientId"], 1_795_000_000_123_i64);
@@ -429,7 +454,7 @@ fn e2ee_list_param_entry_and_request_payload() {
     let e = build_e2ee_list_param_entry(&legacy);
     assert!(e.contains_key("e2ee") && !e.contains_key("e2eeExt"));
     assert_eq!(e["ttl"], 7);
-    let empty = build_e2ee_message_request_payload("sms", "g1", true, 4, &[], 3);
+    let empty = build_e2ee_message_request_payload("sms", "g1", true, 4, &[], 3, None);
     assert_eq!(empty.payload, json!({"clientId": 4}));
 }
 
@@ -449,6 +474,7 @@ async fn send_e2ee_message_posts_payload_and_reads_server_id() {
             1_795_000_000_123,
             std::slice::from_ref(&entry),
             3,
+            None,
         )
         .await
         .unwrap();
@@ -469,7 +495,7 @@ async fn send_e2ee_message_posts_payload_and_reads_server_id() {
 async fn send_e2ee_message_without_server_id_falls_back_to_client_id() {
     let api = api_ok();
     let res = api
-        .send_e2ee_message("sms", "g777", true, 55, &[Map::new()], 3)
+        .send_e2ee_message("sms", "g777", true, 55, &[Map::new()], 3, None)
         .await
         .unwrap();
     assert_eq!(res.msg_id, "55");
@@ -858,6 +884,24 @@ async fn fetch_history_group_first_page_payload_and_output_shape() {
     assert_eq!(out["data"]["lastMsgId"], "5");
     assert_eq!(out["data"]["extra"], "keep");
     assert_eq!(out["error_code"], 0);
+}
+
+#[tokio::test]
+async fn fetch_history_sends_local_server_ids_as_msg_ids() {
+    let api = api_with(|_| ok(json!({"groupMsgs": [], "isOld": 1, "hasMore": 0})));
+    let local = vec![
+        "7412345678901234001".to_owned(),
+        "7412345678901234002".to_owned(),
+    ];
+    api.fetch_history_with("g555", Some("7412345678901230000"), 50, Some(true), &local)
+        .await
+        .unwrap();
+    let p = params_of(&sent(&api)[0]);
+    assert_eq!(
+        p["msgIds"],
+        json!(["7412345678901234001", "7412345678901234002"])
+    );
+    assert_eq!(p["globalMsgId"], "7412345678901230000");
 }
 
 #[tokio::test]
@@ -2090,4 +2134,248 @@ async fn legacy_200_gid_get_exceeds_common_path_limit() {
         .unwrap();
     // Same encrypted query builder before/after #27: this is independent of HTTP version.
     assert!(last(&api).url.len() > 8192);
+}
+
+/// Port of Swift `FriendRequestListTests` (deleted with `ZaloSessionClient.receivedFriendRequestRows`):
+/// 64-bit ids survive, items without `dataInfo` are skipped, a missing message reads as "".
+#[test]
+fn received_friend_request_rows_keep_big_ids_and_default_message() {
+    let data = parse_any(
+        r#"{"recommItems":[
+          {"dataInfo":{"userId":"111","displayName":"A","avatar":"a.jpg","recommType":1,"recommTime":5}},
+          {"dataInfo":{"userId":"222","displayName":"B","zaloName":"b","avatar":"b.jpg","recommType":2,
+                       "recommTime":100,"recommInfo":{"message":"Xin chào","source":3}}},
+          {"dataInfo":{"userId":"8000000000000000001","displayName":"C","recommType":2,"recommTime":300}},
+          {"noData":true}
+        ]}"#
+        .as_bytes(),
+    )
+    .unwrap();
+    let rows = received_friend_request_rows(Some(&data));
+    let ids: Vec<String> = rows.iter().map(|r| r["userId"].to_string()).collect();
+    assert_eq!(ids, ["\"8000000000000000001\"", "\"222\""]);
+    assert_eq!(rows[1]["message"], "Xin chào");
+    assert_eq!(rows[1]["time"], 100);
+    assert_eq!(rows[0]["message"], "");
+    assert!(received_friend_request_rows(Some(&json!({"recommItems": "x"}))).is_empty());
+}
+
+/// Port of Swift `Stage4FeaturesTests.reminderRespondersBuilderAndNetworkPayload` (deleted with
+/// `ZaloAPIService+Features.swift`): a GET to `group_board` with `{eventId}`.
+#[tokio::test]
+async fn fetch_reminder_responders_is_a_group_board_get() {
+    let api = api_with(|_| ok(json!({"accept": ["100", "201"], "reject": ["202"]})));
+    api.fetch_reminder_responders("evt_99").await.unwrap();
+    let req = last(&api);
+    assert_eq!(req.method, olaz_net::Method::Get);
+    assert_service(&api, &req, "group_board");
+    assert_eq!(req.path(), "/api/board/topic/listResponseEvent");
+    assert_eq!(params_of(&req), json!({"eventId": "evt_99"}));
+}
+
+// ------------------------------------------------- privacy, quick messages, report, note, GIF (ADR-033)
+
+/// Port of Swift `ReportPrivacyTests` + `fetchPrivacyAPI` / `updatePrivacyAPI` wire shapes.
+#[tokio::test]
+async fn privacy_values_defaults_and_wire() {
+    assert_eq!(privacy_value(Some(&json!(0))), Some(false));
+    assert_eq!(privacy_value(Some(&json!(1))), Some(true));
+    assert_eq!(privacy_value(Some(&json!(false))), Some(false));
+    assert_eq!(privacy_value(None), None);
+
+    let api = api_with(|_| ok(json!({"show_online_status": 0})));
+    let map = api.fetch_privacy_settings().await.unwrap();
+    assert!(!map["show_online_status"]);
+    assert!(map["display_seen_status"]); // missing reads as on
+    let req = last(&api);
+    assert_eq!(req.method, olaz_net::Method::Get);
+    assert_service(&api, &req, "auth");
+    assert_eq!(req.path(), "/api/setting/me");
+    assert!(req.query_value("params").is_none());
+
+    api.update_privacy_setting("display_seen_status", false)
+        .await
+        .unwrap();
+    let req = last(&api);
+    assert_eq!(req.method, olaz_net::Method::Get);
+    assert_eq!(req.path(), "/api/setting/update");
+    assert_eq!(params_of(&req), json!({"display_seen_status": 0}));
+}
+
+/// Port of Swift `QuickMessageTests.listAndMatches` (parse + payload) + the four endpoints.
+#[tokio::test]
+async fn quick_messages_parse_payload_and_wire() {
+    let rows = parse_quick_messages(
+        json!({"items": [
+            {"id": 11, "keyword": "chao", "message": {"title": "Xin chào bạn", "params": ""}},
+            {"id": 12, "keyword": "camon", "message": {"title": "Cảm ơn nhé"}},
+            {"id": 13, "keyword": "", "message": {"title": "x"}}
+        ]})
+        .as_object()
+        .unwrap(),
+    );
+    assert_eq!(
+        rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["11", "12"]
+    );
+    assert_eq!(rows[0].text, "Xin chào bạn");
+    let p = quick_message_payload(" hi ", "Hello");
+    assert_eq!(p["keyword"], "hi");
+    assert_eq!(p["message"]["title"], "Hello");
+
+    let api = api_with(|req| match req.path().as_str() {
+        "/api/quickmessage/list" => {
+            ok(json!({"items": [{"id": 7, "keyword": "a", "message": {"title": "A"}}]}))
+        }
+        _ => ok(json!({})),
+    });
+    let listed = api.fetch_quick_messages().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    let req = last(&api);
+    assert_service(&api, &req, "quick_message");
+    assert_eq!(req.method, olaz_net::Method::Get);
+    assert_eq!(
+        params_of(&req),
+        json!({"version": 0, "lang": 0, "imei": "imei-1"})
+    );
+
+    api.create_quick_message(" k ", "T").await.unwrap();
+    assert_eq!(
+        params_of(&last(&api)),
+        json!({"keyword": "k", "message": {"title": "T", "params": ""}, "type": 0, "media": null, "imei": "imei-1"})
+    );
+    api.update_quick_message("42", "k", "T").await.unwrap();
+    assert_eq!(
+        params_of(&last(&api)),
+        json!({"keyword": "k", "message": {"title": "T", "params": ""}, "type": 0, "media": null, "itemId": 42})
+    );
+    api.delete_quick_message("x").await.unwrap();
+    let req = last(&api);
+    assert_eq!(req.path(), "/api/quickmessage/delete");
+    assert_eq!(params_of(&req), json!({"itemIds": [0]}));
+}
+
+/// Port of Swift `ReportPrivacyTests.reportPayload` + the `reportabuse` POST.
+#[tokio::test]
+async fn report_payload_and_wire() {
+    let person = report_payload("200", 3, " ", "i");
+    assert_eq!(
+        person,
+        json!({"uidTo": "200", "type": 2, "reason": 3, "content": "", "imei": "i"})
+    );
+    let group = report_payload("g777", 0, "spam", "i");
+    assert_eq!(group["uidTo"], "777");
+    assert_eq!(group["type"], 14);
+    assert_eq!(group["reason"], 0);
+
+    let api = api_ok();
+    api.report_abuse("g777", 1, " x ").await.unwrap();
+    let req = last(&api);
+    assert_eq!(req.method, olaz_net::Method::Post);
+    assert_service(&api, &req, "profile");
+    assert_eq!(req.path(), "/api/social/profile/reportabuse");
+    assert_eq!(
+        params_of(&req),
+        json!({"uidTo": "777", "type": 14, "reason": 1, "content": "x", "imei": "imei-1"})
+    );
+}
+
+/// Port of Swift `GroupNoteTests.notePayload` + the `createv2` POST.
+#[tokio::test]
+async fn group_note_payload_and_wire() {
+    let p = group_note_payload("g777", "Họp 9h", true, "i");
+    assert_eq!(
+        p,
+        json!({
+            "grid": "777", "type": 0, "color": -16_777_216_i64, "emoji": "", "startTime": -1, "duration": -1,
+            "params": r#"{"title":"Họp 9h"}"#, "pinAct": 1, "repeat": 0, "src": -1, "imei": "i",
+        })
+    );
+    // JSONSerialization escapes "/" in the params string.
+    assert_eq!(
+        group_note_payload("777", "a/b", false, "i")["params"],
+        r#"{"title":"a\/b"}"#
+    );
+
+    let api = api_ok();
+    api.create_group_note("g777", "N", false).await.unwrap();
+    let req = last(&api);
+    assert_eq!(req.method, olaz_net::Method::Post);
+    assert_service(&api, &req, "group_board");
+    assert_eq!(req.path(), "/api/board/topic/createv2");
+    assert_eq!(params_of(&req)["pinAct"], 0);
+}
+
+/// Port of Swift `GifTests.parsesOfficialRows` + search / trending / send wire shapes.
+#[tokio::test]
+async fn gif_parse_and_wire() {
+    let resp = json!({"data": {"has_more": true, "data_list": [
+        {"id": "abc", "original": {"url": "https://g/o.gif", "width": 480, "height": 270},
+         "preview": {"url": "https://g/p.gif", "width": 100, "height": 56}, "normal": {"url": "https://g/n.gif"}},
+        {"id": "bad"}
+    ]}});
+    let rows = parse_gif_rows(resp.as_object().unwrap());
+    assert_eq!(
+        rows,
+        vec![GifRow {
+            id: "abc".to_owned(),
+            url: "https://g/o.gif".to_owned(),
+            thumb: "https://g/p.gif".to_owned(),
+            width: 480,
+            height: 270,
+        }]
+    );
+    // Flat fields, missing id / size / thumb fall back like Swift.
+    let flat = parse_gif_row(
+        json!({"gifUrl": "https://g/f.gif", "width": 0})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(flat.id, "https://g/f.gif");
+    assert_eq!(flat.thumb, "https://g/f.gif");
+    assert_eq!((flat.width, flat.height), (1, 200));
+    assert_eq!(
+        gif_data_shape(json!({"data": [{"b": 1, "a": 2}]}).as_object().unwrap()),
+        r#"array n=1 first=["a", "b"]"#
+    );
+    assert_eq!(
+        gif_data_shape(json!({"data": {"z": 1, "y": 2}}).as_object().unwrap()),
+        r#"dict keys=["y", "z"]"#
+    );
+    assert_eq!(gif_data_shape(json!({}).as_object().unwrap()), "none");
+
+    let api = api_ok();
+    api.search_gifs("  ", 0, 24).await.unwrap();
+    let req = last(&api);
+    assert_service(&api, &req, "sticker");
+    assert_eq!(req.path(), "/api/message/giphy/trending");
+    assert_eq!(
+        params_of(&req),
+        json!({"offset": 0, "limit": 24, "imei": "imei-1"})
+    );
+    api.search_gifs(" mèo ", 24, 24).await.unwrap();
+    let req = last(&api);
+    assert_eq!(req.path(), "/api/message/giphy/search");
+    assert_eq!(
+        params_of(&req),
+        json!({"keyword": "mèo", "offset": 24, "limit": 24})
+    );
+
+    let gif = rows[0].clone();
+    api.send_gif("g500", &gif, 77).await.unwrap();
+    let req = last(&api);
+    assert_eq!(req.method, olaz_net::Method::Get);
+    assert_service(&api, &req, "file");
+    assert_eq!(req.path(), "/api/group/gif");
+    assert_eq!(
+        params_of(&req),
+        json!({"thumb": "https://g/p.gif", "width": 480, "height": 270, "msg": "", "type": 0,
+               "href": "https://g/o.gif", "contentId": "abc", "clientId": "77", "imei": "imei-1", "ttl": 0,
+               "grid": "500", "visibility": 0})
+    );
+    api.send_gif(" 300 ", &gif, 78).await.unwrap();
+    let req = last(&api);
+    assert_eq!(req.path(), "/api/message/gif");
+    assert_eq!(params_of(&req)["toid"], "300");
 }

@@ -1,7 +1,7 @@
 import Foundation
 import OlazCore
 
-/// Rust-core path of `ZaloWireParser.extractBatchEvents` and `historyEventsAsync`.
+/// Rust-core path of `ZaloWireParser.extractBatchEvents`.
 extension ZaloWireParser {
     /// Keys whose string values are sender / quote-owner uids; the Swift parser resolves each through `nameLookup`.
     private static let uidKeys: Set<String> = ["uidFrom", "senderId", "ownerId"]
@@ -29,6 +29,17 @@ extension ZaloWireParser {
         let options: WireOptions
     }
 
+    /// `root` with every NaN / ±Infinity number replaced by `NSNull`. `JSONSerialization` refuses non-finite numbers,
+    /// and the WebKit clone decoder returns them as `Double` (a JS `NaN` in a migrated row).
+    static func replacingNonFiniteNumbers(_ node: Any) -> Any {
+        switch node {
+        case let dict as [String: Any]: return dict.mapValues { replacingNonFiniteNumbers($0) }
+        case let arr as [Any]: return arr.map { replacingNonFiniteNumbers($0) }
+        case let n as NSNumber where CFNumberIsFloatType(n) && !n.doubleValue.isFinite: return NSNull()
+        default: return node
+        }
+    }
+
     /// Serializes `root` and pre-resolves contact names (the Swift `nameLookup` closure runs here, on the caller).
     static func rustBatchInput(
         _ root: Any,
@@ -39,6 +50,7 @@ extension ZaloWireParser {
         isGroupHint: Bool?,
         nameLookup: ((String) -> (name: String, avatar: String)?)?
     ) -> RustBatchInput? {
+        let root = JSONSerialization.isValidJSONObject(root) ? root : replacingNonFiniteNumbers(root)
         guard JSONSerialization.isValidJSONObject(root),
               let data = try? JSONSerialization.data(withJSONObject: root),
               let json = String(data: data, encoding: .utf8) else { return nil }
@@ -133,50 +145,25 @@ extension ZaloWireParser {
         ) else { return nil }
         return rustParseBatch(input)
     }
+}
 
-    /// Same result as `extractBatchEvents`, but the parse and the `ChatMessage` decoding run off the
-    /// caller's actor (only serialization and the name lookup stay on it).
-    @MainActor
-    static func extractBatchEventsAsync(
-        _ root: Any,
+extension ZaloWireParser {
+    /// One raw message (WebSocket / long-poll / history row, phone-sync `rawWire`, migrated zdb row) parsed by
+    /// `olaz-wire` (`parse_wire_event`); `nameLookup` is evaluated up front for the sender and quote-owner uids.
+    static func parseWireMessage(
+        _ raw: [String: Any],
         myUid: String,
-        selfConvId: String? = nil,
-        defaultCmd: UInt16 = 0,
+        cmd: UInt16 = 0,
         fallbackConvId: String? = nil,
         isGroupHint: Bool? = nil,
-        nameLookup: ((String) -> (name: String, avatar: String)?)? = nil
-    ) async -> [ParsedWireEvent] {
-        guard let input = rustBatchInput(
-            root, myUid: myUid, selfConvId: selfConvId, defaultCmd: defaultCmd,
-            fallbackConvId: fallbackConvId, isGroupHint: isGroupHint, nameLookup: nameLookup
-        ) else {
-            return []
-        }
-        return await Task.detached(priority: .userInitiated, operation: { rustParseBatch(input) }).value ?? []
-    }
-
-    /// Typed events of a history page. The core already holds the parsed body, so only the contact-name lookup
-    /// (on the caller's actor) and the typed mapping happen here, no JSON and no dictionary.
-    @MainActor
-    static func historyEventsAsync(
-        _ page: ZaloHistoryPage,
-        myUid: String,
         selfConvId: String? = nil,
-        fallbackConvId: String? = nil,
-        isGroupHint: Bool? = nil,
         nameLookup: ((String) -> (name: String, avatar: String)?)? = nil
-    ) async -> [ParsedWireEvent] {
-        let batch = page.rustBatch
-        var names: [NameEntry] = []
-        if let nameLookup {
-            for uid in page.uids {
-                if let hit = nameLookup(uid) { names.append(NameEntry(uid: uid, name: hit.name, avatar: hit.avatar)) }
-            }
+    ) -> ParsedWireEvent {
+        guard let input = rustBatchInput(raw, myUid: myUid, selfConvId: selfConvId, defaultCmd: cmd,
+                                         fallbackConvId: fallbackConvId, isGroupHint: isGroupHint, nameLookup: nameLookup),
+              let event = try? parseWireEvent(json: input.json, myUid: input.myUid, options: input.options) else {
+            return .ignore
         }
-        let options = WireOptions(
-            cmd: 0, fallbackConvId: fallbackConvId, isGroupHint: isGroupHint, selfConvId: selfConvId, names: names)
-        return await Task.detached(priority: .userInitiated) {
-            parsedEvents(from: batch.events(myUid: myUid, options: options))
-        }.value
+        return parsedEvents(from: [event]).first ?? .ignore
     }
 }

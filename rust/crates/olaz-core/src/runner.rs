@@ -2339,6 +2339,7 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 Effect::FetchHistoryPageApi {
                     conv_id,
                     before_msg_id,
+                    local_msg_ids,
                     count,
                     is_old,
                     purpose,
@@ -2349,9 +2350,15 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
                         let page = if client.is_authenticated() {
-                            api.fetch_history(&conv_id, before_msg_id.as_deref(), count, is_old)
-                                .await
-                                .ok()
+                            api.fetch_history_with(
+                                &conv_id,
+                                before_msg_id.as_deref(),
+                                count,
+                                is_old,
+                                &local_msg_ids,
+                            )
+                            .await
+                            .ok()
                         } else {
                             None
                         };

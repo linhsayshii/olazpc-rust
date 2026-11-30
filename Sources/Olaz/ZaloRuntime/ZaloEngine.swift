@@ -301,7 +301,6 @@ final class ZaloEngine {
     @ObservationIgnored internal var phoneSyncStatusSignal: ZaloMobileSyncEvent?
     @ObservationIgnored internal var pollState = ZaloPollState()
     @ObservationIgnored internal var typingResetTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored internal var pendingDeletedMessages: [String: [ChatMessage]] = [:]
     internal struct PendingLocalReaction {
         let id: UUID
         let convId: String
@@ -357,7 +356,6 @@ final class ZaloEngine {
     @ObservationIgnored internal var cachedActivityRanks: [String: Int64] = [:] { didSet { pushCoreIdentitiesIfRunning() } }
     /// Per-conversation result of the launch preload probe (see `ZaloEngine+HistoryFreshness.swift`).
     @ObservationIgnored internal var historyFreshness: [String: HistoryFreshness] = [:] { didSet { pushCoreHistoryFreshnessIfRunning() } }
-    @ObservationIgnored internal var historyFullRefreshDue = false
     @ObservationIgnored internal var cachedBoardRawTopics: [String: (version: Int64, topics: [String: [String: Any]])] = [:]
 
     @ObservationIgnored internal var webkitMigrateTask: Task<Void, Never>?
@@ -379,20 +377,26 @@ final class ZaloEngine {
     }
 
     /// Strictly side-effect-free initializer so unit tests and previews instantiate safely.
+    /// `dataDirectory` / `useKeychain` default to the real profile and the Keychain; under tests they never reach either
+    /// (`TestEnvironment.storage`).
     init(
-        dataDirectory: URL = ZaloPlatform.defaultUserData,
-        useKeychain: Bool = true,
+        dataDirectory: URL? = nil,
+        useKeychain: Bool? = nil,
         domains: ZaloDomains = ZaloDomains(),
         userDefaultsSuiteName: String? = nil,
         cookieStorage: HTTPCookieStorage = .shared
     ) {
+        let storage = TestEnvironment.storage(dataDirectory: dataDirectory, useKeychain: useKeychain)
+        if storage.redirected {
+            EngineLog.shared.write("test-isolation: ZaloEngine asked for the real profile; using a temp directory, no Keychain")
+        }
         let resolvedDefaults = userDefaultsSuiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
-        self.dataDirectory = dataDirectory
+        self.dataDirectory = storage.dataDirectory
         self.userDefaults = resolvedDefaults
         self.e2eeManager = ZaloE2EEManager(mode: E2EERustMode.resolve(defaults: resolvedDefaults))
         self.sessionClient = ZaloSessionClient(
-            dataDirectory: dataDirectory,
-            useKeychain: useKeychain,
+            dataDirectory: storage.dataDirectory,
+            useKeychain: storage.useKeychain,
             domains: domains,
             userDefaultsSuiteName: userDefaultsSuiteName,
             cookieStorage: cookieStorage
@@ -592,7 +596,6 @@ final class ZaloEngine {
         resetCardState()
         resetCloud()
         resetMedia()
-        pendingDeletedMessages = [:]
         pendingLocalReactions = []
         seenReactionEventIds = []
         seenReactionEventOrder = []
@@ -604,7 +607,6 @@ final class ZaloEngine {
         cachedFriendGlobalIds = [:]
         phoneSyncConvTimestamps = [:]
         historyFreshness = [:]
-        historyFullRefreshDue = false
         isTransferHidden = false
         phoneSyncStatusSignal = nil
         cachedPinnedIds = []
@@ -970,15 +972,6 @@ final class ZaloEngine {
 
     // MARK: - Shared Helpers for Extensions
 
-    /// The list preview of `msg`: `messagePreviewLabel` with its @mentions showing the member's current name (alias first),
-    /// as in the chat.
-    internal func conversationPreviewText(_ msg: ChatMessage) -> String {
-        let label = Self.messagePreviewLabel(msg)
-        guard !msg.mentions.isEmpty, label == msg.text.trimmingCharacters(in: .whitespacesAndNewlines) else { return label }
-        return ChatFormat.renamingMentions(msg.text, mentions: msg.mentions, name: { self.mentionDisplayName($0) })
-            .text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     /// Stored list previews hold the text as sent: redo those that may carry an @mention from the newest stored message.
     internal func refreshMentionPreviews() async {
         guard let core = await ensureCoreEngine() else { return }
@@ -1328,19 +1321,8 @@ final class ZaloEngine {
     @MainActor static var loggedTypingShapes: Set<String> = []
 
     internal func showTyping(convId: String, name: String, onPC: Bool = false) {
-        if let core = coreLifecycle.core {
-            core.showTypingIndicator(convId: convId, name: name, onPc: onPC)
-            return
-        }
-        let status = TypingStatus(name: name, onPC: onPC)
-        if typing[convId] != status { typing[convId] = status }
-        typingResetTasks[convId]?.cancel()
-        typingResetTasks[convId] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(TypingStatus.displaySeconds))
-            guard !Task.isCancelled else { return }
-            self?.typing[convId] = nil
-            self?.typingResetTasks[convId] = nil
-        }
+        guard let core = coreLifecycle.core else { return }
+        core.showTypingIndicator(convId: convId, name: name, onPc: onPC)
     }
 
     internal func persistPollState() async {
@@ -1358,7 +1340,6 @@ final class ZaloEngine {
     }
 
     internal func recordSeenReactionKeys(_ keys: [String]) async {
-        var insertedAny = false
         var trimmedKeys: [String] = []
         for rawKey in keys {
             let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1366,7 +1347,6 @@ final class ZaloEngine {
             trimmedKeys.append(key)
             if seenReactionEventIds.insert(key).inserted {
                 seenReactionEventOrder.append(key)
-                insertedAny = true
             }
         }
         if seenReactionEventOrder.count > 1000 {
@@ -1377,14 +1357,10 @@ final class ZaloEngine {
                 seenReactionEventIds.remove(old)
             }
         }
-        if let core = coreLifecycle.core {
-            if !trimmedKeys.isEmpty {
-                try? await core.recordSeenReactionKeys(keys: trimmedKeys)
-            }
-            return
+        guard let core = coreLifecycle.core else { return }
+        if !trimmedKeys.isEmpty {
+            try? await core.recordSeenReactionKeys(keys: trimmedKeys)
         }
-        guard insertedAny else { return }
-        try? await sqliteStore?.setPreferenceStrings(key: "seenReactionEventIds", value: seenReactionEventOrder)
     }
 
     internal func refreshReactionNames(in targetConvId: String? = nil) {
@@ -1581,189 +1557,27 @@ final class ZaloEngine {
         reactClientId: String = "",
         senderName: String = ""
     ) async {
-        if let core = coreLifecycle.core {
-            let ev: ParsedWireEvent = .reaction(
-                convId: convId,
-                msgId: msgId,
-                cliMsgId: cliMsgId,
-                senderId: senderId,
-                rType: rType,
-                rIcon: rIcon,
-                eventId: eventId,
-                reactClientId: reactClientId,
-                tsMs: nowMs(),
-                seqId: 0,
-                senderName: senderName
-            )
-            _ = try? await core.applyParsedEventsDirect(
-                events: ZaloWireParser.wireEvents(from: [ev]),
-                incrementUnread: false,
-                notifyIncoming: false,
-                persistConversations: true
-            )
-            await waitForMirrorVersion(core.currentVersion())
-            return
-        }
-        guard traceU4Host("apply_remote_reaction", args: [
-            "conv_id": convId,
-            "msg_id": msgId,
-            "cli_msg_id": cliMsgId,
-            "sender_id": senderId,
-            "r_type": rType,
-            "r_icon": rIcon,
-            "event_id": eventId,
-            "react_client_id": reactClientId,
-            "sender_name": senderName,
-        ]) else {
-            return
-        }
-        let trimmedConv = convId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedMsg = msgId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedCli = cliMsgId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedType = rType.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedIcon = rIcon.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedEventId = eventId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedReactCli = reactClientId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedWireSenderName = senderName.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard !trimmedConv.isEmpty,
-              (!trimmedMsg.isEmpty || !trimmedCli.isEmpty),
-              (!trimmedType.isEmpty || !trimmedIcon.isEmpty) else {
-            return
-        }
-
-        let sanitizedConv = ZaloWireParser.isGroupId(trimmedConv)
-            ? trimmedConv
-            : (ZaloWireParser.sanitizeProfileUid(trimmedConv) ?? trimmedConv)
-        let dedupConv = sanitizedConv
-        let targetKey = !trimmedMsg.isEmpty ? trimmedMsg : trimmedCli
-
-        var candidateDedupKeys: [String] = []
-        if !trimmedEventId.isEmpty {
-            candidateDedupKeys.append("\(dedupConv)|\(targetKey)|\(trimmedEventId)|\(trimmedType)")
-        }
-        if !trimmedReactCli.isEmpty {
-            if !trimmedMsg.isEmpty {
-                candidateDedupKeys.append("\(dedupConv)|\(trimmedMsg)|cli:\(trimmedReactCli)|\(trimmedType)")
-            }
-            if !trimmedCli.isEmpty && trimmedCli != trimmedMsg {
-                candidateDedupKeys.append("\(dedupConv)|\(trimmedCli)|cli:\(trimmedReactCli)|\(trimmedType)")
-            }
-        }
-        if candidateDedupKeys.contains(where: { seenReactionEventIds.contains($0) }) {
-            return
-        }
-        await recordSeenReactionKeys(candidateDedupKeys)
-
-        let myUid = profile?.userId ?? ""
-        let sanitizedMyUid = ZaloWireParser.sanitizeProfileUid(myUid) ?? ZaloWireParser.stripUserPrefix(myUid)
-        let cleanSender = ZaloWireParser.stripUserPrefix(senderId)
-        if cleanSender == "-1" { return }
-        let sanitizedSender = ZaloWireParser.sanitizeProfileUid(cleanSender)
-        let isMe = (!myUid.isEmpty && (cleanSender == myUid || sanitizedSender == sanitizedMyUid))
-            || cleanSender == "0"
-            || cleanSender.isEmpty
-
-        if !isMe {
-            let canonicalActor = sanitizedSender ?? cleanSender
-            if !canonicalActor.isEmpty,
-               !trimmedWireSenderName.isEmpty,
-               trimmedWireSenderName != ReactionDetail.unknownName,
-               trimmedWireSenderName != canonicalActor {
-                let existing = lookupPersonInfo(canonicalActor)
-                if existing == nil || existing?.name.isEmpty == true || existing?.name == canonicalActor {
-                    let existingAvatar = existing?.avatar ?? cachedProfiles[canonicalActor]?.avatar ?? ""
-                    cachedProfiles[canonicalActor] = ZaloWebKitMigrator.CachedProfile(name: trimmedWireSenderName, avatar: existingAvatar)
-                }
-            }
-        }
-
-        let now = Date(timeIntervalSince1970: Double(nowMs()) / 1000.0)
-        pendingLocalReactions.removeAll { now.timeIntervalSince($0.createdAt) > 20 }
-        if isMe, let matchIdx = pendingLocalReactions.firstIndex(where: { pending in
-            guard pending.convId == trimmedConv || pending.convId == sanitizedConv else { return false }
-            let msgMatches = (!trimmedMsg.isEmpty && (pending.msgId == trimmedMsg || pending.cliMsgId == trimmedMsg))
-                || (!trimmedCli.isEmpty && (pending.msgId == trimmedCli || pending.cliMsgId == trimmedCli))
-            guard msgMatches else { return false }
-            if !trimmedReactCli.isEmpty && pending.reactClientId == trimmedReactCli {
-                return true
-            }
-            return pending.rType == trimmedType
-        }) {
-            pendingLocalReactions.remove(at: matchIdx)
-            return
-        }
-
-        func matchesMessage(_ m: ChatMessage) -> Bool {
-            if !trimmedMsg.isEmpty && (m.id == trimmedMsg || m.clientId == trimmedMsg) {
-                return true
-            }
-            if !trimmedCli.isEmpty && (m.id == trimmedCli || m.clientId == trimmedCli) {
-                return true
-            }
-            return false
-        }
-
-        let memoryConvKey: String? = {
-            if messages[trimmedConv]?.contains(where: matchesMessage) == true { return trimmedConv }
-            if sanitizedConv != trimmedConv, messages[sanitizedConv]?.contains(where: matchesMessage) == true { return sanitizedConv }
-            return nil
-        }()
-
-        if let convKey = memoryConvKey,
-           var list = messages[convKey],
-           let idx = list.firstIndex(where: matchesMessage) {
-            var msg = list[idx]
-            Self.mutateReactions(
-                &msg.reactions,
-                actorUid: cleanSender,
-                myUid: myUid,
-                isMe: isMe,
-                rType: trimmedType,
-                rIcon: trimmedIcon,
-                allowDuplicateSameUser: !trimmedEventId.isEmpty,
-                nameLookup: { [weak self] uid in
-                    self?.lookupPersonInfo(uid)?.name ?? ""
-                }
-            )
-            list[idx] = msg
-            messages[convKey] = list
-            coreLifecycle.core?.writeThroughUpsertMessage(msg: ChatMessageRecord(message: msg), replacingClientId: nil)
-            if let stored = ZaloWireParser.encodeChatMessage(msg) {
-                try? await sqliteStore?.saveMessages([stored], preserveExistingReactions: false)
-            }
-            return
-        }
-
-        if let store = sqliteStore {
-            let convCandidates = (sanitizedConv == trimmedConv) ? [trimmedConv] : [trimmedConv, sanitizedConv]
-            var storedRow: DecodedMessageRow?
-            for candidateConv in convCandidates where storedRow == nil {
-                if !trimmedMsg.isEmpty {
-                    storedRow = try? await store.decodedMessage(convId: candidateConv, idOrClientId: trimmedMsg)
-                }
-                if storedRow == nil && !trimmedCli.isEmpty {
-                    storedRow = try? await store.decodedMessage(convId: candidateConv, idOrClientId: trimmedCli)
-                }
-            }
-            if var decoded = storedRow?.message {
-                Self.mutateReactions(
-                    &decoded.reactions,
-                    actorUid: cleanSender,
-                    myUid: myUid,
-                    isMe: isMe,
-                    rType: trimmedType,
-                    rIcon: trimmedIcon,
-                    allowDuplicateSameUser: !trimmedEventId.isEmpty,
-                    nameLookup: { [weak self] uid in
-                        self?.lookupPersonInfo(uid)?.name ?? ""
-                    }
-                )
-                if let updated = ZaloWireParser.encodeChatMessage(decoded) {
-                    try? await store.saveMessages([updated], preserveExistingReactions: false)
-                }
-            }
-        }
+        guard let core = coreLifecycle.core else { return }
+        let ev: ParsedWireEvent = .reaction(
+            convId: convId,
+            msgId: msgId,
+            cliMsgId: cliMsgId,
+            senderId: senderId,
+            rType: rType,
+            rIcon: rIcon,
+            eventId: eventId,
+            reactClientId: reactClientId,
+            tsMs: nowMs(),
+            seqId: 0,
+            senderName: senderName
+        )
+        _ = try? await core.applyParsedEventsDirect(
+            events: ZaloWireParser.wireEvents(from: [ev]),
+            incrementUnread: false,
+            notifyIncoming: false,
+            persistConversations: true
+        )
+        await waitForMirrorVersion(core.currentVersion())
     }
 
     @discardableResult
@@ -1774,88 +1588,16 @@ final class ZaloEngine {
         updateConversationPreview: Bool = true,
         persistConversations: Bool = true
     ) async -> ConvPreviewOverrideRecord? {
-        if let core = coreLifecycle.core {
-            let ev: ParsedWireEvent = .undo(convId: convId, msgId: msgId, cliMsgId: cliMsgId)
-            _ = try? await core.applyParsedEventsDirect(
-                events: ZaloWireParser.wireEvents(from: [ev]),
-                incrementUnread: false,
-                notifyIncoming: false,
-                persistConversations: updateConversationPreview && persistConversations
-            )
-            await waitForMirrorVersion(core.currentVersion())
-            return nil
-        }
-        guard traceU4Host("apply_remote_recall", args: [
-            "conv_id": convId,
-            "msg_id": msgId,
-            "cli_msg_id": cliMsgId,
-        ]) else {
-            return nil
-        }
-        let targetId = !msgId.isEmpty ? msgId : cliMsgId
-        guard !convId.isEmpty, !targetId.isEmpty else { return nil }
-
-        var foundInMemory = false
-        var recalledLast: (targetDateMs: Int64, fromMe: Bool)?
-        if var list = messages[convId],
-           let idx = list.firstIndex(where: {
-               (!msgId.isEmpty && ($0.id == msgId || $0.clientId == msgId))
-                   || (!cliMsgId.isEmpty && ($0.clientId == cliMsgId || $0.id == cliMsgId))
-           }) {
-            foundInMemory = true
-            let recalledId = list[idx].id
-            let wasLast = (idx == list.count - 1)
-            let msgDateMs = Int64((list[idx].date.timeIntervalSince1970 * 1000).rounded())
-            let msgFromMe = list[idx].isMine
-
-            list[idx].kind = .recalled
-            list[idx].text = ""
-            list[idx].reactions = []
-            list[idx].quote = nil
-            list[idx].cardButtons = []
-            list[idx].menu.recall = false
-            list[idx].menu.forward = .hidden
-            list[idx].menu.pin = false
-            list[idx].menu.star = nil
-            list[idx].menu.starred = false
-            messages[convId] = list
-            coreLifecycle.core?.writeThroughUpsertMessage(msg: ChatMessageRecord(message: list[idx]), replacingClientId: nil)
-
-            if cachedStarredIds.remove(recalledId) != nil {
-                try? await sqliteStore?.setPreferenceStrings(key: "starredIds", value: Array(cachedStarredIds))
-            }
-
-            if wasLast {
-                recalledLast = (msgDateMs, msgFromMe)
-            }
-        }
-
-        try? await sqliteStore?.markRecalled(convId: convId, id: targetId, cliMsgId: cliMsgId)
-
-        if !foundInMemory,
-           let latest = try? await sqliteStore?.messages(convId: convId, limit: 1).last,
-           latest.kindTag == "recalled",
-           (latest.id == targetId
-               || latest.clientId == targetId
-               || (!cliMsgId.isEmpty && (latest.id == cliMsgId || latest.clientId == cliMsgId))) {
-            recalledLast = (latest.tsMs, latest.isMine)
-        }
-
-        let override: ConvPreviewOverrideRecord? = recalledLast.map { targetMs, fromMe in
-            ConvPreviewOverrideRecord(
-                convId: convId,
-                targetDateMs: targetMs,
-                preview: ConversationPreviewRecord(
-                    text: "Tin nhắn đã được thu hồi",
-                    dateMs: targetMs,
-                    fromMe: fromMe
-                )
-            )
-        }
-        if updateConversationPreview, let override {
-            await commitPreviewOverrideToCore(override, persistConversations: persistConversations)
-        }
-        return override
+        guard let core = coreLifecycle.core else { return nil }
+        let ev: ParsedWireEvent = .undo(convId: convId, msgId: msgId, cliMsgId: cliMsgId)
+        _ = try? await core.applyParsedEventsDirect(
+            events: ZaloWireParser.wireEvents(from: [ev]),
+            incrementUnread: false,
+            notifyIncoming: false,
+            persistConversations: updateConversationPreview && persistConversations
+        )
+        await waitForMirrorVersion(core.currentVersion())
+        return nil
     }
 
     @discardableResult
@@ -1866,119 +1608,16 @@ final class ZaloEngine {
         updateConversationPreview: Bool = true,
         persistConversations: Bool = true
     ) async -> ConvPreviewOverrideRecord? {
-        if let core = coreLifecycle.core {
-            let ev: ParsedWireEvent = .delete(convId: convId, msgId: msgId, cliMsgId: cliMsgId)
-            _ = try? await core.applyParsedEventsDirect(
-                events: ZaloWireParser.wireEvents(from: [ev]),
-                incrementUnread: false,
-                notifyIncoming: false,
-                persistConversations: updateConversationPreview && persistConversations
-            )
-            await waitForMirrorVersion(core.currentVersion())
-            return nil
-        }
-        guard traceU4Host("apply_remote_delete", args: [
-            "conv_id": convId,
-            "msg_id": msgId,
-            "cli_msg_id": cliMsgId,
-        ]) else {
-            return nil
-        }
-        let targetId = !msgId.isEmpty ? msgId : cliMsgId
-        guard !convId.isEmpty, !targetId.isEmpty else { return nil }
-
-        var deletedTsMs: Int64?
-        var memLatest: ConversationPreviewRecord?
-        if var list = messages[convId] {
-            for m in list where
-                m.id == targetId
-                || m.clientId == targetId
-                || (!cliMsgId.isEmpty && (m.id == cliMsgId || m.clientId == cliMsgId)) {
-                let ts = Int64((m.date.timeIntervalSince1970 * 1000).rounded())
-                deletedTsMs = deletedTsMs.map { max($0, ts) } ?? ts
-            }
-            let removedIds = list.filter {
-                $0.id == targetId
-                    || $0.clientId == targetId
-                    || (!cliMsgId.isEmpty && ($0.id == cliMsgId || $0.clientId == cliMsgId))
-            }.map(\.id)
-            list.removeAll {
-                $0.id == targetId
-                    || $0.clientId == targetId
-                    || (!cliMsgId.isEmpty && ($0.id == cliMsgId || $0.clientId == cliMsgId))
-            }
-            messages[convId] = list
-            if !removedIds.isEmpty {
-                coreLifecycle.core?.writeThroughRemoveMessages(convId: convId, ids: removedIds)
-            }
-            if let last = list.last {
-                memLatest = ConversationPreviewRecord(
-                    text: Self.messagePreviewLabel(last),
-                    dateMs: Int64((last.date.timeIntervalSince1970 * 1000).rounded()),
-                    fromMe: last.isMine
-                )
-            }
-        }
-
-        if deletedTsMs == nil {
-            if let existing = try? await sqliteStore?.message(convId: convId, idOrClientId: targetId) {
-                deletedTsMs = existing.tsMs
-            } else if !cliMsgId.isEmpty,
-                      let existing = try? await sqliteStore?.message(convId: convId, idOrClientId: cliMsgId) {
-                deletedTsMs = existing.tsMs
-            }
-        }
-
-
-        try? await sqliteStore?.deleteMessage(convId: convId, id: targetId)
-        if !cliMsgId.isEmpty, cliMsgId != targetId {
-            try? await sqliteStore?.deleteMessage(convId: convId, id: cliMsgId)
-        }
-
-        var storeLatest: ConversationPreviewRecord?
-        if let row = try? await sqliteStore?.messages(convId: convId, limit: 1).last {
-            if let decoded = ZaloWireParser.decodeStoredMessage(row) {
-                storeLatest = ConversationPreviewRecord(
-                    text: Self.messagePreviewLabel(decoded),
-                    dateMs: Int64((decoded.date.timeIntervalSince1970 * 1000).rounded()),
-                    fromMe: decoded.isMine
-                )
-            } else {
-                let text = row.kindTag == "recalled" ? "Tin nhắn đã được thu hồi" : row.text
-                storeLatest = ConversationPreviewRecord(
-                    text: text,
-                    dateMs: row.tsMs,
-                    fromMe: row.isMine
-                )
-            }
-        }
-
-        guard let targetMs = deletedTsMs else { return nil }
-        let bestRemaining: ConversationPreviewRecord? = {
-            switch (memLatest, storeLatest) {
-            case let (a?, b?):
-                return (a.dateMs ?? 0) >= (b.dateMs ?? 0) ? a : b
-            case let (a?, nil):
-                return a
-            case let (nil, b?):
-                return b
-            case (nil, nil):
-                return nil
-            }
-        }()
-        if let remDate = bestRemaining?.dateMs, remDate > targetMs {
-            return nil
-        }
-
-        let override = ConvPreviewOverrideRecord(
-            convId: convId,
-            targetDateMs: targetMs,
-            preview: bestRemaining
+        guard let core = coreLifecycle.core else { return nil }
+        let ev: ParsedWireEvent = .delete(convId: convId, msgId: msgId, cliMsgId: cliMsgId)
+        _ = try? await core.applyParsedEventsDirect(
+            events: ZaloWireParser.wireEvents(from: [ev]),
+            incrementUnread: false,
+            notifyIncoming: false,
+            persistConversations: updateConversationPreview && persistConversations
         )
-        if updateConversationPreview {
-            await commitPreviewOverrideToCore(override, persistConversations: persistConversations)
-        }
-        return override
+        await waitForMirrorVersion(core.currentVersion())
+        return nil
     }
 
     nonisolated static func listOrder(_ conversations: [ConversationSummary]) -> [ConversationSummary] {

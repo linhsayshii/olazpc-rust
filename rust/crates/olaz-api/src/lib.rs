@@ -25,6 +25,7 @@ mod contacts;
 mod conversations;
 mod e2ee;
 mod error;
+mod features;
 mod global_ids;
 mod group_polls;
 mod groups;
@@ -57,10 +58,15 @@ pub use conversations::{
     received_friend_request_rows,
 };
 pub use e2ee::{
-    E2eeListParams, build_e2ee_ext_json, build_e2ee_list_param_entry,
-    build_e2ee_message_request_payload, extract_e2ee_send_response,
+    E2EE_MSG_COMPAT_VERSION, E2EE_MSG_VERSION, E2eeListParams, build_e2ee_ext_json,
+    build_e2ee_list_param_entry, build_e2ee_message_request_payload, extract_e2ee_send_response,
 };
 pub use error::ApiError;
+pub use features::{
+    GifRow, PRIVACY_KEYS, QuickMessageRow, gif_data_shape, gif_send_request, group_note_payload,
+    parse_gif_row, parse_gif_rows, parse_privacy_settings, parse_quick_messages, privacy_value,
+    quick_message_payload, report_payload,
+};
 pub use messaging::{
     CallSpec, ReactionParams, ReactionRequestSpec, RecallParams, SendContactCardParams,
     SendTextArgs, SendTextParams, build_reaction_request, build_recall_message_request,

@@ -171,19 +171,13 @@ extension ZaloEngine {
               let jsonText = String(data: data, encoding: .utf8) else {
             return
         }
-        if let core = coreLifecycle.core {
-            core.handleContactsState(stateJson: jsonText)
-            trackContactsTask { [weak self] in
-                guard let self else { return }
-                if let v = try? await core.settle() {
-                    await self.waitForMirrorVersion(v)
-                }
+        guard let core = coreLifecycle.core else { return }
+        core.handleContactsState(stateJson: jsonText)
+        trackContactsTask { [weak self] in
+            guard let self else { return }
+            if let v = try? await core.settle() {
+                await self.waitForMirrorVersion(v)
             }
-            return
-        }
-        guard let json = state["contacts"] as? [String: Any] else { return }
-        if let count = (json["pendingRequestCount"] as? NSNumber)?.intValue {
-            contacts.pendingRequestCount = max(0, count)
         }
     }
 

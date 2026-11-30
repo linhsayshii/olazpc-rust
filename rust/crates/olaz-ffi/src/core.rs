@@ -3528,6 +3528,14 @@ pub struct CoreEngine {
     shared_store: SharedStoreSlot,
 }
 
+impl CoreEngine {
+    /// The shared `ZaloApi` (one client-id counter with the core) for the off-actor feature commands
+    /// (`features.rs`, ADR-033).
+    pub(crate) fn shared_api_client(&self) -> Arc<olaz_api::ZaloApi<ReqwestTransport>> {
+        Arc::clone(self.runner.api())
+    }
+}
+
 #[uniffi::export]
 impl CoreEngine {
     /// Starts the `olaz-core` actor on the shared tokio runtime.

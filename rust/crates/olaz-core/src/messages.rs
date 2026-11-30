@@ -925,6 +925,9 @@ pub enum SenderResolveFollowup {
 pub struct MessagesState {
     pub windows: HashMap<String, Vec<ChatMessage>>,
     pub has_more_history: HashMap<String, bool>,
+    /// Cloud conversations (groups, "Cloud của tôi"): the server's `lastMsgId` of the last page, where the next
+    /// older page starts (official `_getMoreMsgFromCloud` pages from it).
+    pub history_cursor: HashMap<String, String>,
     pub history_ticks: HashMap<String, u64>,
     pub history_freshness: HashMap<String, HistoryFreshness>,
     pub history_full_refresh_due: bool,
@@ -1075,6 +1078,7 @@ impl MessagesState {
             self.record_window_op(conv_id.to_owned(), PendingWindowOp::Remove);
         }
         let meta_removed = self.has_more_history.remove(conv_id).is_some();
+        self.history_cursor.remove(conv_id);
         (win_removed, meta_removed)
     }
 
@@ -1298,13 +1302,19 @@ impl MessagesState {
     }
 
     /// Applies Pass 1 of `fetchAndMergeHistory` (`open` / `load_older`) into `conv_id`'s window,
-    /// updating `history_freshness` (when `before_msg_id.is_none()`) and `has_more_history`.
+    /// updating `history_freshness` (when `before_msg_id.is_none()`) and `has_more_history`
+    /// (`server_has_more` is the page's `hasMore`, when it has one: `true` keeps paging even on a short page).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "One page's inputs, matching `fetchAndMergeHistory` Pass 1 field for field"
+    )]
     pub fn apply_history_page_pass1(
         &mut self,
         conv_id: &str,
         events: &[ParsedWireEvent],
         before_msg_id: Option<&str>,
         count: usize,
+        server_has_more: Option<bool>,
         self_conv_id: Option<&str>,
         snap: &IdentitySnapshot,
     ) -> HistoryPagePass1Outcome {
@@ -1346,8 +1356,12 @@ impl MessagesState {
         let is_grp = is_group_id(conv_id);
         let is_self_cloud = Some(conv_id) == self_conv_id;
         let window_len = self.windows.get(conv_id).map_or(0, Vec::len);
+        // More history when the server says so (official `getCloudMessage` pages on `hasMore`) or the page was
+        // at least half full (the recorded rule: `getrecentv2` can answer `hasMore: 0` on a full recent page).
+        let more =
+            server_has_more == Some(true) || total_parsed_threshold(total_parsed_messages, count);
         if is_grp || is_self_cloud {
-            if total_parsed_threshold(total_parsed_messages, count) {
+            if more {
                 if self.has_more_history.insert(conv_id.to_owned(), true) != Some(true) {
                     meta_changed = true;
                 }
@@ -2653,6 +2667,45 @@ pub fn serialize_cached_groups_json(groups: &BTreeMap<String, CachedGroup>) -> O
 #[must_use]
 pub fn numeric_msg_cursor(msg_id: &str) -> Option<String> {
     msg_id.parse::<i64>().ok().map(|n| n.to_string())
+}
+
+/// A message id the server knows: numeric and not the message's own client id (a message sent from this
+/// device keeps its client id as id until the server id arrives; official `isFakeId`).
+#[must_use]
+pub fn server_msg_id(msg: &ChatMessage) -> Option<u64> {
+    if msg.id == msg.client_id {
+        return None;
+    }
+    msg.id.parse::<u64>().ok()
+}
+
+impl MessagesState {
+    /// Where the next older page of a cloud conversation starts: the older of the server's last `lastMsgId`
+    /// and the oldest server id on screen. `None` when only client ids are on screen, never a client id.
+    #[must_use]
+    pub fn cloud_history_cursor(&self, conv_id: &str) -> Option<String> {
+        let on_screen = self
+            .windows
+            .get(conv_id)
+            .and_then(|l| l.iter().filter_map(server_msg_id).min());
+        let remembered = self
+            .history_cursor
+            .get(conv_id)
+            .and_then(|c| c.parse::<u64>().ok());
+        match (on_screen, remembered) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+        .map(|n| n.to_string())
+    }
+
+    /// Remembers a cloud page's `lastMsgId` as the next older cursor (ignores `""` / `"0"`).
+    pub fn remember_history_cursor(&mut self, conv_id: &str, last_msg_id: &str) {
+        if last_msg_id.parse::<u64>().is_ok_and(|n| n > 0) {
+            self.history_cursor
+                .insert(conv_id.to_owned(), last_msg_id.to_owned());
+        }
+    }
 }
 
 #[cfg(test)]

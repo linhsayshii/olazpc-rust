@@ -239,23 +239,6 @@ enum ChatFileResolver {
 }
 
 extension ZaloEngine {
-    internal func findMessageForMedia(conversationId: String, messageId: String) async -> ChatMessage? {
-        if !conversationId.isEmpty,
-           let mem = self.messages[conversationId]?.first(where: { $0.id == messageId }) {
-            return mem
-        }
-        if !conversationId.isEmpty,
-           let store = self.sqliteStore,
-           let row = try? await store.decodedMessage(convId: conversationId, idOrClientId: messageId) {
-            return row.message
-        }
-        for list in self.messages.values {
-            if let hit = list.first(where: { $0.id == messageId }) {
-                return hit
-            }
-        }
-        return nil
-    }
 
     internal nonisolated static func mediaExtension(for container: CloudContainer, fallbackKind: MediaKind) -> String {
         switch container {

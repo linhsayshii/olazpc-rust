@@ -44,6 +44,7 @@ mod conversations;
 mod core;
 mod crypto;
 mod error;
+mod features;
 mod groups;
 mod http;
 mod identity;

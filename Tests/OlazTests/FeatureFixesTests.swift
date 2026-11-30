@@ -237,113 +237,6 @@ import Testing
         #expect(header("vote", from: "0") == "Bạn tham gia cuộc bình chọn: Họp lúc mấy giờ")
     }
 
-    @Test @MainActor func recallEnforces24hGuardAndApplyRemoteRecallUpdatesBubbleSQLiteAndPreview() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-recall-engine-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer {
-            CardActionCenter.shared.reset()
-            try? FileManager.default.removeItem(at: root)
-        }
-
-        let engine = ZaloEngine(dataDirectory: root, useKeychain: false)
-        let store = try ZaloSQLiteStore(path: root.appendingPathComponent("history.sqlite3").path)
-        engine.sqliteStore = store
-
-        let oldMsg = ChatMessage(
-            id: "srv_old",
-            conversationId: "200",
-            senderId: "100",
-            senderName: "Bạn",
-            senderAvatar: nil,
-            isMine: true,
-            kind: .text,
-            text: "Quá 24h",
-            date: Date(timeIntervalSinceNow: -90_000),
-            status: .sent,
-            quote: nil,
-            reactions: [],
-            isE2EE: false,
-            clientId: "cli_old"
-        )
-        CardActionCenter.shared.reset()
-        await engine.performRecall(oldMsg)
-        #expect(CardActionCenter.shared.notice?.text == "Bạn chỉ có thể thu hồi tin nhắn đã gửi trong vòng 24 giờ.")
-
-        let freshMsg = ChatMessage(
-            id: "srv_fresh",
-            conversationId: "200",
-            senderId: "100",
-            senderName: "Bạn",
-            senderAvatar: nil,
-            isMine: true,
-            kind: .text,
-            text: "Tin mới gửi",
-            date: Date(),
-            status: .sent,
-            quote: ChatMessage.Quote(senderName: "An", text: "Trước đó"),
-            reactions: [ChatMessage.Reaction(icon: ReactionIcon(type: "like", key: "like", emoji: "👍", image: ""), count: 1, includesMe: true)],
-            isE2EE: false,
-            cardButtons: [CardButton(ref: "b1", label: "Btn", enabled: true)],
-            suggestsStickers: false,
-            menu: MessageMenu(json: ["forward": "ok", "recall": true, "delete": "forMe", "pin": true, "star": "star", "starred": true]),
-            clientId: "cli_fresh"
-        )
-        engine.messages["200"] = [freshMsg]
-        engine.conversations = [
-            ZaloEngine.ConversationSummary(
-                id: "200",
-                isGroup: false,
-                name: "An",
-                avatar: nil,
-                pinned: false,
-                members: 0,
-                unread: 0,
-                preview: .init(text: "Tin mới gửi", date: freshMsg.date, fromMe: true)
-            )
-        ]
-        if let stored = ZaloWireParser.encodeChatMessage(freshMsg) {
-            try await store.saveMessages([stored])
-        }
-
-        await engine.applyRemoteRecall(convId: "200", msgId: "", cliMsgId: "cli_fresh")
-        let updated = try #require(engine.messages["200"]?.first)
-        #expect(updated.kind == .recalled)
-        #expect(updated.text.isEmpty)
-        #expect(updated.reactions.isEmpty)
-        #expect(updated.quote == nil)
-        #expect(updated.cardButtons.isEmpty)
-        #expect(updated.menu.recall == false)
-        #expect(updated.menu.forward == .hidden)
-        #expect(engine.conversations.first?.preview?.text == "Tin nhắn đã được thu hồi")
-
-        let storedAfter = try #require(try await store.message(convId: "200", idOrClientId: "srv_fresh"))
-        #expect(storedAfter.kindTag == "recalled")
-    }
-
-    @Test func extractE2EESendResponseReadsMinGlobalMsgIdAndTimestamp() {
-        let direct = ZaloSessionClient.extractE2EESendResponse([
-            "error_code": 0,
-            "data": [
-                "clientId": "1700000100001",
-                "minGlobalMsgId": "9000000001001",
-                "ts": 1_700_000_100_005
-            ]
-        ])
-        #expect(direct.msgId == "9000000001001")
-        #expect(direct.tsMs == 1_700_000_100_005)
-
-        let nested = ZaloSessionClient.extractE2EESendResponse([
-            "data": [
-                "data": [
-                    "minGlobalMsgId": "9000000001002",
-                    "ts": 1_700_000_200
-                ]
-            ]
-        ])
-        #expect(nested.msgId == "9000000001002")
-        #expect(nested.tsMs == 1_700_000_200_000)
-    }
-
     @Test @MainActor func temporaryClientIdRowUpgradesOnE2EELockedEchoInMemoryAndSQLite() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-e2ee-upgrade-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -481,31 +374,6 @@ import Testing
         #expect(rows.first?.text == "Tin nhắn E2EE vừa gửi")
         #expect(rows.first?.status == "sent")
 
-        let ids = await engine.resolveServerAndClientIds(for: try #require(mem.first))
-        #expect(ids.msgId == srvId)
-        #expect(ids.cliMsgId == cliId)
-    }
-
-    @Test func findServerMsgIdExtractsServerIdMatchingClientId() {
-        let payload: [String: Any] = [
-            "data": [
-                "msgs": [
-                    ["msgId": "9000000001011", "cliMsgId": "1700000100000"],
-                    ["msgId": "9000000001012", "cliMsgId": "1700000100001"]
-                ]
-            ]
-        ]
-        #expect(ZaloEngine.findServerMsgId(in: payload, matchingClientId: "1700000100001") == "9000000001012")
-        #expect(ZaloEngine.findServerMsgId(in: payload, matchingClientId: "9999999999") == nil)
-
-        let preloadNested: [String: Any] = [
-            "data": [
-                "msgs": [
-                    "3000101_0": #"[{"msgId":"9000000001013","cliMsgId":"1700000100002"}]"#
-                ]
-            ]
-        ]
-        #expect(ZaloEngine.findServerMsgId(in: preloadNested, matchingClientId: "1700000100002") == "9000000001013")
     }
 }
 
@@ -531,165 +399,6 @@ import Testing
         #expect(throws: ZaloCryptoError.self) {
             _ = try ZaloCrypto.decodeCloudAES(base64Key: key16, base64Cipher: Data(repeating: 1, count: 16).base64EncodedString())
         }
-    }
-
-    @Test func parseCloudUsageSnapshotHandlesFreePaidGraceAndAfterGracePlans() {
-        let freeSnap = ZaloSessionClient.parseCloudUsageSnapshot(
-            usagePayload: [
-                "plan": -1,
-                "quota": 1_073_741_824,
-                "usage": 38_080_000_000,
-                "service_usage": [
-                    "cloud_media": 38_000_000_000,
-                    "message_backup": 30_000_000,
-                    "my_cloud": 50_000_000
-                ]
-            ],
-            settingsPayload: ["opt_in": 2, "enable_offload": 0, "cloud_media_file_size_limit": 0],
-            infoPayload: nil,
-            familyUsagePayload: nil,
-            myUid: "100"
-        )
-        #expect(freeSnap?.planKind == .free)
-        #expect(freeSnap?.planName == "Cloud của tôi")
-        #expect(freeSnap?.quota == 1_073_741_824)
-        #expect(freeSnap?.usage == 50_000_000)
-        #expect(freeSnap?.myCloud == 50_000_000)
-        #expect(freeSnap?.cloudMedia == 0)
-        #expect(freeSnap?.messageBackup == 0)
-        #expect(freeSnap?.backupMedia == false)
-        #expect(freeSnap?.backupMyCloud == true)
-        #expect(freeSnap?.fileLimit == Int64(100 * 1_048_576))
-
-        let paidSnap = ZaloSessionClient.parseCloudUsageSnapshot(
-            usagePayload: [
-                "plan": 0,
-                "quota": 107_374_182_400,
-                "usage": 12_500_000_000,
-                "service_usage": [
-                    "cloud_media": 10_000_000_000,
-                    "message_backup": 500_000_000,
-                    "my_cloud": 2_000_000_000
-                ]
-            ],
-            settingsPayload: ["opt_in": 7, "enable_offload": 1, "cloud_media_file_size_limit": 2_147_483_648],
-            infoPayload: [
-                "package_name": "zCloud Tiêu chuẩn",
-                "subscription_info": [
-                    "expire_time": 1_800_000_000_000,
-                    "cancelled_renew": false,
-                    "auto_renew_product_id": "zap-z8559d3p",
-                    "duration_months": 12
-                ]
-            ],
-            familyUsagePayload: [
-                ["uid": "100", "usage": 12_500_000_000],
-                ["uid": "201", "usage": 3_000_000_000],
-                ["uid": "202", "usage": 1_000_000_000]
-            ],
-            myUid: "100"
-        )
-        #expect(paidSnap?.planKind == .paid)
-        #expect(paidSnap?.planName == "zCloud Tiêu chuẩn")
-        #expect(paidSnap?.usage == 12_500_000_000)
-        #expect(paidSnap?.cloudMedia == 10_000_000_000)
-        #expect(paidSnap?.messageBackup == 500_000_000)
-        #expect(paidSnap?.myCloud == 2_000_000_000)
-        #expect(paidSnap?.family == 4_000_000_000)
-        #expect(paidSnap?.backupMedia == true)
-        #expect(paidSnap?.backupMessages == true)
-        #expect(paidSnap?.enableOffload == true)
-        #expect(paidSnap?.autoRenew == true)
-        #expect(paidSnap?.months == 12)
-        #expect(paidSnap?.fileLimit == 2_147_483_648)
-
-        let graceSnap = ZaloSessionClient.parseCloudUsageSnapshot(
-            usagePayload: [
-                "plan": 100,
-                "quota": 107_374_182_400,
-                "usage": 5_000_000_000,
-                "service_usage": ["cloud_media": 4_000_000_000, "my_cloud": 1_000_000_000]
-            ],
-            settingsPayload: nil,
-            infoPayload: nil,
-            familyUsagePayload: nil,
-            myUid: "100"
-        )
-        #expect(graceSnap?.planKind == .grace)
-        #expect(graceSnap?.usage == 5_000_000_000)
-
-        let afterGraceSnap = ZaloSessionClient.parseCloudUsageSnapshot(
-            usagePayload: [
-                "plan": 69,
-                "quota": 1_073_741_824,
-                "usage": 39_000_000_000,
-                "service_usage": ["cloud_media": 38_990_000_000, "my_cloud": 10_000_000]
-            ],
-            settingsPayload: nil,
-            infoPayload: nil,
-            familyUsagePayload: nil,
-            myUid: "100"
-        )
-        #expect(afterGraceSnap?.planKind == .afterGrace)
-        #expect(afterGraceSnap?.usage == 10_000_000)
-        #expect(afterGraceSnap?.cloudMedia == 0)
-    }
-
-    @Test @MainActor func offlineFreeFallbackCountsOnlyMyCloudWhileKeepingMediaStats() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-cloud-free-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let engine = ZaloEngine(dataDirectory: root, useKeychain: false)
-        let store = try ZaloSQLiteStore(path: root.appendingPathComponent("history.sqlite3").path)
-        engine.sqliteStore = store
-        var acc = ZaloLoginAccount()
-        acc.userId = "100"
-        acc.send2MeId = "999"
-        await engine.applyAccountProfile(acc)
-
-        let mOther = ChatMessage(
-            id: "m_other",
-            conversationId: "101",
-            senderId: "101",
-            senderName: "An",
-            senderAvatar: nil,
-            isMine: false,
-            kind: .file(name: "Archive.zip", size: 5_000_000_000, url: nil),
-            text: "Archive.zip",
-            date: Date(timeIntervalSince1970: 10),
-            status: .sent,
-            quote: nil,
-            reactions: [],
-            isE2EE: false
-        )
-        let mCloud = ChatMessage(
-            id: "m_cloud",
-            conversationId: "999",
-            senderId: "100",
-            senderName: "Cloud của tôi",
-            senderAvatar: nil,
-            isMine: true,
-            kind: .file(name: "Doc.pdf", size: 4_000_000, url: nil),
-            text: "Doc.pdf",
-            date: Date(timeIntervalSince1970: 20),
-            status: .sent,
-            quote: nil,
-            reactions: [],
-            isE2EE: false
-        )
-        try await store.saveMessages([
-            try #require(ZaloWireParser.encodeChatMessage(mOther)),
-            try #require(ZaloWireParser.encodeChatMessage(mCloud))
-        ])
-
-        await engine.performRefreshCloud()
-        #expect(engine.cloud.media.file == 5_000_000_000)
-        #expect(engine.cloud.myCloudTypes.file == 4_000_000)
-        #expect(engine.cloud.plan?.kind == .free)
-        #expect(engine.cloud.plan?.usage == 4_000_000)
-        #expect(engine.cloud.plan?.myCloud == 4_000_000)
-        #expect(engine.cloud.plan?.cloudMedia == 0)
     }
 }
 
@@ -759,7 +468,7 @@ import Testing
         #expect(parsed["fileExt"] as? String == "pdf")
         #expect(parsed["fileSize"] as? Int == 4096)
 
-        let entry = ZaloSessionClient.buildE2EEFileListParamEntry(
+        let entry = try #require(ZaloSessionClient.buildE2EEFileListParamEntry(
             toId: "300",
             platform: 1,
             clientId: 777,
@@ -772,7 +481,7 @@ import Testing
             cipherParams: "CIPHER_PRM",
             cipherFileName: "CIPHER_NAME",
             cipherThumb: "CIPHER_THUMB"
-        )
+        )).fields
         #expect(entry["toId"] as? String == "300")
         #expect(entry["fileUrl"] as? String == "https://cdn.example.test/enc.bin?e2esession=CIPHER_SESS")
         #expect(entry["prmE2EE"] as? String == "CIPHER_PRM")

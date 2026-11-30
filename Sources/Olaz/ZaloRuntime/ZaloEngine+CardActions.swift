@@ -347,33 +347,6 @@ enum FriendRequestOrigin: String, Sendable {
     case none
 }
 
-/// A JSON value from the page, handed back from a timed call (read once on the main actor).
-struct JSBox: @unchecked Sendable { let value: Any? }
-
-/// Result of a call that may never answer; nil = the time ran out (the late answer is dropped).
-private final class OnceGate<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T?, Never>?
-    init(_ continuation: CheckedContinuation<T?, Never>) { self.continuation = continuation }
-    func resume(_ value: T?) {
-        lock.lock()
-        let next = continuation
-        continuation = nil
-        lock.unlock()
-        next?.resume(returning: value)
-    }
-}
-
-/// Runs `operation`; if it has not answered after `seconds`, returns nil and ignores its late answer.
-@MainActor
-func raceTimeout<T: Sendable>(_ seconds: Double, _ operation: @escaping @MainActor () async -> T) async -> T? {
-    await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
-        let gate = OnceGate(continuation)
-        Task { @MainActor in gate.resume(await operation()) }
-        Task { try? await Task.sleep(for: .seconds(seconds)); gate.resume(nil) }
-    }
-}
-
 extension CardActionOutcome {
     /// Status word for the log (never the message text).
     var logName: String {
