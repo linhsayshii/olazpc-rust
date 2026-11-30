@@ -13,6 +13,9 @@ use crate::messages::is_valid_url_str;
 
 /// TTL (30 s) for remembered `MediaResolution::Unavailable` verdicts (`MediaResolver.unavailableTTL`).
 pub const MEDIA_UNAVAILABLE_TTL_MS: i64 = 30_000;
+/// Cancelled `ResolveMedia` tokens remembered for a cancel that reaches the core before its
+/// request (the oldest are dropped past this).
+pub const MEDIA_CANCELLED_TOKENS_CAP: usize = 256;
 
 /// Maximum settled entries before pruning expired entries (`MediaResolver.settled.count > 2000`).
 pub const MEDIA_SETTLED_PRUNE_THRESHOLD: usize = 2000;
@@ -517,6 +520,8 @@ pub struct MediaState {
     pub(crate) pending_resolve_files: HashMap<u64, PendingResolveFile>,
     /// `ResolveMedia` host `request_token` -> actor `op_id`, while that op waits.
     pub(crate) resolve_tokens: HashMap<u64, u64>,
+    /// Tokens cancelled before their `ResolveMedia` arrived, oldest first.
+    pub(crate) cancelled_resolve_tokens: std::collections::VecDeque<u64>,
 }
 
 impl Default for MediaState {
@@ -535,6 +540,7 @@ impl Default for MediaState {
             pending_send_files: HashMap::new(),
             pending_resolve_files: HashMap::new(),
             resolve_tokens: HashMap::new(),
+            cancelled_resolve_tokens: std::collections::VecDeque::new(),
         }
     }
 }

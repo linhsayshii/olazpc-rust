@@ -112,6 +112,7 @@ pub(crate) fn reset_media(state: &mut CoreState, out: &mut ReduceOutput) {
 
     state.media.flight_id_to_key.clear();
     state.media.resolve_tokens.clear();
+    state.media.cancelled_resolve_tokens.clear();
     state.media.queue.clear();
     state.media.running = 0;
     state.media.settled.clear();
@@ -341,6 +342,23 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                 return;
             };
             if request_token != 0 {
+                // The cancel raced ahead of this request (UniFFI runs the request on the core
+                // runtime, the cancel is sent directly): drop it before it queues.
+                if let Some(pos) = state
+                    .media
+                    .cancelled_resolve_tokens
+                    .iter()
+                    .position(|&t| t == request_token)
+                {
+                    state.media.cancelled_resolve_tokens.remove(pos);
+                    complete_op(
+                        Some(op_id),
+                        OpResult::MediaResolution(MediaResolution::Unavailable),
+                        false,
+                        out,
+                    );
+                    return;
+                }
                 state.media.resolve_tokens.insert(request_token, op_id);
             }
             handle_resolve_media(state, op_id, conv_id, msg_id, kind, force, now_ms, out);
@@ -349,6 +367,14 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
         Command::CancelMediaResolve { request_token } => {
             if let Some(target_op) = state.media.resolve_tokens.remove(&request_token) {
                 cancel_media_resolve_waiter(state, target_op, out);
+            } else if request_token != 0 {
+                // Its request has not arrived yet, or already completed (a harmless entry:
+                // tokens are never reused).
+                let cancelled = &mut state.media.cancelled_resolve_tokens;
+                cancelled.push_back(request_token);
+                while cancelled.len() > crate::media::MEDIA_CANCELLED_TOKENS_CAP {
+                    cancelled.pop_front();
+                }
             }
         }
 
@@ -3355,6 +3381,56 @@ mod tests {
         assert_eq!(
             outcome_of(&out, 903),
             Some(ComposerOutcome::Failed(COMPOSER_GENERIC_FAILURE.to_owned()))
+        );
+    }
+
+    /// Review residual (PR #49): a cancel that reaches the core before its `ResolveMedia`
+    /// still drops it; the remembered set stays bounded.
+    #[test]
+    fn cancel_before_its_request_still_drops_the_lookup() {
+        let mut state = CoreState::default();
+        seed_photo(&mut state, "c1", "m1", "https://cdn.example/1.png");
+        let _ = reduce(
+            &mut state,
+            Input::Command(Command::CancelMediaResolve { request_token: 41 }),
+        );
+        let out = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 40,
+                cmd: Command::ResolveMedia {
+                    conv_id: "c1".into(),
+                    msg_id: "m1".into(),
+                    kind: MediaKind::Photo,
+                    force: false,
+                    now_ms: 1000,
+                    request_token: 41,
+                },
+            },
+        );
+        assert!(matches!(
+            out.effects.as_slice(),
+            [Effect::CompleteOp {
+                op_id: 40,
+                result: OpResult::MediaResolution(MediaResolution::Unavailable),
+                ..
+            }]
+        ));
+        assert_eq!(state.media.running, 0);
+        assert!(state.media.cancelled_resolve_tokens.is_empty());
+        assert_eq!(state.media.known("c1|m1|photo"), None);
+
+        for token in 1..=(crate::media::MEDIA_CANCELLED_TOKENS_CAP as u64 + 10) {
+            let _ = reduce(
+                &mut state,
+                Input::Command(Command::CancelMediaResolve {
+                    request_token: 1_000 + token,
+                }),
+            );
+        }
+        assert_eq!(
+            state.media.cancelled_resolve_tokens.len(),
+            crate::media::MEDIA_CANCELLED_TOKENS_CAP
         );
     }
 }
