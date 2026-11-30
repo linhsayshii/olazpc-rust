@@ -1402,57 +1402,6 @@ extension ZaloEngine {
         }
     }
 
-    /// `{page:'main', transferAvailable:{canStart, reason}}` from the adapter.
-    func handleTransferAvailability(state: [String: Any]) {
-        let json = state["transferAvailable"] as? [String: Any] ?? [:]
-        canStartTransfer = json["canStart"] as? Bool ?? false
-        transferStartBlockedReason = json["reason"] as? String
-    }
-
-    func handleTransfer(state: [String: Any]) {
-        guard let json = state["transfer"] as? [String: Any],
-              let phaseName = json["phase"] as? String else {
-            transfer = nil
-            return
-        }
-        let errorName = json["errorName"] as? String
-        let errorCode = Self.int(json["errorCode"])
-        let phase: MessageTransferState.Phase
-        switch phaseName {
-        case "offer": phase = .offer
-        case "waitingForPhone": phase = .waitingForPhone
-        case "transferring": phase = .transferring
-        case "finished": phase = .finished
-        case "failed": phase = .failed(Self.transferErrorText(code: errorCode, name: errorName))
-        default:
-            EngineLog.shared.write("transfer: unknown phase \(phaseName)")
-            return
-        }
-        func text(_ key: String) -> String? {
-            guard let value = json[key] as? String, !value.isEmpty else { return nil }
-            return value
-        }
-        let next = MessageTransferState(
-            phase: phase,
-            progress: Self.double(json["progress"]).map { min(1, max(0, $0)) },
-            syncedConversations: Self.int(json["syncedConversations"]) ?? 0,
-            totalConversations: Self.int(json["totalConversations"]),
-            message: text("message"),
-            stage: text("stage"),
-            stageIndex: Self.int(json["stageIndex"]),
-            stageCount: Self.int(json["stageCount"]),
-            stageProgress: Self.double(json["stageProgress"]).map { min(1, max(0, $0)) },
-            receivedMessages: Self.int(json["receivedMessages"]),
-            errorCode: errorCode,
-            errorName: errorName,
-            canRetry: json["canRetry"] as? Bool ?? false,
-            officialTitle: text("officialTitle"),
-            officialDescription: text("officialDescription"),
-            officialSuggestion: text("officialSuggestion")
-        )
-        if transfer != next { transfer = next }
-    }
-
     private static func int(_ value: Any?) -> Int? {
         if let n = value as? NSNumber, !(value is NSNull) { return n.intValue }
         return nil

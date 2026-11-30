@@ -970,15 +970,6 @@ final class ZaloEngine {
 
     // MARK: - Shared Helpers for Extensions
 
-    /// The list preview of `msg`: `messagePreviewLabel` with its @mentions showing the member's current name (alias first),
-    /// as in the chat.
-    internal func conversationPreviewText(_ msg: ChatMessage) -> String {
-        let label = Self.messagePreviewLabel(msg)
-        guard !msg.mentions.isEmpty, label == msg.text.trimmingCharacters(in: .whitespacesAndNewlines) else { return label }
-        return ChatFormat.renamingMentions(msg.text, mentions: msg.mentions, name: { self.mentionDisplayName($0) })
-            .text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     /// Stored list previews hold the text as sent: redo those that may carry an @mention from the newest stored message.
     internal func refreshMentionPreviews() async {
         guard let core = await ensureCoreEngine() else { return }

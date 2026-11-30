@@ -309,9 +309,6 @@ extension GroupCreateOutcome {
 }
 
 extension ZaloEngine {
-    func groupCreateLimits() async -> GroupCreateLimits? {
-        GroupCreateLimits()
-    }
 
     func groupCreateLimitsWhenReady(attempts: Int = 20) async -> GroupCreateLimits? {
         GroupCreateLimits()

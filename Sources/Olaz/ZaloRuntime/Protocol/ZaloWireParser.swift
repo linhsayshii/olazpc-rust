@@ -130,17 +130,6 @@ enum ZaloWireParser {
         return s
     }
 
-    /// Strips Zalo's `"u"` prefix used specifically by pin/archive list APIs (`["u12345", "g678"]`).
-    static func normalizeThreadIdFromList(_ id: String) -> String {
-        if id.hasPrefix("u"), id.count > 1, id.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) {
-            return String(id.dropFirst())
-        }
-        if id.hasPrefix("g") || id.hasPrefix("group_") {
-            return groupConvId(id)
-        }
-        return id
-    }
-
     // MARK: - Reactions
 
     static func reactionSpec(forEmoji emoji: String) -> (rIcon: String, rType: Int) {
@@ -1221,52 +1210,6 @@ enum ZaloWireParser {
         }
         if raw < 10_000_000_000 { return raw * 1000 }
         return raw
-    }
-
-    /// Returns `.reaction` events sorted ascending chronologically within each `(convId, targetMsg)` group
-    /// so newest-first batch deliveries apply reactions before unreactions.
-    static func sortReactionEventsChronologically(_ events: [ParsedWireEvent]) -> [ParsedWireEvent] {
-        struct IndexedReaction {
-            let index: Int
-            let groupKey: String
-            let tsMs: Int64
-            let seqId: Int64
-            let event: ParsedWireEvent
-        }
-        var grouped: [String: [IndexedReaction]] = [:]
-        var groupOrder: [String] = []
-        for (idx, ev) in events.enumerated() {
-            guard case .reaction(let convId, let msgId, let cliMsgId, _, _, _, _, _, let tsMs, let seqId, _) = ev else {
-                continue
-            }
-            let targetKey = !msgId.isEmpty ? msgId : cliMsgId
-            let key = "\(convId)|\(targetKey)"
-            if grouped[key] == nil {
-                groupOrder.append(key)
-            }
-            grouped[key, default: []].append(IndexedReaction(index: idx, groupKey: key, tsMs: tsMs, seqId: seqId, event: ev))
-        }
-        var out: [ParsedWireEvent] = []
-        for key in groupOrder {
-            guard let items = grouped[key] else { continue }
-            let sorted: [IndexedReaction]
-            if items.allSatisfy({ $0.tsMs > 0 }) {
-                sorted = items.sorted {
-                    if $0.tsMs != $1.tsMs { return $0.tsMs < $1.tsMs }
-                    if $0.seqId != $1.seqId { return $0.seqId < $1.seqId }
-                    return $0.index < $1.index
-                }
-            } else if items.allSatisfy({ $0.seqId > 0 }) {
-                sorted = items.sorted {
-                    if $0.seqId != $1.seqId { return $0.seqId < $1.seqId }
-                    return $0.index < $1.index
-                }
-            } else {
-                sorted = items
-            }
-            out.append(contentsOf: sorted.map(\.event))
-        }
-        return out
     }
 
     private static func doubleValue(_ value: Any?) -> Double? {

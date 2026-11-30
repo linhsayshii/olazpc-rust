@@ -1816,10 +1816,6 @@ extension ZaloEngine {
         coreLifecycle.finishGate(.cleanup)
     }
 
-    internal func finishAllCorePhaseGates() {
-        coreLifecycle.finishAllGates()
-    }
-
     /// Applies an account profile update through `olaz-core` and suspends until the resulting
     /// state change has been reflected in the Swift mirror (`profile`, `selfConversationId`).
     internal func applyCoreAccountProfile(_ account: ZaloLoginAccount) async {

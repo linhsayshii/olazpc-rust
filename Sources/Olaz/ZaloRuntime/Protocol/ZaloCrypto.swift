@@ -46,18 +46,6 @@ enum ZaloCrypto {
         md5Hex(Data(string.utf8))
     }
 
-    static func sha256Hex(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    static func sha256Hex(_ string: String) -> String {
-        sha256Hex(Data(string.utf8))
-    }
-
-    static func sha256HexUpper(_ string: String) -> String {
-        SHA256.hash(data: Data(string.utf8)).map { String(format: "%02X", $0) }.joined()
-    }
-
     static func randomHex(_ length: Int) -> String {
         guard length > 0 else { return "" }
         let byteCount = (length + 1) / 2
@@ -65,13 +53,6 @@ enum ZaloCrypto {
         _ = SecRandomCopyBytes(kSecRandomDefault, byteCount, &bytes)
         let hex = bytes.map { String(format: "%02x", $0) }.joined()
         return String(hex.prefix(length))
-    }
-
-    static func randomSalt(_ length: Int = 8) -> String {
-        let alphabet = Array("abcdefghijklmnopqrstuvwxyz0123456789".utf8)
-        var bytes = [UInt8](repeating: 0, count: length)
-        _ = SecRandomCopyBytes(kSecRandomDefault, length, &bytes)
-        return String(decoding: bytes.map { alphabet[Int($0) % alphabet.count] }, as: UTF8.self)
     }
 
     // MARK: AES-CBC (Zero IV, strict PKCS#7)
@@ -214,15 +195,6 @@ enum ZaloCrypto {
             buffer.append(params[key] ?? "")
         }
         return md5Hex(buffer)
-    }
-
-    static func encryptPassword(phone: String, imei: String, password: String, salt: String) throws -> String {
-        let hex = Array(sha256HexUpper("\(passwordKeyPrefix)-\(phone)-\(imei)-\(salt)"))
-        let even = stride(from: 0, to: hex.count, by: 2).map { hex[$0] }
-        let odd = stride(from: 1, to: hex.count, by: 2).map { hex[$0] }
-        let enk = String(even.prefix(16)) + String(odd.reversed().prefix(16))
-        let plain = salt + String(password.reversed())
-        return try encodeAES(key: Data(enk.utf8), plaintext: plain)
     }
 
     // MARK: ParamCipher v2

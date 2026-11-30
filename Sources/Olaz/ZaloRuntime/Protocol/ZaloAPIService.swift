@@ -142,27 +142,6 @@ extension ZaloSessionClient {
         } catch { throw RustCore.mapError(error) }
     }
 
-    func fetchSentFriendRequests() async throws -> ZaloJSONArrayBox {
-        let resp = try await get(
-            service: "friend",
-            path: "/api/friend/requested/list",
-            encryptedPayload: ["page": 1, "count": 100, "avatar_size": 120]
-        )
-        let rows = (resp["data"] as? [[String: Any]]) ?? ((resp["data"] as? [String: Any])?["list"] as? [[String: Any]]) ?? []
-        return ZaloJSONArrayBox(rows)
-    }
-
-    /// Received friend requests. The official client has no `received/list` endpoint (it 404s on every host): it reads
-    /// `recommendsv2/list` (cmd 11437, params `{imei}`) and keeps the `recommItems` whose `dataInfo.recommType == 2`.
-    func fetchReceivedFriendRequests() async throws -> ZaloJSONArrayBox {
-        let resp = try await get(
-            service: "friend",
-            path: "/api/friend/recommendsv2/list",
-            encryptedPayload: ["imei": imei]
-        )
-        return ZaloJSONArrayBox(Self.receivedFriendRequestRows(resp["data"]))
-    }
-
     /// Flattens `recommendsv2/list` items with `recommType == 2` into the row shape the contacts sync reads
     /// (`userId`, `displayName`, `zaloName`, `avatar`, `message`, `time`), newest first like the official list.
     static func receivedFriendRequestRows(_ data: Any?) -> [[String: Any]] {
@@ -177,29 +156,6 @@ extension ZaloSessionClient {
             rows.append(row)
         }
         return rows.sorted { (JSONLossless.int64($0["time"]) ?? 0) > (JSONLossless.int64($1["time"]) ?? 0) }
-    }
-
-    static func normalizePhoneForLookup(_ raw: String) -> String {
-        let digits = String(raw.filter { $0.isASCII && $0.isNumber })
-        if digits.hasPrefix("0") {
-            return "84" + digits.dropFirst()
-        }
-        return digits
-    }
-
-    func sendFriendRequestAPI(toUid: String, message: String) async throws -> ZaloJSONBox {
-        let resp = try await post(
-            service: "friend",
-            path: "/api/friend/sendreq",
-            encryptedPayload: [
-                "toid": ZaloWireParser.stripUserPrefix(toUid),
-                "msg": message,
-                "reqsrc": 30,
-                "imei": imei,
-                "language": "vi"
-            ]
-        )
-        return ZaloJSONBox(resp)
     }
 
     // MARK: - Conversations, Pins, Archive, Mute, Polling, History
@@ -231,19 +187,6 @@ extension ZaloSessionClient {
         } catch { throw RustCore.mapError(error) }
     }
 
-    func updatePinnedConversation(convId: String, pinned: Bool) async throws {
-        let wireId = ZaloWireParser.isGroupId(convId) ? ZaloWireParser.groupConvId(convId) : "u\(ZaloWireParser.stripUserPrefix(convId))"
-        _ = try await post(
-            service: "conversation",
-            path: "/api/pinconvers/updatev2",
-            encryptedPayload: [
-                "actionType": pinned ? 1 : 2,
-                "conversations": [wireId],
-                "tab": 0
-            ]
-        )
-    }
-
     func fetchArchivedChats() async throws -> [String] {
         guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
         do {
@@ -251,21 +194,6 @@ extension ZaloSessionClient {
             archivedVersion = core.archivedVersion()
             return ids
         } catch { throw RustCore.mapError(error) }
-    }
-
-    func updateArchivedChat(convId: String, archived: Bool) async throws {
-        let isGroup = ZaloWireParser.isGroupId(convId)
-        let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
-        _ = try await post(
-            service: "label",
-            path: "/api/archivedchat/update",
-            encryptedPayload: [
-                "ids": [["id": cleanId, "type": isGroup ? 1 : 0]],
-                "version": archivedVersion,
-                "actionType": archived ? 0 : 1,
-                "imei": imei
-            ]
-        )
     }
 
     func fetchConversationLabels() async throws -> ZaloJSONBox {
@@ -277,71 +205,11 @@ extension ZaloSessionClient {
         } catch { throw RustCore.mapError(error) }
     }
 
-    func updateConversationLabels(labelDataJSON: String) async throws {
-        let resp = try await post(
-            service: "label",
-            path: "/api/convlabel/update",
-            encryptedPayload: [
-                "labelData": labelDataJSON,
-                "version": labelVersion,
-                "imei": imei
-            ]
-        )
-        if let d = resp["data"] as? [String: Any], let ver = JSONLossless.int64(d["version"]) {
-            self.labelVersion = ver
-        }
-    }
-
     func setUnreadMarkAPI(convId: String, unread: Bool) async throws {
         guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
         do {
             try await core.setUnreadMark(convId: convId, unread: unread)
         } catch { throw RustCore.mapError(error) }
-    }
-
-    func setHiddenConversationAPI(convId: String, hidden: Bool) async {
-        let isGroup = ZaloWireParser.isGroupId(convId)
-        let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
-        let entry: [[String: Any]] = [["thread_id": cleanId, "is_group": isGroup ? 1 : 0]]
-        let entryStr = (try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-        let addStr = hidden ? entryStr : "[]"
-        let delStr = hidden ? "[]" : entryStr
-        _ = try? await post(
-            service: "conversation",
-            path: "/api/hiddenconvers/add-remove",
-            encryptedPayload: ["del_threads": delStr, "add_threads": addStr, "imei": imei]
-        )
-    }
-
-    func deleteConversationAPI(convId: String, lastCliMsgId: String = "") async {
-        let isGroup = ZaloWireParser.isGroupId(convId)
-        let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
-        let cliId = lastCliMsgId.isEmpty ? "\(nextClientId())" : lastCliMsgId
-        if isGroup {
-            _ = try? await post(
-                service: "group",
-                path: "/api/group/deleteconver",
-                encryptedPayload: [
-                    "grid": cleanId,
-                    "cliMsgId": cliId,
-                    "conver": [String: Any](),
-                    "onlyMe": 1,
-                    "imei": imei
-                ]
-            )
-        } else {
-            _ = try? await post(
-                service: "chat",
-                path: "/api/message/deleteconver",
-                encryptedPayload: [
-                    "toid": cleanId,
-                    "cliMsgId": cliId,
-                    "conver": [String: Any](),
-                    "onlyMe": 1,
-                    "imei": imei
-                ]
-            )
-        }
     }
 
     func fetchMuteList() async throws -> ZaloJSONArrayBox {
@@ -351,39 +219,11 @@ extension ZaloSessionClient {
         } catch { throw RustCore.mapError(error) }
     }
 
-    func setMuteAPI(convId: String, isGroup: Bool, durationSeconds: Int, unmute: Bool, startTimeSec: Int64? = nil) async throws {
-        let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
-        _ = try await post(
-            service: "profile",
-            path: "/api/social/profile/setmute",
-            encryptedPayload: [
-                "toid": cleanId,
-                "duration": unmute ? 0 : durationSeconds,
-                "action": unmute ? 3 : 1,
-                "startTime": startTimeSec ?? Int64(Date().timeIntervalSince1970),
-                "muteType": isGroup ? 2 : 1,
-                "imei": imei
-            ]
-        )
-    }
-
     func fetchPreloadConversations(threadIds: [String] = []) async throws -> ZaloJSONBox {
         guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
         do {
             return ZaloJSONBox(RustCore.object(try await core.fetchPreloadConversations(threadIds: threadIds)))
         } catch { throw RustCore.mapError(error) }
-    }
-
-    func fetchGroupCloudFirstLogin(groupIds: [String], nretry: Int = 0) async throws -> ZaloJSONBox {
-        let cleanIds = groupIds.map(ZaloWireParser.cleanGroupId).filter { !$0.isEmpty }
-        guard !cleanIds.isEmpty else { return ZaloJSONBox(["error_code": 0, "data": [:]]) }
-        let resp = try await get(
-            service: "group_cloud_message",
-            path: "/api/cm/mget",
-            headers: ["nretry": "\(nretry)"],
-            encryptedPayload: ["groupIds": cleanIds]
-        )
-        return ZaloJSONBox(resp)
     }
 
     /// History as a typed page: the core keeps the parsed body (`HistoryBatch`) and Swift reads the paging head and the
@@ -1694,95 +1534,7 @@ extension ZaloSessionClient {
         return ZaloJSONArrayBox(list)
     }
 
-    func suggestStickersAPI(keyword: String) async throws -> ZaloJSONArrayBox {
-        let resp = try await get(
-            service: "sticker",
-            path: "/api/message/sticker/suggest/stickers",
-            encryptedPayload: ["keyword": keyword, "gif": 1, "guggy": 0, "imei": imei]
-        )
-        if let d = resp["data"] as? [String: Any] {
-            if let sugg = d["sugg_sticker"] as? [[String: Any]], !sugg.isEmpty {
-                return ZaloJSONArrayBox(sugg)
-            }
-            if let stickers = d["stickers"] as? [[String: Any]] {
-                return ZaloJSONArrayBox(stickers)
-            }
-        }
-        let direct = resp["data"] as? [[String: Any]] ?? []
-        return ZaloJSONArrayBox(direct)
-    }
-
-    func sendStickerAPI(convId: String, cateId: Int, stickerId: Int, stickerType: Int = 7) async throws -> SendMessageResult {
-        let isGroup = ZaloWireParser.isGroupId(convId)
-        let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
-        let cliInt = nextClientId()
-        let cliId = "\(cliInt)"
-        var payload: [String: Any] = [
-            "stickerId": stickerId,
-            "cateId": cateId,
-            "type": stickerType,
-            "clientId": cliInt,
-            "zsource": 101,
-            "imei": imei,
-            "ttl": 0
-        ]
-        if isGroup {
-            payload["grid"] = cleanId
-        } else {
-            payload["toid"] = cleanId
-        }
-        let path = isGroup ? "/api/group/sticker" : "/api/message/sticker"
-        let service = isGroup ? "group" : "chat"
-        let resp = try await post(service: service, path: path, encryptedPayload: payload)
-        let d = resp["data"] as? [String: Any] ?? [:]
-        let msgId = JSONLossless.string(d["msgId"])
-        return SendMessageResult(
-            msgId: msgId.isEmpty ? cliId : msgId,
-            cliMsgId: cliId,
-            tsMs: Int64(Date().timeIntervalSince1970 * 1000)
-        )
-    }
-
     // MARK: - Groups & Invite Links
-
-    func createGroupAPI(name: String, members: [String]) async throws -> ZaloJSONBox {
-        let cleanMembers = members.map(ZaloWireParser.stripUserPrefix).filter { !$0.isEmpty }
-        let cliInt = nextClientId()
-        let resp = try await get(
-            service: "group",
-            path: "/api/group/create/v2",
-            encryptedPayload: [
-                "clientId": cliInt,
-                "gname": name,
-                "gdesc": NSNull(),
-                "members": cleanMembers,
-                "nameChanged": 1,
-                "createLink": 1,
-                "clientLang": "vi",
-                "imei": imei,
-                "groupType": NSNull()
-            ]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func fetchGroupLinkDetail(link: String) async throws -> ZaloJSONBox {
-        let resp = try await get(
-            service: "group",
-            path: "/api/group/link/detail",
-            encryptedPayload: ["link": link, "avatar_size": 120, "member_avatar_size": 120, "mpage": 1]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func joinGroupByLink(link: String) async throws -> ZaloJSONBox {
-        let resp = try await get(
-            service: "group",
-            path: "/api/group/link/join",
-            encryptedPayload: ["link": link, "clientId": nextClientId()]
-        )
-        return ZaloJSONBox(resp)
-    }
 
     // MARK: - Board Pins, Polls, Reminders
 
@@ -1891,163 +1643,6 @@ extension ZaloSessionClient {
                 "imei": imei
             ]
         )
-    }
-
-    func fetchPollDetail(pollId: String) async throws -> ZaloJSONBox {
-        let pidVal: Any = Int64(pollId) ?? pollId
-        let resp = try await get(
-            service: "group_poll",
-            path: "/api/poll/detail",
-            encryptedPayload: ["poll_id": pidVal, "imei": imei]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func createPollAPI(
-        convId: String,
-        question: String,
-        options: [String],
-        expiredTimeMs: Int64,
-        allowMulti: Bool,
-        allowAdd: Bool,
-        hideVotePreview: Bool,
-        isAnonymous: Bool
-    ) async throws -> ZaloJSONBox {
-        let grid = ZaloWireParser.cleanGroupId(convId)
-        let resp = try await post(
-            service: "group_poll",
-            path: "/api/poll/create",
-            encryptedPayload: [
-                "group_id": grid,
-                "question": question,
-                "options": options,
-                "expired_time": expiredTimeMs,
-                "allow_multi_choices": allowMulti,
-                "allow_add_new_option": allowAdd,
-                "is_multi_choice": allowMulti,
-                "is_add_new_option": allowAdd,
-                "is_hide_vote_preview": hideVotePreview,
-                "is_anonymous": isAnonymous,
-                "poll_type": 0,
-                "src": 1,
-                "imei": imei
-            ]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func votePollAPI(pollId: String, optionIds: [String]) async throws -> ZaloJSONBox {
-        let pidVal: Any = Int64(pollId) ?? pollId
-        let intIds = optionIds.compactMap { Int64($0) }
-        let resp = try await get(
-            service: "group_poll",
-            path: "/api/poll/vote",
-            encryptedPayload: ["poll_id": pidVal, "option_ids": intIds, "imei": imei]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func addPollOptionAPI(pollId: String, newOptions: ZaloJSONArrayBox, votedIds: [String] = []) async throws -> ZaloJSONBox {
-        let pidVal: Any = Int64(pollId) ?? pollId
-        let intVoted = votedIds.compactMap { Int64($0) }
-        let resp = try await get(
-            service: "group_poll",
-            path: "/api/poll/option/add",
-            encryptedPayload: [
-                "poll_id": pidVal,
-                "new_options": newOptions.array,
-                "voted_option_ids": intVoted
-            ]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func lockPollAPI(pollId: String) async throws -> ZaloJSONBox {
-        let pidVal: Any = Int64(pollId) ?? pollId
-        let resp = try await post(
-            service: "group_poll",
-            path: "/api/poll/end",
-            encryptedPayload: ["poll_id": pidVal, "imei": imei]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func sharePollAPI(pollId: String) async throws -> ZaloJSONBox {
-        let pidVal: Any = Int64(pollId) ?? pollId
-        let resp = try await post(
-            service: "group_poll",
-            path: "/api/poll/share",
-            encryptedPayload: ["poll_id": pidVal, "imei": imei]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func createReminderAPI(convId: String, title: String, startTimeMs: Int64, repeatMode: Int, pin: Bool) async throws -> ZaloJSONBox {
-        let isGroup = ZaloWireParser.isGroupId(convId)
-        let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
-        if !isGroup {
-            let objDict: [String: Any] = [
-                "toUid": cleanId,
-                "type": 0,
-                "color": -16_777_216,
-                "emoji": "⏰",
-                "startTime": startTimeMs,
-                "duration": -1,
-                "params": ["title": title, "setTitle": true],
-                "needPin": false,
-                "repeat": repeatMode
-            ]
-            let objStr = (try? JSONSerialization.data(withJSONObject: objDict, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-            let resp = try await post(
-                service: "group_board",
-                path: "/api/board/oneone/create",
-                encryptedPayload: ["objectData": objStr, "imei": imei]
-            )
-            return ZaloJSONBox(resp)
-        }
-        let paramsStr = (try? JSONSerialization.data(withJSONObject: ["title": title, "setTitle": true], options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        let resp = try await post(
-            service: "group_board",
-            path: "/api/board/topic/createv2",
-            encryptedPayload: [
-                "grid": cleanId,
-                "type": 0,
-                "color": -16_777_216,
-                "emoji": "⏰",
-                "startTime": startTimeMs,
-                "duration": -1,
-                "params": paramsStr,
-                "pinAct": pin ? 1 : 2,
-                "repeat": repeatMode,
-                "src": 1,
-                "imei": imei
-            ]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func fetchReminderDetail(convId: String, reminderId: String) async throws -> ZaloJSONBox {
-        let resp = try await get(
-            service: "group_board",
-            path: "/api/board/topic/getReminder",
-            encryptedPayload: ["eventId": reminderId, "imei": imei]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func respondReminderAPI(convId: String, reminderId: String, accept: Bool) async throws -> ZaloJSONBox {
-        let grid = ZaloWireParser.cleanGroupId(convId)
-        let resp = try await post(
-            service: "group_board",
-            path: "/api/board/topic/updateEventResponse",
-            encryptedPayload: [
-                "grid": grid,
-                "type": accept ? 1 : 2,
-                "eventId": reminderId,
-                "imei": imei
-            ]
-        )
-        return ZaloJSONBox(resp)
     }
 
     // MARK: - Voice & Video Call Signalling (`voice_call` / `/api/voicecall/*` + `/api/znoise`)

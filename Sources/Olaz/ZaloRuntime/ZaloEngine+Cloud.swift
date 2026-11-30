@@ -714,6 +714,4 @@ extension ZaloEngine {
         CloudThumbnails.shared.reset()
         CloudFiles.purgeAll()
     }
-
-    func handleCloud(state: [String: Any]) {}
 }

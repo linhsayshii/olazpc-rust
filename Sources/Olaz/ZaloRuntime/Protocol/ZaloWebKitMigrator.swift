@@ -45,12 +45,6 @@ enum ZaloWebKitMigrator {
         return String(decoding: out, as: UTF16.self)
     }
 
-    static func xorDecryptString(_ cipher: String, key: String) -> String {
-        let units = Array(cipher.utf16)
-        let keyUnits = Array(key.utf16)
-        return xorDecryptUTF16(units, keyUnits: keyUnits)
-    }
-
     static func decodeCloneRecord(
         _ buffer: UnsafeRawBufferPointer,
         xorDecryptFields: Set<String> = [],

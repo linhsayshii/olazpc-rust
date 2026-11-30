@@ -434,14 +434,6 @@ extension ZaloEngine {
         }
     }
 
-    func handleCompose(state: [String: Any]) {
-        guard let event = state["compose"] as? [String: Any] else { return }
-        let conversation = (event["convId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        if event["kind"] as? String == "toast", let text = event["text"] as? String, !text.isEmpty {
-            showActionCard(text, in: conversation)
-        }
-    }
-
     func resetComposer() {
         composerConfirmTask?.cancel()
         composerConfirmTask = nil
