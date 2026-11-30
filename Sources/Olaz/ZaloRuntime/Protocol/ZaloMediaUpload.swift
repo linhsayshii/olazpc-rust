@@ -43,7 +43,7 @@ extension ZaloSessionClient {
         cipherFileName: String,
         cipherThumb: String,
         ttl: Int = 0
-    ) -> [String: Any] {
+    ) -> E2EEListParamEntry? {
         let fidVal: Any = Int64(fileId) ?? fileId
         return buildE2EEListParamEntry(
             toId: toId,
@@ -180,7 +180,7 @@ extension ZaloSessionClient {
         cipherRawKey: String,
         cipherOriKey: String,
         ttl: Int = 0
-    ) -> [String: Any] {
+    ) -> E2EEListParamEntry? {
         let pidVal: Any = Int64(photoId) ?? photoId
         return buildE2EEListParamEntry(
             toId: toId,
@@ -511,7 +511,7 @@ extension ZaloSessionClient {
         }
 
         let senderIid = await e2eeManager.localRegistrationId()
-        let listParams: [[String: Any]] = targets.compactMap { target in
+        let listParams: [E2EEListParamEntry] = targets.compactMap { target in
             guard target.ciphers.count >= 7 else { return nil }
             return Self.buildE2EEPhotoListParamEntry(
                 toId: target.toId,
@@ -551,7 +551,7 @@ extension ZaloSessionClient {
             threadId: cleanId,
             isGroup: false,
             clientId: cliInt,
-            listParams: ZaloJSONArrayBox(listParams),
+            listParams: listParams,
             destType: 3
         )
         let msgId = sendRes.msgId.isEmpty ? cliId : sendRes.msgId
@@ -916,7 +916,7 @@ extension ZaloSessionClient {
         }
 
         let senderIid = await e2eeManager.localRegistrationId()
-        let listParams: [[String: Any]] = encryptedDevices.compactMap { dev in
+        let listParams: [E2EEListParamEntry] = encryptedDevices.compactMap { dev in
             guard dev.ciphers.count >= 5 else { return nil }
             return Self.buildE2EEFileListParamEntry(
                 toId: dev.toId,
@@ -942,7 +942,7 @@ extension ZaloSessionClient {
             threadId: convId,
             isGroup: false,
             clientId: cliInt,
-            listParams: ZaloJSONArrayBox(listParams)
+            listParams: listParams
         )
         let sep = uploaded.fileUrl.contains("?") ? "&e2esession=" : "?e2esession="
         return UploadedMediaResult(

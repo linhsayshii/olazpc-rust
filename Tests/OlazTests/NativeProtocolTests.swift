@@ -2025,11 +2025,11 @@ import Testing
         func ext(_ entry: [String: Any]) -> [String: Any]? {
             (entry["e2eeExt"] as? String).flatMap { JSONLossless.parseObject(Data($0.utf8)) }
         }
-        let retryEntry = ZaloSessionClient.buildE2EEListParamEntry(
-            toId: "999", platform: 0, clientId: 1, imei: "i", registrationId: 5, senderIid: 6, retry: 1)
+        let retryEntry = try #require(ZaloSessionClient.buildE2EEListParamEntry(
+            toId: "999", platform: 0, clientId: 1, imei: "i", registrationId: 5, senderIid: 6, retry: 1)).fields
         #expect(JSONLossless.int64(ext(retryEntry)?["retry"]) == 1)
-        let plainEntry = ZaloSessionClient.buildE2EEListParamEntry(
-            toId: "999", platform: 0, clientId: 1, imei: "i", registrationId: 5, senderIid: 6)
+        let plainEntry = try #require(ZaloSessionClient.buildE2EEListParamEntry(
+            toId: "999", platform: 0, clientId: 1, imei: "i", registrationId: 5, senderIid: 6)).fields
         #expect(ext(plainEntry)?["retry"] == nil)
 
         let peerList = ZaloE2EEManager.buildGetListUserE2EEInnerData()
@@ -2126,7 +2126,7 @@ import Testing
         #expect(domains.candidates(for: "chat_e2e").first == "https://custom-e2e.zaloapp.com")
         #expect(domains.candidates(for: "group_e2e").first == "https://custom-ge2e.zaloapp.com")
 
-        let entry = ZaloSessionClient.buildE2EEListParamEntry(
+        let built = try #require(ZaloSessionClient.buildE2EEListParamEntry(
             toId: "222",
             platform: 0,
             clientId: 1_795_000_000_123,
@@ -2134,7 +2134,8 @@ import Testing
             registrationId: 3001,
             senderIid: 9002,
             extraFields: ["message": "AzM_CIPHER"]
-        )
+        ))
+        let entry = built.fields
         #expect(entry["toId"] as? String == "222")
         #expect(entry["platform"] as? Int == 0)
         #expect(entry["clientId"] as? Int64 == 1_795_000_000_123)
@@ -2149,8 +2150,8 @@ import Testing
         #expect(JSONLossless.int64(extObj["compat_version"]) == 0)
         #expect(JSONLossless.int64(extObj["iid"]) == 3001)
         #expect(JSONLossless.int64(extObj["sender_iid"]) == 9002)
-        let noIidEntry = ZaloSessionClient.buildE2EEListParamEntry(
-            toId: "222", platform: 0, clientId: 1, imei: "i", registrationId: 0, senderIid: 0)
+        let noIidEntry = try #require(ZaloSessionClient.buildE2EEListParamEntry(
+            toId: "222", platform: 0, clientId: 1, imei: "i", registrationId: 0, senderIid: 0)).fields
         let noIid = try #require((noIidEntry["e2eeExt"] as? String).flatMap { JSONLossless.parseObject(Data($0.utf8)) })
         #expect(noIid["iid"] == nil && noIid["sender_iid"] == nil)
 
@@ -2181,7 +2182,7 @@ import Testing
             threadId: "222",
             isGroup: false,
             clientId: 1_795_000_000_123,
-            listParams: ZaloJSONArrayBox([entry])
+            listParams: [built]
         )
         #expect(sendRes.msgId == "8800112233")
         let reqInfo = try #require(captured.withLock { $0 })

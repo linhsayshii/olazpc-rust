@@ -3044,7 +3044,7 @@ extension ZaloEngine {
 
                 let senderIid = await e2eeManager.localRegistrationId()
                 let imei = await sessionClient.imei
-                let listParams: [[String: Any]] = encryptedDevices.compactMap { dev in
+                let listParams: [E2EEListParamEntry] = encryptedDevices.compactMap { dev in
                     guard let msgCipher = dev.ciphers.first else { return nil }
                     var extra: [String: Any] = ["message": msgCipher]
                     if hasValidQuote, let qMsgInt, let quote {
@@ -3075,7 +3075,7 @@ extension ZaloEngine {
                     threadId: id,
                     isGroup: false,
                     clientId: cliInt,
-                    listParams: ZaloJSONArrayBox(listParams)
+                    listParams: listParams
                 )
             }
             return .sent(msgId: res.msgId, cliMsgId: res.cliMsgId, tsMs: res.tsMs)
@@ -3136,7 +3136,7 @@ extension ZaloEngine {
                 } else {
                     cliInt = await sessionClient.nextClientId()
                 }
-                let listParams: [[String: Any]] = encryptedDevices.compactMap { dev in
+                let listParams: [E2EEListParamEntry] = encryptedDevices.compactMap { dev in
                     guard dev.ciphers.count >= 3 else { return nil }
                     let extra: [String: Any] = [
                         "stickerId": dev.ciphers[0],
@@ -3163,7 +3163,7 @@ extension ZaloEngine {
                     threadId: convId,
                     isGroup: false,
                     clientId: cliInt,
-                    listParams: ZaloJSONArrayBox(listParams)
+                    listParams: listParams
                 )
             }
             return .sent(msgId: res.msgId, cliMsgId: res.cliMsgId, tsMs: res.tsMs)
@@ -3245,7 +3245,7 @@ extension ZaloEngine {
                 }
                 let senderIid = await e2eeManager.localRegistrationId()
                 let imei = await sessionClient.imei
-                let listParams: [[String: Any]] = encryptedDevices.compactMap { dev in
+                let listParams: [E2EEListParamEntry] = encryptedDevices.compactMap { dev in
                     guard dev.ciphers.count >= 4 else { return nil }
                     let msgInfo: [String: Any] = [
                         "title": dev.ciphers[0],
@@ -3276,7 +3276,7 @@ extension ZaloEngine {
                     threadId: convId,
                     isGroup: false,
                     clientId: cliInt,
-                    listParams: ZaloJSONArrayBox(listParams),
+                    listParams: listParams,
                     destType: 3,
                     msgType: 6
                 )

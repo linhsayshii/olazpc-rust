@@ -152,7 +152,8 @@ extension ZaloSessionClient {
 
     /// One `listParams` entry of an E2EE send, built by `olaz-api` (`build_e2ee_list_param_entry`): `toId`, `platform`,
     /// `clientId`, `imei`, `ttl`, the `e2eeExt` JSON (official `VERSION_MSG` 0/0 unless given, `iid` / `sender_iid` only
-    /// when known, `retry` on a resend), then `extraFields` (ciphers, quote fields, `msgInfo`) merged last.
+    /// when known, `retry` on a resend), then `extraFields` (ciphers, quote fields, `msgInfo`) merged last. `nil` when
+    /// `extraFields` is not JSON or the core refuses the entry; callers drop that device.
     static func buildE2EEListParamEntry(
         toId: String,
         platform: Int,
@@ -166,16 +167,16 @@ extension ZaloSessionClient {
         compatVersion: Int = 0,
         retry: Int = 0,
         extraFields: [String: Any] = [:]
-    ) -> [String: Any] {
-        let extraJSON = (try? JSONSerialization.data(withJSONObject: extraFields, options: [.sortedKeys]))
-            .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    ) -> E2EEListParamEntry? {
+        guard JSONSerialization.isValidJSONObject(extraFields),
+              let extraData = try? JSONSerialization.data(withJSONObject: extraFields, options: [.sortedKeys]) else { return nil }
         let record = E2eeListParamRecord(
             toId: toId, platform: Int64(platform), clientId: clientId, imei: imei,
             registrationId: Int64(registrationId), senderIid: Int64(senderIid), ttl: Int64(ttl),
             useLegacyE2eeKey: useLegacyE2EEKey, version: Int64(version), compatVersion: Int64(compatVersion),
-            retry: Int64(retry), extraFieldsJson: extraJSON)
-        guard let json = try? e2eeListParamEntry(params: record) else { return [:] }
-        return RustCore.object(json)
+            retry: Int64(retry), extraFieldsJson: String(decoding: extraData, as: UTF8.self))
+        guard let json = try? e2eeListParamEntry(params: record) else { return nil }
+        return E2EEListParamEntry(json: json)
     }
 
     /// Posts an E2EE envelope through `olaz-api` (`send_e2ee_message`): 1-1 to `chat_e2e /api/e2ee/pc/message/<endpoint>`
@@ -186,15 +187,12 @@ extension ZaloSessionClient {
         threadId: String,
         isGroup: Bool,
         clientId: Int64,
-        listParams: ZaloJSONArrayBox,
+        listParams: [E2EEListParamEntry],
         destType: Int = 3,
         msgType: Int? = nil
     ) async throws -> SendMessageResult {
         guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        let entries = listParams.array.map { entry -> String in
-            (try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys]))
-                .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        }
+        let entries = listParams.map(\.json)
         let path = isGroup ? "/api/e2ee/pc/group/\(endpoint)" : "/api/e2ee/pc/message/\(endpoint)"
         let res: SendResultRecord
         do {
@@ -203,7 +201,7 @@ extension ZaloSessionClient {
                 listParamsJson: entries, destType: Int64(destType), msgType: msgType.map(Int64.init))
         } catch { throw RustCore.mapError(error) }
         // Shapes only, never values: entry count, the ext versions, whether the server returned an id.
-        let ext = (listParams.array.first?["e2eeExt"] as? String).flatMap { JSONLossless.parseObject(Data($0.utf8)) }
+        let ext = listParams.first?.ext
         let versions = ext.map { "\(JSONLossless.int64($0["version"]) ?? -1)/\(JSONLossless.int64($0["compat_version"]) ?? -1)" } ?? "-"
         let hasServerId = res.msgId != "\(clientId)"
         let count = entries.count
@@ -214,6 +212,19 @@ extension ZaloSessionClient {
         return SendMessageResult(msgId: res.msgId, cliMsgId: res.cliMsgId, tsMs: res.tsMs)
     }
 
+}
+
+/// One E2EE `listParams` entry exactly as `olaz-api` built it. The JSON text goes to `send_e2ee_message` unchanged:
+/// a round trip through a Swift dictionary would quote the 64-bit ids in it (`qmsgId`, `photoId`, `fileId`), because
+/// `JSONLossless` keeps those as strings.
+struct E2EEListParamEntry: Sendable, Equatable {
+    let json: String
+
+    /// A parsed copy for logs and tests. Read it, never send it.
+    var fields: [String: Any] { RustCore.object(json) }
+
+    /// The `e2eeExt` object (`version`, `compat_version`, `iid`, `retry`…), parsed from the entry text.
+    var ext: [String: Any]? { (fields["e2eeExt"] as? String).flatMap { JSONLossless.parseObject(Data($0.utf8)) } }
 }
 
 /// One history answer: the core keeps the parsed body (`HistoryBatch`) and Swift reads the paging head and the

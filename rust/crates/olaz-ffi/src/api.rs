@@ -10,7 +10,7 @@ use std::sync::Arc;
 use olaz_api::{
     JsonObject, PollQueueCursor, PollState, SendContactCardParams, SendTextArgs, ZaloApi,
 };
-use olaz_json::{parse_object_str, to_swift_json_string};
+use olaz_json::to_swift_json_string;
 use olaz_net::ReqwestTransport;
 use olaz_wire::{Mention, collect_name_uids, extract_batch_events};
 use serde_json::Value;
@@ -537,12 +537,7 @@ impl CoreApi {
         dest_type: i64,
         msg_type: Option<i64>,
     ) -> Result<SendResultRecord, CoreError> {
-        let mut params: Vec<JsonObject> = Vec::with_capacity(list_params_json.len());
-        for p in &list_params_json {
-            params.push(parse_object_str(p).ok_or_else(|| CoreError::Parse {
-                message: "e2ee list param is not a JSON object".to_owned(),
-            })?);
-        }
+        let params = parse_list_params(&list_params_json)?;
         let api = Arc::clone(&self.api);
         let r = run(async move {
             api.send_e2ee_message(
@@ -557,6 +552,27 @@ impl CoreApi {
             ts_ms: r.ts_ms,
         })
     }
+}
+
+/// Exact reader for JSON Swift serialised for a request: numbers keep every digit (`arbitrary_precision`), so a
+/// 64-bit id stays a number on the wire. `olaz_json::parse_object_str` is the reader for server answers and would quote it.
+fn parse_request_object(s: &str) -> Option<JsonObject> {
+    match serde_json::from_str::<Value>(s).ok()? {
+        Value::Object(map) => Some(map),
+        _ => None,
+    }
+}
+
+/// The `listParams` entries of an E2EE send, as [`e2ee_list_param_entry`] built them.
+pub(crate) fn parse_list_params(list_params_json: &[String]) -> Result<Vec<JsonObject>, CoreError> {
+    list_params_json
+        .iter()
+        .map(|p| {
+            parse_request_object(p).ok_or_else(|| CoreError::Parse {
+                message: "e2ee list param is not a JSON object".to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// Inputs of [`e2ee_list_param_entry`] (Swift `ZaloSessionClient.buildE2EEListParamEntry`).
@@ -583,7 +599,7 @@ pub fn e2ee_list_param_entry(params: E2eeListParamRecord) -> Result<String, Core
     let extra = if params.extra_fields_json.trim().is_empty() {
         JsonObject::new()
     } else {
-        parse_object_str(&params.extra_fields_json).ok_or_else(|| CoreError::Parse {
+        parse_request_object(&params.extra_fields_json).ok_or_else(|| CoreError::Parse {
             message: "e2ee extra fields are not a JSON object".to_owned(),
         })?
     };

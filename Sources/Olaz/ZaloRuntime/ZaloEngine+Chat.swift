@@ -550,7 +550,7 @@ extension ZaloEngine {
             EngineLog.shared.write("e2ee resend: skip dev=\(request.deviceId) reason=encrypt-failed")
             return
         }
-        let entry = ZaloSessionClient.buildE2EEListParamEntry(
+        guard let entry = ZaloSessionClient.buildE2EEListParamEntry(
             toId: device.toId,
             platform: device.platform,
             clientId: clientId,
@@ -559,10 +559,13 @@ extension ZaloEngine {
             senderIid: await e2eeManager.localRegistrationId(),
             retry: 1,
             extraFields: ["message": cipher]
-        )
+        ) else {
+            EngineLog.shared.write("e2ee resend: skip dev=\(request.deviceId) reason=entry-failed")
+            return
+        }
         do {
             _ = try await sessionClient.sendE2EEMessageAPI(
-                endpoint: "sms", threadId: peer, isGroup: false, clientId: clientId, listParams: ZaloJSONArrayBox([entry]))
+                endpoint: "sms", threadId: peer, isGroup: false, clientId: clientId, listParams: [entry])
             EngineLog.shared.write("e2ee resend: sent dev=\(request.deviceId) cipher=\(E2EEShadow.cipherType(cipher))")
         } catch {
             EngineLog.shared.write("e2ee resend: post failed dev=\(request.deviceId) error=\(type(of: error))")

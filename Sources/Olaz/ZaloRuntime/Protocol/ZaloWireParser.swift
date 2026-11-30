@@ -11,12 +11,6 @@ extension ZaloJSONBox {
     var objectValues: [String: [String: Any]] { dict.compactMapValues { $0 as? [String: Any] } }
 }
 
-/// Sendable wrapper for arrays of JSON dictionaries across actor boundaries.
-struct ZaloJSONArrayBox: @unchecked Sendable {
-    let array: [[String: Any]]
-    init(_ array: [[String: Any]] = []) { self.array = array }
-}
-
 enum ParsedWireEvent: Sendable {
     case message(ChatMessage, StoredMessage)
     case reaction(

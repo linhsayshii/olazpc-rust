@@ -329,7 +329,7 @@ extension ZaloSessionClient {
         cipherThumbKey: String,
         cipherParams: String,
         ttl: Int = 0
-    ) -> [String: Any] {
+    ) -> E2EEListParamEntry? {
         let info: [String: Any] = [
             "videoUrl": appendE2EESession(rawVideoUrl, session: cipherVideoKey),
             "thumbUrl": rawThumbUrl.isEmpty ? "" : appendE2EESession(rawThumbUrl, session: cipherThumbKey),
@@ -506,7 +506,7 @@ extension ZaloSessionClient {
             )
             if !targets.isEmpty {
                 let senderIid = await e2eeManager.localRegistrationId()
-                let listParams: [[String: Any]] = targets.compactMap { target in
+                let listParams: [E2EEListParamEntry] = targets.compactMap { target in
                     guard target.ciphers.count >= 4 else { return nil }
                     return Self.buildE2EEVideoForwardListParamEntry(
                         toId: target.toId,
@@ -534,7 +534,7 @@ extension ZaloSessionClient {
                             threadId: cleanId,
                             isGroup: false,
                             clientId: cliInt,
-                            listParams: ZaloJSONArrayBox(listParams),
+                            listParams: listParams,
                             destType: 3,
                             msgType: 5
                         )

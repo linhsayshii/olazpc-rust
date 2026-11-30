@@ -468,7 +468,7 @@ import Testing
         #expect(parsed["fileExt"] as? String == "pdf")
         #expect(parsed["fileSize"] as? Int == 4096)
 
-        let entry = ZaloSessionClient.buildE2EEFileListParamEntry(
+        let entry = try #require(ZaloSessionClient.buildE2EEFileListParamEntry(
             toId: "300",
             platform: 1,
             clientId: 777,
@@ -481,7 +481,7 @@ import Testing
             cipherParams: "CIPHER_PRM",
             cipherFileName: "CIPHER_NAME",
             cipherThumb: "CIPHER_THUMB"
-        )
+        )).fields
         #expect(entry["toId"] as? String == "300")
         #expect(entry["fileUrl"] as? String == "https://cdn.example.test/enc.bin?e2esession=CIPHER_SESS")
         #expect(entry["prmE2EE"] as? String == "CIPHER_PRM")
