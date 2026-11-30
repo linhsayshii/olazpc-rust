@@ -179,6 +179,11 @@ struct CardActions {
     var anyBusy: Bool { center?.isBusy(conversation: conversationId, message: messageId, ref: nil) ?? false }
 
     func run(_ ref: String) {
+        if ref.hasPrefix(CardButton.reminderOpenPrefix) {
+            let reminderId = String(ref.dropFirst(CardButton.reminderOpenPrefix.count))
+            if !reminderId.isEmpty { showReminder(reminderId: reminderId) }
+            return
+        }
         guard let center, let engine else { return }
         center.run(engine: engine, conversation: conversationId, message: messageId, ref: ref)
     }
@@ -205,8 +210,10 @@ struct CardActions {
             WebLink.open(url)
         }
     }
-    func showReminder(openList: Bool = false) {
-        center?.reminder = ReminderRequest(conversationId: conversationId, messageId: messageId, openList: openList)
+    /// `reminderId` opens a reminder by its own id instead of this message's: the core uses an id it cannot match to a
+    /// pinned reminder as the reminder id itself (`resolve_reminder_id`).
+    func showReminder(openList: Bool = false, reminderId: String? = nil) {
+        center?.reminder = ReminderRequest(conversationId: conversationId, messageId: reminderId ?? messageId, openList: openList)
     }
 }
 

@@ -20,6 +20,20 @@ import Foundation
         #expect(CardButton.list(json: nil).isEmpty)
     }
 
+    /// "Xem" of a synced reminder info line opens the reminder detail sheet for that reminder id, in Swift
+    /// (the core has no handler for it), like the reminder cards' "Xem".
+    @MainActor @Test func reminderOpenRefShowsReminderDetail() {
+        let center = CardActionCenter()
+        let actions = CardActions(conversationId: "g1", messageId: "m1", center: center, engine: nil)
+        actions.run(CardButton.reminderOpenRef("7401"))
+        #expect(center.reminder == ReminderRequest(conversationId: "g1", messageId: "7401"))
+
+        // An empty id opens nothing.
+        let idle = CardActionCenter()
+        CardActions(conversationId: "g1", messageId: "m1", center: idle, engine: nil).run(CardButton.reminderOpenRef(""))
+        #expect(idle.reminder == nil)
+    }
+
     @Test func outcomes() throws {
         #expect(CardActionOutcome(json: try json(#"{"status":"done"}"#)) == .done)
         #expect(CardActionOutcome(json: try json(#"{"status":"effect","effect":{"type":"openChat","id":"g123"}}"#)) == .openChat("g123"))

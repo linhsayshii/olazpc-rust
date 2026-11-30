@@ -980,6 +980,53 @@ import Testing
         // No `customMsg.msg`: unchanged.
         let bare = try build(Self.syncAttachMessage(msgType: 24, globalId: "7105", content: "Thẻ thông tin", params: #"{"type":3,"item":{}}"#))
         #expect(bare.0.kind == .text)
+
+        // Other synced shapes without `pcItem` (zinstant type 27, with or without `collapse: false`): info lines too.
+        for params in [
+            #"{"type":27,"customMsg":{"msg":{"vi":"Thông báo","en":"Notice"},"highLightsV2":[]},"item":{"version":1}}"#,
+            #"{"type":27,"layoutType":0,"collapse":false,"forceShowMsgInfo":0,"customMsg":{"msg":{"vi":"Thông báo","en":"Notice"}},"item":{}}"#,
+        ] {
+            let built = try build(Self.syncAttachMessage(msgType: 24, globalId: "7106", content: "Thông báo", params: params))
+            #expect(built.0.kind == .system)
+        }
+
+        // WebcontentV2 (53) without params: unchanged.
+        let v2Bare = try build(Self.syncAttachMessage(msgType: 53, globalId: "7107", content: "Thẻ", params: ""))
+        #expect(v2Bare.0.kind == .text)
+    }
+
+    /// A synced reminder info line whose `customMsg.actions` hold the official reminder action (`action.open.calendar.event`
+    /// with `eventId`, or `action.open.grouptopic.detail` with `topicId`; official `_isReminderMsgInfo` and
+    /// `buildReminderMsgInfoParams`) gets "Xem", which opens that reminder. Without one it stays a plain info line.
+    @Test func sync2ZinstantReminderLineGetsViewButton() throws {
+        func build(_ params: String, globalId: String) throws -> (ChatMessage, StoredMessage) {
+            let msg = Self.syncAttachMessage(msgType: 24, globalId: globalId, content: "Nhắc hẹn: Họp nhóm – Thứ hai, 2 Tháng 3 lúc 9:05", params: params)
+            return try #require(ZaloSyncProtobufParser.buildChatMessage(
+                from: msg, convId: "g123", senderUid: "555", senderName: "Zalo", senderAvatar: nil, isMine: false, myUid: "999"
+            ))
+        }
+        let text = "Nhắc hẹn: Họp nhóm – Thứ hai, 2 Tháng 3 lúc 9:05"
+        let group = #"{"type":1,"layoutType":0,"collapse":1,"customMsg":{"msg":{"vi":"Nhắc hẹn: %1$s – %2$s","en":"x","my":"x"},"highLightsV2":[{"uid":"","dpn":"Họp nhóm","type":1},{"uid":"","dpn":"","type":1,"ts":1760000000000}],"iconUrl":"https://cdn.example.invalid/alarm.png","actions":[{"actionType":"action.open.calendar.event","actionData":"{\"eventId\":\"7401\"}"}]},"item":{"zit":1}}"#
+        let built = try build(group, globalId: "7501")
+        #expect(built.0.kind == .notice(symbol: "alarm", text: text))
+        #expect(built.0.text == text)
+        #expect(built.0.cardButtons == [CardButton(ref: CardButton.reminderOpenRef("7401"), label: "Xem")])
+        #expect(built.1.kindTag == "notice")
+        let decoded = try #require(ZaloWireParser.decodeStoredMessage(built.1))
+        #expect(decoded.kind == built.0.kind)
+        #expect(decoded.cardButtons == built.0.cardButtons)
+
+        let oneToOne = #"{"type":1,"collapse":1,"customMsg":{"msg":{"vi":"x"},"actions":[{"actionType":"action.open.grouptopic.detail","actionData":{"topicId":"7402"}}]},"item":{}}"#
+        #expect(try build(oneToOne, globalId: "7502").0.cardButtons == [CardButton(ref: CardButton.reminderOpenRef("7402"), label: "Xem")])
+
+        // Reminder wording without actions, and the "create a reminder" prompt: info lines without "Xem".
+        let noActions = #"{"type":1,"collapse":1,"customMsg":{"msg":{"vi":"x"},"highLightsV2":[{"dpn":"Họp nhóm","ts":1760000000000}]},"item":{}}"#
+        let createPrompt = #"{"type":1,"collapse":1,"forceShowMsgInfo":1,"customMsg":{"msg":{"vi":"x"},"actions":[{"actionType":"action.group.create.reminder"}]},"item":{}}"#
+        for (params, id) in [(noActions, "7503"), (createPrompt, "7504")] {
+            let plain = try build(params, globalId: id)
+            #expect(plain.0.kind == .system)
+            #expect(plain.0.cardButtons.isEmpty)
+        }
     }
 
     /// engine.log statistics of a phone sync: message types and attach shapes, never values, ids or text.

@@ -849,7 +849,7 @@ enum ZaloSyncProtobufParser {
         return attach.title.isEmpty ? attach.description : attach.title
     }
 
-    /// Official `qi` (`sync2-data-encoder`, shared-worker.cfeba43a9a8e4e40dda3.js @~211900): `msg.vi` (or `en`) with
+    /// Official `qi` (`sync2-data-encoder`, shared-worker.cfeba43a9a8e4e40dda3.js byte 211735): `msg.vi` (or `en`) with
     /// each `%N$s` filled from `highLightsV2[N-1].dpn` (or `highLights`). Empty when there is no template.
     static func infoTemplateText(_ template: [String: Any]?) -> String {
         guard let msg = template?["msg"] as? [String: Any] else { return "" }
@@ -871,9 +871,9 @@ enum ZaloSyncProtobufParser {
 
     /// The `customMsg` of a synced zinstant that has no `pcItem`, when it holds a `msg` template; nil otherwise.
     /// Phone sync carries reminder lines and new-friend cards this way. The official importer drops a zinstant without
-    /// `pcItem` (shared-worker.cfeba43a9a8e4e40dda3.js @~361800 `syncMessage2SVMessage`, @67417: "Skip invalid
+    /// `pcItem` (shared-worker.cfeba43a9a8e4e40dda3.js byte 361572 in `syncMessage2SVMessage`, byte 67417: "Skip invalid
     /// zinstant"); its renderer draws a zinstant as a message-info line built from `customMsg`
-    /// (compact-app-pc.cfeba43a9a8e4e40dda3.js @149877, collapse rule in module g7V2 @15457047). Olaz keeps these
+    /// (compact-app-pc.cfeba43a9a8e4e40dda3.js byte 150354 `zt`, collapse rule in module g7V2 at byte 15491109). Olaz keeps these
     /// messages as such info lines, since the phone shows them.
     static func zinstantInfoTemplate(_ attach: ProtoAttach?) -> [String: Any]? {
         guard let raw = attach?.params.trimmingCharacters(in: .whitespacesAndNewlines), raw.hasPrefix("{"),
@@ -883,6 +883,25 @@ enum ZaloSyncProtobufParser {
             .flatMap { $0.data(using: .utf8) }.flatMap { JSONLossless.parseObject($0) }
         guard let custom, custom["msg"] is [String: Any] else { return nil }
         return custom
+    }
+
+    /// `customMsg.actions[].actionType` values that make an info line a reminder line (official `_isReminderMsgInfo`,
+    /// compact-app-pc.cfeba43a9a8e4e40dda3.js byte 145796; `buildReminderMsgInfoParams`, byte 20495230, puts `eventId` (group) or
+    /// `topicId` (1-1) in its `actionData`).
+    static let reminderInfoActionTypes: Set<String> = ["action.open.calendar.event", "action.open.grouptopic.detail"]
+
+    /// The reminder id of a zinstant info line's reminder action, for its "Xem"; nil when it has none.
+    static func zinstantReminderId(_ template: [String: Any]) -> String? {
+        for case let action as [String: Any] in template["actions"] as? [Any] ?? [] {
+            guard let type = action["actionType"] as? String, reminderInfoActionTypes.contains(type) else { continue }
+            let data = (action["actionData"] as? [String: Any]) ?? (action["actionData"] as? String)
+                .flatMap { $0.data(using: .utf8) }.flatMap { JSONLossless.parseObject($0) }
+            for key in ["eventId", "topicId"] {
+                let id = JSONLossless.string(data?[key])
+                if !id.isEmpty, id != "0" { return id }
+            }
+        }
+        return nil
     }
 
     /// Text of such a zinstant info line, in the official order (`sync2-data-encoder` `$i`, Webcontent case): the
@@ -1012,7 +1031,13 @@ enum ZaloSyncProtobufParser {
             selfConvId: selfConvId,
             nameLookup: nameLookup
         )
-        if case .message(let chatMsg, let stored) = parsedEvent {
+        if case .message(var chatMsg, var stored) = parsedEvent {
+            // A reminder info line gets the official "Xem" (opens that reminder), drawn as a notice line with an alarm icon.
+            if let zinstantInfo, let reminderId = zinstantReminderId(zinstantInfo) {
+                chatMsg.kind = .notice(symbol: "alarm", text: chatMsg.text)
+                chatMsg.cardButtons = [CardButton(ref: CardButton.reminderOpenRef(reminderId), label: "Xem")]
+                stored = ZaloWireParser.encodeChatMessage(chatMsg, clientId: stored.clientId) ?? stored
+            }
             return (chatMsg, stored)
         }
         return nil
