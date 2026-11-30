@@ -752,6 +752,12 @@ public protocol CoreApiProtocol: AnyObject, Sendable {
     func fetchPreloadConversations(threadIds: [String]) async throws  -> String
     
     /**
+     * [`Self::fetch_profiles`] flattened by `olaz_wire::extract_profiles_map`: `{uid: row}` as lossless JSON
+     * (Swift `fetchProfiles` + `ZaloWireParser.extractProfilesMap`).
+     */
+    func fetchProfileRows(uids: [String]) async throws  -> String
+    
+    /**
      * `{"data": {"profiles": {uid: row}}}` as lossless JSON.
      */
     func fetchProfiles(uids: [String]) async throws  -> String
@@ -770,9 +776,9 @@ public protocol CoreApiProtocol: AnyObject, Sendable {
     
     /**
      * Sends a pre-built E2EE envelope. `list_params_json` holds one JSON object per entry
-     * (`olaz_api::build_e2ee_list_param_entry` shape, built by the Signal layer in Swift).
+     * ([`e2ee_list_param_entry`] around the Signal ciphers Swift produced); `msg_type` goes on 1-1 sends only.
      */
-    func sendE2eeMessage(endpoint: String, threadId: String, isGroup: Bool, clientId: Int64, listParamsJson: [String], destType: Int64) async throws  -> SendResultRecord
+    func sendE2eeMessage(endpoint: String, threadId: String, isGroup: Bool, clientId: Int64, listParamsJson: [String], destType: Int64, msgType: Int64?) async throws  -> SendResultRecord
     
     /**
      * Returns the client id used for the reaction.
@@ -1108,6 +1114,26 @@ open func fetchPreloadConversations(threadIds: [String])async throws  -> String 
 }
     
     /**
+     * [`Self::fetch_profiles`] flattened by `olaz_wire::extract_profiles_map`: `{uid: row}` as lossless JSON
+     * (Swift `fetchProfiles` + `ZaloWireParser.extractProfilesMap`).
+     */
+open func fetchProfileRows(uids: [String])async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreapi_fetch_profile_rows(
+                        self.uniffiCloneHandle(),FfiConverterSequenceString.lower(uids)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * `{"data": {"profiles": {uid: row}}}` as lossless JSON.
      */
 open func fetchProfiles(uids: [String])async throws  -> String  {
@@ -1175,14 +1201,14 @@ open func sendContactCard(convId: String, cardUid: String, phone: String?)async 
     
     /**
      * Sends a pre-built E2EE envelope. `list_params_json` holds one JSON object per entry
-     * (`olaz_api::build_e2ee_list_param_entry` shape, built by the Signal layer in Swift).
+     * ([`e2ee_list_param_entry`] around the Signal ciphers Swift produced); `msg_type` goes on 1-1 sends only.
      */
-open func sendE2eeMessage(endpoint: String, threadId: String, isGroup: Bool, clientId: Int64, listParamsJson: [String], destType: Int64)async throws  -> SendResultRecord  {
+open func sendE2eeMessage(endpoint: String, threadId: String, isGroup: Bool, clientId: Int64, listParamsJson: [String], destType: Int64, msgType: Int64?)async throws  -> SendResultRecord  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_coreapi_send_e2ee_message(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(endpoint),FfiConverterString.lower(threadId),FfiConverterBool.lower(isGroup),FfiConverterInt64.lower(clientId),FfiConverterSequenceString.lower(listParamsJson),FfiConverterInt64.lower(destType)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(endpoint),FfiConverterString.lower(threadId),FfiConverterBool.lower(isGroup),FfiConverterInt64.lower(clientId),FfiConverterSequenceString.lower(listParamsJson),FfiConverterInt64.lower(destType),FfiConverterOptionInt64.lower(msgType)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -2291,6 +2317,51 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * Waits up to `timeout_secs` for upload `file_id` to complete on the core's WebSocket.
      */
     func wsWaitForFileDone(fileId: String, timeoutSecs: Double) async throws  -> String?
+    
+    /**
+     * "Tạo ghi chú" on a group board.
+     */
+    func createGroupNote(groupId: String, text: String, pin: Bool) async throws  -> GroupNoteOutcomeRecord
+    
+    /**
+     * Deletes a quick message; the item drops out of the returned list only when the server accepted.
+     */
+    func deleteQuickMessage(current: [QuickMessageRecord]?, id: String) async throws  -> [QuickMessageRecord]?
+    
+    /**
+     * Loads the account privacy settings; `current` is what Swift shows (kept on failure).
+     */
+    func loadPrivacy(current: [PrivacyEntryRecord]?) async throws  -> [PrivacyEntryRecord]
+    
+    /**
+     * Loads the quick messages; `current` is what Swift shows (kept on failure).
+     */
+    func loadQuickMessages(current: [QuickMessageRecord]?) async throws  -> QuickMessagesRecord
+    
+    /**
+     * "Báo xấu" a person (`convId` a uid) or a group; `reason` is the official reason code.
+     */
+    func reportAbuse(convId: String, reason: Int64, content: String) async throws  -> FeatureActionRecord
+    
+    /**
+     * Creates (`id` nil) or edits a quick message, then reloads the list.
+     */
+    func saveQuickMessage(current: [QuickMessageRecord]?, id: String?, keyword: String, text: String) async throws  -> QuickMessageSaveRecord
+    
+    /**
+     * GIF search (trending for an empty query).
+     */
+    func searchGifs(keyword: String) async throws  -> GifSearchRecord
+    
+    /**
+     * Sends a GIF; the message itself comes back over the socket.
+     */
+    func sendGif(convId: String, gif: GifRecord) async throws  -> FeatureActionRecord
+    
+    /**
+     * Changes one privacy setting; the returned settings change only when the server accepted.
+     */
+    func setPrivacy(current: [PrivacyEntryRecord]?, key: String, on: Bool) async throws  -> PrivacyUpdateRecord
     
 }
 /**
@@ -6026,6 +6097,177 @@ open func wsWaitForFileDone(fileId: String, timeoutSecs: Double)async throws  ->
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterOptionString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Tạo ghi chú" on a group board.
+     */
+open func createGroupNote(groupId: String, text: String, pin: Bool)async throws  -> GroupNoteOutcomeRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_create_group_note(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId),FfiConverterString.lower(text),FfiConverterBool.lower(pin)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeGroupNoteOutcomeRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Deletes a quick message; the item drops out of the returned list only when the server accepted.
+     */
+open func deleteQuickMessage(current: [QuickMessageRecord]?, id: String)async throws  -> [QuickMessageRecord]?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_delete_quick_message(
+                        self.uniffiCloneHandle(),FfiConverterOptionSequenceTypeQuickMessageRecord.lower(current),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionSequenceTypeQuickMessageRecord.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Loads the account privacy settings; `current` is what Swift shows (kept on failure).
+     */
+open func loadPrivacy(current: [PrivacyEntryRecord]?)async throws  -> [PrivacyEntryRecord]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_load_privacy(
+                        self.uniffiCloneHandle(),FfiConverterOptionSequenceTypePrivacyEntryRecord.lower(current)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypePrivacyEntryRecord.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Loads the quick messages; `current` is what Swift shows (kept on failure).
+     */
+open func loadQuickMessages(current: [QuickMessageRecord]?)async throws  -> QuickMessagesRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_load_quick_messages(
+                        self.uniffiCloneHandle(),FfiConverterOptionSequenceTypeQuickMessageRecord.lower(current)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeQuickMessagesRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Báo xấu" a person (`convId` a uid) or a group; `reason` is the official reason code.
+     */
+open func reportAbuse(convId: String, reason: Int64, content: String)async throws  -> FeatureActionRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_report_abuse(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterInt64.lower(reason),FfiConverterString.lower(content)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFeatureActionRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Creates (`id` nil) or edits a quick message, then reloads the list.
+     */
+open func saveQuickMessage(current: [QuickMessageRecord]?, id: String?, keyword: String, text: String)async throws  -> QuickMessageSaveRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_save_quick_message(
+                        self.uniffiCloneHandle(),FfiConverterOptionSequenceTypeQuickMessageRecord.lower(current),FfiConverterOptionString.lower(id),FfiConverterString.lower(keyword),FfiConverterString.lower(text)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeQuickMessageSaveRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * GIF search (trending for an empty query).
+     */
+open func searchGifs(keyword: String)async throws  -> GifSearchRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_search_gifs(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(keyword)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeGifSearchRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sends a GIF; the message itself comes back over the socket.
+     */
+open func sendGif(convId: String, gif: GifRecord)async throws  -> FeatureActionRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_send_gif(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterTypeGifRecord_lower(gif)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFeatureActionRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Changes one privacy setting; the returned settings change only when the server accepted.
+     */
+open func setPrivacy(current: [PrivacyEntryRecord]?, key: String, on: Bool)async throws  -> PrivacyUpdateRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_set_privacy(
+                        self.uniffiCloneHandle(),FfiConverterOptionSequenceTypePrivacyEntryRecord.lower(current),FfiConverterString.lower(key),FfiConverterBool.lower(on)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypePrivacyUpdateRecord_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -19007,6 +19249,109 @@ public func FfiConverterTypeDownloadedFilePathEntryRecord_lower(_ value: Downloa
 
 
 /**
+ * Inputs of [`e2ee_list_param_entry`] (Swift `ZaloSessionClient.buildE2EEListParamEntry`).
+ */
+public struct E2eeListParamRecord: Equatable, Hashable {
+    public var toId: String
+    public var platform: Int64
+    public var clientId: Int64
+    public var imei: String
+    public var registrationId: Int64
+    public var senderIid: Int64
+    public var ttl: Int64
+    public var useLegacyE2eeKey: Bool
+    public var version: Int64
+    public var compatVersion: Int64
+    public var retry: Int64
+    /**
+     * A JSON object merged last (ciphers, quote fields, `msgInfo`), overriding the standard keys.
+     */
+    public var extraFieldsJson: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(toId: String, platform: Int64, clientId: Int64, imei: String, registrationId: Int64, senderIid: Int64, ttl: Int64, useLegacyE2eeKey: Bool, version: Int64, compatVersion: Int64, retry: Int64, 
+        /**
+         * A JSON object merged last (ciphers, quote fields, `msgInfo`), overriding the standard keys.
+         */extraFieldsJson: String) {
+        self.toId = toId
+        self.platform = platform
+        self.clientId = clientId
+        self.imei = imei
+        self.registrationId = registrationId
+        self.senderIid = senderIid
+        self.ttl = ttl
+        self.useLegacyE2eeKey = useLegacyE2eeKey
+        self.version = version
+        self.compatVersion = compatVersion
+        self.retry = retry
+        self.extraFieldsJson = extraFieldsJson
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension E2eeListParamRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeE2eeListParamRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> E2eeListParamRecord {
+        return
+            try E2eeListParamRecord(
+                toId: FfiConverterString.read(from: &buf), 
+                platform: FfiConverterInt64.read(from: &buf), 
+                clientId: FfiConverterInt64.read(from: &buf), 
+                imei: FfiConverterString.read(from: &buf), 
+                registrationId: FfiConverterInt64.read(from: &buf), 
+                senderIid: FfiConverterInt64.read(from: &buf), 
+                ttl: FfiConverterInt64.read(from: &buf), 
+                useLegacyE2eeKey: FfiConverterBool.read(from: &buf), 
+                version: FfiConverterInt64.read(from: &buf), 
+                compatVersion: FfiConverterInt64.read(from: &buf), 
+                retry: FfiConverterInt64.read(from: &buf), 
+                extraFieldsJson: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: E2eeListParamRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.toId, into: &buf)
+        FfiConverterInt64.write(value.platform, into: &buf)
+        FfiConverterInt64.write(value.clientId, into: &buf)
+        FfiConverterString.write(value.imei, into: &buf)
+        FfiConverterInt64.write(value.registrationId, into: &buf)
+        FfiConverterInt64.write(value.senderIid, into: &buf)
+        FfiConverterInt64.write(value.ttl, into: &buf)
+        FfiConverterBool.write(value.useLegacyE2eeKey, into: &buf)
+        FfiConverterInt64.write(value.version, into: &buf)
+        FfiConverterInt64.write(value.compatVersion, into: &buf)
+        FfiConverterInt64.write(value.retry, into: &buf)
+        FfiConverterString.write(value.extraFieldsJson, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeE2eeListParamRecord_lift(_ buf: RustBuffer) throws -> E2eeListParamRecord {
+    return try FfiConverterTypeE2eeListParamRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeE2eeListParamRecord_lower(_ value: E2eeListParamRecord) -> RustBuffer {
+    return FfiConverterTypeE2eeListParamRecord.lower(value)
+}
+
+
+/**
  * Quote metadata passed to Swift's `send_e2ee_text` host boundary (U5).
  */
 public struct E2eeQuoteArgRecord: Equatable, Hashable {
@@ -19219,6 +19564,79 @@ public func FfiConverterTypeEnsureMessageLoadedResultRecord_lift(_ buf: RustBuff
 #endif
 public func FfiConverterTypeEnsureMessageLoadedResultRecord_lower(_ value: EnsureMessageLoadedResultRecord) -> RustBuffer {
     return FfiConverterTypeEnsureMessageLoadedResultRecord.lower(value)
+}
+
+
+/**
+ * Outcome of a one-shot feature action.
+ */
+public struct FeatureActionRecord: Equatable, Hashable {
+    public var ok: Bool
+    /**
+     * Card text to show, if any.
+     */
+    public var text: String?
+    /**
+     * Shape-only engine.log line, if any.
+     */
+    public var log: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ok: Bool, 
+        /**
+         * Card text to show, if any.
+         */text: String?, 
+        /**
+         * Shape-only engine.log line, if any.
+         */log: String?) {
+        self.ok = ok
+        self.text = text
+        self.log = log
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FeatureActionRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeatureActionRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeatureActionRecord {
+        return
+            try FeatureActionRecord(
+                ok: FfiConverterBool.read(from: &buf), 
+                text: FfiConverterOptionString.read(from: &buf), 
+                log: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FeatureActionRecord, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.ok, into: &buf)
+        FfiConverterOptionString.write(value.text, into: &buf)
+        FfiConverterOptionString.write(value.log, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeatureActionRecord_lift(_ buf: RustBuffer) throws -> FeatureActionRecord {
+    return try FfiConverterTypeFeatureActionRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeatureActionRecord_lower(_ value: FeatureActionRecord) -> RustBuffer {
+    return FfiConverterTypeFeatureActionRecord.lower(value)
 }
 
 
@@ -19852,6 +20270,132 @@ public func FfiConverterTypeFriendRequestPrepRecord_lift(_ buf: RustBuffer) thro
 #endif
 public func FfiConverterTypeFriendRequestPrepRecord_lower(_ value: FriendRequestPrepRecord) -> RustBuffer {
     return FfiConverterTypeFriendRequestPrepRecord.lower(value)
+}
+
+
+/**
+ * One GIF result.
+ */
+public struct GifRecord: Equatable, Hashable {
+    public var id: String
+    public var url: String
+    public var thumb: String
+    public var width: Int64
+    public var height: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, url: String, thumb: String, width: Int64, height: Int64) {
+        self.id = id
+        self.url = url
+        self.thumb = thumb
+        self.width = width
+        self.height = height
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GifRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGifRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GifRecord {
+        return
+            try GifRecord(
+                id: FfiConverterString.read(from: &buf), 
+                url: FfiConverterString.read(from: &buf), 
+                thumb: FfiConverterString.read(from: &buf), 
+                width: FfiConverterInt64.read(from: &buf), 
+                height: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GifRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterString.write(value.thumb, into: &buf)
+        FfiConverterInt64.write(value.width, into: &buf)
+        FfiConverterInt64.write(value.height, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGifRecord_lift(_ buf: RustBuffer) throws -> GifRecord {
+    return try FfiConverterTypeGifRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGifRecord_lower(_ value: GifRecord) -> RustBuffer {
+    return FfiConverterTypeGifRecord.lower(value)
+}
+
+
+/**
+ * GIF search result.
+ */
+public struct GifSearchRecord: Equatable, Hashable {
+    public var rows: [GifRecord]
+    public var log: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(rows: [GifRecord], log: String?) {
+        self.rows = rows
+        self.log = log
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GifSearchRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGifSearchRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GifSearchRecord {
+        return
+            try GifSearchRecord(
+                rows: FfiConverterSequenceTypeGifRecord.read(from: &buf), 
+                log: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GifSearchRecord, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeGifRecord.write(value.rows, into: &buf)
+        FfiConverterOptionString.write(value.log, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGifSearchRecord_lift(_ buf: RustBuffer) throws -> GifSearchRecord {
+    return try FfiConverterTypeGifSearchRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGifSearchRecord_lower(_ value: GifSearchRecord) -> RustBuffer {
+    return FfiConverterTypeGifSearchRecord.lower(value)
 }
 
 
@@ -20585,6 +21129,73 @@ public func FfiConverterTypeGroupMembersResultRecord_lift(_ buf: RustBuffer) thr
 #endif
 public func FfiConverterTypeGroupMembersResultRecord_lower(_ value: GroupMembersResultRecord) -> RustBuffer {
     return FfiConverterTypeGroupMembersResultRecord.lower(value)
+}
+
+
+/**
+ * Outcome of "Tạo ghi chú".
+ */
+public struct GroupNoteOutcomeRecord: Equatable, Hashable {
+    public var ok: Bool
+    public var text: String
+    /**
+     * Reload the group's board (the note was pinned).
+     */
+    public var refreshPins: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ok: Bool, text: String, 
+        /**
+         * Reload the group's board (the note was pinned).
+         */refreshPins: Bool) {
+        self.ok = ok
+        self.text = text
+        self.refreshPins = refreshPins
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GroupNoteOutcomeRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGroupNoteOutcomeRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GroupNoteOutcomeRecord {
+        return
+            try GroupNoteOutcomeRecord(
+                ok: FfiConverterBool.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                refreshPins: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GroupNoteOutcomeRecord, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.ok, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterBool.write(value.refreshPins, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupNoteOutcomeRecord_lift(_ buf: RustBuffer) throws -> GroupNoteOutcomeRecord {
+    return try FfiConverterTypeGroupNoteOutcomeRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupNoteOutcomeRecord_lower(_ value: GroupNoteOutcomeRecord) -> RustBuffer {
+    return FfiConverterTypeGroupNoteOutcomeRecord.lower(value)
 }
 
 
@@ -26196,6 +26807,120 @@ public func FfiConverterTypePollsMirrorRecord_lower(_ value: PollsMirrorRecord) 
 
 
 /**
+ * One privacy setting (`show_online_status`, `display_seen_status`).
+ */
+public struct PrivacyEntryRecord: Equatable, Hashable {
+    public var key: String
+    public var on: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(key: String, on: Bool) {
+        self.key = key
+        self.on = on
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PrivacyEntryRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePrivacyEntryRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PrivacyEntryRecord {
+        return
+            try PrivacyEntryRecord(
+                key: FfiConverterString.read(from: &buf), 
+                on: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PrivacyEntryRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.key, into: &buf)
+        FfiConverterBool.write(value.on, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePrivacyEntryRecord_lift(_ buf: RustBuffer) throws -> PrivacyEntryRecord {
+    return try FfiConverterTypePrivacyEntryRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePrivacyEntryRecord_lower(_ value: PrivacyEntryRecord) -> RustBuffer {
+    return FfiConverterTypePrivacyEntryRecord.lower(value)
+}
+
+
+/**
+ * Privacy after a change: `settings` is what to show (`None` = nothing loaded yet).
+ */
+public struct PrivacyUpdateRecord: Equatable, Hashable {
+    public var settings: [PrivacyEntryRecord]?
+    public var log: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(settings: [PrivacyEntryRecord]?, log: String?) {
+        self.settings = settings
+        self.log = log
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PrivacyUpdateRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePrivacyUpdateRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PrivacyUpdateRecord {
+        return
+            try PrivacyUpdateRecord(
+                settings: FfiConverterOptionSequenceTypePrivacyEntryRecord.read(from: &buf), 
+                log: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PrivacyUpdateRecord, into buf: inout [UInt8]) {
+        FfiConverterOptionSequenceTypePrivacyEntryRecord.write(value.settings, into: &buf)
+        FfiConverterOptionString.write(value.log, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePrivacyUpdateRecord_lift(_ buf: RustBuffer) throws -> PrivacyUpdateRecord {
+    return try FfiConverterTypePrivacyUpdateRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePrivacyUpdateRecord_lower(_ value: PrivacyUpdateRecord) -> RustBuffer {
+    return FfiConverterTypePrivacyUpdateRecord.lower(value)
+}
+
+
+/**
  * Signed-in account profile (`ZaloEngine.Profile`).
  */
 public struct ProfileRecord: Equatable, Hashable {
@@ -26455,6 +27180,185 @@ public func FfiConverterTypeQrTicketRecord_lift(_ buf: RustBuffer) throws -> QrT
 #endif
 public func FfiConverterTypeQrTicketRecord_lower(_ value: QrTicketRecord) -> RustBuffer {
     return FfiConverterTypeQrTicketRecord.lower(value)
+}
+
+
+/**
+ * One quick message.
+ */
+public struct QuickMessageRecord: Equatable, Hashable {
+    public var id: String
+    public var keyword: String
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, keyword: String, text: String) {
+        self.id = id
+        self.keyword = keyword
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension QuickMessageRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQuickMessageRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QuickMessageRecord {
+        return
+            try QuickMessageRecord(
+                id: FfiConverterString.read(from: &buf), 
+                keyword: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: QuickMessageRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.keyword, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQuickMessageRecord_lift(_ buf: RustBuffer) throws -> QuickMessageRecord {
+    return try FfiConverterTypeQuickMessageRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQuickMessageRecord_lower(_ value: QuickMessageRecord) -> RustBuffer {
+    return FfiConverterTypeQuickMessageRecord.lower(value)
+}
+
+
+/**
+ * Quick messages after a save: `items` is what to show (`None` = nothing loaded yet).
+ */
+public struct QuickMessageSaveRecord: Equatable, Hashable {
+    public var ok: Bool
+    public var items: [QuickMessageRecord]?
+    public var log: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ok: Bool, items: [QuickMessageRecord]?, log: String?) {
+        self.ok = ok
+        self.items = items
+        self.log = log
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension QuickMessageSaveRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQuickMessageSaveRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QuickMessageSaveRecord {
+        return
+            try QuickMessageSaveRecord(
+                ok: FfiConverterBool.read(from: &buf), 
+                items: FfiConverterOptionSequenceTypeQuickMessageRecord.read(from: &buf), 
+                log: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: QuickMessageSaveRecord, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.ok, into: &buf)
+        FfiConverterOptionSequenceTypeQuickMessageRecord.write(value.items, into: &buf)
+        FfiConverterOptionString.write(value.log, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQuickMessageSaveRecord_lift(_ buf: RustBuffer) throws -> QuickMessageSaveRecord {
+    return try FfiConverterTypeQuickMessageSaveRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQuickMessageSaveRecord_lower(_ value: QuickMessageSaveRecord) -> RustBuffer {
+    return FfiConverterTypeQuickMessageSaveRecord.lower(value)
+}
+
+
+/**
+ * Quick messages after a load.
+ */
+public struct QuickMessagesRecord: Equatable, Hashable {
+    public var items: [QuickMessageRecord]
+    public var log: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(items: [QuickMessageRecord], log: String?) {
+        self.items = items
+        self.log = log
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension QuickMessagesRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQuickMessagesRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QuickMessagesRecord {
+        return
+            try QuickMessagesRecord(
+                items: FfiConverterSequenceTypeQuickMessageRecord.read(from: &buf), 
+                log: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: QuickMessagesRecord, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeQuickMessageRecord.write(value.items, into: &buf)
+        FfiConverterOptionString.write(value.log, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQuickMessagesRecord_lift(_ buf: RustBuffer) throws -> QuickMessagesRecord {
+    return try FfiConverterTypeQuickMessagesRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQuickMessagesRecord_lower(_ value: QuickMessagesRecord) -> RustBuffer {
+    return FfiConverterTypeQuickMessagesRecord.lower(value)
 }
 
 
@@ -36416,6 +37320,54 @@ fileprivate struct FfiConverterOptionSequenceTypeGroupPendingMemberRecord: FfiCo
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionSequenceTypePrivacyEntryRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [PrivacyEntryRecord]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypePrivacyEntryRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypePrivacyEntryRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceTypeQuickMessageRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [QuickMessageRecord]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeQuickMessageRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeQuickMessageRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionSequenceTypeStickerEntryRecord: FfiConverterRustBuffer {
     typealias SwiftType = [StickerEntryRecord]?
 
@@ -37128,6 +38080,31 @@ fileprivate struct FfiConverterSequenceTypeFriendRequestEntryRecord: FfiConverte
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFriendRequestEntryRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeGifRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [GifRecord]
+
+    public static func write(_ value: [GifRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeGifRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [GifRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [GifRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeGifRecord.read(from: &buf))
         }
         return seq
     }
@@ -37936,6 +38913,56 @@ fileprivate struct FfiConverterSequenceTypePollWatchedEntryRecord: FfiConverterR
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypePrivacyEntryRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [PrivacyEntryRecord]
+
+    public static func write(_ value: [PrivacyEntryRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePrivacyEntryRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PrivacyEntryRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PrivacyEntryRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePrivacyEntryRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeQuickMessageRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [QuickMessageRecord]
+
+    public static func write(_ value: [QuickMessageRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeQuickMessageRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [QuickMessageRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [QuickMessageRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeQuickMessageRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeRankEntry: FfiConverterRustBuffer {
     typealias SwiftType = [RankEntry]
 
@@ -38553,6 +39580,17 @@ public func coreVersion() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_olaz_ffi_fn_func_core_version(uniffiCallStatus
+    )
+})
+}
+/**
+ * One `listParams` entry of an E2EE send (`olaz_api::build_e2ee_list_param_entry`) as lossless JSON.
+ */
+public func e2eeListParamEntry(params: E2eeListParamRecord)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_e2ee_list_param_entry(
+        FfiConverterTypeE2eeListParamRecord_lower(params),uniffiCallStatus
     )
 })
 }
@@ -39335,6 +40373,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_core_version() != 33401) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_func_e2ee_list_param_entry() != 27639) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_func_history_record_from_json() != 51167) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -39596,6 +40637,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_preload_conversations() != 42690) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_profile_rows() != 42960) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_profiles() != 18944) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -39608,7 +40652,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreapi_send_contact_card() != 37004) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreapi_send_e2ee_message() != 8180) {
+    if (uniffi_olaz_ffi_checksum_method_coreapi_send_e2ee_message() != 50755) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreapi_send_reaction() != 36852) {
@@ -40389,6 +41433,33 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_ws_wait_for_file_done() != 33269) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_create_group_note() != 58897) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_delete_quick_message() != 42739) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_load_privacy() != 43956) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_load_quick_messages() != 65059) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_report_abuse() != 5041) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_save_quick_message() != 6706) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_search_gifs() != 47097) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_send_gif() != 50871) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_set_privacy() != 42464) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corehost_load_saved_session() != 53717) {

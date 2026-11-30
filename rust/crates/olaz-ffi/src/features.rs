@@ -1,0 +1,297 @@
+//! `CoreEngine` commands for the small stateless features of ADR-033 (`olaz_core::features`): "Báo xấu",
+//! group notes, GIF, account privacy and quick messages. They run off the actor; Swift shows the returned card
+//! text, writes the returned log line, and assigns the returned list / map to its view cache.
+
+use std::collections::BTreeMap;
+
+use olaz_api::{GifRow, QuickMessageRow};
+use olaz_core::features;
+
+use crate::core::CoreEngine;
+use crate::error::CoreError;
+use crate::runtime::run;
+
+/// Outcome of a one-shot feature action.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FeatureActionRecord {
+    pub ok: bool,
+    /// Card text to show, if any.
+    pub text: Option<String>,
+    /// Shape-only engine.log line, if any.
+    pub log: Option<String>,
+}
+
+impl From<features::ActionOutcome> for FeatureActionRecord {
+    fn from(o: features::ActionOutcome) -> Self {
+        Self {
+            ok: o.ok,
+            text: o.text,
+            log: o.log,
+        }
+    }
+}
+
+/// Outcome of "Tạo ghi chú".
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GroupNoteOutcomeRecord {
+    pub ok: bool,
+    pub text: String,
+    /// Reload the group's board (the note was pinned).
+    pub refresh_pins: bool,
+}
+
+/// One GIF result.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GifRecord {
+    pub id: String,
+    pub url: String,
+    pub thumb: String,
+    pub width: i64,
+    pub height: i64,
+}
+
+impl From<GifRow> for GifRecord {
+    fn from(g: GifRow) -> Self {
+        Self {
+            id: g.id,
+            url: g.url,
+            thumb: g.thumb,
+            width: g.width,
+            height: g.height,
+        }
+    }
+}
+
+impl From<GifRecord> for GifRow {
+    fn from(g: GifRecord) -> Self {
+        Self {
+            id: g.id,
+            url: g.url,
+            thumb: g.thumb,
+            width: g.width,
+            height: g.height,
+        }
+    }
+}
+
+/// GIF search result.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GifSearchRecord {
+    pub rows: Vec<GifRecord>,
+    pub log: Option<String>,
+}
+
+/// One privacy setting (`show_online_status`, `display_seen_status`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PrivacyEntryRecord {
+    pub key: String,
+    pub on: bool,
+}
+
+/// Privacy after a change: `settings` is what to show (`None` = nothing loaded yet).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PrivacyUpdateRecord {
+    pub settings: Option<Vec<PrivacyEntryRecord>>,
+    pub log: Option<String>,
+}
+
+/// One quick message.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct QuickMessageRecord {
+    pub id: String,
+    pub keyword: String,
+    pub text: String,
+}
+
+/// Quick messages after a load.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct QuickMessagesRecord {
+    pub items: Vec<QuickMessageRecord>,
+    pub log: Option<String>,
+}
+
+/// Quick messages after a save: `items` is what to show (`None` = nothing loaded yet).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct QuickMessageSaveRecord {
+    pub ok: bool,
+    pub items: Option<Vec<QuickMessageRecord>>,
+    pub log: Option<String>,
+}
+
+fn privacy_map(entries: Option<Vec<PrivacyEntryRecord>>) -> Option<BTreeMap<String, bool>> {
+    entries.map(|e| e.into_iter().map(|p| (p.key, p.on)).collect())
+}
+
+fn privacy_entries(map: BTreeMap<String, bool>) -> Vec<PrivacyEntryRecord> {
+    map.into_iter()
+        .map(|(key, on)| PrivacyEntryRecord { key, on })
+        .collect()
+}
+
+fn quick_rows(items: Option<Vec<QuickMessageRecord>>) -> Option<Vec<QuickMessageRow>> {
+    items.map(|v| {
+        v.into_iter()
+            .map(|q| QuickMessageRow {
+                id: q.id,
+                keyword: q.keyword,
+                text: q.text,
+            })
+            .collect()
+    })
+}
+
+fn quick_records(rows: Vec<QuickMessageRow>) -> Vec<QuickMessageRecord> {
+    rows.into_iter()
+        .map(|q| QuickMessageRecord {
+            id: q.id,
+            keyword: q.keyword,
+            text: q.text,
+        })
+        .collect()
+}
+
+#[uniffi::export]
+impl CoreEngine {
+    /// "Báo xấu" a person (`convId` a uid) or a group; `reason` is the official reason code.
+    pub async fn report_abuse(
+        &self,
+        conv_id: String,
+        reason: i64,
+        content: String,
+    ) -> Result<FeatureActionRecord, CoreError> {
+        let api = self.shared_api_client();
+        run(async move {
+            features::report(&api, &conv_id, reason, &content)
+                .await
+                .into()
+        })
+        .await
+    }
+
+    /// "Tạo ghi chú" on a group board.
+    pub async fn create_group_note(
+        &self,
+        group_id: String,
+        text: String,
+        pin: bool,
+    ) -> Result<GroupNoteOutcomeRecord, CoreError> {
+        let api = self.shared_api_client();
+        run(async move {
+            let o = features::create_group_note(&api, &group_id, &text, pin).await;
+            GroupNoteOutcomeRecord {
+                ok: o.ok,
+                text: o.text,
+                refresh_pins: o.refresh_pins,
+            }
+        })
+        .await
+    }
+
+    /// GIF search (trending for an empty query).
+    pub async fn search_gifs(&self, keyword: String) -> Result<GifSearchRecord, CoreError> {
+        let api = self.shared_api_client();
+        run(async move {
+            let s = features::search_gifs(&api, &keyword).await;
+            GifSearchRecord {
+                rows: s.rows.into_iter().map(Into::into).collect(),
+                log: s.log,
+            }
+        })
+        .await
+    }
+
+    /// Sends a GIF; the message itself comes back over the socket.
+    pub async fn send_gif(
+        &self,
+        conv_id: String,
+        gif: GifRecord,
+    ) -> Result<FeatureActionRecord, CoreError> {
+        let api = self.shared_api_client();
+        let gif: GifRow = gif.into();
+        run(async move { features::send_gif(&api, &conv_id, &gif).await.into() }).await
+    }
+
+    /// Loads the account privacy settings; `current` is what Swift shows (kept on failure).
+    pub async fn load_privacy(
+        &self,
+        current: Option<Vec<PrivacyEntryRecord>>,
+    ) -> Result<Vec<PrivacyEntryRecord>, CoreError> {
+        let api = self.shared_api_client();
+        let current = privacy_map(current);
+        run(async move { privacy_entries(features::load_privacy(&api, current).await) }).await
+    }
+
+    /// Changes one privacy setting; the returned settings change only when the server accepted.
+    pub async fn set_privacy(
+        &self,
+        current: Option<Vec<PrivacyEntryRecord>>,
+        key: String,
+        on: bool,
+    ) -> Result<PrivacyUpdateRecord, CoreError> {
+        let api = self.shared_api_client();
+        let current = privacy_map(current);
+        run(async move {
+            let (settings, log) = features::set_privacy(&api, current, &key, on).await;
+            PrivacyUpdateRecord {
+                settings: settings.map(privacy_entries),
+                log,
+            }
+        })
+        .await
+    }
+
+    /// Loads the quick messages; `current` is what Swift shows (kept on failure).
+    pub async fn load_quick_messages(
+        &self,
+        current: Option<Vec<QuickMessageRecord>>,
+    ) -> Result<QuickMessagesRecord, CoreError> {
+        let api = self.shared_api_client();
+        let current = quick_rows(current);
+        run(async move {
+            let (rows, log) = features::load_quick_messages(&api, current).await;
+            QuickMessagesRecord {
+                items: quick_records(rows),
+                log,
+            }
+        })
+        .await
+    }
+
+    /// Creates (`id` nil) or edits a quick message, then reloads the list.
+    pub async fn save_quick_message(
+        &self,
+        current: Option<Vec<QuickMessageRecord>>,
+        id: Option<String>,
+        keyword: String,
+        text: String,
+    ) -> Result<QuickMessageSaveRecord, CoreError> {
+        let api = self.shared_api_client();
+        let current = quick_rows(current);
+        run(async move {
+            let s =
+                features::save_quick_message(&api, current, id.as_deref(), &keyword, &text).await;
+            QuickMessageSaveRecord {
+                ok: s.ok,
+                items: s.rows.map(quick_records),
+                log: s.log,
+            }
+        })
+        .await
+    }
+
+    /// Deletes a quick message; the item drops out of the returned list only when the server accepted.
+    pub async fn delete_quick_message(
+        &self,
+        current: Option<Vec<QuickMessageRecord>>,
+        id: String,
+    ) -> Result<Option<Vec<QuickMessageRecord>>, CoreError> {
+        let api = self.shared_api_client();
+        let current = quick_rows(current);
+        run(async move {
+            features::delete_quick_message(&api, current, &id)
+                .await
+                .map(quick_records)
+        })
+        .await
+    }
+}

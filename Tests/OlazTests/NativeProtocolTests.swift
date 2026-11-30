@@ -373,17 +373,6 @@ import Testing
             #expect(c == "g999" && mid == "300" && sender == "peer2" && rType == "5")
         }
 
-        // Profiles dict extraction
-        let profiles = ZaloWireParser.extractProfilesMap([
-            "data": [
-                "profiles": [
-                    "111": ["userId": "111", "displayName": "Alice"],
-                    "222": ["uid": "222", "zaloName": "Bob"]
-                ]
-            ]
-        ])
-        #expect(profiles["111"]?["displayName"] as? String == "Alice")
-        #expect(profiles["222"]?["zaloName"] as? String == "Bob")
     }
 
     @MainActor
@@ -1760,92 +1749,6 @@ import Testing
         #expect(ZaloWireParser.sanitizeProfileUid("123456_0") == "123456")
         #expect(ZaloWireParser.sanitizeProfileUid("u123456_12") == "123456")
         #expect(ZaloWireParser.sanitizeProfileUid(String(repeating: "7", count: 24)) == String(repeating: "7", count: 24))
-
-        // Parses `profiles`, `changed_profiles`, `unchanged_profiles`, and `list`
-        let v2Combined = ZaloWireParser.extractProfilesMap([
-            "data": [
-                "changed_profiles": [
-                    "111_0": ["userId": "111", "displayName": "Changed Alice", "avatar": "https://a.vn/1.jpg"]
-                ],
-                "unchanged_profiles": [
-                    "222_0": ["uid": "222", "zaloName": "Unchanged Bob", "avt": "https://a.vn/2.jpg"]
-                ]
-            ]
-        ])
-        #expect(v2Combined["111"]?["displayName"] as? String == "Changed Alice")
-        #expect(v2Combined["222"]?["zaloName"] as? String == "Unchanged Bob")
-
-        let fromList = ZaloWireParser.extractProfilesMap([
-            "data": [
-                "list": [
-                    ["id": "333", "dName": "Charlie"]
-                ]
-            ]
-        ])
-        #expect(fromList["333"]?["dName"] as? String == "Charlie")
-    }
-
-    @Test func fetchProfilesSanitizesFallsBackToGetProfilesV2AndSplitsOn114() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-prof-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let key = Data("0123456789abcdef".utf8)
-        let callLog = OSAllocatedUnfairLock<[(path: String, uids: [String])]>(initialState: [])
-
-        let server = try FakeZaloServer { req in
-            let requestedUids = (req.decodeEncryptedParams(key: key)?["friend_pversion_map"] as? [String]) ?? []
-            callLog.withLock { $0.append((path: req.path, uids: requestedUids)) }
-
-            // Poison UID "999" triggers 114 on both endpoints so recursive split isolates it
-            if requestedUids.contains("999_0") {
-                return .json(200, ["error_code": 114, "error_message": "Invalid parameter"])
-            }
-            // Primary endpoint rejects with 114 even for valid batch -> triggers fallback to getprofiles/v2
-            if req.path == "/api/social/group/members" {
-                return .json(200, ["error_code": 114, "error_message": "Group members fallback"])
-            }
-            if req.path == "/api/social/friend/getprofiles/v2" {
-                var changed: [String: [String: Any]] = [:]
-                for pver in requestedUids {
-                    let uid = String(pver.split(separator: "_").first ?? "")
-                    changed[uid] = ["userId": uid, "displayName": "User \(uid)", "avatar": "https://ava.example/\(uid).jpg"]
-                }
-                return .json(200, ["error_code": 0, "data": ["changed_profiles": changed, "unchanged_profiles": [:]]])
-            }
-            return .json(404, ["error_code": -1])
-        }
-        try await server.start()
-        defer { server.stop() }
-
-        let client = ZaloSessionClient(dataDirectory: root, useKeychain: false)
-        let domains = server.domains(for: ["profile"])
-        var account = ZaloLoginAccount()
-        account.userId = "100"
-        await client.updateCredentials(account: account, secretKey: key, zpwSek: "sek.1.2", domains: domains)
-
-        // 1. All-invalid UIDs short-circuit without network calls
-        let emptyBox = try await client.fetchProfiles(uids: ["0", "-1", "g123", "stranger_box", "2000.noise=="])
-        #expect(emptyBox.dict.isEmpty)
-        #expect(callLog.withLock { $0.isEmpty })
-
-        // 2. Valid UIDs + one poison UID "999": fallback + binary split returns all valid profiles and drops only "999"
-        let resBox = try await client.fetchProfiles(uids: ["u111", "222_0", "999", "333", "0", "g888", "222"])
-        let profiles = ZaloWireParser.extractProfilesMap(resBox.dict)
-        #expect(Set(profiles.keys) == Set(["111", "222", "333"]))
-        #expect(profiles["111"]?["displayName"] as? String == "User 111")
-        #expect(profiles["222"]?["displayName"] as? String == "User 222")
-        #expect(profiles["333"]?["displayName"] as? String == "User 333")
-        #expect(callLog.withLock { $0.contains(where: { $0.path == "/api/social/friend/getprofiles/v2" }) })
-
-        // 3. >50 UIDs are chunked into batches of at most 50 and merged seamlessly
-        callLog.withLock { $0.removeAll() }
-        let sixtyUids = (1...60).map { "\(10_000 + $0)" }
-        let chunkedBox = try await client.fetchProfiles(uids: sixtyUids)
-        let chunkedProfiles = ZaloWireParser.extractProfilesMap(chunkedBox.dict)
-        #expect(chunkedProfiles.count == 60)
-        let chunkCounts = callLog.withLock { $0.filter { $0.path == "/api/social/friend/getprofiles/v2" }.map(\.uids.count) }
-        #expect(chunkCounts == [50, 10])
     }
 
     @Test func sqliteClientIdIndexExistsBulkSaveIsFastAndE2EETwinProtectionIntact() async throws {
@@ -2119,11 +2022,15 @@ import Testing
         let initSession = ZaloE2EEManager.buildInitSessionInnerData(uidTo: "999", deviceId: 2, cipher: "Mw==")
         #expect(initSession["type"] as? Int == 1)
         #expect((initSession["data"] as? [[String: Any]])?.first?["deviceId"] as? Int == 2)
-        let retryExt = JSONLossless.parseObject(Data(ZaloSessionClient.buildE2EEExtJSON(
-            registrationId: 5, senderRegistrationId: 6, retry: 1).utf8))
-        #expect(JSONLossless.int64(retryExt?["retry"]) == 1)
-        #expect(JSONLossless.parseObject(Data(ZaloSessionClient.buildE2EEExtJSON(
-            registrationId: 5, senderRegistrationId: 6).utf8))?["retry"] == nil)
+        func ext(_ entry: [String: Any]) -> [String: Any]? {
+            (entry["e2eeExt"] as? String).flatMap { JSONLossless.parseObject(Data($0.utf8)) }
+        }
+        let retryEntry = ZaloSessionClient.buildE2EEListParamEntry(
+            toId: "999", platform: 0, clientId: 1, imei: "i", registrationId: 5, senderIid: 6, retry: 1)
+        #expect(JSONLossless.int64(ext(retryEntry)?["retry"]) == 1)
+        let plainEntry = ZaloSessionClient.buildE2EEListParamEntry(
+            toId: "999", platform: 0, clientId: 1, imei: "i", registrationId: 5, senderIid: 6)
+        #expect(ext(plainEntry)?["retry"] == nil)
 
         let peerList = ZaloE2EEManager.buildGetListUserE2EEInnerData()
         #expect(peerList["reqIid"] as? Int == 1)
@@ -2242,36 +2149,10 @@ import Testing
         #expect(JSONLossless.int64(extObj["compat_version"]) == 0)
         #expect(JSONLossless.int64(extObj["iid"]) == 3001)
         #expect(JSONLossless.int64(extObj["sender_iid"]) == 9002)
-        let noIid = try #require(JSONLossless.parseObject(Data(ZaloSessionClient.buildE2EEExtJSON(registrationId: 0, senderRegistrationId: 0).utf8)))
+        let noIidEntry = ZaloSessionClient.buildE2EEListParamEntry(
+            toId: "222", platform: 0, clientId: 1, imei: "i", registrationId: 0, senderIid: 0)
+        let noIid = try #require((noIidEntry["e2eeExt"] as? String).flatMap { JSONLossless.parseObject(Data($0.utf8)) })
         #expect(noIid["iid"] == nil && noIid["sender_iid"] == nil)
-
-        let oneOneSpec = ZaloSessionClient.buildE2EEMessageRequestPayload(
-            endpoint: "sms",
-            threadId: "222",
-            isGroup: false,
-            clientId: 1_795_000_000_123,
-            listParams: [entry]
-        )
-        #expect(oneOneSpec.service == "chat_e2e")
-        #expect(oneOneSpec.path == "/api/e2ee/pc/message/sms")
-        #expect(oneOneSpec.payload["destType"] as? Int == 3)
-        #expect(oneOneSpec.payload["threadId"] as? String == "222")
-        #expect(oneOneSpec.payload["clientId"] as? Int64 == 1_795_000_000_123)
-        let listParamsStr = try #require(oneOneSpec.payload["listParams"] as? String)
-        let decodedList = try #require(JSONLossless.parseAny(Data(listParamsStr.utf8)) as? [[String: Any]])
-        #expect(decodedList.count == 1)
-        #expect(decodedList[0]["message"] as? String == "AzM_CIPHER")
-
-        let grpSpec = ZaloSessionClient.buildE2EEMessageRequestPayload(
-            endpoint: "sms",
-            threadId: "g777",
-            isGroup: true,
-            clientId: 1_795_000_000_123,
-            listParams: [entry]
-        )
-        #expect(grpSpec.service == "group_e2e")
-        #expect(grpSpec.path == "/api/e2ee/pc/group/sms")
-        #expect(grpSpec.payload["clientId"] as? Int64 == 1_795_000_000_123)
 
         // End-to-end mock HTTP verification of `sendE2EEMessageAPI`
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-e2ee-http-\(UUID().uuidString)", isDirectory: true)

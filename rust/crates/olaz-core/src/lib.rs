@@ -14,6 +14,7 @@ pub mod cloud;
 pub mod composer;
 pub mod conversations;
 pub mod effect;
+pub mod features;
 pub mod forward;
 pub mod groups;
 pub mod input;

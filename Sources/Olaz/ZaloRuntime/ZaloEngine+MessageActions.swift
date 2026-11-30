@@ -498,30 +498,6 @@ extension ZaloEngine {
         requestUnpin(item, in: message.conversationId)
     }
 
-    private func unpin(_ ref: String, in conversationId: String) {
-        let key = "\(conversationId)|\(ref)|unpin"
-        guard messageActionsBusy.insert(key).inserted else { return }
-        let rawTopic = cachedBoardRawTopics[conversationId]?.topics[ref]
-        removePinOptimistically(ref, in: conversationId)
-        trackMessageActionTask { [weak self] in
-            guard let self else { return }
-            defer { self.messageActionsBusy.remove(key) }
-            do {
-                let boardCache = self.cachedBoardRawTopics[conversationId]
-                try await self.sessionClient.unpinBoardTopic(
-                    convId: conversationId,
-                    topicId: ref,
-                    rawTopic: rawTopic.map { ZaloJSONBox($0) },
-                    boardVersion: boardCache?.version ?? 0
-                )
-                await self.refreshBoardPins(for: conversationId)
-            } catch {
-                await self.refreshBoardPins(for: conversationId)
-                self.showActionCard("Yêu cầu thực hiện không thành công", in: conversationId)
-            }
-        }
-    }
-
     func answerMessageConfirm(_ confirm: MessageActionConfirm, ok: Bool) {
         guard messageConfirm?.id == confirm.id else { return }
         messageConfirm = nil

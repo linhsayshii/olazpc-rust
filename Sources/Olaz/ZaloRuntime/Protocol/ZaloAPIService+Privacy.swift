@@ -1,6 +1,9 @@
 import Foundation
+import OlazCore
 
-/// Account privacy settings (official `PrivacySettingsConfig`, `getSettings` / `setSettings` on the auth host).
+/// Account privacy settings (official `PrivacySettingsConfig`, `getSettings` / `setSettings` on the auth host). The
+/// requests and rules live in `olaz-api` / `olaz-core` (`features`, ADR-033); `engine.privacy` is a view cache assigned
+/// only from their results.
 enum PrivacyKey: String, CaseIterable, Sendable {
     case showOnlineStatus = "show_online_status"
     case displaySeenStatus = "display_seen_status"
@@ -11,44 +14,27 @@ enum PrivacyKey: String, CaseIterable, Sendable {
         case .displaySeenStatus: "Hiện trạng thái \"Đã xem\""
         }
     }
-
-    /// Settings come as 0/1 or booleans; a missing key reads as on (the official default).
-    static func value(_ raw: Any?) -> Bool? {
-        if let b = raw as? Bool { return b }
-        if let n = JSONLossless.int64(raw) { return n != 0 }
-        return nil
-    }
-}
-
-extension ZaloSessionClient {
-    /// `auth /api/setting/me`: the account's settings.
-    func fetchPrivacyAPI() async throws -> [PrivacyKey: Bool] {
-        let resp = try await get(service: "auth", path: "/api/setting/me")
-        let data = resp["data"] as? [String: Any] ?? [:]
-        var out: [PrivacyKey: Bool] = [:]
-        for key in PrivacyKey.allCases { out[key] = PrivacyKey.value(data[key.rawValue]) ?? true }
-        return out
-    }
-
-    /// `auth /api/setting/update` {key: 0/1} (official `setSettings` sends only the changed keys).
-    func updatePrivacyAPI(_ key: PrivacyKey, on: Bool) async throws {
-        _ = try await get(service: "auth", path: "/api/setting/update", encryptedPayload: [key.rawValue: on ? 1 : 0])
-    }
 }
 
 extension ZaloEngine {
+    private static func privacyMap(_ entries: [PrivacyEntryRecord]) -> [PrivacyKey: Bool] {
+        Dictionary(entries.compactMap { e in PrivacyKey(rawValue: e.key).map { ($0, e.on) } }, uniquingKeysWith: { _, new in new })
+    }
+
+    private var privacyEntries: [PrivacyEntryRecord]? {
+        privacy.map { $0.map { PrivacyEntryRecord(key: $0.key.rawValue, on: $0.value) } }
+    }
+
     func loadPrivacy() async {
-        privacy = (try? await sessionClient.fetchPrivacyAPI()) ?? privacy ?? [:]
+        guard let core = await ensureCoreEngine(),
+              let entries = try? await core.loadPrivacy(current: privacyEntries) else { return }
+        privacy = Self.privacyMap(entries)
     }
 
     func setPrivacy(_ key: PrivacyKey, on: Bool) async {
-        do {
-            try await sessionClient.updatePrivacyAPI(key, on: on)
-            var map = privacy ?? [:]
-            map[key] = on
-            privacy = map
-        } catch {
-            EngineLog.shared.write("privacy: update failed \(key.rawValue)")
-        }
+        guard let core = await ensureCoreEngine(),
+              let res = try? await core.setPrivacy(current: privacyEntries, key: key.rawValue, on: on) else { return }
+        if let log = res.log { EngineLog.shared.write(log) }
+        privacy = res.settings.map(Self.privacyMap)
     }
 }

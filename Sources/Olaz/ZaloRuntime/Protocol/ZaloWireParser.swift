@@ -6,6 +6,11 @@ struct ZaloJSONBox: @unchecked Sendable {
     init(_ dict: [String: Any] = [:]) { self.dict = dict }
 }
 
+extension ZaloJSONBox {
+    /// The values that are JSON objects, by key (e.g. `{uid: profile row}`).
+    var objectValues: [String: [String: Any]] { dict.compactMapValues { $0 as? [String: Any] } }
+}
+
 /// Sendable wrapper for arrays of JSON dictionaries across actor boundaries.
 struct ZaloJSONArrayBox: @unchecked Sendable {
     let array: [[String: Any]]
@@ -1226,50 +1231,6 @@ enum ZaloWireParser {
     }
 
     // MARK: - Profiles & Batch Envelope Extraction
-
-    static func extractProfilesMap(_ resp: [String: Any]) -> [String: [String: Any]] {
-        let dataNode = resp["data"]
-        var result: [String: [String: Any]] = [:]
-
-        func normalizeUid(_ candidate: String) -> String {
-            let trimmed = stripUserPrefix(candidate)
-            return sanitizeProfileUid(trimmed) ?? trimmed
-        }
-
-        func ingestDictMap(_ map: [String: Any]) {
-            for (k, v) in map {
-                if let row = v as? [String: Any] {
-                    let uid = normalizeUid(firstNonEmpty(JSONLossless.string(row["userId"] ?? row["uid"] ?? row["id"]), k))
-                    if !uid.isEmpty { result[uid] = row }
-                }
-            }
-        }
-        func ingestArray(_ rows: [[String: Any]]) {
-            for row in rows {
-                let uid = normalizeUid(JSONLossless.string(row["userId"] ?? row["uid"] ?? row["id"]))
-                if !uid.isEmpty { result[uid] = row }
-            }
-        }
-
-        if let dataDict = dataNode as? [String: Any] {
-            var matchedContainer = false
-            for key in ["profiles", "unchanged_profiles", "changed_profiles", "list"] {
-                if let profilesDict = dataDict[key] as? [String: Any] {
-                    ingestDictMap(profilesDict)
-                    matchedContainer = true
-                } else if let profilesArr = dataDict[key] as? [[String: Any]] {
-                    ingestArray(profilesArr)
-                    matchedContainer = true
-                }
-            }
-            if !matchedContainer {
-                ingestDictMap(dataDict)
-            }
-        } else if let dataArr = dataNode as? [[String: Any]] {
-            ingestArray(dataArr)
-        }
-        return result
-    }
 
     static func extractBatchEvents(
         _ root: Any,

@@ -249,8 +249,8 @@ extension ZaloEngine {
         }
 
         if !missingProfileUids.isEmpty,
-           let profBox = try? await sessionClient.fetchProfiles(uids: Array(missingProfileUids.prefix(50))) {
-            let profilesMap = ZaloWireParser.extractProfilesMap(profBox.dict)
+           let profileRows = try? await sessionClient.fetchProfileRows(uids: Array(missingProfileUids.prefix(50))) {
+            let profilesMap = profileRows.objectValues
             var nextProfiles = cachedProfiles
             var cacheChanged = false
             for (uid, row) in profilesMap {

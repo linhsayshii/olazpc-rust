@@ -12,19 +12,34 @@ use crate::error::ApiError;
 use crate::messaging::CallSpec;
 use crate::util::swift_json;
 
-/// Swift `buildE2EEExtJSON` (sorted keys).
+/// Official `VERSION_MSG` (text, sticker, file, photo, link, gif): `{version: 0, compat_version: 0}`. A receiver
+/// drops any message whose `compat_version` is above the one it knows before decrypting it.
+pub const E2EE_MSG_VERSION: i64 = 0;
+/// See [`E2EE_MSG_VERSION`].
+pub const E2EE_MSG_COMPAT_VERSION: i64 = 0;
+
+/// Swift `buildE2EEExtJSON` (sorted keys). Official `buildE2eeParams` / `_enrichAdditionalParams`: `iid` and
+/// `sender_iid` only when known (> 0), `retry` only on a resend.
 pub fn build_e2ee_ext_json(
     registration_id: i64,
     sender_registration_id: i64,
     version: i64,
     compat_version: i64,
+    retry: i64,
 ) -> String {
-    swift_json(&json!({
-        "version": version,
-        "compat_version": compat_version,
-        "iid": registration_id,
-        "sender_iid": sender_registration_id,
-    }))
+    let mut obj = Map::new();
+    obj.insert("version".to_owned(), Value::from(version));
+    obj.insert("compat_version".to_owned(), Value::from(compat_version));
+    if registration_id > 0 {
+        obj.insert("iid".to_owned(), Value::from(registration_id));
+    }
+    if sender_registration_id > 0 {
+        obj.insert("sender_iid".to_owned(), Value::from(sender_registration_id));
+    }
+    if retry > 0 {
+        obj.insert("retry".to_owned(), Value::from(retry));
+    }
+    swift_json(&Value::Object(obj))
 }
 
 /// Inputs of [`build_e2ee_list_param_entry`] (Swift `buildE2EEListParamEntry`).
@@ -40,10 +55,12 @@ pub struct E2eeListParams<'a> {
     pub ttl: i64,
     /// `true` writes the ext JSON under `e2ee` instead of `e2eeExt`.
     pub use_legacy_e2ee_key: bool,
-    /// Swift default 1.
+    /// Swift default [`E2EE_MSG_VERSION`].
     pub version: i64,
-    /// Swift default 1.
+    /// Swift default [`E2EE_MSG_COMPAT_VERSION`].
     pub compat_version: i64,
+    /// `retry` in the ext JSON when > 0 (a resend). Swift default 0.
+    pub retry: i64,
     /// Merged last, overriding the standard keys.
     pub extra_fields: Map<String, Value>,
 }
@@ -66,8 +83,9 @@ impl<'a> E2eeListParams<'a> {
             sender_iid,
             ttl: 0,
             use_legacy_e2ee_key: false,
-            version: 1,
-            compat_version: 1,
+            version: E2EE_MSG_VERSION,
+            compat_version: E2EE_MSG_COMPAT_VERSION,
+            retry: 0,
             extra_fields: Map::new(),
         }
     }
@@ -75,7 +93,13 @@ impl<'a> E2eeListParams<'a> {
 
 /// Swift `buildE2EEListParamEntry`.
 pub fn build_e2ee_list_param_entry(p: &E2eeListParams<'_>) -> JsonObject {
-    let ext = build_e2ee_ext_json(p.registration_id, p.sender_iid, p.version, p.compat_version);
+    let ext = build_e2ee_ext_json(
+        p.registration_id,
+        p.sender_iid,
+        p.version,
+        p.compat_version,
+        p.retry,
+    );
     let mut entry = Map::new();
     entry.insert("toId".to_owned(), Value::from(strip_user_prefix(p.to_id)));
     entry.insert("platform".to_owned(), Value::from(p.platform));
@@ -98,7 +122,7 @@ pub fn build_e2ee_list_param_entry(p: &E2eeListParams<'_>) -> JsonObject {
 }
 
 /// Swift `buildE2EEMessageRequestPayload`. Groups send the first list entry with `clientId` set;
-/// 1-1 sends `listParams` as a JSON string plus `destType`, `threadId`, `clientId`.
+/// 1-1 sends `listParams` as a JSON string plus `destType`, `threadId`, `clientId`, and `msgType` when given.
 pub fn build_e2ee_message_request_payload(
     endpoint: &str,
     thread_id: &str,
@@ -106,6 +130,7 @@ pub fn build_e2ee_message_request_payload(
     client_id: i64,
     list_params: &[JsonObject],
     dest_type: i64,
+    msg_type: Option<i64>,
 ) -> CallSpec {
     if is_group {
         let mut payload = list_params.first().cloned().unwrap_or_default();
@@ -118,15 +143,19 @@ pub fn build_e2ee_message_request_payload(
     }
     let clean_id = strip_user_prefix(thread_id);
     let list: Vec<Value> = list_params.iter().cloned().map(Value::Object).collect();
+    let mut payload = json!({
+        "listParams": swift_json(&Value::Array(list)),
+        "destType": dest_type,
+        "threadId": clean_id,
+        "clientId": client_id,
+    });
+    if let (Some(t), Some(obj)) = (msg_type, payload.as_object_mut()) {
+        obj.insert("msgType".to_owned(), Value::from(t));
+    }
     CallSpec {
         service: "chat_e2e".to_owned(),
         path: format!("/api/e2ee/pc/message/{endpoint}"),
-        payload: json!({
-            "listParams": swift_json(&Value::Array(list)),
-            "destType": dest_type,
-            "threadId": clean_id,
-            "clientId": client_id,
-        }),
+        payload,
     }
 }
 
@@ -181,6 +210,10 @@ pub fn extract_e2ee_send_response(resp: &JsonObject) -> (String, Option<i64>) {
 impl<T: Transport> ZaloApi<T> {
     /// Swift `sendE2EEMessageAPI`. The result's `msg_id` falls back to the client id until the
     /// WebSocket echo supplies the server id.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per field of Swift sendE2EEMessageAPI"
+    )]
     pub async fn send_e2ee_message(
         &self,
         endpoint: &str,
@@ -189,6 +222,7 @@ impl<T: Transport> ZaloApi<T> {
         client_id: i64,
         list_params: &[JsonObject],
         dest_type: i64,
+        msg_type: Option<i64>,
     ) -> Result<SendMessageResult, ApiError> {
         let spec = build_e2ee_message_request_payload(
             endpoint,
@@ -197,6 +231,7 @@ impl<T: Transport> ZaloApi<T> {
             client_id,
             list_params,
             dest_type,
+            msg_type,
         );
         let resp = self
             .post(ApiRequest::new(spec.service.clone(), spec.path.clone()).payload(spec.payload))

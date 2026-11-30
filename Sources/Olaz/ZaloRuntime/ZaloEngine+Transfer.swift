@@ -1237,8 +1237,8 @@ extension ZaloEngine {
             var profileCacheDirty = false
             for offset in stride(from: 0, to: uidsToFetch.count, by: 50) {
                 let slice = Array(uidsToFetch[offset..<min(offset + 50, uidsToFetch.count)])
-                if let profBox = try? await sessionClient.fetchProfiles(uids: slice) {
-                    for (uid, row) in ZaloWireParser.extractProfilesMap(profBox.dict) {
+                if let profileRows = try? await sessionClient.fetchProfileRows(uids: slice) {
+                    for (uid, row) in profileRows.objectValues {
                         let clean = ZaloWireParser.stripUserPrefix(uid)
                         let n = ZaloWireParser.preferredName(row)
                         let a = JSONLossless.string(row["avatar"] ?? row["avt"])

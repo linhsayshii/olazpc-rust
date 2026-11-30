@@ -47,22 +47,6 @@ extension ZaloSessionClient {
 
     // MARK: - Contacts & Profiles
 
-    func fetchFriends(page: Int = 1, count: Int = 20000) async throws -> ZaloJSONArrayBox {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            let rows = RustCore.objects(try await core.fetchFriends(page: Int64(page), count: Int64(count)))
-            for row in rows {
-                let uid = ZaloWireParser.stripUserPrefix(JSONLossless.string(row["userId"] ?? row["uid"] ?? row["id"]))
-                let gid = JSONLossless.string(row["globalId"])
-                if !uid.isEmpty && !gid.isEmpty {
-                    globalIdToUidCache[gid] = uid
-                    uidToGlobalIdCache[uid] = gid
-                }
-            }
-            return ZaloJSONArrayBox(rows)
-        } catch { throw RustCore.mapError(error) }
-    }
-
     /// Resolves global noised IDs (`Sync2` `convId` / `senderId`) into PC user IDs via `/api/gid/decrypt`.
     func decryptGlobalIds(_ rawGlobalIds: [String]) async -> [String: String] {
         let unique = Array(Set(rawGlobalIds.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
@@ -122,16 +106,12 @@ extension ZaloSessionClient {
         } catch { throw RustCore.mapError(error) }
     }
 
-    func fetchProfiles(uids: [String]) async throws -> ZaloJSONBox {
-        var seen = Set<String>()
-        let clean = uids.compactMap { raw -> String? in
-            guard let uid = ZaloWireParser.sanitizeProfileUid(raw), seen.insert(uid).inserted else { return nil }
-            return uid
-        }
-        guard !clean.isEmpty else { return ZaloJSONBox([:]) }
+    /// Profiles by uid (`olaz-api` `fetch_profiles`: sanitized ids, chunked, `getprofiles/v2` fallback) flattened to
+    /// `{uid: row}` (`olaz_wire::extract_profiles_map`).
+    func fetchProfileRows(uids: [String]) async throws -> ZaloJSONBox {
         guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
         do {
-            return ZaloJSONBox(RustCore.object(try await core.fetchProfiles(uids: clean)))
+            return ZaloJSONBox(RustCore.object(try await core.fetchProfileRows(uids: uids)))
         } catch { throw RustCore.mapError(error) }
     }
 
@@ -143,58 +123,6 @@ extension ZaloSessionClient {
     }
 
     // MARK: - Conversations, Pins, Archive, Mute, Polling, History
-
-    func fetchChatFromPolling(state: ZaloPollState) async throws -> (box: ZaloJSONBox, nextState: ZaloPollState, more: Bool) {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            let record = PollStateRecord(
-                lastActionId: state.lastActionId,
-                lastActionIdOther: state.lastActionIdOther,
-                queues: state.queues.keys.sorted().map { key in
-                    PollQueueRecord(key: key, lastId: state.queues[key]?.lastId ?? "1", ids: state.queues[key]?.ids ?? [])
-                })
-            let out = try await core.fetchChatFromPolling(state: record)
-            var next = ZaloPollState()
-            next.lastActionId = out.nextState.lastActionId
-            next.lastActionIdOther = out.nextState.lastActionIdOther
-            next.queues = Dictionary(uniqueKeysWithValues: out.nextState.queues.map {
-                ($0.key, ZaloPollQueueCursor(lastId: $0.lastId, ids: $0.ids))
-            })
-            return (ZaloJSONBox(RustCore.object(out.rawJson)), next, out.more)
-        } catch { throw RustCore.mapError(error, quietTimeout: true) }
-    }
-
-    func fetchPinnedConversations() async throws -> [String] {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            return try await core.fetchPinnedConversations()
-        } catch { throw RustCore.mapError(error) }
-    }
-
-    func fetchArchivedChats() async throws -> [String] {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            let ids = try await core.fetchArchivedChats()
-            archivedVersion = core.archivedVersion()
-            return ids
-        } catch { throw RustCore.mapError(error) }
-    }
-
-    func fetchConversationLabels() async throws -> ZaloJSONBox {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            let box = ZaloJSONBox(RustCore.object(try await core.fetchConversationLabels()))
-            labelVersion = core.labelVersion()
-            return box
-        } catch { throw RustCore.mapError(error) }
-    }
-
-    func fetchMuteList() async throws -> ZaloJSONArrayBox {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            return ZaloJSONArrayBox(RustCore.objects(try await core.fetchMuteList()))
-        } catch { throw RustCore.mapError(error) }
-    }
 
     func fetchPreloadConversations(threadIds: [String] = []) async throws -> ZaloJSONBox {
         guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
@@ -220,34 +148,9 @@ extension ZaloSessionClient {
 
     // MARK: - Messaging, Quote, Typing, Seen, Reaction, Delete, Recall
 
-    /// Official `VERSION_MSG` (text, sticker, file, photo, link, gif: `{version:0, compat_version:0}`). A receiver drops
-    /// any message whose `compat_version` is above the one it knows before decrypting it: Zalo PC 26.10 shows a text sent
-    /// with 1 as failed while the phone still opens it.
-    static let e2eeMsgVersion = 0
-    static let e2eeMsgCompatVersion = 0
-
-    static func buildE2EEExtJSON(
-        registrationId: Int,
-        senderRegistrationId: Int,
-        version: Int = e2eeMsgVersion,
-        compatVersion: Int = e2eeMsgCompatVersion,
-        retry: Int = 0
-    ) -> String {
-        // Official `buildE2eeParams` / `_enrichAdditionalParams`: iid and sender_iid only when known.
-        var obj: [String: Any] = [
-            "version": version,
-            "compat_version": compatVersion,
-        ]
-        if registrationId > 0 { obj["iid"] = registrationId }
-        if senderRegistrationId > 0 { obj["sender_iid"] = senderRegistrationId }
-        if retry > 0 { obj["retry"] = retry }
-        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
-              let str = String(data: data, encoding: .utf8) else {
-            return "{}"
-        }
-        return str
-    }
-
+    /// One `listParams` entry of an E2EE send, built by `olaz-api` (`build_e2ee_list_param_entry`): `toId`, `platform`,
+    /// `clientId`, `imei`, `ttl`, the `e2eeExt` JSON (official `VERSION_MSG` 0/0 unless given, `iid` / `sender_iid` only
+    /// when known, `retry` on a resend), then `extraFields` (ciphers, quote fields, `msgInfo`) merged last.
     static func buildE2EEListParamEntry(
         toId: String,
         platform: Int,
@@ -257,30 +160,20 @@ extension ZaloSessionClient {
         senderIid: Int,
         ttl: Int = 0,
         useLegacyE2EEKey: Bool = false,
-        version: Int = e2eeMsgVersion,
-        compatVersion: Int = e2eeMsgCompatVersion,
+        version: Int = 0,
+        compatVersion: Int = 0,
         retry: Int = 0,
         extraFields: [String: Any] = [:]
     ) -> [String: Any] {
-        let extJSON = buildE2EEExtJSON(
-            registrationId: registrationId,
-            senderRegistrationId: senderIid,
-            version: version,
-            compatVersion: compatVersion,
-            retry: retry
-        )
-        var entry: [String: Any] = [
-            "toId": ZaloWireParser.stripUserPrefix(toId),
-            "platform": platform,
-            "clientId": clientId,
-            "imei": imei,
-            "ttl": ttl,
-            useLegacyE2EEKey ? "e2ee" : "e2eeExt": extJSON,
-        ]
-        for (k, v) in extraFields {
-            entry[k] = v
-        }
-        return entry
+        let extraJSON = (try? JSONSerialization.data(withJSONObject: extraFields, options: [.sortedKeys]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        let record = E2eeListParamRecord(
+            toId: toId, platform: Int64(platform), clientId: clientId, imei: imei,
+            registrationId: Int64(registrationId), senderIid: Int64(senderIid), ttl: Int64(ttl),
+            useLegacyE2eeKey: useLegacyE2EEKey, version: Int64(version), compatVersion: Int64(compatVersion),
+            retry: Int64(retry), extraFieldsJson: extraJSON)
+        guard let json = try? e2eeListParamEntry(params: record) else { return [:] }
+        return RustCore.object(json)
     }
 
     static func buildFileMsgParamsJSON(md5Hex: String, fileExt: String, fileSize: Int64) -> String {
@@ -554,67 +447,9 @@ extension ZaloSessionClient {
         }
     }
 
-    static func buildE2EEMessageRequestPayload(
-        endpoint: String,
-        threadId: String,
-        isGroup: Bool,
-        clientId: Int64,
-        listParams: [[String: Any]],
-        destType: Int = 3,
-        msgType: Int? = nil
-    ) -> (service: String, path: String, payload: [String: Any]) {
-        let cleanId = isGroup ? ZaloWireParser.cleanGroupId(threadId) : ZaloWireParser.stripUserPrefix(threadId)
-        if isGroup {
-            var payload = listParams.first ?? [:]
-            payload["clientId"] = clientId
-            return ("group_e2e", "/api/e2ee/pc/group/\(endpoint)", payload)
-        }
-        let listStr = (try? JSONSerialization.data(withJSONObject: listParams, options: [.sortedKeys]))
-            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        var payload: [String: Any] = [
-            "listParams": listStr,
-            "destType": destType,
-            "threadId": cleanId,
-            "clientId": clientId,
-        ]
-        if let msgType {
-            payload["msgType"] = msgType
-        }
-        return ("chat_e2e", "/api/e2ee/pc/message/\(endpoint)", payload)
-    }
-
-    static func extractE2EESendResponse(_ resp: [String: Any]) -> (msgId: String, tsMs: Int64?) {
-        let d = resp["data"] as? [String: Any]
-        let nested = d?["data"] as? [String: Any]
-        var dicts: [[String: Any]] = []
-        if let d { dicts.append(d) }
-        if let nested { dicts.append(nested) }
-        if let arr = d?["data"] as? [[String: Any]] {
-            dicts.append(contentsOf: arr)
-        }
-        dicts.append(resp)
-
-        var msgId = ""
-        for dict in dicts where msgId.isEmpty {
-            for key in ["minGlobalMsgId", "msgId", "globalMsgId"] {
-                let candidate = JSONLossless.string(dict[key]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !candidate.isEmpty && candidate != "0" {
-                    msgId = candidate
-                    break
-                }
-            }
-        }
-
-        var tsMs: Int64?
-        for dict in dicts {
-            if let rawTs = JSONLossless.int64(dict["ts"] ?? dict["sendDttm"]), rawTs > 0 {
-                tsMs = rawTs < 10_000_000_000 ? rawTs * 1000 : rawTs
-                break
-            }
-        }
-        return (msgId, tsMs)
-    }
-
+    /// Posts an E2EE envelope through `olaz-api` (`send_e2ee_message`): 1-1 to `chat_e2e /api/e2ee/pc/message/<endpoint>`
+    /// with `listParams` as a JSON string, a group to `group_e2e /api/e2ee/pc/group/<endpoint>` with the first entry. The
+    /// result's `msgId` falls back to the client id until the WebSocket echo brings the server id.
     func sendE2EEMessageAPI(
         endpoint: String,
         threadId: String,
@@ -624,72 +459,28 @@ extension ZaloSessionClient {
         destType: Int = 3,
         msgType: Int? = nil
     ) async throws -> SendMessageResult {
-        let spec = Self.buildE2EEMessageRequestPayload(
-            endpoint: endpoint,
-            threadId: threadId,
-            isGroup: isGroup,
-            clientId: clientId,
-            listParams: listParams.array,
-            destType: destType,
-            msgType: msgType
-        )
-        let resp = try await post(
-            service: spec.service,
-            path: spec.path,
-            encryptedPayload: spec.payload
-        )
-        let extracted = Self.extractE2EESendResponse(resp)
-        do {
-            let path = spec.path
-            let code = JSONLossless.int64(resp["error_code"]).map(String.init) ?? "-"
-            let entries = listParams.array.count
-            let ext = (listParams.array.first?["e2eeExt"] as? String).flatMap { JSONLossless.parseObject(Data($0.utf8)) }
-            let versions = ext.map { "\(JSONLossless.int64($0["version"]) ?? -1)/\(JSONLossless.int64($0["compat_version"]) ?? -1)" } ?? "-"
-            Task { @MainActor in
-                EngineLog.shared.write("e2ee send: post path=\(path) entries=\(entries) version=\(versions) error_code=\(code) msgId=\(!extracted.msgId.isEmpty)")
-            }
-        }
-        if extracted.msgId.isEmpty {
-            // Shapes only (key names), never values: the message keeps its clientId until the WS echo.
-            let dataKeys = (resp["data"] as? [String: Any]).map { $0.keys.sorted().joined(separator: ",") }
-                ?? String(describing: type(of: resp["data"] ?? NSNull()))
-            let path = spec.path
-            Task { @MainActor in
-                EngineLog.shared.write("e2ee send: no server msgId path=\(path) dataKeys=\(dataKeys)")
-            }
-        }
-        let cliStr = "\(clientId)"
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        return SendMessageResult(
-            msgId: extracted.msgId.isEmpty ? cliStr : extracted.msgId,
-            cliMsgId: cliStr,
-            tsMs: extracted.tsMs ?? nowMs
-        )
-    }
-
-    @discardableResult
-    func sendReactionAPI(
-        convId: String,
-        msgId: String,
-        cliMsgId: String,
-        rIcon: String,
-        rType: Int,
-        msgType: Int = 1,
-        clientId: Int64? = nil
-    ) async throws -> Int64 {
         guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
+        let entries = listParams.array.map { entry -> String in
+            (try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys]))
+                .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+        let path = isGroup ? "/api/e2ee/pc/group/\(endpoint)" : "/api/e2ee/pc/message/\(endpoint)"
+        let res: SendResultRecord
         do {
-            return try await core.sendReaction(
-                convId: convId, msgId: msgId, cliMsgId: cliMsgId, rIcon: rIcon, rType: Int64(rType),
-                msgType: Int64(msgType), clientId: clientId)
+            res = try await core.sendE2eeMessage(
+                endpoint: endpoint, threadId: threadId, isGroup: isGroup, clientId: clientId,
+                listParamsJson: entries, destType: Int64(destType), msgType: msgType.map(Int64.init))
         } catch { throw RustCore.mapError(error) }
-    }
-
-    func deleteMessageForMeAPI(convId: String, msgId: String, cliMsgId: String, senderId: String) async throws {
-        guard let core = coreApi() else { throw ZaloTransportError.notAuthenticated }
-        do {
-            try await core.deleteMessageForMe(convId: convId, msgId: msgId, cliMsgId: cliMsgId, senderId: senderId)
-        } catch { throw RustCore.mapError(error) }
+        // Shapes only, never values: entry count, the ext versions, whether the server returned an id.
+        let ext = (listParams.array.first?["e2eeExt"] as? String).flatMap { JSONLossless.parseObject(Data($0.utf8)) }
+        let versions = ext.map { "\(JSONLossless.int64($0["version"]) ?? -1)/\(JSONLossless.int64($0["compat_version"]) ?? -1)" } ?? "-"
+        let hasServerId = res.msgId != "\(clientId)"
+        let count = entries.count
+        Task { @MainActor in
+            EngineLog.shared.write("e2ee send: post path=\(path) entries=\(count) version=\(versions) error_code=0 msgId=\(hasServerId)")
+            if !hasServerId { EngineLog.shared.write("e2ee send: no server msgId path=\(path)") }
+        }
+        return SendMessageResult(msgId: res.msgId, cliMsgId: res.cliMsgId, tsMs: res.tsMs)
     }
 
     // MARK: - Uploads (Photos & Files)
@@ -1370,157 +1161,9 @@ extension ZaloSessionClient {
 
     // MARK: - Stickers
 
-    func fetchStickerCategories() async throws -> ZaloJSONArrayBox {
-        let builtinPack: [String: Any] = [
-            "id": 0,
-            "name": "Củ hành",
-            "iconUrl": "https://stc-chat.zdn.vn/images/stickers/default/thumb/1.png",
-            "total": 30
-        ]
-        if let cached = cachedStickerCategories, !cached.isEmpty {
-            return ZaloJSONArrayBox(cached)
-        }
-
-        let resp = try await get(
-            service: "sticker",
-            path: "/api/message/sticker/category/list/v2",
-            rawEncryptedString: ""
-        )
-        let d = resp["data"] as? [String: Any] ?? [:]
-        let exIds = Set((d["exCateIds"] as? [Any] ?? []).compactMap(JSONLossless.int64))
-        let dataUrlStr = JSONLossless.string(d["dataUrl"])
-            .replacingOccurrences(of: "http://", with: "https://")
-        let catalogURLString = dataUrlStr.isEmpty ? "https://zalo-api.zadn.vn/api/emoticon/pcweb/getAllCate" : dataUrlStr
-
-        var packs: [[String: Any]] = [builtinPack]
-        if let url = URL(string: catalogURLString),
-           let rawBytes = try? await rawDownloadData(url: url, timeout: 20) {
-            let plainData: Data = {
-                if rawBytes.count >= 2, rawBytes[0] == 0x1F, rawBytes[1] == 0x8B,
-                   let inflated = try? ZaloCrypto.inflateZlibOrGzip(rawBytes) {
-                    return inflated
-                }
-                return rawBytes
-            }()
-            if let arr = (try? JSONSerialization.jsonObject(with: plainData)) as? [[String: Any]] {
-                var downloaded: [[String: Any]] = []
-                for item in arr {
-                    guard let id = JSONLossless.int64(item["id"]), id > 0, !exIds.contains(id) else { continue }
-                    let name = JSONLossless.string(item["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if name.isEmpty || name.lowercased().contains("test") { continue }
-                    let icon = JSONLossless.string(item["iconUrl"] ?? item["thumbImg"] ?? item["icon"])
-                        .replacingOccurrences(of: "http://", with: "https://")
-                    let total = JSONLossless.int64(item["totalImage"] ?? item["total"]) ?? 16
-                    downloaded.append([
-                        "id": Int(id),
-                        "name": name,
-                        "iconUrl": icon,
-                        "total": Int(total)
-                    ])
-                }
-                downloaded.sort { (JSONLossless.int64($0["id"]) ?? 0) > (JSONLossless.int64($1["id"]) ?? 0) }
-                packs.append(contentsOf: downloaded)
-                if downloaded.count >= 5 {
-                    cachedStickerCategories = packs
-                }
-            }
-        }
-        return ZaloJSONArrayBox(packs)
-    }
-
-    func fetchStickerCategoryDetail(cateId: Int) async throws -> ZaloJSONBox {
-        if cateId == 0 {
-            let rows: [[String: Any]] = (1...30).map { sid in
-                [
-                    "id": sid,
-                    "cateId": 0,
-                    "type": 7,
-                    "stickerUrl": "https://stc-chat.zdn.vn/images/stickers/default/thumb/\(sid).png"
-                ]
-            }
-            return ZaloJSONBox(["error_code": 0, "data": rows])
-        }
-        let resp = try await get(
-            service: "sticker",
-            path: "/api/message/sticker/category/sticker_detail",
-            encryptedPayload: ["cid": "\(cateId)"]
-        )
-        return ZaloJSONBox(resp)
-    }
-
-    func searchStickersAPI(keyword: String, limit: Int = 40) async throws -> ZaloJSONArrayBox {
-        let resp = try await get(
-            service: "sticker",
-            path: "/api/message/sticker/search",
-            encryptedPayload: ["keyword": keyword, "limit": limit, "srcType": 0, "imei": imei]
-        )
-        if let direct = resp["data"] as? [[String: Any]] {
-            return ZaloJSONArrayBox(direct)
-        }
-        let list = ((resp["data"] as? [String: Any])?["stickers"] as? [[String: Any]]) ?? []
-        return ZaloJSONArrayBox(list)
-    }
-
     // MARK: - Groups & Invite Links
 
     // MARK: - Board Pins, Polls, Reminders
-
-    /// 1-1 pins live on `friend_board` (official `getListOneOnOnePinTopics`, cmd 12065); `group_board /api/board/oneone/*`
-    /// is the 1-1 *reminder* board, not the pinned bar.
-    func fetchBoardPins(convId: String) async throws -> ZaloJSONBox {
-        let isGroup = ZaloWireParser.isGroupId(convId)
-        if !isGroup {
-            let resp = try await get(
-                service: "friend_board",
-                path: "/api/friendboard/list",
-                encryptedPayload: ["conversationId": ZaloWireParser.stripUserPrefix(convId), "version": 0]
-            )
-            return ZaloJSONBox(ZaloWireParser.friendBoardListBox(resp))
-        }
-        let grid = ZaloWireParser.cleanGroupId(convId)
-        let resp = try await get(
-            service: "group_board",
-            path: "/api/board/pin/list",
-            encryptedPayload: ["groupId": grid, "boardVersion": 0, "imei": imei]
-        )
-        let d = resp["data"] as? [String: Any] ?? [:]
-        let items = (d["topics"] as? [[String: Any]]) ?? (d["items"] as? [[String: Any]]) ?? []
-        let ver = JSONLossless.int64(d["boardVersion"] ?? d["version"]) ?? 0
-        // Official topic controller keeps `pinLimit` of this response as the board's limit.
-        let limit = JSONLossless.int64(d["pinLimit"] ?? d["pin_limit"]) ?? 0
-        return ZaloJSONBox(["items": items, "boardVersion": ver, "pinLimit": limit])
-    }
-
-    /// Group: `group_board /api/board/unpinv2`; 1-1: `friend_board /api/friendboard/multi_unpin` (cmd 12069).
-    func unpinBoardTopic(convId: String, topicId: String, rawTopic: ZaloJSONBox? = nil, boardVersion: Int64 = 0) async throws {
-        let isGroup = ZaloWireParser.isGroupId(convId)
-        if !isGroup {
-            _ = try await get(
-                service: "friend_board",
-                path: "/api/friendboard/multi_unpin",
-                encryptedPayload: [
-                    "conversationId": ZaloWireParser.stripUserPrefix(convId),
-                    "topics": ZaloWireParser.friendBoardUnpinTopics(ref: topicId, rawTopic: rawTopic?.dict),
-                    "version": boardVersion,
-                    "lang": "vi"
-                ]
-            )
-            return
-        }
-        let grid = ZaloWireParser.cleanGroupId(convId)
-        // Official `unpinBoardItem`: `topic` is {topicId, topicType} (the raw board row gets code 114).
-        let topicPayload: [String: Any] = ZaloWireParser.friendBoardUnpinTopics(ref: topicId, rawTopic: rawTopic?.dict)[0]
-        _ = try await get(
-            service: "group_board",
-            path: "/api/board/unpinv2",
-            encryptedPayload: [
-                "grid": grid,
-                "topic": topicPayload,
-                "boardVersion": boardVersion,
-                "imei": imei
-            ]
-        )
-    }
 
     // MARK: - Voice & Video Call Signalling (`voice_call` / `/api/voicecall/*` + `/api/znoise`)
 

@@ -103,8 +103,6 @@ actor ZaloSessionClient {
     var zpwSek: String?
     var account: ZaloLoginAccount?
     var expiredAt: TimeInterval?
-    var archivedVersion: Int64 = 0
-    var labelVersion: Int64 = 0
     var cachedStickerCategories: [[String: Any]]?
     var globalIdToUidCache: [String: String] = [:]
     var uidToGlobalIdCache: [String: String] = [:]

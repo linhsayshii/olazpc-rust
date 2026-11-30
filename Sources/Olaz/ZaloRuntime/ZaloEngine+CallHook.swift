@@ -536,9 +536,9 @@ extension ZaloEngine {
         }
         let profileUids = candidates.compactMap { ZaloWireParser.sanitizeProfileUid($0) }
         if !profileUids.isEmpty,
-           let profBox = try? await sessionClient.fetchProfiles(uids: profileUids) {
+           let profileRows = try? await sessionClient.fetchProfileRows(uids: profileUids) {
             var nextProfiles = cachedProfiles
-            for (uid, row) in ZaloWireParser.extractProfilesMap(profBox.dict) {
+            for (uid, row) in profileRows.objectValues {
                 let c = ZaloWireParser.stripUserPrefix(uid)
                 let n = ZaloWireParser.preferredName(row)
                 let a = JSONLossless.string(row["avatar"] ?? row["avt"])
@@ -654,9 +654,9 @@ extension ZaloEngine {
                     return uid
                 }
                 if !profileFetchUids.isEmpty,
-                   let profBox = try? await sessionClient.fetchProfiles(uids: profileFetchUids) {
+                   let profileRows = try? await sessionClient.fetchProfileRows(uids: profileFetchUids) {
                     var nextProfiles = cachedProfiles
-                    for (uid, row) in ZaloWireParser.extractProfilesMap(profBox.dict) {
+                    for (uid, row) in profileRows.objectValues {
                         let c = ZaloWireParser.stripUserPrefix(uid)
                         let n = ZaloWireParser.preferredName(row)
                         let a = JSONLossless.string(row["avatar"] ?? row["avt"])

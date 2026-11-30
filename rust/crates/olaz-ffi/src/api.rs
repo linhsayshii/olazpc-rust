@@ -298,6 +298,14 @@ impl CoreApi {
         Ok(blob(&o))
     }
 
+    /// [`Self::fetch_profiles`] flattened by `olaz_wire::extract_profiles_map`: `{uid: row}` as lossless JSON
+    /// (Swift `fetchProfiles` + `ZaloWireParser.extractProfilesMap`).
+    pub async fn fetch_profile_rows(&self, uids: Vec<String>) -> Result<String, CoreError> {
+        let api = Arc::clone(&self.api);
+        let o = run(async move { api.fetch_profiles(&uids).await }).await??;
+        Ok(blob(&olaz_wire::extract_profiles_map(&o)))
+    }
+
     /// One HTTP long-poll of the chat queue.
     pub async fn fetch_chat_from_polling(
         &self,
@@ -514,7 +522,11 @@ impl CoreApi {
     }
 
     /// Sends a pre-built E2EE envelope. `list_params_json` holds one JSON object per entry
-    /// (`olaz_api::build_e2ee_list_param_entry` shape, built by the Signal layer in Swift).
+    /// ([`e2ee_list_param_entry`] around the Signal ciphers Swift produced); `msg_type` goes on 1-1 sends only.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per field of Swift sendE2EEMessageAPI"
+    )]
     pub async fn send_e2ee_message(
         &self,
         endpoint: String,
@@ -523,6 +535,7 @@ impl CoreApi {
         client_id: i64,
         list_params_json: Vec<String>,
         dest_type: i64,
+        msg_type: Option<i64>,
     ) -> Result<SendResultRecord, CoreError> {
         let mut params: Vec<JsonObject> = Vec::with_capacity(list_params_json.len());
         for p in &list_params_json {
@@ -533,7 +546,7 @@ impl CoreApi {
         let api = Arc::clone(&self.api);
         let r = run(async move {
             api.send_e2ee_message(
-                &endpoint, &thread_id, is_group, client_id, &params, dest_type,
+                &endpoint, &thread_id, is_group, client_id, &params, dest_type, msg_type,
             )
             .await
         })
@@ -544,4 +557,49 @@ impl CoreApi {
             ts_ms: r.ts_ms,
         })
     }
+}
+
+/// Inputs of [`e2ee_list_param_entry`] (Swift `ZaloSessionClient.buildE2EEListParamEntry`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct E2eeListParamRecord {
+    pub to_id: String,
+    pub platform: i64,
+    pub client_id: i64,
+    pub imei: String,
+    pub registration_id: i64,
+    pub sender_iid: i64,
+    pub ttl: i64,
+    pub use_legacy_e2ee_key: bool,
+    pub version: i64,
+    pub compat_version: i64,
+    pub retry: i64,
+    /// A JSON object merged last (ciphers, quote fields, `msgInfo`), overriding the standard keys.
+    pub extra_fields_json: String,
+}
+
+/// One `listParams` entry of an E2EE send (`olaz_api::build_e2ee_list_param_entry`) as lossless JSON.
+#[uniffi::export]
+pub fn e2ee_list_param_entry(params: E2eeListParamRecord) -> Result<String, CoreError> {
+    let extra = if params.extra_fields_json.trim().is_empty() {
+        JsonObject::new()
+    } else {
+        parse_object_str(&params.extra_fields_json).ok_or_else(|| CoreError::Parse {
+            message: "e2ee extra fields are not a JSON object".to_owned(),
+        })?
+    };
+    let mut p = olaz_api::E2eeListParams::new(
+        &params.to_id,
+        params.platform,
+        params.client_id,
+        &params.imei,
+        params.registration_id,
+        params.sender_iid,
+    );
+    p.ttl = params.ttl;
+    p.use_legacy_e2ee_key = params.use_legacy_e2ee_key;
+    p.version = params.version;
+    p.compat_version = params.compat_version;
+    p.retry = params.retry;
+    p.extra_fields = extra;
+    Ok(blob(&olaz_api::build_e2ee_list_param_entry(&p)))
 }

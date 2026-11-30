@@ -153,9 +153,9 @@ extension ZaloEngine {
         if !missing.isEmpty {
             for offset in stride(from: 0, to: min(missing.count, 100), by: 50) {
                 let slice = Array(missing[offset..<min(offset + 50, missing.count)])
-                if let profBox = try? await sessionClient.fetchProfiles(uids: slice) {
+                if let profileRows = try? await sessionClient.fetchProfileRows(uids: slice) {
                     var nextProfiles = cachedProfiles
-                    for (uid, row) in ZaloWireParser.extractProfilesMap(profBox.dict) {
+                    for (uid, row) in profileRows.objectValues {
                         let c = ZaloWireParser.stripUserPrefix(uid)
                         let n = ZaloWireParser.preferredName(row)
                         let a = JSONLossless.string(row["avatar"] ?? row["avt"])

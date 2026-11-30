@@ -237,30 +237,6 @@ import Testing
         #expect(header("vote", from: "0") == "Bạn tham gia cuộc bình chọn: Họp lúc mấy giờ")
     }
 
-    @Test func extractE2EESendResponseReadsMinGlobalMsgIdAndTimestamp() {
-        let direct = ZaloSessionClient.extractE2EESendResponse([
-            "error_code": 0,
-            "data": [
-                "clientId": "1700000100001",
-                "minGlobalMsgId": "9000000001001",
-                "ts": 1_700_000_100_005
-            ]
-        ])
-        #expect(direct.msgId == "9000000001001")
-        #expect(direct.tsMs == 1_700_000_100_005)
-
-        let nested = ZaloSessionClient.extractE2EESendResponse([
-            "data": [
-                "data": [
-                    "minGlobalMsgId": "9000000001002",
-                    "ts": 1_700_000_200
-                ]
-            ]
-        ])
-        #expect(nested.msgId == "9000000001002")
-        #expect(nested.tsMs == 1_700_000_200_000)
-    }
-
     @Test @MainActor func temporaryClientIdRowUpgradesOnE2EELockedEchoInMemoryAndSQLite() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-e2ee-upgrade-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

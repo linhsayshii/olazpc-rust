@@ -1,0 +1,459 @@
+//! Small account and chat features ported in beta.9 (ADR-033): "Báo xấu", group notes, GIF, account privacy
+//! and quick messages.
+//!
+//! They hold no core state. Report, group note and GIF are one request plus an outcome. Privacy and quick
+//! messages keep their list in the Swift view cache, but every new value comes from here: Swift passes the
+//! value it shows and assigns what these functions return (no Swift defaults, merging or validation). They run
+//! off the actor (no `reduce`): nothing in `CoreState` reads them, so there is nothing for the reducer to order.
+//! If core logic ever needs privacy or the quick-message list, they move into `CoreState` (ADR-033).
+//!
+//! Log lines are returned, never written here, and are shape-only (ADR-008).
+
+use std::collections::BTreeMap;
+
+use olaz_api::{ApiError, GifRow, QuickMessageRow, ZaloApi, gif_data_shape, parse_gif_rows};
+use olaz_net::Transport;
+
+/// "Báo xấu" succeeded.
+pub const REPORT_OK_TEXT: &str = "Báo xấu thành công";
+/// "Báo xấu" failed.
+pub const REPORT_FAILED_TEXT: &str = "Không thể báo xấu, vui lòng thử lại";
+/// A group note was created.
+pub const NOTE_OK_TEXT: &str = "Đã tạo ghi chú";
+/// Server error 166: only the owner and deputies may create notes and reminders.
+pub const NOTE_NOT_ALLOWED_TEXT: &str = "Chỉ trưởng/phó nhóm được phép tạo ghi chú, nhắc hẹn";
+/// Any other group-note failure.
+pub const NOTE_FAILED_TEXT: &str = "Không thể tạo ghi chú";
+/// A GIF could not be sent.
+pub const GIF_SEND_FAILED_TEXT: &str = "Không gửi được GIF";
+
+/// The server error code of a failed call, when it is a Zalo error (not transport).
+fn error_code(e: &ApiError) -> Option<i64> {
+    e.session_error().map(|s| s.code)
+}
+
+/// The outcome of a one-shot action: whether it worked, the card text to show (if any) and a log line (if any).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ActionOutcome {
+    pub ok: bool,
+    pub text: Option<String>,
+    pub log: Option<String>,
+}
+
+/// Group note outcome; `refresh_pins` asks the host to reload the board (a pinned note).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NoteOutcome {
+    pub ok: bool,
+    pub text: String,
+    pub refresh_pins: bool,
+}
+
+/// Swift `ZaloEngine.report`.
+#[must_use]
+pub fn report_outcome(result: &Result<(), ApiError>) -> ActionOutcome {
+    let ok = result.is_ok();
+    ActionOutcome {
+        ok,
+        text: Some(
+            if ok {
+                REPORT_OK_TEXT
+            } else {
+                REPORT_FAILED_TEXT
+            }
+            .to_owned(),
+        ),
+        log: None,
+    }
+}
+
+/// Swift `ZaloEngine.createGroupNote`: 166 is the official "only owner / deputies" refusal.
+#[must_use]
+pub fn note_outcome(result: &Result<(), ApiError>, pin: bool) -> NoteOutcome {
+    match result {
+        Ok(()) => NoteOutcome {
+            ok: true,
+            text: NOTE_OK_TEXT.to_owned(),
+            refresh_pins: pin,
+        },
+        Err(e) => NoteOutcome {
+            ok: false,
+            text: if error_code(e) == Some(166) {
+                NOTE_NOT_ALLOWED_TEXT
+            } else {
+                NOTE_FAILED_TEXT
+            }
+            .to_owned(),
+            refresh_pins: false,
+        },
+    }
+}
+
+/// Swift `ZaloEngine.sendGif`: the message itself comes back over the socket, so only a failure shows a card.
+#[must_use]
+pub fn gif_send_outcome(result: &Result<(), ApiError>) -> ActionOutcome {
+    match result {
+        Ok(()) => ActionOutcome {
+            ok: true,
+            text: None,
+            log: None,
+        },
+        Err(_) => ActionOutcome {
+            ok: false,
+            text: Some(GIF_SEND_FAILED_TEXT.to_owned()),
+            log: Some("gif: send failed".to_owned()),
+        },
+    }
+}
+
+/// Privacy map after a load: the server's (missing keys already read as on), or on failure what was shown,
+/// or empty (Swift `(try? fetch) ?? privacy ?? [:]`).
+#[must_use]
+pub fn privacy_after_load(
+    result: Result<BTreeMap<String, bool>, ApiError>,
+    current: Option<BTreeMap<String, bool>>,
+) -> BTreeMap<String, bool> {
+    result.unwrap_or_else(|_| current.unwrap_or_default())
+}
+
+/// Privacy map after a set: changed only when the server accepted (Swift `setPrivacy`). `None` = keep showing
+/// nothing loaded yet.
+#[must_use]
+pub fn privacy_after_set(
+    ok: bool,
+    current: Option<BTreeMap<String, bool>>,
+    key: &str,
+    on: bool,
+) -> (Option<BTreeMap<String, bool>>, Option<String>) {
+    if !ok {
+        return (current, Some(format!("privacy: update failed {key}")));
+    }
+    let mut map = current.unwrap_or_default();
+    map.insert(key.to_owned(), on);
+    (Some(map), None)
+}
+
+/// Quick messages after a list load: the server's, or on failure what was shown, or empty
+/// (Swift `loadQuickMessages`).
+#[must_use]
+pub fn quick_messages_after_load(
+    result: Result<Vec<QuickMessageRow>, ApiError>,
+    current: Option<Vec<QuickMessageRow>>,
+) -> (Vec<QuickMessageRow>, Option<String>) {
+    match result {
+        Ok(rows) => (rows, None),
+        Err(_) => (
+            current.unwrap_or_default(),
+            Some("quickmessage: list failed".to_owned()),
+        ),
+    }
+}
+
+/// Quick messages after a delete: the item drops out only when the server accepted (Swift
+/// `deleteQuickMessage`).
+#[must_use]
+pub fn quick_messages_after_delete(
+    ok: bool,
+    current: Option<Vec<QuickMessageRow>>,
+    id: &str,
+) -> Option<Vec<QuickMessageRow>> {
+    if !ok {
+        return current;
+    }
+    current.map(|mut rows| {
+        rows.retain(|r| r.id != id);
+        rows
+    })
+}
+
+/// GIF search result plus the empty-parse log line (shape only).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GifSearch {
+    pub rows: Vec<GifRow>,
+    pub log: Option<String>,
+}
+
+/// Result of a quick-message save: `rows` is the list to show (`None` = keep showing nothing loaded yet).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct QuickMessageSave {
+    pub ok: bool,
+    pub rows: Option<Vec<QuickMessageRow>>,
+    pub log: Option<String>,
+}
+
+/// "Báo xấu" a person or a group.
+pub async fn report<T: Transport>(
+    api: &ZaloApi<T>,
+    conv_id: &str,
+    reason: i64,
+    content: &str,
+) -> ActionOutcome {
+    report_outcome(&api.report_abuse(conv_id, reason, content).await)
+}
+
+/// "Tạo ghi chú" on a group board.
+pub async fn create_group_note<T: Transport>(
+    api: &ZaloApi<T>,
+    group_id: &str,
+    text: &str,
+    pin: bool,
+) -> NoteOutcome {
+    note_outcome(&api.create_group_note(group_id, text, pin).await, pin)
+}
+
+/// GIF search (trending for an empty query). A failed call shows no results (Swift `(try? …) ?? []`).
+pub async fn search_gifs<T: Transport>(api: &ZaloApi<T>, keyword: &str) -> GifSearch {
+    match api.search_gifs(keyword, 0, 24).await {
+        Ok(resp) => {
+            let rows = parse_gif_rows(&resp);
+            let log = rows
+                .is_empty()
+                .then(|| format!("gif: empty parse data={}", gif_data_shape(&resp)));
+            GifSearch { rows, log }
+        }
+        Err(_) => GifSearch::default(),
+    }
+}
+
+/// Sends a GIF with the next client id of the shared session.
+pub async fn send_gif<T: Transport>(
+    api: &ZaloApi<T>,
+    conv_id: &str,
+    gif: &GifRow,
+) -> ActionOutcome {
+    let client_id = api.client().next_client_id();
+    gif_send_outcome(&api.send_gif(conv_id, gif, client_id).await)
+}
+
+/// Loads the account privacy settings.
+pub async fn load_privacy<T: Transport>(
+    api: &ZaloApi<T>,
+    current: Option<BTreeMap<String, bool>>,
+) -> BTreeMap<String, bool> {
+    privacy_after_load(api.fetch_privacy_settings().await, current)
+}
+
+/// Changes one privacy setting.
+pub async fn set_privacy<T: Transport>(
+    api: &ZaloApi<T>,
+    current: Option<BTreeMap<String, bool>>,
+    key: &str,
+    on: bool,
+) -> (Option<BTreeMap<String, bool>>, Option<String>) {
+    let ok = api.update_privacy_setting(key, on).await.is_ok();
+    privacy_after_set(ok, current, key, on)
+}
+
+/// Loads the quick messages.
+pub async fn load_quick_messages<T: Transport>(
+    api: &ZaloApi<T>,
+    current: Option<Vec<QuickMessageRow>>,
+) -> (Vec<QuickMessageRow>, Option<String>) {
+    quick_messages_after_load(api.fetch_quick_messages().await, current)
+}
+
+/// Creates (no `id`) or edits a quick message, then reads the list again (Swift `saveQuickMessage`).
+pub async fn save_quick_message<T: Transport>(
+    api: &ZaloApi<T>,
+    current: Option<Vec<QuickMessageRow>>,
+    id: Option<&str>,
+    keyword: &str,
+    text: &str,
+) -> QuickMessageSave {
+    let result = match id {
+        Some(id) => api.update_quick_message(id, keyword, text).await,
+        None => api.create_quick_message(keyword, text).await,
+    };
+    if result.is_err() {
+        return QuickMessageSave {
+            ok: false,
+            rows: current,
+            log: Some("quickmessage: save failed".to_owned()),
+        };
+    }
+    let (rows, log) = load_quick_messages(api, current).await;
+    QuickMessageSave {
+        ok: true,
+        rows: Some(rows),
+        log,
+    }
+}
+
+/// Deletes a quick message.
+pub async fn delete_quick_message<T: Transport>(
+    api: &ZaloApi<T>,
+    current: Option<Vec<QuickMessageRow>>,
+    id: &str,
+) -> Option<Vec<QuickMessageRow>> {
+    let ok = api.delete_quick_message(id).await.is_ok();
+    quick_messages_after_delete(ok, current, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use olaz_net::http::RawResponse;
+    use olaz_net::mock::MockTransport;
+    use olaz_net::{LoginAccount, NetError, SessionClient, ZaloDomains, ZaloSessionError};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn session_err(code: i64) -> ApiError {
+        ApiError::Net(NetError::Session(ZaloSessionError {
+            code,
+            message: "x".to_owned(),
+            url: "/x".to_owned(),
+        }))
+    }
+
+    fn row(id: &str) -> QuickMessageRow {
+        QuickMessageRow {
+            id: id.to_owned(),
+            keyword: format!("k{id}"),
+            text: "t".to_owned(),
+        }
+    }
+
+    fn api_replying(body: Value) -> ZaloApi<MockTransport> {
+        let reply = body.to_string();
+        let client = SessionClient::new(
+            MockTransport::from_fn(move |_| Ok(RawResponse::new(200, reply.clone().into_bytes()))),
+            "imei-1".to_owned(),
+            "Mac".to_owned(),
+        );
+        client.update_credentials(
+            LoginAccount {
+                user_id: "100".to_owned(),
+                ..LoginAccount::default()
+            },
+            b"0123456789abcdef".to_vec(),
+            "sek.1.2".to_owned(),
+            Some(ZaloDomains::default()),
+        );
+        ZaloApi::new(client)
+    }
+
+    #[test]
+    fn report_and_note_texts_match_swift() {
+        assert_eq!(
+            report_outcome(&Ok(())).text.as_deref(),
+            Some(REPORT_OK_TEXT)
+        );
+        let failed = report_outcome(&Err(session_err(1)));
+        assert!(!failed.ok);
+        assert_eq!(failed.text.as_deref(), Some(REPORT_FAILED_TEXT));
+
+        assert_eq!(
+            note_outcome(&Ok(()), true),
+            NoteOutcome {
+                ok: true,
+                text: NOTE_OK_TEXT.to_owned(),
+                refresh_pins: true
+            }
+        );
+        assert!(!note_outcome(&Ok(()), false).refresh_pins);
+        assert_eq!(
+            note_outcome(&Err(session_err(166)), true).text,
+            NOTE_NOT_ALLOWED_TEXT
+        );
+        let other = note_outcome(&Err(session_err(167)), true);
+        assert_eq!(other.text, NOTE_FAILED_TEXT);
+        assert!(!other.ok && !other.refresh_pins);
+        assert_eq!(
+            note_outcome(
+                &Err(ApiError::Net(NetError::InvalidUrl("x".to_owned()))),
+                false
+            )
+            .text,
+            NOTE_FAILED_TEXT
+        );
+    }
+
+    #[test]
+    fn gif_send_failure_shows_card_and_logs() {
+        assert_eq!(
+            gif_send_outcome(&Ok(())),
+            ActionOutcome {
+                ok: true,
+                text: None,
+                log: None
+            }
+        );
+        let failed = gif_send_outcome(&Err(session_err(1)));
+        assert_eq!(failed.text.as_deref(), Some(GIF_SEND_FAILED_TEXT));
+        assert_eq!(failed.log.as_deref(), Some("gif: send failed"));
+    }
+
+    #[test]
+    fn privacy_load_and_set_rules() {
+        let shown = BTreeMap::from([("show_online_status".to_owned(), false)]);
+        let fresh = BTreeMap::from([("show_online_status".to_owned(), true)]);
+        assert_eq!(
+            privacy_after_load(Ok(fresh.clone()), Some(shown.clone())),
+            fresh
+        );
+        assert_eq!(
+            privacy_after_load(Err(session_err(1)), Some(shown.clone())),
+            shown
+        );
+        assert!(privacy_after_load(Err(session_err(1)), None).is_empty());
+
+        let (kept, log) =
+            privacy_after_set(false, Some(shown.clone()), "display_seen_status", true);
+        assert_eq!(kept, Some(shown.clone()));
+        assert_eq!(
+            log.as_deref(),
+            Some("privacy: update failed display_seen_status")
+        );
+        let (none, _) = privacy_after_set(false, None, "display_seen_status", true);
+        assert_eq!(none, None);
+        let (set, log) = privacy_after_set(true, None, "display_seen_status", false);
+        assert_eq!(
+            set,
+            Some(BTreeMap::from([("display_seen_status".to_owned(), false)]))
+        );
+        assert_eq!(log, None);
+    }
+
+    #[test]
+    fn quick_message_list_rules() {
+        let (rows, log) = quick_messages_after_load(Err(session_err(1)), None);
+        assert!(rows.is_empty());
+        assert_eq!(log.as_deref(), Some("quickmessage: list failed"));
+        let (kept, _) = quick_messages_after_load(Err(session_err(1)), Some(vec![row("1")]));
+        assert_eq!(kept, vec![row("1")]);
+        assert_eq!(
+            quick_messages_after_delete(true, Some(vec![row("1"), row("2")]), "1"),
+            Some(vec![row("2")])
+        );
+        assert_eq!(
+            quick_messages_after_delete(false, Some(vec![row("1")]), "1"),
+            Some(vec![row("1")])
+        );
+        assert_eq!(quick_messages_after_delete(true, None, "1"), None);
+    }
+
+    #[tokio::test]
+    async fn save_reloads_and_search_logs_empty_shape() {
+        let api = api_replying(json!({"error_code": 0, "data": {"items": [
+            {"id": 7, "keyword": "a", "message": {"title": "A"}}
+        ]}}));
+        let saved = save_quick_message(&api, None, None, "a", "A").await;
+        assert!(saved.ok);
+        assert_eq!(saved.rows.map(|r| r.len()), Some(1));
+
+        let failing = api_replying(json!({"error_code": 1, "error_message": "x"}));
+        let failed = save_quick_message(&failing, Some(vec![row("1")]), Some("1"), "a", "A").await;
+        assert!(!failed.ok);
+        assert_eq!(failed.rows, Some(vec![row("1")]));
+        assert_eq!(failed.log.as_deref(), Some("quickmessage: save failed"));
+
+        let empty = api_replying(json!({"error_code": 0, "data": {"z": 1}}));
+        let search = search_gifs(&empty, "x").await;
+        assert!(search.rows.is_empty());
+        assert_eq!(
+            search.log.as_deref(),
+            Some(r#"gif: empty parse data=dict keys=["z"]"#)
+        );
+        assert_eq!(search_gifs(&failing, "x").await, GifSearch::default());
+    }
+}

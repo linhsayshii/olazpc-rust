@@ -1,30 +1,27 @@
 import Foundation
+import OlazCore
 
-/// "Tin nhắn nhanh" (official `fetchQuickReplyList` / `createQuickReplyItem` …): a keyword typed after "/" inserts a saved text.
+/// "Tin nhắn nhanh" (official `fetchQuickReplyList` / `createQuickReplyItem` …): a keyword typed after "/" inserts a saved
+/// text. The requests and rules live in `olaz-api` / `olaz-core` (`features`, ADR-033); `engine.quickMessages` is a view
+/// cache assigned only from their results.
 struct QuickMessage: Identifiable, Equatable, Sendable {
     let id: String
     var keyword: String
     var text: String
 
-    /// `list` → {items:[{id, keyword, message:{title, params}}], version}.
-    static func list(from data: [String: Any]) -> [QuickMessage] {
-        ((data["items"] as? [[String: Any]]) ?? []).compactMap { row in
-            let id = JSONLossless.string(row["id"] ?? row["itemId"])
-            let keyword = JSONLossless.string(row["keyword"])
-            let message = row["message"] as? [String: Any]
-            let text = JSONLossless.string(message?["title"] ?? row["message"])
-            guard !id.isEmpty, !keyword.isEmpty else { return nil }
-            return QuickMessage(id: id, keyword: keyword, text: text)
-        }
+    init(id: String, keyword: String, text: String) {
+        self.id = id
+        self.keyword = keyword
+        self.text = text
     }
 
-    /// Official create / update params: {keyword, message:{title, params:""}, type:0, media}.
-    static func payload(keyword: String, text: String) -> [String: Any] {
-        ["keyword": keyword.trimmingCharacters(in: .whitespacesAndNewlines),
-         "message": ["title": text, "params": ""], "type": 0, "media": NSNull()]
+    init(record: QuickMessageRecord) {
+        self.init(id: record.id, keyword: record.keyword, text: record.text)
     }
 
-    /// Quick messages whose keyword starts with what follows "/" in the draft.
+    var record: QuickMessageRecord { QuickMessageRecord(id: id, keyword: keyword, text: text) }
+
+    /// Quick messages whose keyword starts with what follows "/" in the draft (the composer's suggestion filter).
     static func matches(_ draft: String, in all: [QuickMessage]) -> [QuickMessage] {
         guard draft.hasPrefix("/"), !draft.contains("\n") else { return [] }
         let needle = draft.dropFirst().lowercased()
@@ -32,56 +29,32 @@ struct QuickMessage: Identifiable, Equatable, Sendable {
     }
 }
 
-extension ZaloSessionClient {
-    func fetchQuickMessagesAPI() async throws -> [QuickMessage] {
-        let resp = try await get(service: "quick_message", path: "/api/quickmessage/list",
-                                 encryptedPayload: ["version": 0, "lang": 0, "imei": imei])
-        return QuickMessage.list(from: resp["data"] as? [String: Any] ?? [:])
-    }
-
-    func createQuickMessageAPI(keyword: String, text: String) async throws {
-        var p = QuickMessage.payload(keyword: keyword, text: text)
-        p["imei"] = imei
-        _ = try await get(service: "quick_message", path: "/api/quickmessage/create", encryptedPayload: p)
-    }
-
-    func updateQuickMessageAPI(id: String, keyword: String, text: String) async throws {
-        var p = QuickMessage.payload(keyword: keyword, text: text)
-        p["itemId"] = Int64(id) ?? 0
-        _ = try await get(service: "quick_message", path: "/api/quickmessage/update", encryptedPayload: p)
-    }
-
-    func deleteQuickMessageAPI(id: String) async throws {
-        _ = try await get(service: "quick_message", path: "/api/quickmessage/delete", encryptedPayload: ["itemIds": [Int64(id) ?? 0]])
-    }
-}
-
 extension ZaloEngine {
     func loadQuickMessages() async {
-        do {
-            quickMessages = try await sessionClient.fetchQuickMessagesAPI()
-        } catch {
-            EngineLog.shared.write("quickmessage: list failed")
-            if quickMessages == nil { quickMessages = [] }
-        }
+        guard let core = await ensureCoreEngine(),
+              let res = try? await core.loadQuickMessages(current: quickMessages?.map(\.record)) else { return }
+        if let log = res.log { EngineLog.shared.write(log) }
+        quickMessages = res.items.map(QuickMessage.init(record:))
     }
 
     /// Creates (no `id`) or edits a quick message, then reads the list again.
     @discardableResult
     func saveQuickMessage(id: String?, keyword: String, text: String) async -> Bool {
-        do {
-            if let id { try await sessionClient.updateQuickMessageAPI(id: id, keyword: keyword, text: text) }
-            else { try await sessionClient.createQuickMessageAPI(keyword: keyword, text: text) }
-        } catch {
-            EngineLog.shared.write("quickmessage: save failed")
-            return false
-        }
-        await loadQuickMessages()
-        return true
+        guard let core = await ensureCoreEngine(),
+              let res = try? await core.saveQuickMessage(
+                current: quickMessages?.map(\.record), id: id, keyword: keyword, text: text) else { return false }
+        if let log = res.log { EngineLog.shared.write(log) }
+        quickMessages = res.items.map { $0.map(QuickMessage.init(record:)) }
+        return res.ok
     }
 
     func deleteQuickMessage(_ id: String) async {
-        guard (try? await sessionClient.deleteQuickMessageAPI(id: id)) != nil else { return }
-        quickMessages?.removeAll { $0.id == id }
+        guard let core = await ensureCoreEngine() else { return }
+        do {
+            let items = try await core.deleteQuickMessage(current: quickMessages?.map(\.record), id: id)
+            quickMessages = items.map { $0.map(QuickMessage.init(record:)) }
+        } catch {
+            return
+        }
     }
 }
