@@ -6,7 +6,7 @@ Olaz is a SwiftUI app on top of a protocol engine whose core subsystems live in 
 
 - **UI and app logic**: Swift 6 / SwiftUI (`Sources/Olaz/App`, `Shell`, `Views`, `ZaloRuntime`).
 - **Protocol core**: a Rust workspace (`rust/`, crates `olaz-api`, `olaz-crypto`, `olaz-ffi`, `olaz-json`, `olaz-media`, `olaz-net`, `olaz-signal`, `olaz-store`, `olaz-wire`, `olaz-ws`) exported to Swift through UniFFI (`Sources/OlazCore`, `rust/build/OlazCoreFFI.xcframework`). It unconditionally owns signing and `ParamCipher`, the `zpw_ws` WebSocket, HTTP with service-map failover, the SQLite store, wire batch parsing, and media download and cache, plus `olaz-signal` for 1-1 E2EE. The Swift protocol layer retains only features not yet ported (E2EE JS runtime/shadow comparison, phone sync WASM, calls, runtime installer; see `rust/MAP.md`).
-- **JavaScriptCore**: still used in-process for two Zalo JS modules in `Sources/Olaz/JSModules/`: the Signal E2EE library (`zalo-e2ee.js`, being replaced by the Rust `olaz-signal`) and the phone-to-Mac history sync (`zalo-zproto-sync.js`, which runs Zalo's `libzproto` WASM).
+- **JavaScriptCore**: still used in-process for one Zalo JS module in `Sources/Olaz/JSModules/`: the phone-to-Mac history sync (`zalo-zproto-sync.js`, which runs Zalo's `libzproto` WASM). 1-1 Signal E2EE runs in the Rust `olaz-signal`.
 
 > [!IMPORTANT]
 > **Unofficial project, not affiliated with or endorsed by VNG Corporation.** "Zalo" is a trademark of VNG.
@@ -108,7 +108,7 @@ Protocol layer (Swift)                  Sources/Olaz/ZaloRuntime/Protocol/
         |  UniFFI                       Sources/OlazCore (generated) + rust/build/OlazCoreFFI.xcframework
         v
 Rust core                               rust/crates/olaz-*  (crypto, wire, ws, net, store, api, media, signal)
-JavaScriptCore                          Sources/Olaz/JSBridge + JSModules (E2EE fallback, phone sync WASM)
+JavaScriptCore                          Sources/Olaz/JSBridge + JSModules (phone sync WASM)
 ```
 
 Rust port status and units: [rust/MAP.md](rust/MAP.md); decisions: [rust/DECISIONS.md](rust/DECISIONS.md); wire protocol: [REVERSE-ENGINEERING-NOTES.md](REVERSE-ENGINEERING-NOTES.md).
