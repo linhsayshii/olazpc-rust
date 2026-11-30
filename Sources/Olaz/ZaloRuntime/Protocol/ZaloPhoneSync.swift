@@ -808,6 +808,11 @@ enum ZaloSyncProtobufParser {
     /// `ChatInfo` (20) becomes a system line rather than `webchat`; the official importer
     /// (`syncMessage2SVMessage`) drops it, but the phone shows these events, so Olaz keeps them as info lines.
     static func wireMsgType(for syncMsgType: Int32) -> String {
+        knownWireMsgType(for: syncMsgType) ?? "webchat"
+    }
+
+    /// `wireMsgType`, or nil for a `msgType` missing from the official enum (it then imports as `webchat`).
+    static func knownWireMsgType(for syncMsgType: Int32) -> String? {
         switch syncMsgType {
         case chatInfoMsgType: return "chat.sys"
         case 0: return "webchat"
@@ -828,7 +833,7 @@ enum ZaloSyncProtobufParser {
         case 33: return "chat.delete"
         case 36: return "chat.undo"
         case 53: return "chat.webcontent.v2"
-        default: return "webchat"
+        default: return nil
         }
     }
 
@@ -836,25 +841,122 @@ enum ZaloSyncProtobufParser {
     /// then `params.msg.vi` (or `en`) with each `%N$s` filled from `highLightsV2[N-1].dpn`, then title, then
     /// description. Empty lets the wire parser fall back to "Thông báo hệ thống".
     static func chatInfoText(content: String, attach: ProtoAttach?) -> String {
+        infoLineText(content: content, template: attach.flatMap { jsonObject($0.params) }, attach: attach)
+    }
+
+    /// An object, or a JSON string holding one.
+    static func jsonObject(_ value: Any?) -> [String: Any]? {
+        if let dict = value as? [String: Any] { return dict }
+        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), text.hasPrefix("{"),
+              let data = text.data(using: .utf8) else { return nil }
+        return JSONLossless.parseObject(data)
+    }
+
+    /// Text of an info line, in the official order (`sync2-data-encoder` `$i`): the content string, then the template
+    /// (`infoTemplate`), then title, then description. A template that still has a `%N$s` after filling gives way to
+    /// title / description, else shows with the placeholder stripped. Empty lets the wire parser fall back to
+    /// "Thông báo hệ thống".
+    static func infoLineText(content: String, template: [String: Any]?, attach: ProtoAttach?) -> String {
         if !content.isEmpty && !content.hasPrefix("{") { return content }
-        guard let attach else { return "" }
-        if let data = attach.params.data(using: .utf8),
-           let params = JSONLossless.parseObject(data),
-           let msg = params["msg"] as? [String: Any] {
-            let vi = (msg["vi"] as? String) ?? ""
-            var text = vi.isEmpty ? ((msg["en"] as? String) ?? "") : vi
-            if !text.isEmpty {
-                let highlights = (params["highLightsV2"] ?? params["highLights"]) as? [Any] ?? []
-                for (index, item) in highlights.enumerated() {
-                    guard let name = (item as? [String: Any])?["dpn"] as? String, !name.isEmpty else { continue }
-                    if let range = text.range(of: "%\(index + 1)$s") {
-                        text.replaceSubrange(range, with: name)
-                    }
+        let filled = infoTemplate(template)
+        if let filled, !filled.unresolved { return filled.text }
+        let fallback = attach.map { $0.title.isEmpty ? $0.description : $0.title } ?? ""
+        if !fallback.isEmpty { return fallback }
+        guard let filled else { return "" }
+        return filled.text
+            .replacingOccurrences(of: #"%\d+\$s"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `msg.vi` (or `en`; `msg` may be a JSON string) with every `%N$s` filled from highlight N: its `dpn`, or for an
+    /// empty `dpn` with a `ts`, that date as the official info line shows it (`infoLineDate`). Highlights come from
+    /// `highLightsV2`, or `highLights` when that is missing or empty. Official: sync text `qi` (shared-worker byte
+    /// 211735) and the message-info renderer `renderMsg` / `_renderItemReplace` (compact-app-pc byte 144445).
+    /// `unresolved` = a `%N$s` is left. Nil without a template.
+    static func infoTemplate(_ template: [String: Any]?) -> (text: String, unresolved: Bool)? {
+        guard let msg = jsonObject(template?["msg"]) else { return nil }
+        let vi = (msg["vi"] as? String) ?? ""
+        var text = vi.isEmpty ? ((msg["en"] as? String) ?? "") : vi
+        guard !text.isEmpty else { return nil }
+        let v2 = template?["highLightsV2"] as? [Any] ?? []
+        let highlights = v2.isEmpty ? (template?["highLights"] as? [Any] ?? []) : v2
+        for (index, item) in highlights.enumerated() {
+            guard let entry = item as? [String: Any] else { continue }
+            let value: String? = {
+                if let dpn = entry["dpn"] as? String, !dpn.isEmpty { return dpn }
+                if let ts = entry["ts"] as? NSNumber, CFGetTypeID(ts) != CFBooleanGetTypeID(), ts.int64Value > 0 {
+                    return infoLineDate(ms: ts.int64Value)
                 }
-                return text
+                return nil
+            }()
+            if let value { text = text.replacingOccurrences(of: "%\(index + 1)$s", with: value) }
+        }
+        return (text, text.range(of: #"%\d+\$s"#, options: .regularExpression) != nil)
+    }
+
+    /// A highlight date as the official message-info line renders it (`_renderItemReplace`, compact-app-pc byte 144445:
+    /// `toLocaleStringWithFormat(ts, "<weekday>, <day> Tháng <month><year> lúc <hour>:<minute>", "vi-VI",
+    /// {weekday: long, day / month / hour / minute: 2-digit}, {isAutoReplaceYear})`, byte 4599649). On Zalo PC's
+    /// Electron 22 (ICU 71.1): "Thứ Sáu, 27 Tháng 11 lúc 07:25"; the year (", 2025") only when it is not this year.
+    static func infoLineDate(ms: Int64, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .weekday], from: date)
+        let weekdays = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
+        let weekday = weekdays[((c.weekday ?? 1) - 1 + 7) % 7]
+        let year = (c.year ?? 0) == calendar.component(.year, from: now) ? "" : ", \(c.year ?? 0)"
+        func two(_ n: Int?) -> String { String(format: "%02d", n ?? 0) }
+        return "\(weekday), \(two(c.day)) Tháng \(two(c.month))\(year) lúc \(two(c.hour)):\(two(c.minute))"
+    }
+
+    /// Official `!pcItem`: a missing, null or empty `pcItem` is none.
+    static func hasPcItem(_ params: [String: Any]) -> Bool {
+        switch params["pcItem"] {
+        case nil, is NSNull: return false
+        case let s as String: return !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        default: return true
+        }
+    }
+
+    /// `proto.Sync2.Message.msgType` `Webcontent` (24) and `WebcontentV2` (53): zinstant messages.
+    static let webcontentMsgTypes: Set<Int32> = [24, 53]
+
+    /// The `customMsg` of a synced zinstant that has no `pcItem`, when it holds a `msg` template; nil otherwise.
+    /// Phone sync carries reminder lines and new-friend cards this way. The official importer drops a zinstant without
+    /// `pcItem` (shared-worker.cfeba43a9a8e4e40dda3.js byte 361572 in `syncMessage2SVMessage`, byte 67417: "Skip invalid
+    /// zinstant"); its renderer draws a zinstant as a message-info line built from `customMsg`
+    /// (compact-app-pc.cfeba43a9a8e4e40dda3.js byte 150354 `zt`, collapse rule in module g7V2 at byte 15491109). Olaz keeps these
+    /// messages as such info lines, since the phone shows them.
+    static func zinstantInfoTemplate(_ attach: ProtoAttach?) -> [String: Any]? {
+        guard let params = jsonObject(attach?.params), !hasPcItem(params),
+              let custom = jsonObject(params["customMsg"]), jsonObject(custom["msg"]) != nil else { return nil }
+        return custom
+    }
+
+    /// `customMsg.actions[].actionType` values that make an info line a reminder line (official `_isReminderMsgInfo`,
+    /// compact-app-pc.cfeba43a9a8e4e40dda3.js byte 145796; `buildReminderMsgInfoParams`, byte 20495230, puts `eventId` (group) or
+    /// `topicId` (1-1) in its `actionData`).
+    static let reminderInfoActionTypes: Set<String> = ["action.open.calendar.event", "action.open.grouptopic.detail"]
+
+    /// The reminder id of a zinstant info line's reminder action, for its "Xem"; nil when it has none.
+    static func zinstantReminderId(_ template: [String: Any]) -> String? {
+        for case let action as [String: Any] in template["actions"] as? [Any] ?? [] {
+            guard let type = action["actionType"] as? String, reminderInfoActionTypes.contains(type) else { continue }
+            let data = jsonObject(action["actionData"])
+            for key in ["eventId", "topicId"] {
+                let id = JSONLossless.string(data?[key])
+                if !id.isEmpty, id != "0" { return id }
             }
         }
-        return attach.title.isEmpty ? attach.description : attach.title
+        return nil
+    }
+
+    /// Text of such a zinstant info line, in the official order (`sync2-data-encoder` `$i`, Webcontent case): the
+    /// content string, then the `customMsg` template (`Wi` / `qi`), then title, then description.
+    static func zinstantInfoText(content: String, attach: ProtoAttach?, template: [String: Any]) -> String {
+        infoLineText(content: content, template: template, attach: attach)
     }
 
     static func buildChatMessage(
@@ -871,7 +973,10 @@ enum ZaloSyncProtobufParser {
     ) -> (ChatMessage, StoredMessage)? {
         guard proto.timestamp > 0 else { return nil }
         let rawMapped = wireMsgType(for: proto.msgType)
+        let zinstantInfo = webcontentMsgTypes.contains(proto.msgType)
+            ? zinstantInfoTemplate(proto.metaData?.attaches.first) : nil
         let mappedType: String = {
+            if zinstantInfo != nil { return "chat.sys" }
             if proto.msgType == 0, let attType = proto.metaData?.attaches.first?.typeName, !attType.isEmpty {
                 return ZaloWireParser.normalizedMsgType(attType)
             }
@@ -885,6 +990,9 @@ enum ZaloSyncProtobufParser {
         let contentValue: Any = {
             if proto.msgType == chatInfoMsgType {
                 return ["title": chatInfoText(content: trimmedContent, attach: proto.metaData?.attaches.first)]
+            }
+            if let zinstantInfo {
+                return ["title": zinstantInfoText(content: trimmedContent, attach: proto.metaData?.attaches.first, template: zinstantInfo)]
             }
             if let att = proto.metaData?.attaches.first {
                 var dict: [String: Any] = [:]
@@ -968,10 +1076,200 @@ enum ZaloSyncProtobufParser {
             selfConvId: selfConvId,
             nameLookup: nameLookup
         )
-        if case .message(let chatMsg, let stored) = parsedEvent {
+        if case .message(var chatMsg, var stored) = parsedEvent {
+            // A group reminder info line gets the official "Xem" (opens that reminder), drawn as a notice line with an
+            // alarm icon. Group only: the official client fetches a reminder by id (`getDetailReminder`,
+            // `/api/board/topic/getReminder`, compact-app-pc byte 15175521) only for groups (byte 236769, 17604521); a 1-1
+            // reminder opens from its local board (`getGroupTopicV2`, byte 11979772, filled from `/api/board/oneone/list`).
+            if let zinstantInfo, ZaloWireParser.isGroupId(convId), let reminderId = zinstantReminderId(zinstantInfo) {
+                chatMsg.kind = .notice(symbol: "alarm", text: chatMsg.text)
+                chatMsg.cardButtons = [CardButton(ref: CardButton.reminderOpenRef(reminderId), label: "Xem")]
+                stored = ZaloWireParser.encodeChatMessage(chatMsg, clientId: stored.clientId) ?? stored
+            }
             return (chatMsg, stored)
         }
         return nil
+    }
+}
+
+/// Shape-only statistics of one phone → PC transfer, written to engine.log when stage 2 ends: how many messages of
+/// each `proto.Sync2.Message.msgType` became which kind (`dropped` = not imported), and for messages that end up as
+/// text / unsupported / e-card or whose type is not in `wireMsgType`, the attach shape: action name, `params` keys,
+/// `params.actions[].actionId`, keys of each action's `data`. Never values, ids or message text: tokens outside
+/// `[A-Za-z0-9._-]` (or with a run of 5+ digits) are masked. `reminder` / `friend` only count messages whose text uses
+/// the phone's reminder ("Nhắc hẹn:", "tạo nhắc hẹn mới") or new-friend ("vừa kết bạn", "Hãy gửi lời chào") wording.
+struct SyncShapeStats: Sendable {
+    private struct ShapeKey: Hashable, Sendable {
+        let msgType: Int32
+        let kindTag: String
+        let shape: String
+    }
+
+    private struct ShapeCount: Sendable {
+        var total = 0
+        var reminder = 0
+        var friend = 0
+    }
+
+    private struct TypeKind: Hashable, Sendable {
+        let msgType: Int32
+        let kindTag: String
+    }
+
+    private var typeKinds: [TypeKind: Int] = [:]
+    private var shapes: [ShapeKey: ShapeCount] = [:]
+    /// Webcontent (24) / WebcontentV2 (53), one level deeper: see `zinstantShape(of:)`.
+    private var zinstants: [ShapeKey: ShapeCount] = [:]
+
+    /// `kindTag` nil = the message was not imported (delete / undo / no timestamp).
+    mutating func record(_ proto: ZaloSyncProtobufParser.ProtoMsg, kindTag: String?, text: String) {
+        typeKinds[TypeKind(msgType: proto.msgType, kindTag: kindTag ?? "dropped"), default: 0] += 1
+        guard let kindTag else { return }
+        if proto.msgType == 24 || proto.msgType == 53 {
+            Self.bump(&zinstants, ShapeKey(msgType: proto.msgType, kindTag: kindTag, shape: Self.zinstantShape(of: proto)), text: text)
+        }
+        let unmapped = ZaloSyncProtobufParser.knownWireMsgType(for: proto.msgType) == nil
+        guard unmapped || ["text", "unsupported", "ecard"].contains(kindTag) else { return }
+        Self.bump(&shapes, ShapeKey(msgType: proto.msgType, kindTag: kindTag, shape: Self.shape(of: proto)), text: text)
+    }
+
+    private static func bump(_ table: inout [ShapeKey: ShapeCount], _ key: ShapeKey, text: String) {
+        var count = table[key] ?? ShapeCount()
+        count.total += 1
+        if text.hasPrefix("Nhắc hẹn:") || text.contains("tạo nhắc hẹn mới") { count.reminder += 1 }
+        if text.contains("vừa kết bạn") || text.contains("Hãy gửi lời chào") { count.friend += 1 }
+        table[key] = count
+    }
+
+    mutating func merge(_ other: SyncShapeStats) {
+        for (key, n) in other.typeKinds { typeKinds[key, default: 0] += n }
+        for (table, theirs) in [(\SyncShapeStats.shapes, other.shapes), (\SyncShapeStats.zinstants, other.zinstants)] {
+            for (key, count) in theirs {
+                var merged = self[keyPath: table][key] ?? ShapeCount()
+                merged.total += count.total
+                merged.reminder += count.reminder
+                merged.friend += count.friend
+                self[keyPath: table][key] = merged
+            }
+        }
+    }
+
+    /// One `msg types` line, then up to `maxShapes` `msg shape` lines and up to `maxShapes` `msg zinstant` lines,
+    /// most frequent first.
+    func logLines(maxShapes: Int = 40) -> [String] {
+        guard !typeKinds.isEmpty else { return [] }
+        let types = typeKinds
+            .sorted { ($0.key.msgType, $0.key.kindTag) < ($1.key.msgType, $1.key.kindTag) }
+            .map { "\($0.key.msgType)>\($0.key.kindTag)=\($0.value)" }
+        var lines = ["sync-v2: msg types " + types.joined(separator: " ")]
+        for (label, table) in [("shape", shapes), ("zinstant", zinstants)] {
+            let ranked = table.sorted { lhs, rhs in
+                if lhs.value.total != rhs.value.total { return lhs.value.total > rhs.value.total }
+                if lhs.key.msgType != rhs.key.msgType { return lhs.key.msgType < rhs.key.msgType }
+                return (lhs.key.kindTag, lhs.key.shape) < (rhs.key.kindTag, rhs.key.shape)
+            }
+            for (key, count) in ranked.prefix(maxShapes) {
+                lines.append("sync-v2: msg \(label) type=\(key.msgType) kind=\(key.kindTag) n=\(count.total) reminder=\(count.reminder) friend=\(count.friend) \(key.shape)")
+            }
+            if ranked.count > maxShapes {
+                lines.append("sync-v2: msg \(label)s shown=\(maxShapes) total=\(ranked.count)")
+            }
+        }
+        return lines
+    }
+
+    /// A scalar as a masked token: numbers and booleans as written, strings through `token`, else `<obj>` / `<arr>`.
+    private static func scalar(_ value: Any?) -> String {
+        switch value {
+        case nil, is NSNull: return "-"
+        case let n as NSNumber: return CFGetTypeID(n) == CFBooleanGetTypeID() ? (n.boolValue ? "true" : "false") : token(n.stringValue)
+        case let s as String: return token(s)
+        case is [Any]: return "<arr>"
+        default: return "<obj>"
+        }
+    }
+
+    /// An object, or a JSON string holding one.
+    private static func objectValue(_ value: Any?) -> [String: Any]? { ZaloSyncProtobufParser.jsonObject(value) }
+
+    /// `none` / `json` / `text`: the shape of the content string.
+    private static func contentKind(_ content: String) -> String {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "none" }
+        return trimmed.hasPrefix("{") || trimmed.hasPrefix("[") ? "json" : "text"
+    }
+
+    /// Webcontent params one level down: whether `pcItem` is there (the official importer needs it), the `type` /
+    /// `layoutType` / `collapse` / `forceShowMsgInfo` values, the keys of `customMsg`, `customMsg.msg`, the
+    /// `customMsg.highLightsV2` entries and `item`, `customMsg.actions[].actionType` with its `actionData` keys, the
+    /// content shape and whether the attach has a title.
+    private static func zinstantShape(of proto: ZaloSyncProtobufParser.ProtoMsg) -> String {
+        guard let attach = proto.metaData?.attaches.first,
+              let params = object(attach.params.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return "params=-"
+        }
+        func keys(_ dict: [String: Any]?) -> [String] { dict.map { Array($0.keys) } ?? [] }
+        let custom = objectValue(params["customMsg"])
+        let highlights = (custom?["highLightsV2"] ?? custom?["highLights"]) as? [Any] ?? []
+        let actions = (custom?["actions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        return [
+            "pc=\(ZaloSyncProtobufParser.hasPcItem(params) ? 1 : 0)",
+            "ztype=\(scalar(params["type"]))",
+            "layout=\(scalar(params["layoutType"]))",
+            "collapse=\(scalar(params["collapse"]))",
+            "force=\(scalar(params["forceShowMsgInfo"]))",
+            "cmsg=\(keyList(keys(custom)))",
+            "msg=\(keyList(keys(objectValue(custom?["msg"]))))",
+            "hl=\(keyList(highlights.flatMap { keys($0 as? [String: Any]) }))",
+            "act=\(keyList(actions.compactMap { ($0["actionType"] ?? $0["actionId"]) as? String }))",
+            "actdata=\(keyList(actions.flatMap { keys(objectValue($0["actionData"] ?? $0["data"])) }))",
+            "item=\(keyList(keys(objectValue(params["item"]))))",
+            "content=\(contentKind(proto.content))",
+            "title=\(attach.title.isEmpty ? 0 : 1)",
+        ].joined(separator: " ")
+    }
+
+    private static func token(_ raw: String) -> String {
+        let allowed = !raw.isEmpty && raw.count <= 48 && raw.unicodeScalars.allSatisfy { scalar in
+            (scalar.isASCII && CharacterSet.alphanumerics.contains(scalar)) || "._-".unicodeScalars.contains(scalar)
+        }
+        guard allowed, raw.range(of: "[0-9]{5,}", options: .regularExpression) == nil else { return "?" }
+        return raw
+    }
+
+    private static func keyList(_ keys: some Sequence<String>) -> String {
+        let cleaned = Array(Set(keys.map(token))).sorted()
+        guard !cleaned.isEmpty else { return "-" }
+        return cleaned.count > 12 ? cleaned.prefix(12).joined(separator: ",") + ",…" : cleaned.joined(separator: ",")
+    }
+
+    private static func object(_ text: String) -> [String: Any]? {
+        guard text.hasPrefix("{"), let data = text.data(using: .utf8) else { return nil }
+        return JSONLossless.parseObject(data)
+    }
+
+    private static func shape(of proto: ZaloSyncProtobufParser.ProtoMsg) -> String {
+        let attaches = proto.metaData?.attaches ?? []
+        let content = contentKind(proto.content)
+        guard let attach = attaches.first else {
+            return "attach=0 action=- keys=- ids=- data=- content=\(content)"
+        }
+        let action = attach.action.isEmpty ? "-" : token(attach.action)
+        var keys = "-", ids = "-", dataKeys = "-"
+        if !attach.params.isEmpty {
+            if let params = object(attach.params.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                keys = keyList(params.keys)
+                let actions = (params["actions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+                ids = keyList(actions.compactMap { $0["actionId"] as? String })
+                dataKeys = keyList(actions.flatMap { entry -> [String] in
+                    if let dict = entry["data"] as? [String: Any] { return Array(dict.keys) }
+                    return (entry["data"] as? String).flatMap(object).map { Array($0.keys) } ?? []
+                })
+            } else {
+                keys = "<nonjson>"
+            }
+        }
+        return "attach=\(attaches.count) action=\(action) keys=\(keys) ids=\(ids) data=\(dataKeys) content=\(content)"
     }
 }
 

@@ -476,6 +476,10 @@ struct CardButton: Equatable, Hashable, Identifiable, Sendable {
     var help: String = ""
     var id: String { ref }
 
+    /// Ref prefix of the "Xem" on a synced reminder info line; `CardActions.run` opens the reminder detail for the id after it.
+    static let reminderOpenPrefix = "reminder:open:"
+    static func reminderOpenRef(_ reminderId: String) -> String { reminderOpenPrefix + reminderId }
+
     /// Parses the message-level `buttons` array; entries without a ref or label are dropped.
     static func list(json: Any?) -> [CardButton] {
         (json as? [[String: Any]] ?? []).compactMap { row in
