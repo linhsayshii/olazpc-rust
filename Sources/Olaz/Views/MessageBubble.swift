@@ -1459,7 +1459,7 @@ struct FileCard: View {
                 }
                 .buttonStyle(.link)
                 .font(.system(size: 12, weight: .medium))
-            } else if sending {
+            } else if sending, engine?.cancellableUploads.contains(messageId) == true {
                 Button {
                     engine?.cancelFileUpload(messageId: messageId)
                 } label: {
@@ -1471,6 +1471,8 @@ struct FileCard: View {
                 }
                 .buttonStyle(.plain)
                 .help("Hủy")
+            } else if sending {
+                EmptyView()
             } else if url != nil || !messageId.isEmpty {
                 HStack(spacing: 4) {
                     Button(action: preview) {

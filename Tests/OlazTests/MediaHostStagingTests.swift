@@ -65,6 +65,26 @@ import Testing
         #expect(engine.mediaHostIO.entry(for: 9_010) == nil)
     }
 
+    /// ADR-035 review #12: a plain file picked with "Ảnh hoặc Video" is staged by path and its
+    /// bytes are not read into memory; images still are.
+    @Test func mediaModeStagesAPlainFileByPathWithoutReadingIt() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("olaz-staging-media-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("archive.zip")
+        try Data(repeating: 0x5A, count: 4_096).write(to: file)
+
+        let (engine, engineDir) = try isolatedEngine()
+        defer { try? FileManager.default.removeItem(at: engineDir) }
+        let probe = await engine.hostMediaReadOutgoingFile(opId: 9_020, path: file.path, name: "archive.zip", mode: "media")
+        #expect(probe.mediaType == "file")
+        #expect(probe.size == 4_096)
+        #expect(probe.readable)
+        #expect(engine.mediaHostIO.entry(for: 9_020)?.data.isEmpty == true)
+        await engine.hostMediaReleaseOutgoingFile(opId: 9_020)
+    }
+
     /// Cold-start E2EE thread load with no store and no readable uid returns nil, so the core
     /// fails the send closed instead of treating the chat as plain (PR #49 review).
     @Test func persistedE2EEThreadsWithoutUidAreUnreadable() async throws {

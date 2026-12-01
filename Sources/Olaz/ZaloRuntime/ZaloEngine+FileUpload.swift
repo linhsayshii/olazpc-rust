@@ -13,10 +13,21 @@ extension ZaloEngine {
         }
     }
 
-    /// "Gửi lại" on a cancelled file row: the core drops the row and sends the file again.
-    func resendCancelledUpload(conversationId: String, messageId: String) async {
-        guard let core = await ensureCoreEngine() else { return }
-        _ = await core.resendCancelledUploadCore(convId: conversationId, cliId: messageId, nowMs: nowMs())
+    /// "Gửi lại" on a cancelled file row: the core drops the row and sends the file again, with
+    /// the same seeding as `sendFiles` (E2EE chats) and its outcome reported like the composer's
+    /// (ADR-035 review #1, #2).
+    @discardableResult
+    func resendCancelledUpload(conversationId: String, messageId: String) async -> ComposerOutcome {
+        guard let core = await ensureCoreEngine() else {
+            report(.failed(ComposerOutcome.genericFailure), in: conversationId)
+            return .failed(ComposerOutcome.genericFailure)
+        }
+        await prepareCoreForFileSend(core, to: conversationId)
+        let record = await core.resendCancelledUploadCore(convId: conversationId, cliId: messageId, nowMs: nowMs())
+        await waitForCoreMirrorDrain()
+        let outcome = ComposerOutcome(coreRecord: record)
+        report(outcome, in: conversationId)
+        return outcome
     }
 
     /// Official `generateSizeProgress` (@20694574): units by 1024 on the total, total rounded up to
@@ -59,7 +70,8 @@ final class UploadProgressReporter: MediaProgress, @unchecked Sendable {
     }
 
     func onProgress(fraction: Double) {
-        let percent = Int((min(max(fraction, 0), 1) * 100).rounded(.down))
+        let clamped = min(max(fraction, 0), 1)
+        let percent = Int((clamped * 100).rounded(.down))
         let changed = lastPercent.withLock { last -> Bool in
             guard percent != last else { return false }
             last = percent
@@ -68,7 +80,12 @@ final class UploadProgressReporter: MediaProgress, @unchecked Sendable {
         guard changed else { return }
         let clientId = clientId
         Task { @MainActor [weak engine] in
-            engine?.fileUploadProgress[clientId] = Double(percent) / 100
+            // The text shows bytes from the raw fraction (review #14); updates stay per percent.
+            engine?.fileUploadProgress[clientId] = clamped
+            // Every chunk is acknowledged: nothing is left to cancel (review #10).
+            if clamped >= 1 {
+                engine?.cancellableUploads.remove(clientId)
+            }
         }
     }
 }

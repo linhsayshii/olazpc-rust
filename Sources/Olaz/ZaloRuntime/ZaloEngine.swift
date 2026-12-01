@@ -367,6 +367,9 @@ final class ZaloEngine {
     var fileUploadProgress: [String: Double] = [:]
     /// ADR-035 D4: client ids of cancelled file uploads ("Đã hủy" rows), mirrored from the core.
     var cancelledUploadIds: Set<String> = []
+    /// ADR-035 review #10: uploads whose X can cancel now (cancel handle registered, chunks still
+    /// going), by client id.
+    var cancellableUploads: Set<String> = []
     /// Remembers user-saved `~/Downloads` destinations keyed by message/file key so file cards reflect saved state across scroll.
     var downloadedFilePaths: [String: URL] = [:] {
         didSet {

@@ -3782,4 +3782,94 @@ mod tests {
             ))
         );
     }
+
+    /// ADR-035 review #1: "Gửi lại" decides E2EE when it resends. A file cancelled in a plain
+    /// 1-1 chat that has become E2EE since goes up encrypted (`is_e2ee: true`), never plaintext.
+    #[test]
+    fn resend_after_the_chat_became_e2ee_uploads_encrypted() {
+        let conv = "3001040";
+        let cli = "5001400000001";
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::Command(Command::SetE2eeThreads(std::collections::BTreeSet::new())),
+        );
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2200,
+                cmd: Command::SendFiles {
+                    conv_id: conv.into(),
+                    paths: vec!["/tmp/plan.pdf".into()],
+                    now_ms: 1_700_000_400_000,
+                },
+            },
+        );
+        let read = |op_id: u64| Input::MediaOutgoingFileRead {
+            op_id,
+            probe: OutgoingFileProbe {
+                exists: true,
+                is_dir: false,
+                readable: true,
+                size: 2048,
+                media_type: None,
+            },
+            now_ms: 1_700_000_400_000,
+        };
+        let _ = reduce(&mut state, read(2200));
+        let out = reduce(
+            &mut state,
+            Input::MediaClientIdAllocated {
+                op_id: 2200,
+                client_id: 5_001_400_000_001,
+            },
+        );
+        assert!(
+            out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::MediaUploadFile { is_e2ee: false, .. }))
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaUploadFileDone {
+                op_id: 2200,
+                result: Err(crate::media::UploadFileError::Cancelled),
+                now_ms: 1_700_000_400_100,
+            },
+        );
+
+        // The peer turns on E2EE; the host seeds the threads before "Gửi lại".
+        let _ = reduce(
+            &mut state,
+            Input::Command(Command::SetE2eeThreads(
+                std::iter::once(conv.to_owned()).collect(),
+            )),
+        );
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2201,
+                cmd: Command::ResendCancelledUpload {
+                    conv_id: conv.into(),
+                    cli_id: cli.into(),
+                    now_ms: 1_700_000_500_000,
+                },
+            },
+        );
+        let _ = reduce(&mut state, read(2201));
+        let out = reduce(
+            &mut state,
+            Input::MediaClientIdAllocated {
+                op_id: 2201,
+                client_id: 5_001_400_000_002,
+            },
+        );
+        assert!(
+            out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::MediaUploadFile { is_e2ee: true, .. })),
+            "{:?}",
+            out.effects
+        );
+    }
 }

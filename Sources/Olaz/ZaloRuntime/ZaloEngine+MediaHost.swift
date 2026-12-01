@@ -441,6 +441,23 @@ extension ZaloEngine {
         )
 
         if mode == "media" {
+            let utType = UTType(filenameExtension: url.pathExtension)
+            let isImage = utType?.conforms(to: .image) ?? false
+            let isVideo = !isImage && Self.isVideoURL(url)
+            if !isImage && !isVideo {
+                // ADR-035 review #12: a plain file goes up from disk (Rust reads it), so it is not
+                // read here; the core applies the size limit.
+                var isDir: ObjCBool = false
+                let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                return OutgoingFileProbeRecord(
+                    exists: exists,
+                    isDir: isDir.boolValue,
+                    readable: exists && !isDir.boolValue && FileManager.default.isReadableFile(atPath: url.path),
+                    size: Int64(size),
+                    mediaType: "file"
+                )
+            }
             guard let raw = try? Data(contentsOf: url) else {
                 return OutgoingFileProbeRecord(
                     exists: false,
@@ -450,10 +467,7 @@ extension ZaloEngine {
                     mediaType: nil
                 )
             }
-            let utType = UTType(filenameExtension: url.pathExtension)
-            let isImage = utType?.conforms(to: .image) ?? false
-            let isVideo = !isImage && Self.isVideoURL(url)
-            let mediaType = isImage ? "image" : (isVideo ? "video" : "file")
+            let mediaType = isImage ? "image" : "video"
             mediaHostIO.updateData(raw, for: opId)
             return OutgoingFileProbeRecord(
                 exists: true,
@@ -733,11 +747,15 @@ extension ZaloEngine {
                 let reporter = clientId.map { UploadProgressReporter(engine: self, clientId: $0) }
                 if let clientId {
                     mediaHostIO.registerUploadCancel(cancel, clientId: clientId)
+                    await MainActor.run { _ = self.cancellableUploads.insert(clientId) }
                 }
                 defer {
                     if let clientId {
                         mediaHostIO.unregisterUploadCancel(clientId: clientId)
-                        Task { @MainActor in self.fileUploadProgress[clientId] = nil }
+                        Task { @MainActor in
+                            self.fileUploadProgress[clientId] = nil
+                            self.cancellableUploads.remove(clientId)
+                        }
                     }
                 }
                 if isE2ee {

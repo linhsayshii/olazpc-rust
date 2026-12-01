@@ -31,4 +31,27 @@ import Testing
         engine.mediaHostIO.unregisterUploadCancel(clientId: "5001")
         #expect(engine.mediaHostIO.cancelUpload(clientId: "5001") == false)
     }
+
+    /// Review #10 / #14: the reporter publishes the raw fraction (bytes are computed from it) and
+    /// the X disappears once every chunk is acknowledged.
+    @Test func reporterPublishesTheRawFractionAndEndsTheCancelWindow() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("olaz-upload-reporter-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = ZaloEngine(dataDirectory: dir, useKeychain: false)
+        engine.cancellableUploads.insert("5001")
+        let reporter = UploadProgressReporter(engine: engine, clientId: "5001")
+        reporter.onProgress(fraction: 0.4237)
+        for _ in 0..<50 where engine.fileUploadProgress["5001"] == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(engine.fileUploadProgress["5001"] == 0.4237)
+        #expect(engine.cancellableUploads.contains("5001"))
+        reporter.onProgress(fraction: 1)
+        for _ in 0..<50 where engine.cancellableUploads.contains("5001") {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!engine.cancellableUploads.contains("5001"))
+    }
 }
