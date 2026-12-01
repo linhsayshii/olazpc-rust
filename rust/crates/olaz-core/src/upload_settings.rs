@@ -167,6 +167,8 @@ impl Default for MultiSiteUpload {
 pub struct UploadSettings {
     /// `maxFileSize` in MB.
     pub max_file_size_mb: i64,
+    /// True once a server payload set `max_file_size_mb` (else the client default).
+    pub max_file_size_from_server: bool,
     /// `settings.sharefile.chunk_size_file`, as sent.
     pub chunk_size_file: Option<i64>,
     pub multi_site: MultiSiteUpload,
@@ -176,6 +178,7 @@ impl Default for UploadSettings {
     fn default() -> Self {
         Self {
             max_file_size_mb: DEFAULT_MAX_FILE_SIZE_MB,
+            max_file_size_from_server: false,
             chunk_size_file: None,
             multi_site: MultiSiteUpload::default(),
         }
@@ -189,6 +192,7 @@ impl UploadSettings {
     pub fn apply(&mut self, report: &UploadSettingsReport) {
         if let Some(mb) = report.max_size_share_file_v3.value().filter(|&v| v != 0) {
             self.max_file_size_mb = mb;
+            self.max_file_size_from_server = true;
         }
         if let Some(chunk) = report.chunk_size_file.value() {
             self.chunk_size_file = Some(chunk);

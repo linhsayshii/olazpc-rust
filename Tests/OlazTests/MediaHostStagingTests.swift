@@ -85,6 +85,30 @@ import Testing
         await engine.hostMediaReleaseOutgoingFile(opId: 9_020)
     }
 
+    /// Live report 01/12 (a ~400 MB drop refused at "1 GB"): the host reports a 400 MB file's exact
+    /// byte size in both read modes (sparse file, nothing is written to disk).
+    @Test func fourHundredMegabyteFileReportsItsByteSize() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("olaz-staging-400-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("big.zip")
+        FileManager.default.createFile(atPath: file.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: 400 * 1_048_576)
+        try handle.close()
+
+        let (engine, engineDir) = try isolatedEngine()
+        defer { try? FileManager.default.removeItem(at: engineDir) }
+        let fileProbe = await engine.hostMediaReadOutgoingFile(opId: 9_030, path: file.path, name: "big.zip", mode: "file")
+        #expect(fileProbe.size == 400 * 1_048_576)
+        #expect(fileProbe.readable && fileProbe.exists && !fileProbe.isDir)
+        let mediaProbe = await engine.hostMediaReadOutgoingFile(opId: 9_031, path: file.path, name: "big.zip", mode: "media")
+        #expect(mediaProbe.size == 400 * 1_048_576)
+        await engine.hostMediaReleaseOutgoingFile(opId: 9_030)
+        await engine.hostMediaReleaseOutgoingFile(opId: 9_031)
+    }
+
     /// Cold-start E2EE thread load with no store and no readable uid returns nil, so the core
     /// fails the send closed instead of treating the chat as plain (PR #49 review).
     @Test func persistedE2EEThreadsWithoutUidAreUnreadable() async throws {
