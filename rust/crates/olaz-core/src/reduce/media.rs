@@ -690,6 +690,11 @@ fn on_outgoing_file_read(
     now_ms: i64,
     out: &mut ReduceOutput,
 ) {
+    let media_file_limit = state
+        .media
+        .pending_send_media
+        .get(&op_id)
+        .map(|p| outgoing_file_limit(state, &p.conv_id));
     if let Some(pending) = state.media.pending_send_media.get_mut(&op_id) {
         if !probe.exists || probe.is_dir || !probe.readable {
             advance_send_media(state, op_id, out);
@@ -724,6 +729,10 @@ fn on_outgoing_file_read(
                 name,
                 size,
             });
+        } else if let Some(limit) = media_file_limit.filter(|&l| l > 0 && size > l) {
+            // ADR-035 review #12: the official `checkValidFile` covers every file send.
+            pending.last_failure = Some(crate::upload_settings::file_too_large_text(limit));
+            advance_send_media(state, op_id, out);
         } else {
             out.effects.push(Effect::MediaUploadFile {
                 op_id,
@@ -3728,5 +3737,49 @@ mod tests {
             },
         );
         assert_eq!(outcome_of(&out, 2002), Some(ComposerOutcome::Cancelled));
+    }
+
+    /// ADR-035 review #12: the official `checkValidFile` covers every file send, so a non-image,
+    /// non-video file sent through `send_media` gets the same limit and refusal text.
+    #[test]
+    fn send_media_file_branch_applies_the_official_limit() {
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2100,
+                cmd: Command::SendMedia {
+                    conv_id: "g3001030".into(),
+                    paths: vec!["/tmp/huge.iso".into()],
+                    now_ms: 1_700_000_300_000,
+                },
+            },
+        );
+        let out = reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 2100,
+                probe: OutgoingFileProbe {
+                    exists: true,
+                    is_dir: false,
+                    readable: true,
+                    size: 301 * 1_048_576,
+                    media_type: Some("file".into()),
+                },
+                now_ms: 1_700_000_300_000,
+            },
+        );
+        assert!(
+            !out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::MediaUploadFile { .. })),
+            "nothing is uploaded"
+        );
+        assert_eq!(
+            outcome_of(&out, 2100),
+            Some(ComposerOutcome::Failed(
+                "Không thể gửi file có kích thước vượt giới hạn 300 MB.".to_owned()
+            ))
+        );
     }
 }
