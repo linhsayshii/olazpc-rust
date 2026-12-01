@@ -85,6 +85,43 @@ import Testing
         await engine.hostMediaReleaseOutgoingFile(opId: 9_020)
     }
 
+    /// Live 01/12: a 1.5 GB `.mov` dropped on a chat was read into memory before the core could
+    /// refuse it. A photo or video is measured, not read; its bytes load when they are used.
+    @Test func mediaModeMeasuresAPhotoOrVideoWithoutReadingIt() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("olaz-staging-video-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let clip = dir.appendingPathComponent("clip.mov")
+        try Data(repeating: 0x2A, count: 4_096).write(to: clip)
+        let photo = dir.appendingPathComponent("dot.png")
+        try MediaRecorderTests.onePixelPNG.write(to: photo)
+
+        let (engine, engineDir) = try isolatedEngine()
+        defer { try? FileManager.default.removeItem(at: engineDir) }
+        let clipProbe = await engine.hostMediaReadOutgoingFile(opId: 9_025, path: clip.path, name: "clip.mov", mode: "media")
+        #expect(clipProbe.mediaType == "video")
+        #expect(clipProbe.size == 4_096)
+        #expect(clipProbe.exists && clipProbe.readable && !clipProbe.isDir)
+        #expect(engine.mediaHostIO.entry(for: 9_025)?.data.isEmpty == true)
+
+        let photoProbe = await engine.hostMediaReadOutgoingFile(opId: 9_026, path: photo.path, name: "dot.png", mode: "media")
+        #expect(photoProbe.mediaType == "image")
+        #expect(photoProbe.size == Int64(MediaRecorderTests.onePixelPNG.count))
+        #expect(engine.mediaHostIO.entry(for: 9_026)?.data.isEmpty == true)
+        // The bytes load when they are used.
+        let dims = await engine.hostMediaImageDimensions(opId: 9_026, path: photo.path, name: "dot.png", size: photoProbe.size)
+        #expect(dims.width == 1 && dims.height == 1)
+
+        let missing = await engine.hostMediaReadOutgoingFile(
+            opId: 9_027, path: dir.appendingPathComponent("gone.mp4").path, name: "gone.mp4", mode: "media"
+        )
+        #expect(!missing.exists && !missing.readable)
+        for opId: UInt64 in [9_025, 9_026, 9_027] {
+            await engine.hostMediaReleaseOutgoingFile(opId: opId)
+        }
+    }
+
     /// Live report 01/12 (a ~400 MB drop refused at "1 GB"): the host reports a 400 MB file's exact
     /// byte size in both read modes (sparse file, nothing is written to disk).
     @Test func fourHundredMegabyteFileReportsItsByteSize() async throws {

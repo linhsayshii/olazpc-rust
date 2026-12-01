@@ -61,6 +61,17 @@ internal final class MediaHostIOState: Sendable {
         inner.withLock { $0.stagedOutgoingFiles[opId] }
     }
 
+    /// The staged photo or video bytes, read from disk on first use: the probe only measures the
+    /// file, so an over-limit one is refused before anything is read (live 01/12: a 1.5 GB `.mov`
+    /// was read into memory first). Nil when nothing is staged for `opId`.
+    func loadedData(for opId: UInt64) throws -> Data? {
+        guard let entry = entry(for: opId) else { return nil }
+        if !entry.data.isEmpty { return entry.data }
+        let data = try Data(contentsOf: entry.url)
+        updateData(data, for: opId)
+        return data
+    }
+
     func release(opId: UInt64) {
         let old: StagedOutgoingFile? = inner.withLock { st in
             st.stagedOutgoingFiles.removeValue(forKey: opId)
@@ -458,7 +469,13 @@ extension ZaloEngine {
                     mediaType: "file"
                 )
             }
-            guard let raw = try? Data(contentsOf: url) else {
+            // A photo or video is measured, not read: the core applies the official limit first
+            // (`_checkValidFile`, live 01/12) and its bytes load when they are used.
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+                  !isDir.boolValue,
+                  FileManager.default.isReadableFile(atPath: url.path),
+                  let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
                 return OutgoingFileProbeRecord(
                     exists: false,
                     isDir: false,
@@ -467,14 +484,12 @@ extension ZaloEngine {
                     mediaType: nil
                 )
             }
-            let mediaType = isImage ? "image" : "video"
-            mediaHostIO.updateData(raw, for: opId)
             return OutgoingFileProbeRecord(
                 exists: true,
                 isDir: false,
                 readable: true,
-                size: Int64(raw.count),
-                mediaType: mediaType
+                size: Int64(size),
+                mediaType: isImage ? "image" : "video"
             )
         }
 
@@ -543,7 +558,7 @@ extension ZaloEngine {
         if let dims = await tryImageDimensionsHook(path: path, name: name, size: size) {
             return ImageDimensionsRecord(width: Int64(dims.width), height: Int64(dims.height))
         }
-        let data = mediaHostIO.entry(for: opId)?.data ?? Data()
+        let data = (try? mediaHostIO.loadedData(for: opId)) ?? Data()
         let dims = Self.computeImageDimensions(data)
         return ImageDimensionsRecord(width: Int64(dims.width), height: Int64(dims.height))
     }
@@ -595,8 +610,7 @@ extension ZaloEngine {
             ) {
                 res = hooked
             } else {
-                guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
-                let data = entry.data
+                guard let data = try mediaHostIO.loadedData(for: opId) else { throw MediaHostError.stagedFileMissing }
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEPhoto(
@@ -662,8 +676,8 @@ extension ZaloEngine {
             ) {
                 res = hooked
             } else {
-                guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
-                let data = entry.data
+                guard let entry = mediaHostIO.entry(for: opId),
+                      let data = try mediaHostIO.loadedData(for: opId) else { throw MediaHostError.stagedFileMissing }
                 let thumb = entry.videoThumbData
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }

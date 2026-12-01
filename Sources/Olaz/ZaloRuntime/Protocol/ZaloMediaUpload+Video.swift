@@ -252,6 +252,13 @@ extension ZaloSessionClient {
         )
     }
 
+    /// Official `ie40` chunk retry delays: an `in2_112` answer (once, after 10 s) and a lost
+    /// connection (once, after 20 s). Tests set them to zero.
+    @TaskLocal static var uploadRetryDelays: (server: Duration, network: Duration) = (.seconds(10), .seconds(20))
+
+    /// Uploads `data` in chunks. A chunk error the official `ie40` queue does not retry ends the
+    /// whole upload at once and is thrown (live 01/12: the earlier loop swallowed every error and
+    /// went on POSTing the next chunk, hundreds of failing requests for one big video).
     private func uploadChunkedMultipart(
         data: Data,
         chunkSize: Int = 1024 * 1024,
@@ -264,25 +271,68 @@ extension ZaloSessionClient {
             let end = min(start + chunkSize, data.count)
             let slice = data.subdata(in: start..<end)
             let spec = makeSpec(totalChunk, chunkIndex + 1)
-            do {
-                let resp = try await postMultipart(
-                    service: spec.service,
-                    path: spec.path,
-                    queryParams: spec.queryParams,
-                    encryptedPayload: spec.encryptedPayload,
-                    fieldName: spec.fieldName,
-                    fileName: spec.fileName,
-                    mimeType: spec.mimeType,
-                    chunkData: slice
-                )
-                if let d = resp["data"] as? [String: Any] {
-                    onData(d)
+            var serverRetried = false
+            var networkRetried = false
+            while true {
+                do {
+                    let resp = try await postMultipart(
+                        service: spec.service,
+                        path: spec.path,
+                        queryParams: spec.queryParams,
+                        encryptedPayload: spec.encryptedPayload,
+                        fieldName: spec.fieldName,
+                        fileName: spec.fileName,
+                        mimeType: spec.mimeType,
+                        chunkData: slice
+                    )
+                    if let d = resp["data"] as? [String: Any] {
+                        onData(d)
+                    }
+                    break
+                } catch let err as ZaloSessionError where err.isAuthError {
+                    throw err
+                } catch let err as ZaloSessionError where err.code == 112 && !serverRetried {
+                    serverRetried = true
+                    try await Task.sleep(for: Self.uploadRetryDelays.server)
+                } catch let err as URLError where err.code != .timedOut && !networkRetried {
+                    networkRetried = true
+                    try await Task.sleep(for: Self.uploadRetryDelays.network)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    // One shape-only line per stopped upload: chunk position, error kind and code.
+                    let kind: String
+                    switch error {
+                    case let err as ZaloSessionError: kind = "server code=\(err.code)"
+                    case let err as URLError: kind = err.code == .timedOut ? "timeout" : "network code=\(err.code.rawValue)"
+                    default: kind = "other"
+                    }
+                    await EngineLog.shared.write(
+                        "upload: chunked media stopped chunk=\(chunkIndex + 1)/\(totalChunk) error=\(kind) retried=\(serverRetried || networkRetried)"
+                    )
+                    throw error
                 }
-            } catch let err as ZaloSessionError where err.isAuthError {
-                throw err
-            } catch {
-                // Non-auth chunk failures allow fallback handling by caller.
             }
+        }
+    }
+
+    /// Runs a video or thumbnail upload whose failure the caller handles by its own fallback: the
+    /// video goes as a file (`asyncfile`, the Rust loop), which is how the official client sends
+    /// every local video (`video/file/upload` is only reached from a forward re-upload,
+    /// `uploadVideoMessage` char@3563711). Only an expired session and a cancel propagate.
+    private func uploadChunkedMultipartOrFallBack(
+        data: Data,
+        makeSpec: (_ totalChunk: Int, _ chunkId: Int) -> VideoUploadRequestSpec,
+        onData: ([String: Any]) -> Void
+    ) async throws {
+        do {
+            try await uploadChunkedMultipart(data: data, makeSpec: makeSpec, onData: onData)
+        } catch let err as ZaloSessionError where err.isAuthError {
+            throw err
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // The caller sees no file id / URL and takes its fallback.
         }
     }
 
@@ -424,7 +474,7 @@ extension ZaloSessionClient {
         let cliId = "\(cliInt)"
         var uploadDataDict: [String: Any] = [:]
 
-        try await uploadChunkedMultipart(
+        try await uploadChunkedMultipartOrFallBack(
             data: encVideoData,
             makeSpec: { totalChunk, chunkId in
                 Self.buildVideoChunkUploadSpec(
@@ -462,7 +512,7 @@ extension ZaloSessionClient {
         if !thumbnailData.isEmpty, !rawVideoUrl.isEmpty,
            let (encThumbData, genThumbSession) = try? SecureStream.encryptE2EEFile(thumbnailData) {
             let thumbCliInt = nextClientId()
-            try await uploadChunkedMultipart(
+            try await uploadChunkedMultipartOrFallBack(
                 data: encThumbData,
                 makeSpec: { totalChunk, chunkId in
                     Self.buildVideoThumbUploadSpec(
@@ -596,7 +646,7 @@ extension ZaloSessionClient {
         let cliId = "\(cliInt)"
         var uploadDataDict: [String: Any] = [:]
 
-        try await uploadChunkedMultipart(
+        try await uploadChunkedMultipartOrFallBack(
             data: data,
             makeSpec: { totalChunk, chunkId in
                 Self.buildVideoChunkUploadSpec(
@@ -631,7 +681,7 @@ extension ZaloSessionClient {
         var thumbUrl = ""
         if !thumbnailData.isEmpty, !fileUrl.isEmpty {
             let thumbCliInt = nextClientId()
-            try await uploadChunkedMultipart(
+            try await uploadChunkedMultipartOrFallBack(
                 data: thumbnailData,
                 makeSpec: { totalChunk, chunkId in
                     Self.buildVideoThumbUploadSpec(
