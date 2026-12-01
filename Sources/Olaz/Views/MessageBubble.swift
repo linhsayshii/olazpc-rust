@@ -399,7 +399,7 @@ struct MessageRow: View {
             if message.isE2EE {
                 Image(systemName: "lock.fill").font(.system(size: 8.5)).help("Mã hóa đầu cuối")
             }
-            Text(statusText).foregroundStyle(message.status == .failed ? Color.red : Color.secondary)
+            Text(statusText).foregroundStyle(message.status == .failed && !isCancelledUpload ? Color.red : Color.secondary)
         }
         .font(.system(size: 10.5))
         .foregroundStyle(.tertiary)
@@ -414,8 +414,13 @@ struct MessageRow: View {
         case .sent: "Đã gửi"
         case .delivered: "Đã nhận"
         case .seen: "Đã xem"
-        case .failed: "Gửi thất bại"
+        case .failed: isCancelledUpload ? "Đã hủy" : "Gửi thất bại"
         }
+    }
+
+    /// ADR-035 D4: a file upload the user cancelled (official `STR_CANCELLED`).
+    private var isCancelledUpload: Bool {
+        engine.cancelledUploadIds.contains(message.id)
     }
 
     private var accessibilityText: String {
@@ -579,7 +584,8 @@ struct MessageRow: View {
                     mine: false,
                     conversationId: message.conversationId,
                     messageId: message.id,
-                    externalPreviewTrigger: $showsFilePreview
+                    externalPreviewTrigger: $showsFilePreview,
+                    sending: message.isMine && message.status == .sending
                 )
             }
             .padding(10)
@@ -1255,6 +1261,8 @@ struct FileCard: View {
     var conversationId: String = ""
     var messageId: String = ""
     var externalPreviewTrigger: Binding<Bool>? = nil
+    /// ADR-035 D4: my file row still uploading (progress bar, "{sent} / {total}", X to cancel).
+    var sending: Bool = false
 
     @Environment(ZaloEngine.self) private var engine: ZaloEngine?
     @State private var downloading = false
@@ -1376,7 +1384,23 @@ struct FileCard: View {
         }
     }
 
+    /// ADR-035 D4: the upload was cancelled (official `Cancelled` bubble: "Đã hủy" + "Gửi lại").
+    private var uploadCancelled: Bool {
+        !messageId.isEmpty && (engine?.cancelledUploadIds.contains(messageId) ?? false)
+    }
+
+    private var uploadFraction: Double {
+        engine?.fileUploadProgress[messageId] ?? 0
+    }
+
     private var subtitleText: String? {
+        if uploadCancelled {
+            return "Đã hủy"
+        }
+        if sending {
+            let sent = Int64((uploadFraction * Double(size)).rounded(.down))
+            return ZaloEngine.uploadProgressText(sent: sent, total: size)
+        }
         if downloading {
             if progress > 0 && progress < 1 {
                 return "Đang tải… \(Int((progress * 100).rounded()))%"
@@ -1412,6 +1436,12 @@ struct FileCard: View {
                                 .foregroundStyle(isErrorNote ? AnyShapeStyle(Color.orange) : AnyShapeStyle(Color.primary.opacity(0.72)))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        if sending && !uploadCancelled {
+                            ProgressView(value: uploadFraction)
+                                .progressViewStyle(.linear)
+                                .controlSize(.small)
+                                .frame(maxWidth: 160)
+                        }
                     }
                     .frame(maxWidth: 210, alignment: .leading)
                 }
@@ -1421,7 +1451,27 @@ struct FileCard: View {
             .disabled(url == nil && messageId.isEmpty)
             .help("Xem trước tệp")
 
-            if url != nil || !messageId.isEmpty {
+            if uploadCancelled {
+                Button("Gửi lại") {
+                    let conv = conversationId
+                    let id = messageId
+                    Task { await engine?.resendCancelledUpload(conversationId: conv, messageId: id) }
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 12, weight: .medium))
+            } else if sending {
+                Button {
+                    engine?.cancelFileUpload(messageId: messageId)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .opacity(0.75)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Hủy")
+            } else if url != nil || !messageId.isEmpty {
                 HStack(spacing: 4) {
                     Button(action: preview) {
                         Image(systemName: "eye")

@@ -814,6 +814,12 @@ pub enum Command {
         paths: Vec<String>,
         now_ms: i64,
     },
+    /// ADR-035 "Gửi lại" on a cancelled file upload: drops its "Đã hủy" row and sends the file again.
+    ResendCancelledUpload {
+        conv_id: String,
+        cli_id: String,
+        now_ms: i64,
+    },
     /// Resolve a message's photo, video, or video thumbnail (`ZaloEngine.resolveMedia`).
     ResolveMedia {
         conv_id: String,
@@ -1569,6 +1575,7 @@ impl fmt::Debug for Command {
                 .debug_struct("SendFiles")
                 .field("paths", &paths.len())
                 .finish(),
+            Self::ResendCancelledUpload { .. } => f.write_str("ResendCancelledUpload"),
             Self::ResolveMedia { kind, force, .. } => f
                 .debug_struct("ResolveMedia")
                 .field("kind", kind)

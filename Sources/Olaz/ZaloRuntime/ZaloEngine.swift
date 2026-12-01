@@ -363,6 +363,10 @@ final class ZaloEngine {
 
     /// Kept for menu toggle binding compatibility; native engine has no hidden WebKit window.
     var isDebugRendererVisible = false
+    /// ADR-035 D4: upload progress (0...1) of sending file rows, by client id (view state only).
+    var fileUploadProgress: [String: Double] = [:]
+    /// ADR-035 D4: client ids of cancelled file uploads ("Đã hủy" rows), mirrored from the core.
+    var cancelledUploadIds: Set<String> = []
     /// Remembers user-saved `~/Downloads` destinations keyed by message/file key so file cards reflect saved state across scroll.
     var downloadedFilePaths: [String: URL] = [:] {
         didSet {

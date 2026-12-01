@@ -1964,6 +1964,11 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      */
     func requestUnpinMessage(convId: String, msgId: String) 
     
+    /**
+     * ADR-035 "Gửi lại" on a cancelled file upload (official `Cancelled` bubble).
+     */
+    func resendCancelledUploadCore(convId: String, cliId: String, nowMs: Int64) async  -> ComposerOutcomeRecord
+    
     func resetCardState() 
     
     /**
@@ -4662,6 +4667,26 @@ open func requestUnpinMessage(convId: String, msgId: String)  {try! rustCall() {
         FfiConverterString.lower(msgId),uniffiCallStatus
     )
 }
+}
+    
+    /**
+     * ADR-035 "Gửi lại" on a cancelled file upload (official `Cancelled` bubble).
+     */
+open func resendCancelledUploadCore(convId: String, cliId: String, nowMs: Int64)async  -> ComposerOutcomeRecord  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_resend_cancelled_upload_core(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterString.lower(cliId),FfiConverterInt64.lower(nowMs)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeComposerOutcomeRecord_lift,
+            errorHandler: nil
+            
+        )
 }
     
 open func resetCardState()  {try! rustCall() {
@@ -19281,10 +19306,17 @@ public struct CoreChangesRecord: Equatable, Hashable {
     public var composerConfirm: ComposerConfirmUpdateRecord?
     public var queuedComposerConfirms: [ComposerConfirmRecord]?
     public var downloadedFilePaths: [DownloadedFilePathEntryRecord]?
+    /**
+     * ADR-035: client ids of cancelled file uploads ("Đã hủy" rows).
+     */
+    public var cancelledUploadIds: [String]?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(version: UInt64, session: SessionStateRecord?, conversations: [ConversationSummaryRecord]?, conversationFlags: ConversationActionsRecord?, conversationExtras: ConversationExtrasRecord?, conversationUi: ConversationActionUiRecord?, conversationPrompt: PromptUpdateRecord?, windowDeltas: [WindowDeltaRecord], messagesResetAll: Bool, messageMeta: MessageMetaRecord?, contacts: ContactsStateRecord?, groups: GroupsStateRecord? = nil, typing: [TypingEntryRecord]?, forwardRequest: ForwardRequestUpdateRecord?, clearSelection: Bool, deleteUndo: DeleteUndoUpdateRecord?, messageConfirm: MessageConfirmUpdateRecord?, autoDelete: AutoDeleteUpdateRecord?, starredIds: [String]?, cachedProfiles: [CachedProfileEntry]?, notificationSettings: NotificationSettingsRecord? = nil, aliases: [AliasEntryRecord]? = nil, pins: PinsSnapshotRecord? = nil, cachedGroups: [CachedGroupEntry]? = nil, polls: PollsMirrorRecord? = nil, cloud: CloudStateRecord? = nil, stickerSuggest: StickerSuggestUpdateRecord?, composerConfirm: ComposerConfirmUpdateRecord?, queuedComposerConfirms: [ComposerConfirmRecord]?, downloadedFilePaths: [DownloadedFilePathEntryRecord]? = nil) {
+    public init(version: UInt64, session: SessionStateRecord?, conversations: [ConversationSummaryRecord]?, conversationFlags: ConversationActionsRecord?, conversationExtras: ConversationExtrasRecord?, conversationUi: ConversationActionUiRecord?, conversationPrompt: PromptUpdateRecord?, windowDeltas: [WindowDeltaRecord], messagesResetAll: Bool, messageMeta: MessageMetaRecord?, contacts: ContactsStateRecord?, groups: GroupsStateRecord? = nil, typing: [TypingEntryRecord]?, forwardRequest: ForwardRequestUpdateRecord?, clearSelection: Bool, deleteUndo: DeleteUndoUpdateRecord?, messageConfirm: MessageConfirmUpdateRecord?, autoDelete: AutoDeleteUpdateRecord?, starredIds: [String]?, cachedProfiles: [CachedProfileEntry]?, notificationSettings: NotificationSettingsRecord? = nil, aliases: [AliasEntryRecord]? = nil, pins: PinsSnapshotRecord? = nil, cachedGroups: [CachedGroupEntry]? = nil, polls: PollsMirrorRecord? = nil, cloud: CloudStateRecord? = nil, stickerSuggest: StickerSuggestUpdateRecord?, composerConfirm: ComposerConfirmUpdateRecord?, queuedComposerConfirms: [ComposerConfirmRecord]?, downloadedFilePaths: [DownloadedFilePathEntryRecord]? = nil, 
+        /**
+         * ADR-035: client ids of cancelled file uploads ("Đã hủy" rows).
+         */cancelledUploadIds: [String]? = nil) {
         self.version = version
         self.session = session
         self.conversations = conversations
@@ -19315,6 +19347,7 @@ public struct CoreChangesRecord: Equatable, Hashable {
         self.composerConfirm = composerConfirm
         self.queuedComposerConfirms = queuedComposerConfirms
         self.downloadedFilePaths = downloadedFilePaths
+        self.cancelledUploadIds = cancelledUploadIds
     }
 
     
@@ -19362,7 +19395,8 @@ public struct FfiConverterTypeCoreChangesRecord: FfiConverterRustBuffer {
                 stickerSuggest: FfiConverterOptionTypeStickerSuggestUpdateRecord.read(from: &buf), 
                 composerConfirm: FfiConverterOptionTypeComposerConfirmUpdateRecord.read(from: &buf), 
                 queuedComposerConfirms: FfiConverterOptionSequenceTypeComposerConfirmRecord.read(from: &buf), 
-                downloadedFilePaths: FfiConverterOptionSequenceTypeDownloadedFilePathEntryRecord.read(from: &buf)
+                downloadedFilePaths: FfiConverterOptionSequenceTypeDownloadedFilePathEntryRecord.read(from: &buf), 
+                cancelledUploadIds: FfiConverterOptionSequenceString.read(from: &buf)
         )
     }
 
@@ -19397,6 +19431,7 @@ public struct FfiConverterTypeCoreChangesRecord: FfiConverterRustBuffer {
         FfiConverterOptionTypeComposerConfirmUpdateRecord.write(value.composerConfirm, into: &buf)
         FfiConverterOptionSequenceTypeComposerConfirmRecord.write(value.queuedComposerConfirms, into: &buf)
         FfiConverterOptionSequenceTypeDownloadedFilePathEntryRecord.write(value.downloadedFilePaths, into: &buf)
+        FfiConverterOptionSequenceString.write(value.cancelledUploadIds, into: &buf)
     }
 }
 
@@ -35209,6 +35244,10 @@ public enum UploadFileOutcomeRecord: Equatable, Hashable {
     case networkError
     case otherError(message: String
     )
+    /**
+     * ADR-035: the user cancelled the upload.
+     */
+    case cancelled
 
 
 
@@ -35241,6 +35280,8 @@ public struct FfiConverterTypeUploadFileOutcomeRecord: FfiConverterRustBuffer {
         case 4: return .otherError(message: try FfiConverterString.read(from: &buf)
         )
         
+        case 5: return .cancelled
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -35270,6 +35311,10 @@ public struct FfiConverterTypeUploadFileOutcomeRecord: FfiConverterRustBuffer {
             writeInt(&buf, Int32(4))
             FfiConverterString.write(message, into: &buf)
             
+        
+        case .cancelled:
+            writeInt(&buf, Int32(5))
+        
         }
     }
 }
@@ -41548,6 +41593,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_request_unpin_message() != 49445) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_resend_cancelled_upload_core() != 57634) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_reset_card_state() != 21216) {

@@ -1833,6 +1833,9 @@ pub struct CoreChangesRecord {
     // U15
     #[uniffi(default = None)]
     pub downloaded_file_paths: Option<Vec<DownloadedFilePathEntryRecord>>,
+    /// ADR-035: client ids of cancelled file uploads ("Đã hủy" rows).
+    #[uniffi(default = None)]
+    pub cancelled_upload_ids: Option<Vec<String>>,
 }
 
 impl fmt::Debug for CoreChangesRecord {
@@ -1942,6 +1945,7 @@ impl From<CoreChanges> for CoreChangesRecord {
                     .map(|(key, path)| DownloadedFilePathEntryRecord { key, path })
                     .collect()
             }),
+            cancelled_upload_ids: c.cancelled_upload_ids,
         }
     }
 }
@@ -2313,6 +2317,7 @@ impl CoreOfflineConversations {
             composer_confirm: None,
             queued_composer_confirms: None,
             downloaded_file_paths: None,
+            cancelled_upload_ids: None,
         };
         for key in out.dirty {
             match key {
@@ -2389,7 +2394,8 @@ impl CoreOfflineConversations {
                 | DirtyKey::Cloud
                 | DirtyKey::StickerSuggest
                 | DirtyKey::ComposerConfirm
-                | DirtyKey::DownloadedFilePaths => {}
+                | DirtyKey::DownloadedFilePaths
+                | DirtyKey::CancelledUploads => {}
                 DirtyKey::Pins => {
                     rec.pins = Some(state.pins.snapshot().into());
                 }
@@ -6196,6 +6202,30 @@ impl CoreEngine {
                 .request_composer_outcome(Command::SendFiles {
                     conv_id,
                     paths,
+                    now_ms,
+                })
+                .await
+                .into()
+        })
+        .await
+        .unwrap_or(ComposerOutcomeRecord::Failed {
+            text: olaz_core::composer::COMPOSER_GENERIC_FAILURE.to_owned(),
+        })
+    }
+
+    /// ADR-035 "Gửi lại" on a cancelled file upload (official `Cancelled` bubble).
+    pub async fn resend_cancelled_upload_core(
+        &self,
+        conv_id: String,
+        cli_id: String,
+        now_ms: i64,
+    ) -> ComposerOutcomeRecord {
+        let handle = Arc::clone(&self.handle);
+        run(async move {
+            handle
+                .request_composer_outcome(Command::ResendCancelledUpload {
+                    conv_id,
+                    cli_id,
                     now_ms,
                 })
                 .await

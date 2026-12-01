@@ -2384,6 +2384,13 @@ extension ZaloEngine {
             }
         }
 
+        if let cancelled = batch.cancelledUploadIds {
+            let next = Set(cancelled)
+            if cancelledUploadIds != next {
+                cancelledUploadIds = next
+            }
+        }
+
         if let dlEntries = batch.downloadedFilePaths {
             var next: [String: URL] = [:]
             next.reserveCapacity(dlEntries.count)

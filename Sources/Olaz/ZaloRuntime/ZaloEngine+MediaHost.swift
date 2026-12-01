@@ -29,6 +29,8 @@ internal final class MediaHostIOState: Sendable {
         var nextProgressToken: UInt64 = 1
         var nextResolveToken: UInt64 = 1
         var resolveFileProgress: [UInt64: @Sendable (Double) -> Void] = [:]
+        /// ADR-035: cancel handles of the file uploads in flight, by client id.
+        var uploadCancels: [String: MediaCancel] = [:]
     }
 
     private let inner = OSAllocatedUnfairLock(initialState: Inner())
@@ -66,6 +68,23 @@ internal final class MediaHostIOState: Sendable {
         if let old, old.scoped {
             old.url.stopAccessingSecurityScopedResource()
         }
+    }
+
+    /// ADR-035: registers the cancel handle of the upload of `clientId`.
+    func registerUploadCancel(_ cancel: MediaCancel, clientId: String) {
+        inner.withLock { $0.uploadCancels[clientId] = cancel }
+    }
+
+    func unregisterUploadCancel(clientId: String) {
+        _ = inner.withLock { $0.uploadCancels.removeValue(forKey: clientId) }
+    }
+
+    /// Cancels the upload of `clientId`; false when none is in flight.
+    @discardableResult
+    func cancelUpload(clientId: String) -> Bool {
+        guard let cancel = inner.withLock({ $0.uploadCancels[clientId] }) else { return false }
+        cancel.cancel()
+        return true
     }
 
     func releaseAll() {
@@ -709,6 +728,18 @@ extension ZaloEngine {
                 // staging entry until the op ends); no file bytes cross FFI.
                 guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
                 let cliInt = clientId.flatMap(Int64.init)
+                // ADR-035 D4: progress on the sending row and a cancel for its X button.
+                let cancel = MediaCancel()
+                let reporter = clientId.map { UploadProgressReporter(engine: self, clientId: $0) }
+                if let clientId {
+                    mediaHostIO.registerUploadCancel(cancel, clientId: clientId)
+                }
+                defer {
+                    if let clientId {
+                        mediaHostIO.unregisterUploadCancel(clientId: clientId)
+                        Task { @MainActor in self.fileUploadProgress[clientId] = nil }
+                    }
+                }
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEFile(
@@ -718,6 +749,8 @@ extension ZaloEngine {
                         size: size,
                         clientId: cliInt,
                         chunkSize: chunkSize,
+                        progress: reporter,
+                        cancel: cancel,
                         e2eeManager: e2eeManager,
                         store: store,
                         webSocket: webSocket
@@ -730,11 +763,15 @@ extension ZaloEngine {
                         size: size,
                         clientId: cliInt,
                         chunkSize: chunkSize,
+                        progress: reporter,
+                        cancel: cancel,
                         webSocket: webSocket
                     )
                 }
             }
             return .ok(url: res.url, msgId: res.msgId, cliMsgId: res.cliMsgId)
+        } catch is CancellationError {
+            return .cancelled
         } catch let sessionErr as ZaloSessionError {
             // The core writes the engine.log line for each failure below.
             return .sessionError(code: Int64(sessionErr.code), message: sessionErr.message)

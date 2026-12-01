@@ -206,6 +206,8 @@ pub enum UploadFileOutcomeRecord {
     OtherError {
         message: String,
     },
+    /// ADR-035: the user cancelled the upload.
+    Cancelled,
 }
 
 impl From<UploadFileOutcomeRecord> for Result<UploadedFileResult, UploadFileError> {
@@ -225,6 +227,7 @@ impl From<UploadFileOutcomeRecord> for Result<UploadedFileResult, UploadFileErro
             }
             UploadFileOutcomeRecord::NetworkError => Err(UploadFileError::Network),
             UploadFileOutcomeRecord::OtherError { message } => Err(UploadFileError::Other(message)),
+            UploadFileOutcomeRecord::Cancelled => Err(UploadFileError::Cancelled),
         }
     }
 }

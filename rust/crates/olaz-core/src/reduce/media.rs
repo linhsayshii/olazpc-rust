@@ -32,6 +32,7 @@ pub const fn is_media_command(cmd: &Command) -> bool {
         cmd,
         Command::SendMedia { .. }
             | Command::SendFiles { .. }
+            | Command::ResendCancelledUpload { .. }
             | Command::ResolveMedia { .. }
             | Command::CancelMediaResolve { .. }
             | Command::ResolveFile { .. }
@@ -119,6 +120,10 @@ pub(crate) fn reset_media(state: &mut CoreState, out: &mut ReduceOutput) {
     if !state.media.downloaded_file_paths.is_empty() {
         state.media.downloaded_file_paths.clear();
         out.dirty.insert(DirtyKey::DownloadedFilePaths);
+    }
+    if !state.media.cancelled_uploads.is_empty() {
+        state.media.cancelled_uploads.clear();
+        out.dirty.insert(DirtyKey::CancelledUploads);
     }
 }
 
@@ -316,6 +321,7 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                     current_file_name: String::new(),
                     current_size: 0,
                     current_client_id: None,
+                    cancelled_any: false,
                 },
             );
             if needs_e2ee_load {
@@ -451,6 +457,34 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
             state.media.downloaded_file_paths = paths;
             out.dirty.insert(DirtyKey::DownloadedFilePaths);
             complete_op(op_id, OpResult::Unit, false, out);
+        }
+
+        Command::ResendCancelledUpload {
+            conv_id: _,
+            cli_id,
+            now_ms,
+        } => {
+            let Some(entry) = state.media.cancelled_uploads.remove(&cli_id) else {
+                complete_op(
+                    op_id,
+                    OpResult::ComposerOutcome(ComposerOutcome::Cancelled),
+                    false,
+                    out,
+                );
+                return;
+            };
+            out.dirty.insert(DirtyKey::CancelledUploads);
+            remove_optimistic_file(state, &entry.conv_id, &cli_id, out);
+            handle_command(
+                state,
+                op_id,
+                Command::SendFiles {
+                    conv_id: entry.conv_id,
+                    paths: vec![entry.path],
+                    now_ms,
+                },
+                out,
+            );
         }
 
         Command::SeedMediaCloudFileLimit(limit) => {
@@ -609,6 +643,14 @@ fn advance_send_files(state: &mut CoreState, op_id: u64, out: &mut ReduceOutput)
                 Some(op_id),
                 OpResult::ComposerOutcome(ComposerOutcome::Done),
                 true,
+                out,
+            );
+        } else if finished.last_failure.is_none() && finished.cancelled_any {
+            // ADR-035: a cancel is the user's choice; its row already says "Đã hủy".
+            complete_op(
+                Some(op_id),
+                OpResult::ComposerOutcome(ComposerOutcome::Cancelled),
+                false,
                 out,
             );
         } else {
@@ -996,6 +1038,12 @@ fn on_upload_file_done(
         return;
     };
 
+    if matches!(result, Err(crate::media::UploadFileError::Cancelled)) {
+        mark_upload_cancelled(state, op_id, &conv_id, &cli_id, out);
+        advance_send_files(state, op_id, out);
+        return;
+    }
+
     match result {
         Ok(res) => {
             let effective_cli = if res.cli_msg_id.is_empty() {
@@ -1033,6 +1081,48 @@ fn on_upload_file_done(
         }
     }
     advance_send_files(state, op_id, out);
+}
+
+/// ADR-035 (official `Cancelled` file bubble @2237163): the row stays, marked failed, and the core
+/// keeps its path for "Gửi lại". No failure card or text.
+fn mark_upload_cancelled(
+    state: &mut CoreState,
+    op_id: u64,
+    conv_id: &str,
+    cli_id: &str,
+    out: &mut ReduceOutput,
+) {
+    let Some(pending) = state.media.pending_send_files.get_mut(&op_id) else {
+        return;
+    };
+    pending.cancelled_any = true;
+    let Some(path) = pending.paths.get(pending.idx.saturating_sub(1)).cloned() else {
+        return;
+    };
+    out.effects
+        .push(Effect::EngineLog("sendFiles cancelled".to_owned()));
+    if cli_id.is_empty() {
+        return;
+    }
+    let row = state.messages.windows.get(conv_id).and_then(|list| {
+        list.iter()
+            .find(|m| m.id == cli_id || m.client_id == cli_id)
+            .cloned()
+    });
+    if let Some(mut row) = row {
+        row.status = Status::Failed;
+        let snap = state.identity_snapshot();
+        state.messages.merge_message(row, None, &snap);
+        out.dirty.insert(DirtyKey::Messages);
+    }
+    state.media.cancelled_uploads.insert(
+        cli_id.to_owned(),
+        crate::media::CancelledUpload {
+            conv_id: conv_id.to_owned(),
+            path,
+        },
+    );
+    out.dirty.insert(DirtyKey::CancelledUploads);
 }
 
 fn remove_optimistic_file(
@@ -3543,5 +3633,100 @@ mod tests {
             out.effects.as_slice(),
             [Effect::MediaAllocClientId { op_id: 1004 }]
         ));
+    }
+
+    /// ADR-035 D4 (official `Cancelled` bubble @2237163): a cancelled upload keeps its row as
+    /// failed, shows no failure text, and "Gửi lại" drops that row and sends the file again.
+    #[test]
+    fn cancelled_upload_keeps_the_row_and_resend_sends_the_file_again() {
+        let conv = "g3001020";
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2000,
+                cmd: Command::SendFiles {
+                    conv_id: conv.into(),
+                    paths: vec!["/tmp/big.zip".into()],
+                    now_ms: 1_700_000_100_000,
+                },
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 2000,
+                probe: OutgoingFileProbe {
+                    exists: true,
+                    is_dir: false,
+                    readable: true,
+                    size: 150 * 1_048_576,
+                    media_type: None,
+                },
+                now_ms: 1_700_000_100_000,
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaClientIdAllocated {
+                op_id: 2000,
+                client_id: 5_001_300_000_001,
+            },
+        );
+        let out = reduce(
+            &mut state,
+            Input::MediaUploadFileDone {
+                op_id: 2000,
+                result: Err(crate::media::UploadFileError::Cancelled),
+                now_ms: 1_700_000_100_500,
+            },
+        );
+        assert_eq!(outcome_of(&out, 2000), Some(ComposerOutcome::Cancelled));
+        assert_eq!(card_of(&out), None);
+        assert!(out.dirty.contains(&DirtyKey::CancelledUploads));
+        let row = state
+            .messages
+            .windows
+            .get(conv)
+            .and_then(|l| l.iter().find(|m| m.id == "5001300000001").cloned());
+        assert_eq!(row.map(|m| m.status), Some(Status::Failed));
+        assert!(state.media.cancelled_uploads.contains_key("5001300000001"));
+
+        let out = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2001,
+                cmd: Command::ResendCancelledUpload {
+                    conv_id: conv.into(),
+                    cli_id: "5001300000001".into(),
+                    now_ms: 1_700_000_200_000,
+                },
+            },
+        );
+        assert!(state.media.cancelled_uploads.is_empty());
+        assert!(
+            state
+                .messages
+                .windows
+                .get(conv)
+                .is_none_or(|l| l.iter().all(|m| m.id != "5001300000001"))
+        );
+        assert!(out.effects.iter().any(|e| matches!(
+            e,
+            Effect::MediaReadOutgoingFile { op_id: 2001, path, .. } if path == "/tmp/big.zip"
+        )));
+        // A second "Gửi lại" on the same row does nothing.
+        let out = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2002,
+                cmd: Command::ResendCancelledUpload {
+                    conv_id: conv.into(),
+                    cli_id: "5001300000001".into(),
+                    now_ms: 1_700_000_200_001,
+                },
+            },
+        );
+        assert_eq!(outcome_of(&out, 2002), Some(ComposerOutcome::Cancelled));
     }
 }

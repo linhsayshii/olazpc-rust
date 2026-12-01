@@ -250,9 +250,14 @@ impl fmt::Debug for UploadedFileResult {
 /// Typed upload failure returned from `upload_file` (`ZaloSessionError` / `URLError` / other).
 #[derive(Clone, PartialEq, Eq)]
 pub enum UploadFileError {
-    Session { code: i64, message: String },
+    Session {
+        code: i64,
+        message: String,
+    },
     Network,
     Other(String),
+    /// ADR-035: the user cancelled the upload (official `cancelUpload`).
+    Cancelled,
 }
 
 impl fmt::Debug for UploadFileError {
@@ -265,6 +270,7 @@ impl fmt::Debug for UploadFileError {
                 .finish(),
             Self::Network => f.write_str("Network"),
             Self::Other(m) => f.debug_tuple("Other").field(&m.len()).finish(),
+            Self::Cancelled => f.write_str("Cancelled"),
         }
     }
 }
@@ -483,6 +489,21 @@ pub(crate) struct PendingSendFiles {
     pub current_file_name: String,
     pub current_size: i64,
     pub current_client_id: Option<String>,
+    /// ADR-035: a file of this op was cancelled by the user (no failure text for it).
+    pub cancelled_any: bool,
+}
+
+/// ADR-035: a file upload the user cancelled; its row stays as "Đã hủy" until "Gửi lại".
+#[derive(Clone, PartialEq, Eq)]
+pub struct CancelledUpload {
+    pub conv_id: String,
+    pub path: String,
+}
+
+impl fmt::Debug for CancelledUpload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CancelledUpload")
+    }
 }
 
 /// In-flight `resolve_file` operation.
@@ -515,6 +536,8 @@ pub struct MediaState {
 
     pub(crate) pending_send_media: HashMap<u64, PendingSendMedia>,
     pub(crate) pending_send_files: HashMap<u64, PendingSendFiles>,
+    /// ADR-035: cancelled file uploads by client id.
+    pub(crate) cancelled_uploads: BTreeMap<String, CancelledUpload>,
     pub(crate) pending_resolve_files: HashMap<u64, PendingResolveFile>,
     /// `ResolveMedia` host `request_token` -> actor `op_id`, while that op waits.
     pub(crate) resolve_tokens: HashMap<u64, u64>,
@@ -536,6 +559,7 @@ impl Default for MediaState {
             next_flight_id: 0,
             pending_send_media: HashMap::new(),
             pending_send_files: HashMap::new(),
+            cancelled_uploads: BTreeMap::new(),
             pending_resolve_files: HashMap::new(),
             resolve_tokens: HashMap::new(),
             cancelled_resolve_tokens: std::collections::VecDeque::new(),
@@ -572,6 +596,7 @@ impl fmt::Debug for MediaState {
             .field("downloaded_file_paths", &self.downloaded_file_paths.len())
             .field("pending_send_media", &self.pending_send_media.len())
             .field("pending_send_files", &self.pending_send_files.len())
+            .field("cancelled_uploads", &self.cancelled_uploads.len())
             .field("pending_resolve_files", &self.pending_resolve_files.len())
             .finish()
     }
@@ -643,8 +668,12 @@ pub fn format_upload_file_error(file_name: &str, error: &UploadFileError) -> Str
         }
         UploadFileError::Network => UPLOAD_NETWORK_TEXT.to_owned(),
         UploadFileError::Other(_) => format!("Không thể gửi tệp {file_name}."),
+        UploadFileError::Cancelled => FILE_UPLOAD_CANCELLED_TEXT.to_owned(),
     }
 }
+
+/// `STR_CANCELLED` (lang-vi), the official cancelled file bubble.
+pub const FILE_UPLOAD_CANCELLED_TEXT: &str = "Đã hủy";
 
 const UPLOAD_SESSION_EXPIRED_TEXT: &str = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
 const UPLOAD_NETWORK_TEXT: &str = "Không có kết nối mạng. Vui lòng kiểm tra và thử lại.";
@@ -669,7 +698,7 @@ pub fn e2ee_media_failure_text(error: &UploadFileError) -> Option<String> {
             }
         }
         UploadFileError::Network => Some(UPLOAD_NETWORK_TEXT.to_owned()),
-        UploadFileError::Other(_) => None,
+        UploadFileError::Other(_) | UploadFileError::Cancelled => None,
     }
 }
 
