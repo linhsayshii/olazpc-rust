@@ -399,6 +399,48 @@ private func makeTinyVideoClip(
         }
     }
 
+    /// Same bug as the video loop: the plain photo loop (`try?` per chunk) POSTed every chunk after
+    /// a refusal. A non-retryable chunk error now ends the chunk upload at once (only `in2_112` is
+    /// retried, once), and the existing single-shot `/api/message/photo` fallback sends it.
+    @Test func photoChunkErrorsStopThePhotoUploadAtOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-photo-abort-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let key = Data("0123456789abcdef".utf8)
+        let photoCode = OSAllocatedUnfairLock<Int>(initialState: 200)
+        let paths = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let server = try FakeZaloServer { req in
+            paths.withLock { $0.append(req.path) }
+            if req.path == "/api/message/photo_original/upload" {
+                return .json(200, ["error_code": photoCode.withLock { $0 }, "error_message": "rejected"])
+            }
+            if req.path == "/api/message/photo" {
+                return .json(200, ["error_code": 0, "data": ["msgId": "55009999"]])
+            }
+            return .json(404, ["error_code": -1])
+        }
+        try await server.start()
+        defer { server.stop() }
+        let client = ZaloSessionClient(dataDirectory: root, useKeychain: false)
+        var account = ZaloLoginAccount()
+        account.userId = "100"
+        await client.updateCredentials(account: account, secretKey: key, zpwSek: "sek.1.2", domains: server.domains(for: ["file"]))
+
+        let photo = Data(repeating: 0x2A, count: 3 * 1024 * 1024)
+        for (code, expectedPosts) in [(200, 1), (114, 1), (112, 2)] {
+            photoCode.withLock { $0 = code }
+            paths.withLock { $0.removeAll() }
+            let res = try await ZaloSessionClient.$uploadRetryDelays.withValue((server: .zero, network: .zero)) {
+                try await client.uploadAndSendPhoto(convId: "222333", fileName: "scan.png", data: photo, width: 10, height: 10)
+            }
+            let seen = paths.withLock { $0 }
+            #expect(seen.filter { $0 == "/api/message/photo_original/upload" }.count == expectedPosts, "code \(code)")
+            #expect(seen.filter { $0 == "/api/message/photo" }.count == 1, "code \(code)")
+            #expect(res.msgId == "55009999", "code \(code)")
+        }
+    }
+
     /// ADR-035: a file send runs the official `asyncfile` chunk loop in Rust (read from disk, parts,
     /// `finished`), then `asyncfile/msg` with the MD5 of the plaintext.
     @Test func fileSendUploadsChunksFromDiskThroughRustThenAsyncFileMsg() async throws {
@@ -723,7 +765,7 @@ private func makeTinyVideoClip(
         engine.stopCoreEngine()
     }
 
-    /// Live 01/12: a 1.5 GB `.mov` dropped on a chat went to `video/file/upload` with no message.
+    /// Live 01/12: a `.mov` over 1 GB dropped on a chat went to `video/file/upload` with no message.
     /// The official `_checkValidFile(e, !0)` refuses it before any upload with the size text; so
     /// does `sendMedia`: nothing is measured or uploaded (sparse file, nothing written to disk).
     @MainActor

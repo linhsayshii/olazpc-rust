@@ -252,14 +252,15 @@ extension ZaloSessionClient {
         )
     }
 
-    /// Official `ie40` chunk retry delays: an `in2_112` answer (once, after 10 s) and a lost
-    /// connection (once, after 20 s). Tests set them to zero.
+    /// Chunk retry delays: an `in2_112` answer once after 10 s (official `ie40`), and a lost
+    /// connection once after 20 s (a deliberate bound: the official client waits for the network
+    /// without a limit). Tests set them to zero.
     @TaskLocal static var uploadRetryDelays: (server: Duration, network: Duration) = (.seconds(10), .seconds(20))
 
     /// Uploads `data` in chunks. A chunk error the official `ie40` queue does not retry ends the
     /// whole upload at once and is thrown (live 01/12: the earlier loop swallowed every error and
     /// went on POSTing the next chunk, hundreds of failing requests for one big video).
-    private func uploadChunkedMultipart(
+    func uploadChunkedMultipart(
         data: Data,
         chunkSize: Int = 1024 * 1024,
         makeSpec: (_ totalChunk: Int, _ chunkId: Int) -> VideoUploadRequestSpec,
@@ -316,11 +317,12 @@ extension ZaloSessionClient {
         }
     }
 
-    /// Runs a video or thumbnail upload whose failure the caller handles by its own fallback: the
-    /// video goes as a file (`asyncfile`, the Rust loop), which is how the official client sends
-    /// every local video (`video/file/upload` is only reached from a forward re-upload,
-    /// `uploadVideoMessage` char@3563711). Only an expired session and a cancel propagate.
-    private func uploadChunkedMultipartOrFallBack(
+    /// Runs a chunk upload whose failure the caller handles by its own fallback: a video goes as a
+    /// file (`asyncfile`, the Rust loop), which is how the official client sends every local video
+    /// (`video/file/upload` is only reached from a forward re-upload, `uploadVideoMessage`
+    /// char@3563711); a plain photo goes as one single-shot `/api/message/photo`. Only an expired
+    /// session and a cancel propagate.
+    func uploadChunkedMultipartOrFallBack(
         data: Data,
         makeSpec: (_ totalChunk: Int, _ chunkId: Int) -> VideoUploadRequestSpec,
         onData: ([String: Any]) -> Void

@@ -577,48 +577,32 @@ extension ZaloSessionClient {
         let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
         let cliInt = nextClientId()
         let cliId = "\(cliInt)"
-        let chunkSize = 1024 * 1024
-        let totalChunk = max(1, (data.count + chunkSize - 1) / chunkSize)
         let w = width > 0 ? width : 800
         let h = height > 0 ? height : 600
         let mime = Self.mimeType(forFileName: fileName)
         var uploadDataDict: [String: Any] = [:]
 
-        for chunkIndex in 0..<totalChunk {
-            let start = chunkIndex * chunkSize
-            let end = min(start + chunkSize, data.count)
-            let slice = data.subdata(in: start..<end)
-            var encPayload: [String: Any] = [
-                "totalChunk": totalChunk,
-                "fileName": fileName,
-                "clientId": cliInt,
-                "totalSize": data.count,
-                "imei": imei,
-                "isE2EE": 0,
-                "jxl": 0,
-                "chunkId": chunkIndex + 1
-            ]
-            if isGroup {
-                encPayload["grid"] = cleanId
-            } else {
-                encPayload["toid"] = cleanId
+        // A refused chunk ends the chunk upload at once (live 01/12: the earlier `try?` loop POSTed
+        // every chunk after a refusal); the single-shot `/api/message/photo` below then sends it.
+        try await uploadChunkedMultipartOrFallBack(
+            data: data,
+            makeSpec: { totalChunk, chunkId in
+                Self.buildPhotoChunkUploadSpec(
+                    convId: convId,
+                    fileName: fileName,
+                    totalChunk: totalChunk,
+                    chunkId: chunkId,
+                    totalSize: data.count,
+                    clientId: cliInt,
+                    imei: imei
+                )
+            },
+            onData: { d in
+                if !(JSONLossless.string(d["normalUrl"]).isEmpty && JSONLossless.string(d["hdUrl"]).isEmpty && JSONLossless.string(d["oriUrl"]).isEmpty) {
+                    uploadDataDict = d
+                }
             }
-            let uploadPath = isGroup ? "/api/group/photo_original/upload" : "/api/message/photo_original/upload"
-            let resp = try? await postMultipart(
-                service: "file",
-                path: uploadPath,
-                queryParams: ["type": isGroup ? "11" : "2"],
-                encryptedPayload: encPayload,
-                fieldName: "chunkContent",
-                fileName: fileName,
-                mimeType: mime,
-                chunkData: slice
-            )
-            if let d = resp?["data"] as? [String: Any],
-               !(JSONLossless.string(d["normalUrl"]).isEmpty && JSONLossless.string(d["hdUrl"]).isEmpty && JSONLossless.string(d["oriUrl"]).isEmpty) {
-                uploadDataDict = d
-            }
-        }
+        )
 
         let normalUrl = JSONLossless.string(uploadDataDict["normalUrl"] ?? uploadDataDict["hdUrl"] ?? uploadDataDict["oriUrl"])
         let hdUrl = JSONLossless.string(uploadDataDict["hdUrl"]).isEmpty ? normalUrl : JSONLossless.string(uploadDataDict["hdUrl"])
