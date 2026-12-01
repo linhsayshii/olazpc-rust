@@ -106,6 +106,8 @@ final class MediaViewerState {
     private(set) var gallery: PhotoGallery?
     private var galleryTask: Task<Void, Never>?
     private var galleryLoading = false
+    /// Neighbour preloads in flight; cancelled on the next step so held arrow keys don't queue stale full-size downloads.
+    @ObservationIgnored private var preloadTasks: [Task<Void, Never>] = []
     var isFullScreen = false
     var titlebar = ViewerTitlebar()
 
@@ -160,14 +162,21 @@ final class MediaViewerState {
     }
 
     private func preloadNeighbours() {
+        cancelPreloads()
         for neighbour in gallery?.neighbours ?? [] {
             guard case .photo(let url?, _, _, let encrypted) = neighbour.media, !encrypted, url.scheme != "file" else { continue }
-            Task.detached(priority: .utility) { _ = try? await MediaLoader.shared.data(for: url) }
+            preloadTasks.append(Task.detached(priority: .utility) { _ = try? await MediaLoader.shared.data(for: url) })
         }
+    }
+
+    private func cancelPreloads() {
+        for task in preloadTasks { task.cancel() }
+        preloadTasks.removeAll()
     }
 
     /// Stops the player and lets go of the item (so the full-resolution image and the video are freed).
     func clear() {
+        cancelPreloads()
         galleryTask?.cancel()
         galleryTask = nil
         galleryLoading = false

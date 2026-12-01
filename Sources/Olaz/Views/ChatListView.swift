@@ -425,6 +425,7 @@ final class ChatListController: NSObject {
             return
         }
 
+        adoptAcknowledgedIds(newModels)
         if environmentChanged {
             for host in hosts.values { host.controller.rootView = content(for: host.model, id: host.id) }
             for i in exact.indices { exact[i] = false }
@@ -433,6 +434,45 @@ final class ChatListController: NSObject {
         let anchor = captureAnchor(appending: newModels.last?.row.id != models.last?.row.id)
         self.loadingOlder = loadingOlder
         apply(newModels, anchor: anchor)
+    }
+
+    /// A sent message changes id when the server acknowledges it: the row that was keyed by its client id comes back keyed
+    /// by the message id. Taken as a new row it lost its host and its measured height (so the bubble just sent was rendered
+    /// again from nothing) and made the whole list rebuild. Here the row's state moves to the new id first, which leaves
+    /// an ordinary change of one row.
+    private func adoptAcknowledgedIds(_ newModels: [ChatRowModel]) {
+        var renames: [(old: String, new: String)] = []
+        for model in newModels {
+            guard case .message(let m, _, _, _) = model.row.kind, m.isMine, !m.clientId.isEmpty, m.clientId != m.id,
+                  indexById[m.id] == nil, indexById[m.clientId] != nil else { continue }
+            renames.append((m.clientId, m.id))
+        }
+        guard !renames.isEmpty else { return }
+        let incoming = Set(newModels.map(\.row.id))
+        // Only a row that is gone under its old id was renamed (a list still holding both keeps both).
+        for (old, new) in renames where !incoming.contains(old) {
+            moveRowState(from: old, to: new)
+            // A day's separator is named after the day's first message.
+            let (oldDay, newDay) = (ChatRow.dayPrefix + old, ChatRow.dayPrefix + new)
+            if indexById[oldDay] != nil, indexById[newDay] == nil, incoming.contains(newDay), !incoming.contains(oldDay) {
+                moveRowState(from: oldDay, to: newDay)
+            }
+        }
+    }
+
+    /// Everything kept per row id, moved from `old` to `new`.
+    private func moveRowState(from old: String, to new: String) {
+        guard let i = indexById.removeValue(forKey: old) else { return }
+        indexById[new] = i
+        models[i].row = ChatRow(id: new, kind: models[i].row.kind)
+        if let host = hosts.removeValue(forKey: old) {
+            host.id = new
+            host.model = models[i]
+            hosts[new] = host
+        }
+        if let measured = memo.removeValue(forKey: old) { memo[new] = measured }
+        if attachedIds.remove(old) != nil { attachedIds.insert(new) }
+        if swipeShift?.id == old { swipeShift?.id = new }
     }
 
     /// The common live updates without rebuilding the list: the same rows with some changed (a reaction, a status, the
@@ -480,6 +520,7 @@ final class ChatListController: NSObject {
     /// Installs a new row list (heights from the memo where the row is unchanged), refreshes hosts whose row changed, and
     /// keeps `anchor` where it was.
     private func apply(_ newModels: [ChatRowModel], anchor: Anchor?) {
+        fullApplyCountForTesting += 1
         let oldHeights = Dictionary(uniqueKeysWithValues: zip(models.map(\.row.id), heights))
         models = newModels
         indexById = Dictionary(uniqueKeysWithValues: newModels.enumerated().map { ($1.row.id, $0) })
@@ -973,6 +1014,12 @@ final class ChatListController: NSObject {
 
     /// Scrolled to the end (within a point).
     var isAtBottom: Bool { maxOriginY - clip.bounds.origin.y < 1 }
+
+    /// The view hosting row `id` (nil when the row has no host).
+    func hostViewForTesting(of id: String) -> NSView? { hosts[id]?.view }
+
+    /// How many times the whole row list was installed (`apply`), as opposed to updated in place.
+    private(set) var fullApplyCountForTesting = 0
 
     /// Document-space frame of row `id` (nil when there is no such row).
     func rowFrameForTesting(of id: String) -> NSRect? {

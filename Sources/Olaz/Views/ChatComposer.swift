@@ -522,7 +522,8 @@ private struct MentionSuggestions: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 2) {
+                // Lazy: a big group has ~1000 candidates for ~6 visible rows.
+                LazyVStack(spacing: 2) {
                     ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
                         row(candidate, isSelected: index == selected)
                             .id(candidate.id)

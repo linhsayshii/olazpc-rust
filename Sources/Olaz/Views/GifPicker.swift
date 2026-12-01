@@ -28,9 +28,7 @@ struct GifPicker: View {
                                         sending = nil
                                     }
                                 } label: {
-                                    AsyncImage(url: gif.thumb) { image in
-                                        image.resizable().scaledToFill()
-                                    } placeholder: { Color.primary.opacity(0.06) }
+                                    RemoteImage(url: gif.thumb, contentMode: .fill, maxPixelSize: 192) { Color.primary.opacity(0.06) }
                                     .frame(width: 96, height: 96)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                     .overlay { if sending == gif.id { ProgressView().controlSize(.small) } }

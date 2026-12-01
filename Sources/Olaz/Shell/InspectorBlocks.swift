@@ -4,12 +4,19 @@ import SwiftUI
 
 /// Rounded list background of the inspector's sections.
 struct InspectorList<Content: View>: View {
+    /// Opt-in for very long lists (group members): rows are built on demand inside the enclosing ScrollView.
+    var lazy = false
     @ViewBuilder let content: Content
 
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    init(lazy: Bool = false, @ViewBuilder content: () -> Content) {
+        self.lazy = lazy
+        self.content = content()
+    }
 
     var body: some View {
-        VStack(spacing: 0) { content }
+        Group {
+            if lazy { LazyVStack(spacing: 0) { content } } else { VStack(spacing: 0) { content } }
+        }
             .frame(maxWidth: .infinity)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }

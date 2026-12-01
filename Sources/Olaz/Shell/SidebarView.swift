@@ -99,10 +99,16 @@ struct SidebarView: View {
         }
     }
 
+    /// `engine.visibleFriends.count` without building the filtered array of every friend on each pass.
+    private var visibleFriendCount: Int {
+        guard engine.conversationActions.hiddenKnown else { return 0 }
+        return engine.contacts.friends.reduce(0) { $0 + (engine.conversationActions.isHidden($1.id) ? 0 : 1) }
+    }
+
     @ViewBuilder private var contacts: some View {
         Section("Danh bạ") {
             Label("Bạn bè", systemImage: "person")
-                .badge(engine.visibleFriends.count)
+                .badge(visibleFriendCount)
                 .tag(SidebarDestination.friends)
             Label("Nhóm và cộng đồng", systemImage: "person.2")
                 .tag(SidebarDestination.groups)

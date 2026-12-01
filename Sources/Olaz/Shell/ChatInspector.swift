@@ -450,7 +450,7 @@ struct ChatInspector: View {
                 actionTitle: showAllMembers ? "Thu gọn" : "Xem tất cả",
                 seeAll: toggleAction
             ) {
-                list {
+                list(lazy: true) {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { index, member in
                         let canKick = !member.isAll && member.id != "-1" && (myUid.isEmpty || member.id != myUid)
                         if index > 0 { Divider().padding(.leading, 46) }
@@ -693,8 +693,8 @@ struct ChatInspector: View {
         }
     }
 
-    private func list<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        InspectorList(content: content)
+    private func list<Content: View>(lazy: Bool = false, @ViewBuilder _ content: () -> Content) -> some View {
+        InspectorList(lazy: lazy, content: content)
     }
 
     private func row(symbol: String, title: String, subtitle: String = "", lines: Int = 1, action: @escaping () -> Void) -> some View {
