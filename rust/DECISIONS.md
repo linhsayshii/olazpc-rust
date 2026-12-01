@@ -699,3 +699,222 @@ Where the result differs from the plan above:
 - No WebKit-migrator row went through the migrator in the parity run (only its zdb row shape, through the `NativeProtocolTests` fixture).
 - Engine log: the `e2ee send:` line now always says `error_code=0` (a non-zero code throws before it), and the no-msgId line no longer lists the response's data keys.
 Total against `main` 4ec4d10: `Sources/Olaz` and `Tests` about −6,600 net Swift lines; `rust/crates` +2,193 (of which about 600 lines are the golden JSON).
+
+## ADR-035: Big-file send (files over 100 MB) like Zalo PC 26.11.10
+Status: proposed (draft, 2026-12-01). Design only, nothing implemented. Ticket `rust-core-plan/big-file-send`, user-decisions item 27. ADR-034 is taken by the U0b flip branch, so this is ADR-035.
+
+Context: Olaz refuses files over `max(cloud.plan.file_limit, 100 MB)` (`olaz-core` `MediaState::effective_file_limit`, text "Tệp {name} vượt quá giới hạn {n} MB."), where `plan.file_limit` comes from `cloud_media_file_size_limit` or 1 GiB / 100 MiB by plan. The user wants files above 100 MB to behave as in the official Zalo PC.
+
+### Reference and conventions
+- Official Zalo PC 26.11.10 (zpw_ver 695), `/Applications/Zalo.app` `app.asar` sha256 `9217d0e4…1896d2`, bundle `pc-dist/compact-app-pc.cfeba43a9a8e4e40dda3.js` (sha256 `42776e94…1a664e`). Strings: `pc-dist/lazy/lang-vi.bd6430df3fbb9dc6dc93.js`.
+- Offsets are given as `char@N / byte@M`. `char@` is the code-point index, the same convention as ADR-031. `byte@` is the UTF-8 byte offset; it differs after the first non-ASCII literal. Module ids are webpack ids. Nothing was run, and no request was sent to Zalo.
+
+### Corrections to the ticket
+1. The BIG upload type (`DLcZ.getUploadTypeFromFileSize`, char@4541960 / byte@4555402) applies when size > `small_file_size_limit` (100 MiB). It changes scheduling only:
+   - task priority (the `BigFile` row of the `UYGI` priority table);
+   - the queue sort (`paGL.__sortFunc`, smaller files first);
+   - memory admission (`eQV0.canProcessNewFile` char@14854198 / byte@14888284: active part bytes ≤ max(20 MiB, `small_file_size_limit`)).
+
+   It does not change the endpoint, the chunk size or the part size.
+2. 3 MiB chunks, multi-site URLs and the separate response format belong to the multi-site path ("upload-unified-file"). That path is gated by the server remote config `multi_site_upload.enable_multi_site_api`, which defaults to false. When on, it covers files of every size, not only big ones.
+3. The default path (RawFile / E2EEFile handlers) uploads every size through `/api/{message,group}/asyncfile/upload`. It uses 20 MiB part windows. The chunk is `settings.sharefile.chunk_size_file` (when ≥ 64000), else 256000 bytes.
+4. The ticket's offsets are char offsets and are correct, except one. @4278549 is `zcloud_upload_file_max_size`; `small_file_size_limit` is at char@4278588 / byte@4291531.
+5. Besides the cap, three Olaz behaviors would likely break a 150–290 MB send. None of them has been observed live yet:
+   - the core's `file_done` wait is fixed at 12 s (`olaz-ws` `FILE_WAIT_TIMEOUT_SECS`; the 15 s that Swift passes is ignored on the core path), and Olaz never replays the last chunk;
+   - Swift reads the whole file into memory, and E2EE seals it with one CryptoKit call (about 2× the file size in RAM);
+   - chunks are 1 MiB and sent one at a time.
+
+### 1. Official size limit
+- `maxFileSize` (MB) defaults to 300 (`NDmK` client config, char@8044416). Two server payloads override it with a non-zero number:
+  - `getLoginInfo` `settings.sharefile.max_size_share_file_v3` (char@8068937 / byte@8091767; `settings` is copied at char@8066338);
+  - `getServerInfo` `setttings.features.sharefile.max_size_share_file_v3` (char@7877850 / byte@7899819).
+
+  Olaz already forwards both payloads to the core as `Input::ServerSettingsReceived`. `getLoginInfo` also runs on every launch, through `session_status_detailed`.
+- The remote config `multi_site_upload` (`C8hE`, char@4278086 / byte@4291029):
+  - Sources: `settings.features.multi_site_upload` from login (`emit("authen-info-config")` char@14619568) and `setttings.features.multi_site_upload` from server info (`emit("server-info-config")` char@7901111). Both feed `remote-configs-cache` (listener char@20059162).
+  - Merge: the values are merged over the defaults, after a validator with fallback. The validator requires `zcloud_upload_file_max_size` ≥ 1 GiB, `max_multi_urls` in 1..50 and `timeout` in 5000..120000.
+  - Defaults:
+
+    | Key | Default |
+    |---|---|
+    | `enable_multi_site_api` | false |
+    | `enable_my_cloud` | false |
+    | `enable_features` | `[SendMsg]` |
+    | `enable_file_types` | `[Photo, File, PhotoThumb, VideoThumb, Video]` |
+    | `multi_site_api_config` | `{timeout 10 s, max_multi_urls 10, chunk_size 3 MiB, retry_count 2, part_size 20 MiB}` |
+    | `zcloud_upload_file_max_size` | 1 GiB |
+    | `small_file_size_limit` | 100 MiB |
+    | `zcloud_bigfile_free_promotion_enable_popup_upload_limit` | false |
+- A file uses multi-site when all of these hold (`ubQb` char@19371471 / byte@19438847):
+  - the chat connection is the WebSocket;
+  - `enable_multi_site_api` is on;
+  - `enable_file_types` includes File (1);
+  - `enable_features` includes SendMsg (1).
+
+  The My Cloud conversation also needs `enable_my_cloud`.
+- The chat-side check runs the chat-box controller's `_checkValidFile` (char@5026065 / byte@5041382), then `fX0B.checkValidFile` (char@15183833 / byte@15217933), then `EWsi.validateUploadFile` (char@4891230 / byte@4906445).
+  - It passes `sizeLimit = maxFileSize MB` when the file does not use multi-site.
+  - Otherwise it passes no limit, and `_getFileSizeLimit(isPaid)` (char@4892265 / byte@4907480) applies: `zcloud_upload_file_max_size` for paid accounts, otherwise `min((maxFileSize || 25) MB, zcloud_upload_file_max_size)`.
+  - The file is refused when size ≤ 0 or size > limit (`isValidFilev2`, char@20689510).
+- The upload manager checks again without a limit (`UYGI.uploadFile`, char@10568999 / byte@10598088). The effective cap is therefore `multiSite && paid ? Z : min(M, Z)`, with M = `maxFileSize` MiB and Z = `zcloud_upload_file_max_size`.
+- Paid means `CloudConfigv2.isPaidUser()` (char@18662975): the plan is not free, grace_period or free_after_grace_period. The bundle never reads `cloud_media_file_size_limit` (0 matches).
+- Refusal (`YVBB._showErrorToast`, char@12228774 / byte@12260752):
+  - Toast `STR_TOAST_ERROR_FILE_SIZE_EXCEEDED` = "Không thể gửi file có kích thước vượt giới hạn $0$." (lang-vi char@338590 / byte@393866).
+  - `$0$` = `round(limit / 1 MiB) + " MB"` below 1 GiB, otherwise `round(limit / 1 GiB) + " GB"`, so "300 MB" or "1 GB".
+  - A free account gets an upgrade modal instead only when `zcloud_bigfile_free_promotion_enable_popup_upload_limit` is on.
+- E2EE adds no cap on PC. `QtIj.getLimitSizeUpload` (char@8848116, the web 50 MB limit) has no PC caller:
+  - `checkValidFileSizeUpload` (char@8848495) and `handleE2EEValidationErrors` (char@12228482) are never called;
+  - the three upload-side `E2EE_LIMIT_FILE_SIZE` modal opens (picker char@6686801, paste char@6713691, drop char@11329551 / byte@11359015) get lists that are declared empty and never filled.
+
+### 2. Default upload path (RawFile / E2EEFile)
+- Handler choice: `Aoo2.buildHandler` (char@4010776 / byte@4022277).
+- Request (`DLcZ.getInfoUploadFileFromData` char@4545442; payload in `W.buildSendChunksInfo` char@3972544 / byte@3984045):
+  - POST `{file}/api/message/asyncfile/upload?…&params=<AES>&type=2`; a group uses `/api/group/asyncfile/upload` with type 11.
+  - Multipart field `chunkContent`, filename = the file name.
+  - Params `{totalChunk, fileName, clientId, totalSize, imei, chunkId, toid|grid}`. The E2EEFile handler adds `isE2EE: 1` (char@3957252). No checksum is sent.
+
+  Olaz's current request has the same shape, plus `isE2EE: 0` on plain files.
+- Parts (`Aoo2.I`, char@3954875 / byte@3966376):
+  - chunks = ceil(size / chunk);
+  - chunks per part = floor(20 MiB / chunk);
+  - parts run one after another: part n+1 starts only when every chunk of part n has succeeded;
+  - chunks are read per part (`0iyf.readChunksArray`, char@1487269 / byte@1488441).
+- Chunk queue (`ie40` char@16230976 / byte@16267117 over `paGL`):
+  - 12 concurrent slots, shared by all uploads; after a timeout or no-network error it drops to 2 and doubles back on successes;
+  - per-chunk timeout `upload_file_timeout_start_time`, default 60 s. After a timeout the chunk is retried after 1 s with 60 s more, up to 120 s, but only when the server sets `enable_retry_timeout`; the client config has no default for it, so by default a timed-out chunk fails the upload;
+  - server error `in2_112` or an abort: one retry after 10 s (`retryChunk` = 1, `2ZOf` char@1856171);
+  - offline: the chunk waits for the network.
+- Chunk response (`POak.sendChunk`, char@8562745 / byte@8588732):
+  - accepted when HTTP 200, outer `error_code` 0, and the decrypted inner `error_code` is 0 or 1;
+  - last chunk = inner 0 with `data.finished && data.fileId`;
+  - inner 1 with `data.fileId` = already uploaded (DUPLICATE);
+  - every chunk acknowledged but no `finished` = `ECLIENT_NO_FINISH_FLAG`: the whole upload restarts once with the chunk cache cleared.
+- Resume:
+  - acknowledged chunk ids are cached per (checksum, clientId), in memory only (`eQV0`);
+  - a restarted session skips them;
+  - nothing resumes across an app restart.
+- Completion (`POak.__waitAsyncFileInfo`, char@8567432 / byte@8593419):
+  - waits for the WS control event `file_done` (`handleEventFromCtrl` "FILE", char@8561713);
+  - after T s it re-POSTs the last posted chunk; that response carries `fileId` + `url`. T = [30, 35, 40, 45, 50, 60][min(floor(size / 30 MiB), 5)], or the server's `upload_file_timeout_replay_last_chunk`;
+  - after `upload_file_timeout_wait_ctrl_event` (default 120 s) it replays once more, then fails. The replay is on unless the server sets `upload_file_enable_resend_lastchunk` to false.
+- Send:
+  - `POak._sendMsgFileAsync` (char@8565461) builds `fileMsgParams {fileSize, checksum, checksumSha, fileExt, fdata, fType}`; checksum is the MD5 of the plaintext file;
+  - `fBUP.sendMsgFileAsync` (char@15121041 / byte@15155141) posts `/api/{message,group}/asyncfile/msg` with `DLcZ.getFileAsyncItem` (char@4546339);
+  - Olaz's `buildAsyncFileMsgPayload` already matches. It stays unchanged.
+
+### 3. Multi-site path (only when the server turns it on)
+- Upload URLs (cmd table char@8851733; `getUrlUploadMultiSite` char@17594459 / byte@17642782):
+  - requested over the WebSocket, cmd `GET_MEDIA_UPLOAD_URL` = 800, subCmd 0;
+  - timeout `multi_site_api_config.timeout`; `retry_count` retries with backoff on network errors;
+  - request `{clientType, clientVersion, httpVer 1, destId, destType (1 user, 2 group), payload: [{fileSize, cliFileId = clientId, uploadFeature, fileName, width, height}]}`. `uploadFeature` is 11 for a 1-1 file, 12 for a group file and 13 for My Cloud (`Aoo2.ce` char@3986618);
+  - response `data.urls[{cliFileId, listUrls[]}]`.
+- Site selection: only `listUrls[0]` is used. URLs are cached per `cliFileId`. `StaleUpload` (-5) clears that cache, so the next try fetches new URLs. Nothing else fails over.
+- Chunks (`Ee.addUrlParams` char@4002554):
+  - POST `{listUrls[0]}?filesize=<total>&offset=<(chunkId-1)·chunk>`, multipart field `file`;
+  - chunk = `multi_site_api_config.chunk_size` (3 MiB), part = `part_size` (20 MiB).
+- Responses (`Ee`, char@3998124 / byte@4009625):
+  - 0, -4 FileIsDone, -5 StaleUpload and -600 NotEnoughSize are accepted;
+  - the upload is finished on -4, or on 0 with `finished`;
+  - `data` holds the file id (or `clientFileId`), the `org` / `hd` URL, `secureKey` and `fileSize`;
+  - the URL is cached at once, so no `file_done` wait is needed.
+- The send is the same as in section 2.
+
+### 4. E2EE 1-1 (official)
+- Key (`Vy3F.uploadOptions` char@11604127; `vPsb.generateAesKey` char@19485279; `sg3c.getEncryptType` char@18534219):
+  - a file is LINEAR: AES-256-GCM, a random 32-byte key and 12-byte IV, one GCM stream over the whole file;
+  - BLOCK_BY_BLOCK (AES-256-CTR, 4096-byte blocks) applies only to video, and only with `e2ee.enable_video_version_2`.
+- Upload:
+  - ciphertext chunks have the plaintext length (no padding), and LINEAR chunks are not rounded;
+  - the native reader encrypts while reading, part by part, and returns the tag with the last part (`0iyf._readChunksArrayObject`);
+  - the same `asyncfile/upload` endpoint is used, with `isE2EE: 1`.
+- Send:
+  - `e2esession` = base64(key ‖ iv ‖ tag) (`vPsb.generateBase64AesKey` char@19482731) is added to the file URL;
+  - the message goes through `/api/e2ee/pc/message/file` (16005), as for Olaz's small E2EE files today. Only the streaming differs.
+
+### 5. Progress and cancel (official)
+- Progress: acknowledged chunks × chunk size / total size, after a fake ramp to 7–10 % at the start (`sendFileByChunkV2`, char@10573202).
+- Cancel: `cancelUpload(clientId)` (char@10561958) ends the session and drops its queued chunks.
+- Olaz today has no upload progress and no cancel for any file send.
+
+### Proposed Olaz design
+Principle: the core takes the decisions. Rust runs the HTTP and the chunk loop and reads file slices from disk; `CoreHttp.post_multipart_file` already does this and has no caller yet, so no media bytes cross FFI. Swift keeps file access (security scope), the Signal envelope (JS) and the Apple-API work it owns today.
+
+A. **Settings (`olaz-core`)**
+   - `apply_server_settings` (session domain) also parses `sharefile.max_size_share_file_v3`, `sharefile.chunk_size_file` and `features.multi_site_upload` from both payloads, including the `setttings` typo.
+   - It applies the official defaults and validator fallbacks and stores the result as `UploadSettings`.
+   - On change it writes one shape-only `engine.log` line, with numbers and booleans only, for example `upload settings: max_mb=300 chunk=<n|none> multi_site=false paid_cap_mb=1024`.
+
+B. **Limit and text (`media.rs`)**
+   - Pure `outgoing_file_limit(&UploadSettings, is_paid, multi_site) -> i64` (formula in section 1), `file_size_limit_label(bytes)` and the official refusal text.
+   - These replace `effective_file_limit` and the `seed_media_cloud_file_limit` seed.
+   - Directory, empty and unreadable texts stay as they are.
+   - `known-diffs.jsonl` leaves in `media/send_files_floor` and `media/send_files_validation`, with reason "user-decisions item 27".
+
+C. **Upload plan (`reduce/media.rs`)**
+   - `Effect::MediaUploadFile` gains an `UploadPlan {route: Raw|MultiSite, chunk_size, part_size, max_concurrent: 12, chunk_timeout_ms: 60_000, grow_timeout: false, replay_after_ms, wait_ctrl_ms: 120_000}`.
+   - The upload timer keys (`enable_retry_timeout`, `upload_file_timeout_*`) have no client default. Where the server sets them was not traced, so Olaz uses the client values above.
+   - The plan is computed in the core from the settings and the file size.
+   - Every threshold and timer is a plan value on an injectable clock, so tests use KB-sized files and a fake clock.
+
+D. **Chunk loop (`olaz-api` `file_upload.rs`)**
+   - `upload_file_raw(client, spec, source, plan, clock, cancel)` implements section 2: parts, the concurrent chunk window, retry and timeout growth, the `finished` / duplicate rules, one `ECLIENT_NO_FINISH_FLAG` restart that skips acknowledged chunks, and last-chunk replay.
+   - `source` is `Plain { path }` or `Gcm { path, key, iv }`.
+   - The GCM variant encrypts as it reads, using an encrypt twin of `olaz-media` `GcmStream` (`ghash` is already a dependency), and returns the tag at the end.
+   - `olaz-ws` file waiters take a caller-supplied timeout instead of the fixed 12 s.
+   - The runner spawns the loop as a U15 host-style task; Swift receives only the result `{file_id, url, e2esession?}`.
+
+E. **E2EE**
+   - The key is generated in Rust.
+   - `e2esession` is returned to the Swift host, which Signal-encrypts it for each device (unchanged `ZaloE2EEManager.encryptFileMessage`) and sends 16005 (unchanged).
+   - This amends ADR-031 ("Swift keeps CryptoKit") for file encryption.
+   - It never falls back to plaintext: a missing session fails closed, as today.
+
+F. **Memory**
+   - `read_outgoing_file` stages a path (plus the security-scoped access held by Swift until the op ends) instead of bytes, for files on the new path.
+   - This amends ADR-031 item 5, under which a multi-file big send would hold every file in RAM until the op ends.
+   - The MD5 checksum is computed streaming in Rust (`md-5` is in `Cargo.lock`).
+
+G. **Multi-site**
+   - Implemented only if the account check shows `enable_multi_site_api = true`.
+   - It would add the WS cmd 800 request through `CoreWs` and the `filesize` / `offset` chunk POST to `listUrls[0]`, using the same loop with a different request builder and completion rule.
+
+H. **Unchanged**
+   - The `asyncfile/msg` send and the `sharefile_full` ≤ 10 MB fallback stay as they are.
+   - Group E2EE (U17) and zCloud purchase UI are out of scope.
+
+### Test plan (synthetic fixtures only, no real ids)
+- `olaz-core` unit tests:
+  - settings parsing from both sources and the `setttings` typo, with validator fallbacks;
+  - a limit table: free / paid × multi-site on / off × M ∈ {25, 300, 1024, 2048} MB;
+  - labels: 300 MB, 1 GB, 1024 MB → "1 GB";
+  - the refusal text.
+- Recorded cases:
+  - `send_files_floor` / `send_files_validation` with item-27 known-diffs;
+  - a new `send_files_big` case for a large probe size: it is only a number, with no bytes, so the limit and the upload-plan effect can be checked;
+  - the multi-file op releases each staged path.
+- `olaz-api`, `MockTransport` / local server, with chunk 4 KiB and part 16 KiB on a 50 KiB temp file:
+  - part and chunk counts, the concurrency cap, part ordering, `finished`, inner `error_code` 1;
+  - the no-finish restart that skips acknowledged chunks;
+  - timeout growth (with `enable_retry_timeout`) and failure (without it), and the `in2_112` retry, on the fake clock;
+  - last-chunk replay at T and the 120 s cap;
+  - cancel between chunks.
+- Crypto: Rust streaming GCM over uneven chunks equals one-shot `aes-gcm`. A Swift test opens the Rust output with CryptoKit and with `GCMStream`.
+- `olaz-ws`: a file waiter with a custom timeout.
+- Swift (`FakeZaloServer`): an end-to-end 3-part send with `chunk_size_file = 64000` on a ~200 KB temp file. The URL comes through the replay path, so no WS is needed. An E2EE variant checks that `e2esession` carries a 16-byte tag.
+- `gate-core.sh all` 7/7.
+
+### Live check
+1. **Account flags (before choosing scope G).** A build with only the settings log line from A; the user runs it once, with beta.9 and Zalo PC closed. It shows `max_size_share_file_v3`, `chunk_size_file` and `enable_multi_site_api` for the account.
+2. **Ticket list.**
+   - Send 150 MB and 290 MB in a 1-1 chat, in a group and in an E2EE 1-1 chat.
+   - A file over the server limit is refused with the official text.
+   - The phone opens every file intact.
+   - `engine.log` `upload:` shape lines record parts, chunks, retries, whether a replay was used and the wait time, with no ids.
+
+### Open decisions
+- D1. Run the account-flag build first (recommended), or implement both paths without knowing the flag.
+- D2. Paid accounts: the official formula ignores `cloud_media_file_size_limit`. Without multi-site a paid account gets min(M, 1 GiB). If the server omits `max_size_share_file_v3`, that is 300 MB, below Olaz's current 1 GiB. Recommended: the official formula, plus the log line.
+- D3. Scope of the new loop: all file sends (recommended; one path that matches the official client, and small files also get the longer `file_done` wait), or only files > 100 MiB.
+- D4. Progress and cancel stay absent, as the ticket says. A 290 MB send takes minutes. Should a minimal cancel come in this ticket?
+- D5. E2EE file crypto: in Rust, streaming (recommended), or Swift streams to a temporary ciphertext file that Rust uploads.
+- D6. Refusal: toast text only. No upgrade modal, since Olaz has no purchase UI.
