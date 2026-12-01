@@ -45,6 +45,7 @@ mod core;
 mod crypto;
 mod error;
 mod features;
+mod file_upload;
 mod groups;
 mod http;
 mod identity;

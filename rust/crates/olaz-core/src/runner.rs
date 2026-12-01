@@ -710,6 +710,10 @@ pub trait Host: Send + Sync {
             "media_upload_video not implemented by host".to_owned(),
         ))
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Matches upload_file host boundary including the ADR-035 chunk size"
+    )]
     async fn media_upload_file(
         &self,
         _op_id: u64,
@@ -718,6 +722,7 @@ pub trait Host: Send + Sync {
         _size: i64,
         _client_id: Option<String>,
         _is_e2ee: bool,
+        _chunk_size: i64,
     ) -> Result<UploadedFileResult, UploadFileError> {
         Err(UploadFileError::Other(
             "media_upload_file not implemented by host".to_owned(),
@@ -3294,13 +3299,16 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     size,
                     client_id,
                     is_e2ee,
+                    chunk_size,
                 } => {
                     let host = Arc::clone(&self.host);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
                         let result = host
-                            .media_upload_file(op_id, conv_id, file_name, size, client_id, is_e2ee)
+                            .media_upload_file(
+                                op_id, conv_id, file_name, size, client_id, is_e2ee, chunk_size,
+                            )
                             .await;
                         let now_ms = host.media_now_ms().await;
                         sink.send(Input::MediaUploadFileDone {

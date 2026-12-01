@@ -1675,6 +1675,8 @@ pub enum Effect {
         size: i64,
         client_id: Option<String>,
         is_e2ee: bool,
+        /// ADR-035: chunk size of the `asyncfile` upload from the server upload settings.
+        chunk_size: i64,
     },
     MediaRemoveOwnLocalFile {
         path: String,

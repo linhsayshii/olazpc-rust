@@ -2757,6 +2757,10 @@ pub trait CoreHost: Send + Sync {
         has_thumb: bool,
         is_e2ee: bool,
     ) -> UploadVideoOutcomeRecord;
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Matches upload_file host boundary including the ADR-035 chunk size"
+    )]
     async fn media_upload_file(
         &self,
         op_id: u64,
@@ -2765,6 +2769,7 @@ pub trait CoreHost: Send + Sync {
         size: i64,
         client_id: Option<String>,
         is_e2ee: bool,
+        chunk_size: i64,
     ) -> UploadFileOutcomeRecord;
     async fn media_remove_own_local_file(&self, path: String);
     async fn media_file_exists(&self, path: String) -> bool;
@@ -3431,9 +3436,12 @@ impl Host for FfiHostBridge {
         size: i64,
         client_id: Option<String>,
         is_e2ee: bool,
+        chunk_size: i64,
     ) -> Result<olaz_core::UploadedFileResult, olaz_core::UploadFileError> {
         self.0
-            .media_upload_file(op_id, conv_id, file_name, size, client_id, is_e2ee)
+            .media_upload_file(
+                op_id, conv_id, file_name, size, client_id, is_e2ee, chunk_size,
+            )
             .await
             .into()
     }
@@ -7276,6 +7284,7 @@ mod tests {
             _size: i64,
             _client_id: Option<String>,
             _is_e2ee: bool,
+            _chunk_size: i64,
         ) -> UploadFileOutcomeRecord {
             UploadFileOutcomeRecord::OtherError {
                 message: "stub".to_owned(),

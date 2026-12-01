@@ -57,7 +57,10 @@ import Testing
         _ = await engine.hostMediaReadOutgoingFile(opId: 9_010, path: first.path, name: "first.pdf", mode: "file")
         let probe = await engine.hostMediaReadOutgoingFile(opId: 9_010, path: second.path, name: "second.pdf", mode: "file")
         #expect(probe.size == Int64("second file".utf8.count))
-        #expect(engine.mediaHostIO.entry(for: 9_010)?.data == Data("second file".utf8))
+        #expect(probe.readable)
+        // ADR-035: a file is staged by path (Rust reads it at upload time), never read into memory.
+        #expect(engine.mediaHostIO.entry(for: 9_010)?.url.path == second.path)
+        #expect(engine.mediaHostIO.entry(for: 9_010)?.data.isEmpty == true)
         await engine.hostMediaReleaseOutgoingFile(opId: 9_010)
         #expect(engine.mediaHostIO.entry(for: 9_010) == nil)
     }

@@ -866,9 +866,9 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
         return await engine.hostMediaUploadVideo(opId: opId, convId: convId, fileName: fileName, size: size, durationMs: durationMs, width: width, height: height, hasThumb: hasThumb, isE2ee: isE2ee)
     }
 
-    func mediaUploadFile(opId: UInt64, convId: String, fileName: String, size: Int64, clientId: String?, isE2ee: Bool) async -> UploadFileOutcomeRecord {
+    func mediaUploadFile(opId: UInt64, convId: String, fileName: String, size: Int64, clientId: String?, isE2ee: Bool, chunkSize: Int64) async -> UploadFileOutcomeRecord {
         guard let engine else { return .otherError(message: ComposerOutcome.genericFailure) }
-        return await engine.hostMediaUploadFile(opId: opId, convId: convId, fileName: fileName, size: size, clientId: clientId, isE2ee: isE2ee)
+        return await engine.hostMediaUploadFile(opId: opId, convId: convId, fileName: fileName, size: size, clientId: clientId, isE2ee: isE2ee, chunkSize: chunkSize)
     }
 
     func mediaRemoveOwnLocalFile(path: String) async {

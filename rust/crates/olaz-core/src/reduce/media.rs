@@ -690,6 +690,7 @@ fn on_outgoing_file_read(
                 size,
                 client_id: None,
                 is_e2ee,
+                chunk_size: state.session.upload_settings.chunk_size(),
             });
         }
         return;
@@ -928,6 +929,7 @@ fn on_client_id_allocated(
         size: file_size,
         client_id: Some(cli_id),
         is_e2ee,
+        chunk_size: state.session.upload_settings.chunk_size(),
     });
 }
 

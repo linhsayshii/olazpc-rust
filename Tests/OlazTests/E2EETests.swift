@@ -511,8 +511,10 @@ import os
                 }
                 return .json(200, ["error_code": 0, "data": ["minGlobalMsgId": "77002"]])
             case "/api/message/asyncfile/upload":
+                // ADR-035: the last chunk's answer says `finished` (official `POak.sendChunk`).
                 return .json(200, ["error_code": 0, "data": [
                     "fileId": "66002",
+                    "finished": 1,
                     "url": "https://cdn.example/e2ee_video_as_file.mp4",
                 ]])
             case "/api/e2ee/pc/message/file":
@@ -608,9 +610,13 @@ import os
         captured.withLock { $0.removeAll() }
         let plainVideo = Data((0..<4096).map { UInt8(($0 * 31) & 0xFF) })
         let plainVideoThumb = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01])
+        // ADR-035: the video's file on disk; the `16005` file fallback uploads it from there.
+        let plainVideoURL = root.appendingPathComponent("clip.mp4")
+        try plainVideo.write(to: plainVideoURL)
         let vidRes = try await client.uploadAndSendE2EEVideo(
             convId: "bob_uid",
             fileName: "clip.mp4",
+            sourceURL: plainVideoURL,
             plaintextData: plainVideo,
             thumbnailData: plainVideoThumb,
             durationMs: 4200,
@@ -666,6 +672,7 @@ import os
         let fbRes = try await client.uploadAndSendE2EEVideo(
             convId: "bob_uid",
             fileName: "fallback.mp4",
+            sourceURL: plainVideoURL,
             plaintextData: plainVideo,
             thumbnailData: plainVideoThumb,
             durationMs: 2000,
@@ -715,6 +722,7 @@ import os
             _ = try await client.uploadAndSendE2EEVideo(
                 convId: "no_session_peer",
                 fileName: "secret.mp4",
+                sourceURL: plainVideoURL,
                 plaintextData: plainVideo,
                 thumbnailData: plainVideoThumb,
                 durationMs: 1000,

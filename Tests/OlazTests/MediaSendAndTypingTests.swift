@@ -272,6 +272,7 @@ private func makeTinyVideoClip(
         let dmRes = try await client.uploadAndSendVideo(
             convId: "222333",
             fileName: "sample.mp4",
+            sourceURL: root.appendingPathComponent("unused.mp4"),
             data: videoBytes,
             thumbnailData: thumbBytes,
             durationMs: 3250,
@@ -301,6 +302,7 @@ private func makeTinyVideoClip(
         let grpRes = try await client.uploadAndSendVideo(
             convId: "g888999",
             fileName: "group.mov",
+            sourceURL: root.appendingPathComponent("unused.mp4"),
             data: Data(repeating: 0x3B, count: 4096),
             thumbnailData: thumbBytes,
             durationMs: 1200,
@@ -323,6 +325,7 @@ private func makeTinyVideoClip(
         let fallbackRes = try await client.uploadAndSendVideo(
             convId: "222333",
             fileName: "fallback.mp4",
+            sourceURL: root.appendingPathComponent("unused.mp4"),
             data: smallVideo,
             thumbnailData: thumbBytes,
             durationMs: 2000,
@@ -337,6 +340,73 @@ private func makeTinyVideoClip(
         #expect(JSONLossless.int64(asyncCall.payload.dict["fType"]) == 2)
         #expect(JSONLossless.string(asyncCall.payload.dict["checksum"]) == expectedMD5)
         #expect(JSONLossless.string(asyncCall.payload.dict["fileUrl"]) == "https://cdn.example/video_901234.mp4")
+    }
+
+    /// ADR-035: a file send runs the official `asyncfile` chunk loop in Rust (read from disk, parts,
+    /// `finished`), then `asyncfile/msg` with the MD5 of the plaintext.
+    @Test func fileSendUploadsChunksFromDiskThroughRustThenAsyncFileMsg() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-file-http-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let key = Data("0123456789abcdef".utf8)
+        struct Seen: @unchecked Sendable { let path: String; let query: String; let payload: ZaloJSONBox; let body: Data }
+        let captured = OSAllocatedUnfairLock<[Seen]>(initialState: [])
+        let server = try FakeZaloServer { req in
+            let box = ZaloJSONBox(req.decodeEncryptedParams(key: key) ?? [:])
+            captured.withLock { $0.append(Seen(path: req.path, query: req.query, payload: box, body: req.body)) }
+            if req.path == "/api/message/asyncfile/upload" {
+                let chunkId = JSONLossless.int64(box.dict["chunkId"]) ?? 0
+                let total = JSONLossless.int64(box.dict["totalChunk"]) ?? 0
+                if chunkId == total {
+                    return .json(200, ["error_code": 0, "data": [
+                        "fileId": "70001", "finished": 1, "url": "https://cdn.example/f_70001.bin",
+                    ]])
+                }
+                return .json(200, ["error_code": 0, "data": ["fileId": "70001"]])
+            }
+            if req.path == "/api/message/asyncfile/msg" {
+                return .json(200, ["error_code": 0, "data": ["msgId": "55007777"]])
+            }
+            return .json(404, ["error_code": -1])
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let client = ZaloSessionClient(dataDirectory: root, useKeychain: false)
+        var account = ZaloLoginAccount()
+        account.userId = "100"
+        await client.updateCredentials(account: account, secretKey: key, zpwSek: "sek.1.2", domains: server.domains(for: ["file"]))
+
+        let bytes = Data((0..<2_500).map { UInt8(($0 * 7) & 0xFF) })
+        let fileURL = root.appendingPathComponent("report.pdf")
+        try bytes.write(to: fileURL)
+        let res = try await client.uploadAndSendFile(
+            convId: "222333",
+            fileURL: fileURL,
+            fileName: "report.pdf",
+            size: Int64(bytes.count),
+            clientId: 5_000_000_000_123,
+            chunkSize: 1_000
+        )
+        #expect(res.msgId == "55007777")
+        #expect(res.url == "https://cdn.example/f_70001.bin")
+
+        let calls = captured.withLock { $0 }
+        let chunks = calls.filter { $0.path == "/api/message/asyncfile/upload" }
+        #expect(chunks.count == 3)
+        #expect(chunks.allSatisfy { $0.query.contains("type=2") })
+        #expect(Set(chunks.compactMap { JSONLossless.int64($0.payload.dict["chunkId"]) }) == [1, 2, 3])
+        #expect(chunks.allSatisfy { JSONLossless.int64($0.payload.dict["totalChunk"]) == 3 })
+        #expect(chunks.allSatisfy { JSONLossless.int64($0.payload.dict["totalSize"]) == 2_500 })
+        #expect(chunks.allSatisfy { $0.payload.dict["isE2EE"] == nil })
+        #expect(chunks.allSatisfy { JSONLossless.string($0.payload.dict["toid"]) == "222333" })
+        let msg = try #require(calls.first(where: { $0.path == "/api/message/asyncfile/msg" }))
+        let expectedMD5 = Insecure.MD5.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        #expect(JSONLossless.string(msg.payload.dict["checksum"]) == expectedMD5)
+        #expect(JSONLossless.int64(msg.payload.dict["fileId"]) == 70001)
+        #expect(JSONLossless.string(msg.payload.dict["fileUrl"]) == "https://cdn.example/f_70001.bin")
+        #expect(JSONLossless.int64(msg.payload.dict["totalSize"]) == 2_500)
     }
 
     @Test func videoUTTypeDetectionMetadataExtractionAndOptimisticMessage() async throws {

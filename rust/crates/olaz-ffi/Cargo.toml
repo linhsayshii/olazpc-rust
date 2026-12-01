@@ -24,10 +24,11 @@ olaz-signal = { path = "../olaz-signal" }
 olaz-store = { path = "../olaz-store" }
 olaz-wire = { path = "../olaz-wire" }
 olaz-ws = { path = "../olaz-ws" }
+md-5 = "0.11.0"
 rand = "0.9"
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
 uniffi = "0.32.2"
 
 [dev-dependencies]

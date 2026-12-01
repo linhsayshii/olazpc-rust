@@ -185,7 +185,7 @@ pub fn parse_chunk_answer(answer: &Map<String, Value>) -> Result<ChunkAck, i64> 
     }
     let data = answer.get("data").and_then(Value::as_object);
     let file_id = data.map(|d| string(d.get("fileId"))).unwrap_or_default();
-    let url = data.map(|d| string(d.get("url"))).filter(|u| !u.is_empty());
+    let url = data.map(answer_url).filter(|u| !u.is_empty());
     let finished = data
         .and_then(|d| d.get("finished"))
         .and_then(|v| olaz_json::bool_value(Some(v)))
@@ -387,9 +387,19 @@ fn replay_url(answer: &Map<String, Value>, file_id: &str) -> Option<String> {
         return None;
     }
     let data = answer.get("data").and_then(Value::as_object)?;
-    let url = string(data.get("url"));
+    let url = answer_url(data);
     let id = string(data.get("fileId"));
     (!url.is_empty() && (id.is_empty() || id == file_id)).then_some(url)
+}
+
+/// `url` (official `POak.getDataFromRes`), else `fileUrl` (seen by the earlier Swift loop).
+fn answer_url(data: &Map<String, Value>) -> String {
+    let url = string(data.get("url"));
+    if url.is_empty() {
+        string(data.get("fileUrl"))
+    } else {
+        url
+    }
 }
 
 /// One chunk with the `ie40` retry rules; returns the answer and how many retries it took.

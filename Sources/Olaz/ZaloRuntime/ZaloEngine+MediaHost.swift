@@ -486,41 +486,13 @@ extension ZaloEngine {
                 mediaType: nil
             )
         }
-        let planLimit = await MainActor.run { self.cloud.plan?.fileLimit ?? 0 }
-        let maxBytes = max(planLimit, 100 * 1_048_576)
-        if maxBytes > 0 && size > maxBytes {
-            return OutgoingFileProbeRecord(
-                exists: true,
-                isDir: false,
-                readable: true,
-                size: size,
-                mediaType: nil
-            )
-        }
-        guard let raw = try? Data(contentsOf: url) else {
-            return OutgoingFileProbeRecord(
-                exists: true,
-                isDir: false,
-                readable: false,
-                size: size,
-                mediaType: nil
-            )
-        }
-        if raw.isEmpty {
-            return OutgoingFileProbeRecord(
-                exists: true,
-                isDir: false,
-                readable: true,
-                size: 0,
-                mediaType: nil
-            )
-        }
-        mediaHostIO.updateData(raw, for: opId)
+        // ADR-035: the file stays on disk (Rust reads it at upload time); the core owns the size
+        // limit (user-decisions item 27), so nothing is read here.
         return OutgoingFileProbeRecord(
             exists: true,
             isDir: false,
-            readable: true,
-            size: Int64(raw.count),
+            readable: FileManager.default.isReadableFile(atPath: url.path),
+            size: size,
             mediaType: nil
         )
     }
@@ -665,6 +637,7 @@ extension ZaloEngine {
                     res = try await sessionClient.uploadAndSendE2EEVideo(
                         convId: convId,
                         fileName: fileName,
+                        sourceURL: entry.url,
                         plaintextData: data,
                         thumbnailData: thumb,
                         durationMs: Int(durationMs),
@@ -678,6 +651,7 @@ extension ZaloEngine {
                     res = try await sessionClient.uploadAndSendVideo(
                         convId: convId,
                         fileName: fileName,
+                        sourceURL: entry.url,
                         data: data,
                         thumbnailData: thumb,
                         durationMs: Int(durationMs),
@@ -713,7 +687,8 @@ extension ZaloEngine {
         fileName: String,
         size: Int64,
         clientId: String?,
-        isE2ee: Bool
+        isE2ee: Bool,
+        chunkSize: Int64 = ZaloSessionClient.defaultChunkSize
     ) async -> UploadFileOutcomeRecord {
         do {
             let hasHook = await MainActor.run { self.uploadFileHostHandler != nil }
@@ -730,23 +705,19 @@ extension ZaloEngine {
             ) {
                 res = hooked
             } else {
+                // ADR-035: Rust reads the staged file from its path (security scope held by the
+                // staging entry until the op ends); no file bytes cross FFI.
                 guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
-                let data: Data
-                if !entry.data.isEmpty {
-                    data = entry.data
-                } else if let loaded = try? Data(contentsOf: entry.url) {
-                    data = loaded
-                } else {
-                    throw MediaHostError.stagedFileMissing
-                }
                 let cliInt = clientId.flatMap(Int64.init)
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEFile(
                         convId: convId,
+                        fileURL: entry.url,
                         fileName: fileName,
-                        plaintextData: data,
+                        size: size,
                         clientId: cliInt,
+                        chunkSize: chunkSize,
                         e2eeManager: e2eeManager,
                         store: store,
                         webSocket: webSocket
@@ -754,9 +725,11 @@ extension ZaloEngine {
                 } else {
                     res = try await sessionClient.uploadAndSendFile(
                         convId: convId,
+                        fileURL: entry.url,
                         fileName: fileName,
-                        data: data,
+                        size: size,
                         clientId: cliInt,
+                        chunkSize: chunkSize,
                         webSocket: webSocket
                     )
                 }

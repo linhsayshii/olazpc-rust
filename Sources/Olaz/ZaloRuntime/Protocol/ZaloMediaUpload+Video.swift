@@ -377,6 +377,7 @@ extension ZaloSessionClient {
     func uploadAndSendE2EEVideo(
         convId: String,
         fileName: String,
+        sourceURL: URL,
         plaintextData: Data,
         thumbnailData: Data,
         durationMs: Int,
@@ -560,8 +561,9 @@ extension ZaloSessionClient {
         // Fallback: send as E2EE file (`16005`, `/api/e2ee/pc/message/file`) — never plaintext.
         let fallback = try await uploadAndSendE2EEFile(
             convId: cleanId,
+            fileURL: sourceURL,
             fileName: fileName,
-            plaintextData: plaintextData,
+            size: Int64(plaintextData.count),
             clientId: cliInt,
             e2eeManager: e2eeManager,
             store: store,
@@ -582,6 +584,7 @@ extension ZaloSessionClient {
     func uploadAndSendVideo(
         convId: String,
         fileName: String,
+        sourceURL: URL,
         data: Data,
         thumbnailData: Data,
         durationMs: Int,
@@ -703,8 +706,9 @@ extension ZaloSessionClient {
             if sendResp == nil {
                 let fallback = try await uploadAndSendFile(
                     convId: convId,
+                    fileURL: sourceURL,
                     fileName: fileName,
-                    data: data,
+                    size: Int64(data.count),
                     webSocket: webSocket
                 )
                 return UploadedVideoResult(

@@ -3581,6 +3581,7 @@ impl Host for RecordingHost {
         size: i64,
         client_id: Option<String>,
         is_e2ee: bool,
+        _chunk_size: i64,
     ) -> Result<UploadedFileResult, UploadFileError> {
         let (spec, hold_rx) = self
             .media

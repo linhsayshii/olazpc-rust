@@ -720,7 +720,7 @@ Context: Olaz refuses files over `max(cloud.plan.file_limit, 100 MB)` (`olaz-cor
 3. The default path (RawFile / E2EEFile handlers) uploads every size through `/api/{message,group}/asyncfile/upload`. It uses 20 MiB part windows. The chunk is `settings.sharefile.chunk_size_file` (when ≥ 64000), else 256000 bytes.
 4. The ticket's offsets are char offsets and are correct, except one. @4278549 is `zcloud_upload_file_max_size`; `small_file_size_limit` is at char@4278588 / byte@4291531.
 5. Besides the cap, three Olaz behaviors would likely break a 150–290 MB send. None of them has been observed live yet:
-   - the core's `file_done` wait is fixed at 12 s (`olaz-ws` `FILE_WAIT_TIMEOUT_SECS`; the 15 s that Swift passes is ignored on the core path), and Olaz never re-POSTs a chunk to get the URL;
+   - Olaz waits 15 s for `file_done` (`olaz-ws` `FILE_WAIT_TIMEOUT_SECS` = 12 s applies only without a core; correction 2026-12-01: the core path honors the caller's timeout), and never re-POSTs a chunk to get the URL;
    - Swift reads the whole file into memory, and E2EE seals it with one CryptoKit call (about 2× the file size in RAM);
    - chunks are 1 MiB and sent one at a time.
 
@@ -836,6 +836,10 @@ Context: Olaz refuses files over `max(cloud.plan.file_limit, 100 MB)` (`olaz-cor
 ### 5. Progress and cancel (official)
 - Progress: acknowledged chunks × chunk size / total size, after a fake ramp to 7–10 % at the start (`sendFileByChunkV2`, char@10573202).
 - Cancel: `cancelUpload(clientId)` (char@10561958) ends the session and drops its queued chunks.
+- File bubble UI (traced 2026-12-01):
+  - while uploading, a progress bar and the text "{sent} / {total}" (`fn`, char@2232424 / byte@2240137), formatted by `generateSizeProgress` (char@20694574 / byte@20764207): units B/KB/MB/GB by 1024 steps on the total, total rounded up to 2 decimals, sent with 2 decimals, e.g. "12.34 / 290 MB";
+  - a close (X) button (`file-message__button-cancel`, char@2233756 / byte@2241469) calls `cancelUploadAndZip` (char@9137489), which cancels the upload by `cliMsgId`;
+  - a cancelled upload keeps its row in the `Cancelled` state (char@2237163 / byte@2244876): "Đã hủy" (`STR_CANCELLED`) and a "Gửi lại" link (`STR_RESEND_MSG`) that resends it.
 - Olaz today has no upload progress and no cancel for any file send.
 
 ### Proposed Olaz design
@@ -874,7 +878,7 @@ D. **Chunk loop (`olaz-api` `file_upload.rs`)**
      - replay of the first posted chunk.
    - `source` is `Plain { path }` or `Gcm { path, key, iv }`.
    - The GCM variant encrypts as it reads, using an encrypt twin of `olaz-media` `GcmStream` (`ghash` is already a dependency), and returns the tag at the end.
-   - `olaz-ws` file waiters take a caller-supplied timeout instead of the fixed 12 s.
+   - The core's WebSocket driver already takes a caller-supplied `file_done` timeout (`wait_for_file_done_with_timeout`); no `olaz-ws` change is needed.
    - The runner spawns the loop as a U15 host-style task; Swift receives only the result `{file_id, url, e2esession?}`.
 
 E. **E2EE**
@@ -888,9 +892,9 @@ F. **Memory**
    - This amends ADR-031 item 5, under which a multi-file big send would hold every file in RAM until the op ends.
    - The MD5 checksum is computed streaming in Rust (`md-5` is in `Cargo.lock`).
 
-G. **Multi-site**
-   - Implemented only if the account check shows `enable_multi_site_api = true`.
-   - It would add the WS cmd 800 request through `CoreWs` and the `filesize` / `offset` chunk POST to `listUrls[0]`, using the same loop with a different request builder and completion rule.
+G. **Multi-site: not implemented.**
+   - The server gates it, and the user's account does not send `multi_site_upload` (account check below), so the official client uses the `asyncfile` path for this account.
+   - If the server ever turns it on, the work is the WS cmd 800 request through `CoreWs` and the `filesize` / `offset` chunk POST to `listUrls[0]`, with the same loop and a different request builder and completion rule. Until then the limit formula already handles the flag.
 
 H. **Unchanged**
    - The `asyncfile/msg` send and the `sharefile_full` ≤ 10 MB fallback stay as they are.
@@ -925,7 +929,18 @@ H. **Unchanged**
    - The phone opens every file intact.
    - `engine.log` `upload:` shape lines record parts, chunks, retries, whether a replay was used and the wait time, with no ids.
 
-### Open decisions
+### Account check (2026-12-01, D1 diag build c41a62a, saved-session launch)
+`upload settings: source=login_info max_size_share_file_v3=1024@data.settings.sharefile chunk_size_file=256000@data.settings.sharefile`, every `multi_site_upload` key absent. So: limit min(1024 MB, 1 GiB) = 1 GiB ("1 GB"), chunk 256000 bytes, multi-site off (default), `asyncfile` path only.
+
+### Decisions taken (coordinator, 2026-12-01)
+- D1: account check first (done above); the multi-site path is out of scope.
+- D2: the official formula, plus the settings log line.
+- D3: every file send goes through the new loop (one path), behind the same recorded cases, in small commits.
+- D4: match the official progress and cancel for file uploads: progress on the sending row, a cancel that aborts the chunks in flight, and the row marked like the official ("Đã hủy" + "Gửi lại").
+- D5: Rust streaming GCM; no plaintext temporary files.
+- D6: toast only, official text.
+
+### Open decisions (as asked, answered above)
 - D1. Run the account-flag build first (recommended), or implement both paths without knowing the flag.
 - D2. Paid accounts: the official formula ignores `cloud_media_file_size_limit`. Without multi-site a paid account gets min(M, 1 GiB). If the server omits `max_size_share_file_v3`, that is 300 MB, below Olaz's current 1 GiB. Recommended: the official formula, plus the log line.
 - D3. Scope of the new loop: all file sends (recommended; one path that matches the official client, and small files also get the longer `file_done` wait), or only files > 100 MiB.
