@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 import OlazCore
+import os
 import UniformTypeIdentifiers
 
 /// Media uploads (photo, file, and their E2EE variants): host calls of `olaz-core` U15 (ADR-031). Swift keeps the bytes,
@@ -728,7 +729,7 @@ extension ZaloSessionClient {
                 isE2ee: isE2EE,
                 chunkSize: chunkSize,
                 progress: progress,
-                fileDone: webSocket.map(WebSocketFileDoneWaiter.init),
+                waiter: webSocket.map(WebSocketUploadWaiter.init),
                 cancel: cancel
             )
         } catch {
@@ -989,8 +990,10 @@ extension ZaloSessionClient {
 
 /// `file_done` waits for the Rust upload (ADR-035), answered by `ZaloWebSocket` (the core's socket
 /// when a core runs).
-final class WebSocketFileDoneWaiter: FileDoneWaiter, @unchecked Sendable {
+final class WebSocketUploadWaiter: UploadWaiter, @unchecked Sendable {
     private let webSocket: ZaloWebSocket
+    /// The first chunk answer's shape is logged once per process (ADR-035 review #4).
+    private static let loggedFirstAnswer = OSAllocatedUnfairLock<Bool>(initialState: false)
 
     init(_ webSocket: ZaloWebSocket) {
         self.webSocket = webSocket
@@ -998,5 +1001,26 @@ final class WebSocketFileDoneWaiter: FileDoneWaiter, @unchecked Sendable {
 
     func waitFileDone(fileId: String, timeoutSecs: Double) async -> String? {
         await webSocket.waitForFileDone(fileId: fileId, timeoutSeconds: timeoutSecs)
+    }
+
+    /// The official client waits for the network after a lost connection (`pushWaitNetwork`);
+    /// Olaz takes an authenticated WebSocket as the network being back (review #3).
+    func waitNetwork(timeoutSecs: Double) async -> NetworkWaitRecord {
+        if await webSocket.isAuthed { return .alreadyUp }
+        let deadline = Date().addingTimeInterval(timeoutSecs)
+        while Date() < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(1))
+            if await webSocket.isAuthed { return .restored }
+        }
+        return .timedOut
+    }
+
+    func firstAnswer(shape: String) {
+        let first = Self.loggedFirstAnswer.withLock { done -> Bool in
+            defer { done = true }
+            return !done
+        }
+        guard first else { return }
+        Task { @MainActor in EngineLog.shared.write("upload: first answer \(shape)") }
     }
 }

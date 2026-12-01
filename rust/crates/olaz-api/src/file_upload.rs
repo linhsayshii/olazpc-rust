@@ -45,6 +45,23 @@ pub const SERVER_RETRY_DELAY: Duration = Duration::from_secs(10);
 pub const NETWORK_RETRY_DELAY: Duration = Duration::from_secs(20);
 /// `in2_112`: the only inner code retried.
 pub const RETRIED_SERVER_CODE: i64 = 112;
+/// `ie40` waits for the network when a chunk lost its connection (`pushWaitNetwork`); Olaz bounds
+/// each wait and the number of retries of one chunk.
+pub const NETWORK_WAIT_DEADLINE: Duration = Duration::from_secs(300);
+pub const MAX_NETWORK_RETRIES: u32 = 5;
+/// `ie40._networkStateChange`: queues restart 10 s after the network is back (`i.l = 1e4`).
+pub const NETWORK_RESTORED_DELAY: Duration = Duration::from_secs(10);
+
+/// What the host saw while a chunk waited for the network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkWait {
+    /// The network looked up already: retry after [`NETWORK_RETRY_DELAY`].
+    AlreadyUp,
+    /// It came back during the wait: retry after [`NETWORK_RESTORED_DELAY`].
+    Restored,
+    /// Still down at the deadline: the chunk fails.
+    TimedOut,
+}
 
 /// One 20 MiB window of chunks (`Aoo2.I.build`), 1-based inclusive chunk ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +188,8 @@ pub enum ChunkAck {
     Done {
         file_id: String,
         url: Option<String>,
+        /// Code 1: the server already had the file (official DUPLICATE).
+        duplicate: bool,
     },
 }
 
@@ -191,9 +210,32 @@ pub fn parse_chunk_answer(answer: &Map<String, Value>) -> Result<ChunkAck, i64> 
         .and_then(|v| olaz_json::bool_value(Some(v)))
         .unwrap_or(false);
     if !file_id.is_empty() && (finished || code == 1) {
-        return Ok(ChunkAck::Done { file_id, url });
+        return Ok(ChunkAck::Done {
+            file_id,
+            url,
+            duplicate: code == 1,
+        });
     }
     Ok(ChunkAck::Accepted)
+}
+
+/// Shape of a chunk answer for the engine log: the code, the sorted keys of `data` and whether
+/// `finished` is present. Never a value.
+#[must_use]
+pub fn answer_shape(answer: &Map<String, Value>) -> String {
+    let code = int64(answer.get("error_code")).unwrap_or(0);
+    let mut keys: Vec<&str> = answer
+        .get("data")
+        .and_then(Value::as_object)
+        .map(|d| d.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    keys.sort_unstable();
+    let finished = if keys.contains(&"finished") {
+        "present"
+    } else {
+        "absent"
+    };
+    format!("code={code} keys=[{}] finished={finished}", keys.join(","))
 }
 
 /// Why an upload failed. Carries codes and kinds only, never bytes or URLs.
@@ -213,7 +255,7 @@ pub enum UploadError {
 }
 
 /// Counters for the shape-only log line.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UploadStats {
     pub parts: u32,
     pub chunks: u64,
@@ -221,6 +263,8 @@ pub struct UploadStats {
     pub restarts: u32,
     pub replays: u32,
     pub url_from: UrlSource,
+    /// [`answer_shape`] of the first chunk answer (live check of the `finished` flag).
+    pub first_answer: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -263,8 +307,13 @@ pub trait UploadIo: Send + Sync {
     /// The URL from the WebSocket `file_done` of `file_id`, or `None` after `timeout`.
     async fn wait_file_done(&self, file_id: &str, timeout: Duration) -> Option<String>;
     async fn sleep(&self, duration: Duration);
+    /// Waits up to `timeout` for the network after a chunk lost its connection.
+    async fn wait_for_network(&self, timeout: Duration) -> NetworkWait;
     /// Acknowledged bytes so far.
     fn progress(&self, sent: u64, total: u64);
+    /// [`answer_shape`] of the first chunk answer, as soon as it arrives (also on uploads that
+    /// fail later, e.g. without a `finished` flag).
+    fn first_answer(&self, _shape: &str) {}
 }
 
 /// Uploads `target` through `io` with `plan`; returns the file id and URL.
@@ -318,17 +367,27 @@ pub async fn upload_file_chunked<I: UploadIo>(
                 .map(|(req, mp, len)| async move {
                     post_chunk(io_ref, &req, &mp, plan.chunk_timeout)
                         .await
-                        .map(|(ack, retries)| (ack, retries, len))
+                        .map(|(ack, retries, shape)| (ack, retries, shape, len))
                 })
                 .buffer_unordered(plan.max_concurrent.max(1));
             while let Some(result) = results.next().await {
-                let (ack, retries, len) = result?;
+                let (ack, retries, shape, len) = result?;
                 stats.retries += retries;
+                if stats.first_answer.is_none() {
+                    io_ref.first_answer(&shape);
+                    stats.first_answer = Some(shape);
+                }
                 sent += len;
                 io_ref.progress(sent.min(target.total_size), target.total_size);
-                if let ChunkAck::Done { file_id, url } = ack {
+                if let ChunkAck::Done { file_id, url, .. } = ack {
+                    // Last chunk or DUPLICATE: the official loop stops sending here; the chunks
+                    // still in flight are dropped with the stream.
                     done = Some((file_id, url));
+                    break;
                 }
+            }
+            if done.is_some() {
+                break;
             }
         }
         if let Some(done) = done {
@@ -408,14 +467,14 @@ async fn post_chunk<I: UploadIo>(
     req: &ApiRequest,
     part: &MultipartPart,
     timeout: Duration,
-) -> Result<(ChunkAck, u32), UploadError> {
+) -> Result<(ChunkAck, u32, String), UploadError> {
     let mut server_retry = true;
-    let mut network_retry = true;
+    let mut network_retries = 0;
     let mut retries = 0;
     loop {
         match io.post(req, part, timeout).await {
             Ok(answer) => match parse_chunk_answer(&answer) {
-                Ok(ack) => return Ok((ack, retries)),
+                Ok(ack) => return Ok((ack, retries, answer_shape(&answer))),
                 Err(RETRIED_SERVER_CODE) if server_retry => {
                     server_retry = false;
                     retries += 1;
@@ -429,10 +488,18 @@ async fn post_chunk<I: UploadIo>(
                     ..
                 },
             ) => return Err(UploadError::Network(e)),
-            Err(NetError::Network { .. }) if network_retry => {
-                network_retry = false;
+            Err(e @ NetError::Network { .. }) => {
+                if network_retries >= MAX_NETWORK_RETRIES {
+                    return Err(UploadError::Network(e));
+                }
+                network_retries += 1;
+                let delay = match io.wait_for_network(NETWORK_WAIT_DEADLINE).await {
+                    NetworkWait::TimedOut => return Err(UploadError::Network(e)),
+                    NetworkWait::AlreadyUp => NETWORK_RETRY_DELAY,
+                    NetworkWait::Restored => NETWORK_RESTORED_DELAY,
+                };
                 retries += 1;
-                io.sleep(NETWORK_RETRY_DELAY).await;
+                io.sleep(delay).await;
             }
             Err(e) => return Err(UploadError::Network(e)),
         }
@@ -497,6 +564,9 @@ mod tests {
         sleeps: Mutex<Vec<Duration>>,
         progress: Mutex<Vec<(u64, u64)>>,
         in_flight: Mutex<(usize, usize)>,
+        network: Mutex<VecDeque<NetworkWait>>,
+        network_waits: Mutex<Vec<Duration>>,
+        first_answers: Mutex<Vec<String>>,
     }
 
     impl TestIo {
@@ -511,6 +581,9 @@ mod tests {
                 sleeps: Mutex::new(Vec::new()),
                 progress: Mutex::new(Vec::new()),
                 in_flight: Mutex::new((0, 0)),
+                network: Mutex::new(VecDeque::new()),
+                network_waits: Mutex::new(Vec::new()),
+                first_answers: Mutex::new(Vec::new()),
             }
         }
     }
@@ -562,8 +635,19 @@ mod tests {
         async fn sleep(&self, duration: Duration) {
             self.sleeps.lock().unwrap().push(duration);
         }
+        async fn wait_for_network(&self, timeout: Duration) -> NetworkWait {
+            self.network_waits.lock().unwrap().push(timeout);
+            self.network
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(NetworkWait::AlreadyUp)
+        }
         fn progress(&self, sent: u64, total: u64) {
             self.progress.lock().unwrap().push((sent, total));
+        }
+        fn first_answer(&self, shape: &str) {
+            self.first_answers.lock().unwrap().push(shape.to_owned());
         }
     }
 
@@ -649,7 +733,8 @@ mod tests {
             ),
             Ok(ChunkAck::Done {
                 file_id: "77".to_owned(),
-                url: None
+                url: None,
+                duplicate: false
             })
         );
         assert_eq!(
@@ -660,7 +745,8 @@ mod tests {
             ),
             Ok(ChunkAck::Done {
                 file_id: "77".to_owned(),
-                url: Some("u".to_owned())
+                url: Some("u".to_owned()),
+                duplicate: true
             })
         );
         assert_eq!(
@@ -715,6 +801,10 @@ mod tests {
         assert!(p.get("checksum").is_none());
         assert_eq!(*io.progress.lock().unwrap().last().unwrap(), (50, 50));
         assert_eq!(*io.waits.lock().unwrap(), vec![Duration::from_secs(30)]);
+        assert_eq!(
+            up.stats.first_answer.as_deref(),
+            Some("code=0 keys=[fileId] finished=absent")
+        );
     }
 
     #[tokio::test]
@@ -749,6 +839,11 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, UploadError::NoFinishFlag);
         assert_eq!(io.begins, 2);
+        // The first answer's shape reaches the log even though the upload failed.
+        assert_eq!(
+            *io.first_answers.lock().unwrap(),
+            vec!["code=0 keys=[fileId] finished=absent".to_owned()]
+        );
         assert_eq!(
             io.client.transport().requests().len(),
             6,
@@ -831,7 +926,12 @@ mod tests {
             }
         });
         let mut io = TestIo::new(client, 10);
-        let up = upload_file_chunked(&mut io, &target(10, false, false), "imei-1", &plan(4, 16))
+        // One chunk at a time: the server says `finished` after it has the other chunks.
+        let sequential = UploadPlan {
+            max_concurrent: 1,
+            ..plan(4, 16)
+        };
+        let up = upload_file_chunked(&mut io, &target(10, false, false), "imei-1", &sequential)
             .await
             .unwrap();
         assert_eq!(
@@ -857,5 +957,109 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err, UploadError::NoUrl);
+    }
+
+    #[tokio::test]
+    async fn duplicate_answer_stops_the_upload_early() {
+        let client = mock_client(|req| {
+            if params_of(req)["chunkId"].as_u64() == Some(1) {
+                reply(&json!({"error_code": 1, "data": {"fileId": "d1", "url": "ud"}}))
+            } else {
+                reply(&json!({"error_code": 0, "data": {"fileId": "d1"}}))
+            }
+        });
+        let mut io = TestIo::new(client, 50);
+        let up = upload_file_chunked(&mut io, &target(50, false, false), "imei-1", &plan(4, 16))
+            .await
+            .unwrap();
+        assert_eq!((up.file_id.as_str(), up.url.as_str()), ("d1", "ud"));
+        let ids: Vec<u64> = io
+            .client
+            .transport()
+            .requests()
+            .iter()
+            .map(chunk_id)
+            .collect();
+        assert!(
+            ids.len() <= 4,
+            "stopped after the duplicate answer: {ids:?}"
+        );
+        assert!(
+            ids.iter().all(|id| *id <= 4),
+            "no later part was sent: {ids:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn lost_connection_waits_for_the_network_then_retries_the_same_chunk() {
+        let hosts = ZaloDomains::default().candidates("file").len() as u32;
+        let calls = std::sync::Arc::new(Mutex::new(0_u32));
+        let c = std::sync::Arc::clone(&calls);
+        let client = mock_client(move |_| {
+            let mut n = c.lock().unwrap();
+            *n += 1;
+            if *n <= 2 * hosts {
+                Err(NetError::network(NetworkErrorKind::ConnectionLost, "x"))
+            } else {
+                reply(
+                    &json!({"error_code": 0, "data": {"finished": 1, "fileId": "f7", "url": "u7"}}),
+                )
+            }
+        });
+        let mut io = TestIo::new(client, 3);
+        io.network
+            .lock()
+            .unwrap()
+            .extend([NetworkWait::Restored, NetworkWait::AlreadyUp]);
+        let up = upload_file_chunked(&mut io, &target(3, false, false), "imei-1", &plan(4, 16))
+            .await
+            .unwrap();
+        assert_eq!(up.url, "u7");
+        assert_eq!(
+            *io.network_waits.lock().unwrap(),
+            vec![NETWORK_WAIT_DEADLINE, NETWORK_WAIT_DEADLINE]
+        );
+        assert_eq!(
+            *io.sleeps.lock().unwrap(),
+            vec![NETWORK_RESTORED_DELAY, NETWORK_RETRY_DELAY]
+        );
+
+        // No network within the deadline: the upload fails.
+        let client = mock_client(|_| Err(NetError::network(NetworkErrorKind::ConnectionLost, "x")));
+        let mut io = TestIo::new(client, 3);
+        io.network.lock().unwrap().push_back(NetworkWait::TimedOut);
+        let err = upload_file_chunked(&mut io, &target(3, false, false), "imei-1", &plan(4, 16))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, UploadError::Network(_)));
+        assert!(io.sleeps.lock().unwrap().is_empty());
+
+        // The retries are bounded.
+        let client = mock_client(|_| Err(NetError::network(NetworkErrorKind::ConnectionLost, "x")));
+        let mut io = TestIo::new(client, 3);
+        let err = upload_file_chunked(&mut io, &target(3, false, false), "imei-1", &plan(4, 16))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, UploadError::Network(_)));
+        assert_eq!(
+            io.network_waits.lock().unwrap().len(),
+            MAX_NETWORK_RETRIES as usize
+        );
+    }
+
+    #[test]
+    fn answer_shapes_carry_keys_never_values() {
+        assert_eq!(
+            answer_shape(
+                json!({"error_code": 0, "data": {"fileId": "77", "finished": 1, "url": "secret"}})
+                    .as_object()
+                    .unwrap()
+            ),
+            "code=0 keys=[fileId,finished,url] finished=present"
+        );
+        assert_eq!(
+            answer_shape(json!({"error_code": 0, "data": null}).as_object().unwrap()),
+            "code=0 keys=[] finished=absent"
+        );
     }
 }

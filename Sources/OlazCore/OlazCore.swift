@@ -11578,10 +11578,10 @@ public protocol CoreHttpProtocol: AnyObject, Sendable {
      * Uploads the file at `path` to `conv_id` on the official `asyncfile` path (ADR-035) and
      * returns its file id and URL. `chunk_size` comes from the core's upload settings
      * (`Effect::MediaUploadFile`). E2EE files are encrypted while read (LINEAR AES-256-GCM).
-     * `file_done` answers the WebSocket waits (without one, only the chunk replays can bring the
-     * URL). `cancel` aborts every chunk in flight and returns `CoreError::Cancelled`.
+     * `waiter` answers the WebSocket and network waits (without one, only the chunk replays can
+     * bring the URL, and a lost connection is retried at once). `cancel` aborts every chunk in flight and returns `CoreError::Cancelled`.
      */
-    func uploadFileChunked(path: String, convId: String, fileName: String, mimeType: String, size: Int64, clientId: Int64, isE2ee: Bool, chunkSize: Int64, progress: MediaProgress?, fileDone: FileDoneWaiter?, cancel: MediaCancel) async throws  -> ChunkedUploadRecord
+    func uploadFileChunked(path: String, convId: String, fileName: String, mimeType: String, size: Int64, clientId: Int64, isE2ee: Bool, chunkSize: Int64, progress: MediaProgress?, waiter: UploadWaiter?, cancel: MediaCancel) async throws  -> ChunkedUploadRecord
     
     /**
      * `postMultipart` with the file part given as bytes.
@@ -11672,15 +11672,15 @@ public convenience init(session: CoreSession) {
      * Uploads the file at `path` to `conv_id` on the official `asyncfile` path (ADR-035) and
      * returns its file id and URL. `chunk_size` comes from the core's upload settings
      * (`Effect::MediaUploadFile`). E2EE files are encrypted while read (LINEAR AES-256-GCM).
-     * `file_done` answers the WebSocket waits (without one, only the chunk replays can bring the
-     * URL). `cancel` aborts every chunk in flight and returns `CoreError::Cancelled`.
+     * `waiter` answers the WebSocket and network waits (without one, only the chunk replays can
+     * bring the URL, and a lost connection is retried at once). `cancel` aborts every chunk in flight and returns `CoreError::Cancelled`.
      */
-open func uploadFileChunked(path: String, convId: String, fileName: String, mimeType: String, size: Int64, clientId: Int64, isE2ee: Bool, chunkSize: Int64, progress: MediaProgress?, fileDone: FileDoneWaiter?, cancel: MediaCancel)async throws  -> ChunkedUploadRecord  {
+open func uploadFileChunked(path: String, convId: String, fileName: String, mimeType: String, size: Int64, clientId: Int64, isE2ee: Bool, chunkSize: Int64, progress: MediaProgress?, waiter: UploadWaiter?, cancel: MediaCancel)async throws  -> ChunkedUploadRecord  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_corehttp_upload_file_chunked(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(path),FfiConverterString.lower(convId),FfiConverterString.lower(fileName),FfiConverterString.lower(mimeType),FfiConverterInt64.lower(size),FfiConverterInt64.lower(clientId),FfiConverterBool.lower(isE2ee),FfiConverterInt64.lower(chunkSize),FfiConverterOptionTypeMediaProgress.lower(progress),FfiConverterOptionTypeFileDoneWaiter.lower(fileDone),FfiConverterTypeMediaCancel_lower(cancel)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(path),FfiConverterString.lower(convId),FfiConverterString.lower(fileName),FfiConverterString.lower(mimeType),FfiConverterInt64.lower(size),FfiConverterInt64.lower(clientId),FfiConverterBool.lower(isE2ee),FfiConverterInt64.lower(chunkSize),FfiConverterOptionTypeMediaProgress.lower(progress),FfiConverterOptionTypeUploadWaiter.lower(waiter),FfiConverterTypeMediaCancel_lower(cancel)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -14297,244 +14297,6 @@ public func FfiConverterTypeCoreWirePayload_lower(_ value: CoreWirePayload) -> U
 
 
 /**
- * Answers `file_done` waits (implemented in Swift over its WebSocket).
- */
-public protocol FileDoneWaiter: AnyObject, Sendable {
-    
-    /**
-     * The URL of `file_id` once its `file_done` arrived, or `None` after `timeout_secs`.
-     */
-    func waitFileDone(fileId: String, timeoutSecs: Double) async  -> String?
-    
-}
-/**
- * Answers `file_done` waits (implemented in Swift over its WebSocket).
- */
-open class FileDoneWaiterImpl: FileDoneWaiter, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_olaz_ffi_fn_clone_filedonewaiter(self.handle, $0) }
-    }
-    // No primary constructor declared for this class.
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_olaz_ffi_fn_free_filedonewaiter(handle, $0) }
-    }
-
-    
-
-    
-    /**
-     * The URL of `file_id` once its `file_done` arrived, or `None` after `timeout_secs`.
-     */
-open func waitFileDone(fileId: String, timeoutSecs: Double)async  -> String?  {
-    return
-        try!  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_method_filedonewaiter_wait_file_done(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(fileId),FfiConverterDouble.lower(timeoutSecs)
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterOptionString.lift,
-            errorHandler: nil
-            
-        )
-}
-    
-
-    
-}
-
-
-
-// Put the implementation in a struct so we don't pollute the top-level namespace
-fileprivate struct UniffiCallbackInterfaceFileDoneWaiter {
-
-    // Create the VTable using a series of closures.
-    // Swift automatically converts these into C callback functions.
-    //
-    // Store the vtable directly.
-    static let vtable: UniffiVTableCallbackInterfaceFileDoneWaiter = UniffiVTableCallbackInterfaceFileDoneWaiter(
-        uniffiFree: { (uniffiHandle: UInt64) -> () in
-            do {
-                try FfiConverterTypeFileDoneWaiter.handleMap.remove(handle: uniffiHandle)
-            } catch {
-                print("Uniffi callback interface FileDoneWaiter: handle missing in uniffiFree")
-            }
-        },
-        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
-            do {
-                return try FfiConverterTypeFileDoneWaiter.handleMap.clone(handle: uniffiHandle)
-            } catch {
-                fatalError("Uniffi callback interface FileDoneWaiter: handle missing in uniffiClone")
-            }
-        },
-        waitFileDone: { (
-            uniffiHandle: UInt64,
-            fileId: RustBuffer,
-            timeoutSecs: Double,
-            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
-            uniffiCallbackData: UInt64,
-            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
-        ) in
-            let makeCall = {
-                () async throws -> String? in
-                guard let uniffiObj = try? FfiConverterTypeFileDoneWaiter.handleMap.get(handle: uniffiHandle) else {
-                    throw UniffiInternalError.unexpectedStaleHandle
-                }
-                return await uniffiObj.waitFileDone(
-                     fileId: try FfiConverterString.lift(fileId),
-                     timeoutSecs: try FfiConverterDouble.lift(timeoutSecs)
-                )
-            }
-
-            let uniffiHandleSuccess = { (returnValue: String?) in
-                uniffiFutureCallback(
-                    uniffiCallbackData,
-                    UniffiForeignFutureResultRustBuffer(
-                        returnValue: FfiConverterOptionString.lower(returnValue),
-                        callStatus: RustCallStatus()
-                    )
-                )
-            }
-            let uniffiHandleError = { (statusCode, errorBuf) in
-                uniffiFutureCallback(
-                    uniffiCallbackData,
-                    UniffiForeignFutureResultRustBuffer(
-                        returnValue: RustBuffer.empty(),
-                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
-                    )
-                )
-            }
-            uniffiTraitInterfaceCallAsync(
-                makeCall: makeCall,
-                handleSuccess: uniffiHandleSuccess,
-                handleError: uniffiHandleError,
-                droppedCallback: uniffiOutDroppedCallback
-            )
-        }
-    )
-
-    // Rust stores this pointer for future callback invocations, so it must live
-    // for the process lifetime (not just for the init function call).
-    //
-    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
-    // This is safe because the pointee is initialized once during static init
-    // and never mutated by either side of the FFI.  Its fields are C function pointers.
-    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceFileDoneWaiter> = {
-        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceFileDoneWaiter>.allocate(capacity: 1)
-        ptr.initialize(to: vtable)
-        return UnsafePointer(ptr)
-    }()
-}
-
-private func uniffiCallbackInitFileDoneWaiter() {
-    uniffi_olaz_ffi_fn_init_callback_vtable_filedonewaiter(UniffiCallbackInterfaceFileDoneWaiter.vtablePtr)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeFileDoneWaiter: FfiConverter {
-    fileprivate static let handleMap = UniffiHandleMap<FileDoneWaiter>()
-
-    typealias FfiType = UInt64
-    typealias SwiftType = FileDoneWaiter
-
-    public static func lift(_ handle: UInt64) throws -> FileDoneWaiter {
-        if ((handle & 1) == 0) {
-            // Rust-generated handle, construct a new class that uses the handle to implement the
-            // interface
-            return FileDoneWaiterImpl(unsafeFromHandle: handle)
-        } else {
-            // Swift-generated handle, get the object from the handle map
-            return try handleMap.remove(handle: handle)
-        }
-    }
-
-    public static func lower(_ value: FileDoneWaiter) -> UInt64 {
-         if let rustImpl = value as? FileDoneWaiterImpl {
-             // Rust-implemented object.  Clone the handle and return it
-            return rustImpl.uniffiCloneHandle()
-         } else {
-            // Swift object, generate a new vtable handle and return that.
-            return handleMap.insert(obj: value)
-         }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FileDoneWaiter {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: FileDoneWaiter, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFileDoneWaiter_lift(_ handle: UInt64) throws -> FileDoneWaiter {
-    return try FfiConverterTypeFileDoneWaiter.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFileDoneWaiter_lower(_ value: FileDoneWaiter) -> UInt64 {
-    return FfiConverterTypeFileDoneWaiter.lower(value)
-}
-
-
-
-
-
-
-/**
  * The server answer of a history call, parsed on demand. Ids stay exact (lossless JSON never leaves Rust).
  */
 public protocol HistoryBatchProtocol: AnyObject, Sendable {
@@ -15436,6 +15198,356 @@ public func FfiConverterTypeQrListener_lift(_ handle: UInt64) throws -> QrListen
 #endif
 public func FfiConverterTypeQrListener_lower(_ value: QrListener) -> UInt64 {
     return FfiConverterTypeQrListener.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Answers the waits of an upload (implemented in Swift over its WebSocket).
+ */
+public protocol UploadWaiter: AnyObject, Sendable {
+    
+    /**
+     * The URL of `file_id` once its `file_done` arrived, or `None` after `timeout_secs`.
+     */
+    func waitFileDone(fileId: String, timeoutSecs: Double) async  -> String?
+    
+    /**
+     * Waits up to `timeout_secs` for the network (the WebSocket authenticated) after a chunk
+     * lost its connection (official `pushWaitNetwork`).
+     */
+    func waitNetwork(timeoutSecs: Double) async  -> NetworkWaitRecord
+    
+    /**
+     * The shape of the first chunk answer (`code=… keys=[…] finished=…`, no values), for the
+     * engine log of the live check.
+     */
+    func firstAnswer(shape: String) 
+    
+}
+/**
+ * Answers the waits of an upload (implemented in Swift over its WebSocket).
+ */
+open class UploadWaiterImpl: UploadWaiter, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_olaz_ffi_fn_clone_uploadwaiter(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_olaz_ffi_fn_free_uploadwaiter(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The URL of `file_id` once its `file_done` arrived, or `None` after `timeout_secs`.
+     */
+open func waitFileDone(fileId: String, timeoutSecs: Double)async  -> String?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_uploadwaiter_wait_file_done(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(fileId),FfiConverterDouble.lower(timeoutSecs)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Waits up to `timeout_secs` for the network (the WebSocket authenticated) after a chunk
+     * lost its connection (official `pushWaitNetwork`).
+     */
+open func waitNetwork(timeoutSecs: Double)async  -> NetworkWaitRecord  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_uploadwaiter_wait_network(
+                        self.uniffiCloneHandle(),FfiConverterDouble.lower(timeoutSecs)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeNetworkWaitRecord_lift,
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * The shape of the first chunk answer (`code=… keys=[…] finished=…`, no values), for the
+     * engine log of the live check.
+     */
+open func firstAnswer(shape: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_uploadwaiter_first_answer(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(shape),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceUploadWaiter {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceUploadWaiter = UniffiVTableCallbackInterfaceUploadWaiter(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeUploadWaiter.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface UploadWaiter: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeUploadWaiter.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface UploadWaiter: handle missing in uniffiClone")
+            }
+        },
+        waitFileDone: { (
+            uniffiHandle: UInt64,
+            fileId: RustBuffer,
+            timeoutSecs: Double,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypeUploadWaiter.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.waitFileDone(
+                     fileId: try FfiConverterString.lift(fileId),
+                     timeoutSecs: try FfiConverterDouble.lift(timeoutSecs)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: String?) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterOptionString.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        waitNetwork: { (
+            uniffiHandle: UInt64,
+            timeoutSecs: Double,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> NetworkWaitRecord in
+                guard let uniffiObj = try? FfiConverterTypeUploadWaiter.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.waitNetwork(
+                     timeoutSecs: try FfiConverterDouble.lift(timeoutSecs)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: NetworkWaitRecord) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterTypeNetworkWaitRecord_lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        firstAnswer: { (
+            uniffiHandle: UInt64,
+            shape: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeUploadWaiter.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.firstAnswer(
+                     shape: try FfiConverterString.lift(shape)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceUploadWaiter> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceUploadWaiter>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitUploadWaiter() {
+    uniffi_olaz_ffi_fn_init_callback_vtable_uploadwaiter(UniffiCallbackInterfaceUploadWaiter.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUploadWaiter: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<UploadWaiter>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = UploadWaiter
+
+    public static func lift(_ handle: UInt64) throws -> UploadWaiter {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return UploadWaiterImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: UploadWaiter) -> UInt64 {
+         if let rustImpl = value as? UploadWaiterImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UploadWaiter {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: UploadWaiter, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUploadWaiter_lift(_ handle: UInt64) throws -> UploadWaiter {
+    return try FfiConverterTypeUploadWaiter.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUploadWaiter_lower(_ value: UploadWaiter) -> UInt64 {
+    return FfiConverterTypeUploadWaiter.lower(value)
 }
 
 
@@ -17166,6 +17278,10 @@ public struct ChunkedUploadRecord: Equatable, Hashable {
      * `answer`, `file_done` or `replay`.
      */
     public var urlFrom: String
+    /**
+     * Shape of the first chunk answer (`code=… keys=[…] finished=…`, no values), for the log.
+     */
+    public var firstAnswer: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -17175,7 +17291,10 @@ public struct ChunkedUploadRecord: Equatable, Hashable {
          */md5Hex: String, parts: UInt32, chunks: UInt64, retries: UInt32, restarts: UInt32, replays: UInt32, 
         /**
          * `answer`, `file_done` or `replay`.
-         */urlFrom: String) {
+         */urlFrom: String, 
+        /**
+         * Shape of the first chunk answer (`code=… keys=[…] finished=…`, no values), for the log.
+         */firstAnswer: String) {
         self.fileId = fileId
         self.url = url
         self.e2eeSession = e2eeSession
@@ -17186,6 +17305,7 @@ public struct ChunkedUploadRecord: Equatable, Hashable {
         self.restarts = restarts
         self.replays = replays
         self.urlFrom = urlFrom
+        self.firstAnswer = firstAnswer
     }
 
     
@@ -17213,7 +17333,8 @@ public struct FfiConverterTypeChunkedUploadRecord: FfiConverterRustBuffer {
                 retries: FfiConverterUInt32.read(from: &buf), 
                 restarts: FfiConverterUInt32.read(from: &buf), 
                 replays: FfiConverterUInt32.read(from: &buf), 
-                urlFrom: FfiConverterString.read(from: &buf)
+                urlFrom: FfiConverterString.read(from: &buf), 
+                firstAnswer: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -17228,6 +17349,7 @@ public struct FfiConverterTypeChunkedUploadRecord: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.restarts, into: &buf)
         FfiConverterUInt32.write(value.replays, into: &buf)
         FfiConverterString.write(value.urlFrom, into: &buf)
+        FfiConverterString.write(value.firstAnswer, into: &buf)
     }
 }
 
@@ -34479,6 +34601,82 @@ public func FfiConverterTypeNetworkKind_lower(_ value: NetworkKind) -> RustBuffe
 
 
 
+/**
+ * What Swift saw while an upload chunk waited for the network.
+ */
+
+public enum NetworkWaitRecord: Equatable, Hashable {
+    
+    case alreadyUp
+    case restored
+    case timedOut
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NetworkWaitRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNetworkWaitRecord: FfiConverterRustBuffer {
+    typealias SwiftType = NetworkWaitRecord
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NetworkWaitRecord {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .alreadyUp
+        
+        case 2: return .restored
+        
+        case 3: return .timedOut
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NetworkWaitRecord, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .alreadyUp:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .restored:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .timedOut:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNetworkWaitRecord_lift(_ buf: RustBuffer) throws -> NetworkWaitRecord {
+    return try FfiConverterTypeNetworkWaitRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNetworkWaitRecord_lower(_ value: NetworkWaitRecord) -> RustBuffer {
+    return FfiConverterTypeNetworkWaitRecord.lower(value)
+}
+
+
+
 
 public enum NotifAuthorizationRecord: Equatable, Hashable {
     
@@ -35965,30 +36163,6 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeFileDoneWaiter: FfiConverterRustBuffer {
-    typealias SwiftType = FileDoneWaiter?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeFileDoneWaiter.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeFileDoneWaiter.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionTypeMediaProgress: FfiConverterRustBuffer {
     typealias SwiftType = MediaProgress?
 
@@ -36053,6 +36227,30 @@ fileprivate struct FfiConverterOptionTypeQrListener: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeQrListener.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeUploadWaiter: FfiConverterRustBuffer {
+    typealias SwiftType = UploadWaiter?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeUploadWaiter.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeUploadWaiter.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -42222,10 +42420,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_corewirepayload_resolve() != 64810) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_filedonewaiter_wait_file_done() != 47146) {
+    if (uniffi_olaz_ffi_checksum_method_uploadwaiter_wait_file_done() != 50880) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehttp_upload_file_chunked() != 18963) {
+    if (uniffi_olaz_ffi_checksum_method_uploadwaiter_wait_network() != 21328) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_uploadwaiter_first_answer() != 208) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corehttp_upload_file_chunked() != 49214) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corehttp_post_multipart() != 4369) {
@@ -42536,10 +42740,10 @@ private let initializationResult: InitializationResult = {
     }
 
     uniffiCallbackInitCoreHost()
-    uniffiCallbackInitFileDoneWaiter()
     uniffiCallbackInitMediaProgress()
     uniffiCallbackInitMediaPublishHook()
     uniffiCallbackInitQrListener()
+    uniffiCallbackInitUploadWaiter()
     uniffiCallbackInitWsListener()
     return InitializationResult.ok
 }()

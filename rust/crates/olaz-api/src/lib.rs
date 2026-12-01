@@ -69,9 +69,9 @@ pub use features::{
     quick_message_payload, report_payload,
 };
 pub use file_upload::{
-    ChunkAck, PartInfo, UploadError, UploadIo, UploadPlan, UploadStats, UploadTarget, UploadedFile,
-    UrlSource, build_chunk_request, parse_chunk_answer, plan_parts, replay_delay,
-    upload_file_chunked,
+    ChunkAck, NetworkWait, PartInfo, UploadError, UploadIo, UploadPlan, UploadStats, UploadTarget,
+    UploadedFile, UrlSource, answer_shape, build_chunk_request, parse_chunk_answer, plan_parts,
+    replay_delay, upload_file_chunked,
 };
 pub use messaging::{
     CallSpec, ReactionParams, ReactionRequestSpec, RecallParams, SendContactCardParams,

@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use md5::{Digest, Md5};
-use olaz_api::{UploadError, UploadIo, UploadPlan, UploadTarget, UrlSource, upload_file_chunked};
+use olaz_api::{
+    NetworkWait, UploadError, UploadIo, UploadPlan, UploadTarget, UrlSource, upload_file_chunked,
+};
 use olaz_core::upload_settings::PART_SIZE;
 use olaz_media::{GcmEncryptStream, e2ee_session_token};
 use olaz_net::{ApiRequest, MultipartPart, NetError, ReqwestTransport, SessionClient};
@@ -25,7 +27,7 @@ use crate::runtime::runtime;
 
 /// Result of [`CoreEngine::upload_file_chunked`]. `e2ee_session` is `key(32) + iv(12) + tag(16)`
 /// (base64 it for the `e2esession` URL parameter); the counters feed a shape-only log line.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct ChunkedUploadRecord {
     pub file_id: String,
     pub url: String,
@@ -39,6 +41,41 @@ pub struct ChunkedUploadRecord {
     pub replays: u32,
     /// `answer`, `file_done` or `replay`.
     pub url_from: String,
+    /// Shape of the first chunk answer (`code=… keys=[…] finished=…`, no values), for the log.
+    pub first_answer: String,
+}
+
+impl std::fmt::Debug for ChunkedUploadRecord {
+    // Never print the file id, the URL or the E2EE key (ADR-008).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChunkedUploadRecord")
+            .field("has_e2ee_session", &self.e2ee_session.is_some())
+            .field("parts", &self.parts)
+            .field("chunks", &self.chunks)
+            .field("retries", &self.retries)
+            .field("restarts", &self.restarts)
+            .field("replays", &self.replays)
+            .field("url_from", &self.url_from)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What Swift saw while an upload chunk waited for the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum NetworkWaitRecord {
+    AlreadyUp,
+    Restored,
+    TimedOut,
+}
+
+impl From<NetworkWaitRecord> for NetworkWait {
+    fn from(r: NetworkWaitRecord) -> Self {
+        match r {
+            NetworkWaitRecord::AlreadyUp => Self::AlreadyUp,
+            NetworkWaitRecord::Restored => Self::Restored,
+            NetworkWaitRecord::TimedOut => Self::TimedOut,
+        }
+    }
 }
 
 struct E2eeState {
@@ -56,17 +93,23 @@ struct Reader {
     read: u64,
 }
 
-/// Answers `file_done` waits (implemented in Swift over its WebSocket).
+/// Answers the waits of an upload (implemented in Swift over its WebSocket).
 #[uniffi::export(with_foreign)]
 #[async_trait]
-pub trait FileDoneWaiter: Send + Sync {
+pub trait UploadWaiter: Send + Sync {
     /// The URL of `file_id` once its `file_done` arrived, or `None` after `timeout_secs`.
     async fn wait_file_done(&self, file_id: String, timeout_secs: f64) -> Option<String>;
+    /// Waits up to `timeout_secs` for the network (the WebSocket authenticated) after a chunk
+    /// lost its connection (official `pushWaitNetwork`).
+    async fn wait_network(&self, timeout_secs: f64) -> NetworkWaitRecord;
+    /// The shape of the first chunk answer (`code=… keys=[…] finished=…`, no values), for the
+    /// engine log of the live check.
+    fn first_answer(&self, shape: String);
 }
 
 struct FfiUploadIo {
     client: Arc<SessionClient<ReqwestTransport>>,
-    file_done: Option<Arc<dyn FileDoneWaiter>>,
+    waiter: Option<Arc<dyn UploadWaiter>>,
     path: PathBuf,
     total: u64,
     is_e2ee: bool,
@@ -194,16 +237,36 @@ impl UploadIo for FfiUploadIo {
     }
 
     async fn wait_file_done(&self, file_id: &str, timeout: Duration) -> Option<String> {
-        match &self.file_done {
+        let started = std::time::Instant::now();
+        let url = match &self.waiter {
             Some(waiter) => {
                 waiter
                     .wait_file_done(file_id.to_owned(), timeout.as_secs_f64())
                     .await
             }
-            None => {
-                tokio::time::sleep(timeout).await;
-                None
+            None => None,
+        };
+        if url.is_none() {
+            // A waiter that gave up early (no live WebSocket) must not shorten the official
+            // timers: the replays happen at their time.
+            let left = timeout.saturating_sub(started.elapsed());
+            if !left.is_zero() {
+                tokio::time::sleep(left).await;
             }
+        }
+        url
+    }
+
+    async fn wait_for_network(&self, timeout: Duration) -> NetworkWait {
+        match &self.waiter {
+            Some(waiter) => waiter.wait_network(timeout.as_secs_f64()).await.into(),
+            None => NetworkWait::AlreadyUp,
+        }
+    }
+
+    fn first_answer(&self, shape: &str) {
+        if let Some(waiter) = &self.waiter {
+            waiter.first_answer(shape.to_owned());
         }
     }
 
@@ -254,8 +317,8 @@ impl CoreHttp {
     /// Uploads the file at `path` to `conv_id` on the official `asyncfile` path (ADR-035) and
     /// returns its file id and URL. `chunk_size` comes from the core's upload settings
     /// (`Effect::MediaUploadFile`). E2EE files are encrypted while read (LINEAR AES-256-GCM).
-    /// `file_done` answers the WebSocket waits (without one, only the chunk replays can bring the
-    /// URL). `cancel` aborts every chunk in flight and returns `CoreError::Cancelled`.
+    /// `waiter` answers the WebSocket and network waits (without one, only the chunk replays can
+    /// bring the URL, and a lost connection is retried at once). `cancel` aborts every chunk in flight and returns `CoreError::Cancelled`.
     #[expect(clippy::too_many_arguments, reason = "one host call's parameters")]
     pub async fn upload_file_chunked(
         &self,
@@ -268,7 +331,7 @@ impl CoreHttp {
         is_e2ee: bool,
         chunk_size: i64,
         progress: Option<Arc<dyn MediaProgress>>,
-        file_done: Option<Arc<dyn FileDoneWaiter>>,
+        waiter: Option<Arc<dyn UploadWaiter>>,
         cancel: Arc<MediaCancel>,
     ) -> Result<ChunkedUploadRecord, CoreError> {
         let total = u64::try_from(size).unwrap_or(0);
@@ -298,7 +361,7 @@ impl CoreHttp {
         let imei = client.imei();
         let mut io = FfiUploadIo {
             client,
-            file_done,
+            waiter,
             path: PathBuf::from(path),
             total,
             is_e2ee,
@@ -341,6 +404,7 @@ impl CoreHttp {
                         UrlSource::None => "none",
                     }
                     .to_owned(),
+                    first_answer: up.stats.first_answer.unwrap_or_default(),
                 })
             };
             tokio::select! {
@@ -349,7 +413,20 @@ impl CoreHttp {
             }
         });
         let _guard = AbortOnDrop(handle.abort_handle());
-        handle.await.unwrap_or(Err(CoreError::Cancelled))
+        join_result(handle.await)
+    }
+}
+
+/// A cancelled task is a cancel; a panicked one is an internal error, never "Đã hủy".
+fn join_result<T>(
+    joined: Result<Result<T, CoreError>, tokio::task::JoinError>,
+) -> Result<T, CoreError> {
+    match joined {
+        Ok(result) => result,
+        Err(e) if e.is_cancelled() => Err(CoreError::Cancelled),
+        Err(_) => Err(CoreError::Internal {
+            message: "upload: task failed".to_owned(),
+        }),
     }
 }
 
@@ -416,5 +493,94 @@ mod tests {
         let (_, chunks) = read_part(reader, 2, 64, 200);
         assert_eq!(chunks.unwrap_err(), UploadError::Read);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct EarlyNone;
+
+    #[async_trait]
+    impl UploadWaiter for EarlyNone {
+        async fn wait_file_done(&self, _file_id: String, _timeout_secs: f64) -> Option<String> {
+            None
+        }
+        async fn wait_network(&self, _timeout_secs: f64) -> NetworkWaitRecord {
+            NetworkWaitRecord::Restored
+        }
+        fn first_answer(&self, _shape: String) {}
+    }
+
+    fn io_with(waiter: Option<Arc<dyn UploadWaiter>>) -> FfiUploadIo {
+        FfiUploadIo {
+            client: Arc::new(SessionClient::new(
+                ReqwestTransport::new().unwrap(),
+                "imei".to_owned(),
+                "Mac".to_owned(),
+            )),
+            waiter,
+            path: PathBuf::from("/nonexistent"),
+            total: 1,
+            is_e2ee: false,
+            reader: None,
+            md5_hex: None,
+            e2ee_done: None,
+            progress: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_early_empty_file_done_answer_still_waits_out_the_deadline() {
+        let io = io_with(Some(Arc::new(EarlyNone)));
+        let started = std::time::Instant::now();
+        assert_eq!(
+            io.wait_file_done("f", Duration::from_millis(120)).await,
+            None
+        );
+        assert!(started.elapsed() >= Duration::from_millis(110));
+        assert_eq!(
+            io.wait_for_network(Duration::from_secs(1)).await,
+            olaz_api::NetworkWait::Restored
+        );
+        assert_eq!(
+            io_with(None).wait_for_network(Duration::from_secs(1)).await,
+            olaz_api::NetworkWait::AlreadyUp
+        );
+    }
+
+    #[tokio::test]
+    async fn a_panicking_upload_task_is_internal_not_cancelled() {
+        let panicked = tokio::spawn(async { panic!("boom") }).await;
+        assert!(matches!(
+            join_result::<()>(panicked.map(|()| Ok(()))),
+            Err(CoreError::Internal { .. })
+        ));
+        let task = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        task.abort();
+        assert!(matches!(
+            join_result::<()>(task.await.map(|()| Ok(()))),
+            Err(CoreError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn the_record_debug_hides_the_url_and_the_key() {
+        let rec = ChunkedUploadRecord {
+            file_id: "70001".to_owned(),
+            url: "https://cdn.example.invalid/secret".to_owned(),
+            e2ee_session: Some(vec![7; 60]),
+            md5_hex: "abc".to_owned(),
+            parts: 1,
+            chunks: 2,
+            retries: 0,
+            restarts: 0,
+            replays: 0,
+            url_from: "answer".to_owned(),
+            first_answer: "code=0 keys=[fileId] finished=absent".to_owned(),
+        };
+        let text = format!("{rec:?}");
+        assert!(!text.contains("cdn.example"), "{text}");
+        assert!(!text.contains("7, 7"), "{text}");
+        assert!(!text.contains("70001"), "{text}");
+        assert!(text.contains("has_e2ee_session: true"), "{text}");
     }
 }
