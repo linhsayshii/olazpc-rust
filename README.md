@@ -31,7 +31,7 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
 | Apple Silicon Macs | M1 or later: MacBook Air, MacBook Pro, Mac mini, iMac, Mac Studio, Mac Pro (2023). |
 | Intel Macs | Only those that can run macOS 26: MacBook Pro 16-inch (2019), MacBook Pro 13-inch (2020, four Thunderbolt 3 ports), iMac (2020), Mac Pro (2019). Best-effort, less tested than Apple Silicon. |
 | Not supported | iOS, iPadOS, Windows, Linux. |
-| Zalo protocol reference | Official Zalo PC for macOS 26.10.x (`zpw_ver=694`). |
+| Zalo protocol reference | Official Zalo PC for macOS 26.11.x (`zpw_ver=695`). |
 | Sessions | Zalo allows one PC session per account. Quit the official Zalo PC while using Olaz. |
 | Calls | Need VNG's official Zalo runtime (downloaded automatically on first launch) and microphone/camera permissions. |
 | Account | A Zalo account and the Zalo mobile app for QR login. |

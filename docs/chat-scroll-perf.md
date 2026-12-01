@@ -228,3 +228,8 @@ are evicted; that costs memory only.
   (`OLAZ_BENCH_MODE=convlist Olaz --scroll-bench`, 700 chats, 120 Hz).
 - **Rows held by the conversation.** `MessageRow` still observes the engine (`profile`, `canCall`). That is fine with
   per-row hosts, because only rows that read a changed value update.
+- **A sent message taking its server id (done in 0.1.0-beta.10).** The acknowledged row comes back under a new id. The
+  list took it for a new row and was rebuilt in full; `ChatListController.adoptAcknowledgedIds` now moves the row's
+  host, measured height and index to the new id first, so the update stays in place.
+- **Everything outside scrolling** (launch, incoming messages, opening a chat, in-chat search), and a re-run of this
+  benchmark for 0.1.0-beta.10, is in [app-performance.md](app-performance.md).
