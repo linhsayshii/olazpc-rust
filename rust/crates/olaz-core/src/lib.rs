@@ -100,14 +100,13 @@ pub use input::{SharedMediaLoadOutcome, StickerSendError};
 pub use media::{
     CandidateScheme, FileExistsPurpose, FileFetchOutcome, FileLoadError, FileResolution,
     MEDIA_DEFAULT_MAX_CONCURRENT, MEDIA_SETTLED_PRUNE_THRESHOLD, MEDIA_UNAVAILABLE_TTL_MS,
-    MediaCacheHit, MediaFetchOutcome, MediaKind, MediaResolution, MediaState,
-    OUTGOING_FILE_LIMIT_FLOOR_BYTES, OutgoingFileMode, OutgoingFileProbe, SettledMedia,
-    SharedMediaKind, SharedMediaPage, UploadFileError, UploadedFileResult, UploadedPhotoResult,
-    UploadedVideoResult, VideoMetadata, classify_candidate_scheme, e2ee_media_failure_text,
-    extract_media_candidates, file_download_key, file_url_path, format_upload_file_error,
-    is_image_extension, is_video_extension, last_path_component, sanitized_file_name,
-    shared_media_memory, split_sanitized_stem_ext, stable_hash, swift_path_extension,
-    validate_outgoing_file_probe,
+    MediaCacheHit, MediaFetchOutcome, MediaKind, MediaResolution, MediaState, OutgoingFileMode,
+    OutgoingFileProbe, SettledMedia, SharedMediaKind, SharedMediaPage, UploadFileError,
+    UploadedFileResult, UploadedPhotoResult, UploadedVideoResult, VideoMetadata,
+    classify_candidate_scheme, e2ee_media_failure_text, extract_media_candidates,
+    file_download_key, file_url_path, format_upload_file_error, is_image_extension,
+    is_video_extension, last_path_component, sanitized_file_name, shared_media_memory,
+    split_sanitized_stem_ext, stable_hash, swift_path_extension, validate_outgoing_file_probe,
 };
 pub use messages::{
     BatchPass1Outcome, BlockedUserState, BootstrapFlowState, ContactNotice, ContactSearchState,

@@ -325,6 +325,7 @@ pub fn reduce_session(state: &mut CoreState, input: Input, out: &mut ReduceOutpu
         }
 
         Input::ServerSettingsReceived { source, payload } => {
+            apply_upload_settings(&mut state.session, source, &payload, out);
             apply_server_settings(&mut state.session, source, &payload, out);
         }
 
@@ -556,7 +557,6 @@ fn apply_server_settings(
     payload: &serde_json::Map<String, serde_json::Value>,
     out: &mut ReduceOutput,
 ) {
-    log_upload_settings(state, source, payload, out);
     let attest_obj = AttestFlags::find_in_payload(payload);
     // A post-login payload without `features.attest` must not clear flags already learned from
     // `getServerInfo`.
@@ -577,9 +577,9 @@ fn apply_server_settings(
     }
 }
 
-/// ADR-035 account check: one shape-only line per distinct (source, settings) pair, numbers,
-/// booleans and key paths only. Logs before the attest early return so every payload counts.
-fn log_upload_settings(
+/// ADR-035: merges the payload's upload settings and logs one shape-only line per distinct
+/// (source, settings) pair (numbers, booleans and key paths only).
+fn apply_upload_settings(
     state: &mut SessionState,
     source: ServerSettingsSource,
     payload: &serde_json::Map<String, serde_json::Value>,
@@ -589,7 +589,9 @@ fn log_upload_settings(
         ServerSettingsSource::ServerInfo => "server_info",
         ServerSettingsSource::LoginInfo => "login_info",
     };
-    let line = UploadSettingsReport::from_payload(payload).engine_log_line(source);
+    let report = UploadSettingsReport::from_payload(payload);
+    state.upload_settings.apply(&report);
+    let line = report.engine_log_line(source);
     if state.logged_upload_settings.insert(line.clone()) {
         out.effects.push(Effect::EngineLog(line));
     }
@@ -605,6 +607,7 @@ fn reset_session_fields(state: &mut SessionState) {
     state.attest_enforced = false;
     state.last_attest_flags = None;
     state.logged_upload_settings.clear();
+    state.upload_settings = crate::upload_settings::UploadSettings::default();
 }
 
 fn apply_qr_failure(state: &mut SessionState, failure: SessionFailure, out: &mut ReduceOutput) {

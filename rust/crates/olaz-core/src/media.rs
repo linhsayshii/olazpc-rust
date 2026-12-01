@@ -23,9 +23,6 @@ pub const MEDIA_SETTLED_PRUNE_THRESHOLD: usize = 2000;
 /// Default maximum concurrent media resolutions (`MediaResolver(maxConcurrent: 3)`).
 pub const MEDIA_DEFAULT_MAX_CONCURRENT: usize = 3;
 
-/// Floor (100 MB) for outgoing file size validation (`ZaloEngine.sendFiles`).
-pub const OUTGOING_FILE_LIMIT_FLOOR_BYTES: i64 = 100 * 1_048_576;
-
 /// Kind of media requested from `resolve_media` (`MediaKind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MediaKind {
@@ -506,7 +503,8 @@ pub struct MediaState {
     pub settled: HashMap<String, SettledMedia>,
     pub max_concurrent: usize,
     pub downloaded_file_paths: BTreeMap<String, String>,
-    /// Optional seeded cloud file limit (for tests/seeds before `cloud.snapshot.plan` is loaded).
+    /// Seeded cloud file limit, kept for the case snapshots (`cloud_file_limit`). Since ADR-035 the
+    /// send limit comes from the server upload settings, not from the cloud plan.
     pub seeded_cloud_file_limit: Option<i64>,
 
     pub(crate) running: usize,
@@ -561,15 +559,6 @@ impl MediaState {
     #[must_use]
     pub fn queued_count(&self) -> usize {
         self.queue.len()
-    }
-
-    /// Effective outgoing file size limit in bytes (`max(cloud.plan?.fileLimit ?? 0, 100 MB)`).
-    #[must_use]
-    pub fn effective_file_limit(&self, cloud_plan_limit: Option<i64>) -> i64 {
-        cloud_plan_limit
-            .or(self.seeded_cloud_file_limit)
-            .unwrap_or(0)
-            .max(OUTGOING_FILE_LIMIT_FLOOR_BYTES)
     }
 }
 
@@ -631,8 +620,7 @@ pub fn validate_outgoing_file_probe(
         return Some(format!("Tệp {name} rỗng (0 byte) nên không thể gửi."));
     }
     if max_bytes > 0 && probe.size > max_bytes {
-        let limit_mb = (max_bytes / 1_048_576).max(1);
-        return Some(format!("Tệp {name} vượt quá giới hạn {limit_mb} MB."));
+        return Some(crate::upload_settings::file_too_large_text(max_bytes));
     }
     if !probe.readable {
         return Some(format!("Không đọc được tệp {name}."));
@@ -1062,7 +1050,7 @@ mod tests {
         };
         assert_eq!(
             validate_outgoing_file_probe("huge.bin", &huge, 200 * 1_048_576).as_deref(),
-            Some("Tệp huge.bin vượt quá giới hạn 200 MB.")
+            Some("Không thể gửi file có kích thước vượt giới hạn 200 MB.")
         );
 
         let locked = OutgoingFileProbe {

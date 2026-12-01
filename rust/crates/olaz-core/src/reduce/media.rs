@@ -292,9 +292,7 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
             let Some(op_id) = op_id else {
                 return;
             };
-            let max_bytes = state
-                .media
-                .effective_file_limit(state.cloud.snapshot.plan.as_ref().map(|p| p.file_limit));
+            let max_bytes = outgoing_file_limit(state, &conv_id);
             let is_group = is_group_id(&conv_id);
             let needs_e2ee_load = !is_group && !state.send.e2ee_threads_loaded;
             let is_e2ee = if is_group {
@@ -470,6 +468,21 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
 }
 
 // MARK: - Outgoing send_media / send_files
+
+/// ADR-035 (user-decisions item 27): the official send limit from the server upload settings.
+/// Paid means the zCloud plan is `Paid` (`CloudConfigv2.isPaidUser` @18662975 treats the grace
+/// periods as not paid).
+fn outgoing_file_limit(state: &CoreState, conv_id: &str) -> i64 {
+    let is_paid = state
+        .cloud
+        .snapshot
+        .plan
+        .as_ref()
+        .is_some_and(|p| p.kind == crate::cloud::CloudPlanKind::Paid);
+    let is_my_cloud = state.session.self_conversation_id.as_deref() == Some(conv_id);
+    let settings = &state.session.upload_settings;
+    settings.file_size_limit(is_paid, settings.uses_multi_site_for_file(is_my_cloud))
+}
 
 fn my_session_uid(state: &CoreState) -> String {
     state
@@ -3434,19 +3447,19 @@ mod tests {
         );
     }
 
-    /// Live check 30/11: a large file was refused with "vượt quá giới hạn 100 MB.". Same rule as
-    /// old Swift `sendFiles` (beta.7.1): `max(cloud.plan.fileLimit, 100 MB)` over the plan the
-    /// bootstrap loads. A free plan (or none yet) stays at 100 MB; a paid plan's limit is used.
+    /// ADR-035 (user-decisions item 27): the official limit replaces Olaz's old
+    /// `max(cloud.plan.fileLimit, 100 MB)` (live check 30/11 refused 150 MB on a free plan).
+    /// Default 300 MB; the server's `max_size_share_file_v3` overrides; a paid plan reaches the
+    /// zCloud maximum only on the multi-site path; the refusal text is the official toast.
     #[test]
-    fn send_files_limit_follows_the_loaded_cloud_plan_like_old_swift() {
-        let big = 150 * 1_048_576;
-        let read_big = |op_id: u64| Input::MediaOutgoingFileRead {
+    fn send_files_limit_is_the_official_server_limit() {
+        let read = |op_id: u64, size: i64| Input::MediaOutgoingFileRead {
             op_id,
             probe: OutgoingFileProbe {
                 exists: true,
                 is_dir: false,
                 readable: true,
-                size: big,
+                size,
                 media_type: None,
             },
             now_ms: 1_700_000_090_000,
@@ -3459,31 +3472,74 @@ mod tests {
                 now_ms: 1_700_000_090_000,
             },
         };
+        let mib = 1_048_576_i64;
+        let settings = |state: &mut CoreState, payload: serde_json::Value| {
+            let _ = reduce(
+                state,
+                Input::ServerSettingsReceived {
+                    source: olaz_net::ServerSettingsSource::LoginInfo,
+                    payload: payload.as_object().cloned().unwrap_or_default(),
+                },
+            );
+        };
 
-        // No plan loaded yet, then the free plan: 100 MB.
+        // No server setting, free plan or none: 150 MB goes to the upload, 301 MB is refused.
         for plan in [None, Some(crate::cloud::CloudPlan::default_free(0))] {
             let mut state = CoreState::default();
             state.cloud.snapshot.plan = plan;
             let _ = reduce(&mut state, send(1000));
-            let out = reduce(&mut state, read_big(1000));
+            let out = reduce(&mut state, read(1000, 150 * mib));
+            assert!(matches!(
+                out.effects.as_slice(),
+                [Effect::MediaAllocClientId { op_id: 1000 }]
+            ));
+            let _ = reduce(&mut state, send(1001));
+            let out = reduce(&mut state, read(1001, 301 * mib));
             assert_eq!(
-                outcome_of(&out, 1000),
+                outcome_of(&out, 1001),
                 Some(ComposerOutcome::Failed(
-                    "Tệp big.zip vượt quá giới hạn 100 MB.".to_owned()
+                    "Không thể gửi file có kích thước vượt giới hạn 300 MB.".to_owned()
                 ))
             );
         }
 
-        // A paid plan with a 1 GB limit lets the same file through to the upload.
+        // The server limit applies whatever the cloud plan says.
         let mut state = CoreState::default();
         let mut paid = crate::cloud::CloudPlan::default_free(0);
+        paid.kind = crate::cloud::CloudPlanKind::Paid;
         paid.file_limit = 1_073_741_824;
         state.cloud.snapshot.plan = Some(paid);
-        let _ = reduce(&mut state, send(1001));
-        let out = reduce(&mut state, read_big(1001));
+        settings(
+            &mut state,
+            serde_json::json!({"data": {"settings": {"sharefile": {"max_size_share_file_v3": 100}}}}),
+        );
+        let _ = reduce(&mut state, send(1002));
+        let out = reduce(&mut state, read(1002, 150 * mib));
+        assert_eq!(
+            outcome_of(&out, 1002),
+            Some(ComposerOutcome::Failed(
+                "Không thể gửi file có kích thước vượt giới hạn 100 MB.".to_owned()
+            ))
+        );
+
+        // Paid on the multi-site path: the zCloud maximum (1 GB).
+        settings(
+            &mut state,
+            serde_json::json!({"data": {"settings": {"features": {"multi_site_upload": {"enable_multi_site_api": true}}}}}),
+        );
+        let _ = reduce(&mut state, send(1003));
+        let out = reduce(&mut state, read(1003, 1025 * mib));
+        assert_eq!(
+            outcome_of(&out, 1003),
+            Some(ComposerOutcome::Failed(
+                "Không thể gửi file có kích thước vượt giới hạn 1 GB.".to_owned()
+            ))
+        );
+        let _ = reduce(&mut state, send(1004));
+        let out = reduce(&mut state, read(1004, 900 * mib));
         assert!(matches!(
             out.effects.as_slice(),
-            [Effect::MediaAllocClientId { op_id: 1001 }]
+            [Effect::MediaAllocClientId { op_id: 1004 }]
         ));
     }
 }

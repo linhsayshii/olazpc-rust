@@ -1693,27 +1693,32 @@ enum MessageRecorderHarness {
         uid: String,
         zpwSek: String = "saved.200.a0.sek_u4",
         displayName: String = "Msg User",
-        send2MeId: String? = nil
+        send2MeId: String? = nil,
+        settings: CaseJSON? = nil
     ) -> CaseJSON {
         var serviceMap: [String: CaseJSON] = [:]
         for key in ZaloDomains.defaultServiceMapV3.keys {
             serviceMap[key] = .array([.string("http://fake")])
         }
+        var data: [String: CaseJSON] = [
+            "uid": .string(uid),
+            "display_name": .string(displayName),
+            "zpw_sek": .string(zpwSek),
+            "zpw_enk": .string("0123456789abcdef"),
+            "dkey": .string("dkey_\(uid)"),
+            "send2me_id": .string(send2MeId ?? "9\(uid)"),
+            "need_sync_msg": .bool(false),
+            "zpw_ws": .array([.string("ws://fake")]),
+            "zpw_service_map_v3": .object(serviceMap),
+        ]
+        if let settings {
+            data["settings"] = settings
+        }
         return httpScript(
             path: "/api/login/getLoginInfo",
             json: .object([
                 "error_code": .int(0),
-                "data": .object([
-                    "uid": .string(uid),
-                    "display_name": .string(displayName),
-                    "zpw_sek": .string(zpwSek),
-                    "zpw_enk": .string("0123456789abcdef"),
-                    "dkey": .string("dkey_\(uid)"),
-                    "send2me_id": .string(send2MeId ?? "9\(uid)"),
-                    "need_sync_msg": .bool(false),
-                    "zpw_ws": .array([.string("ws://fake")]),
-                    "zpw_service_map_v3": .object(serviceMap),
-                ]),
+                "data": .object(data),
             ])
         )
     }

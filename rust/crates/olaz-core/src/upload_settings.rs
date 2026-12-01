@@ -121,6 +121,207 @@ impl UploadSettingsReport {
     }
 }
 
+pub const ONE_MIB: i64 = 1_048_576;
+pub const ONE_GIB: i64 = 1_073_741_824;
+/// `NDmK` client config `maxFileSize: 300` (MB, @8044416).
+pub const DEFAULT_MAX_FILE_SIZE_MB: i64 = 300;
+/// `EWsi._getFileSizeLimit`: `maxFileSize || 25` (@4892265).
+pub const FALLBACK_MAX_FILE_SIZE_MB: i64 = 25;
+/// `Aoo2 getDefaultChunkSize`: server `chunk_size_file` when >= 64000, else 256000 (@3954684).
+pub const DEFAULT_CHUNK_SIZE_FILE: i64 = 256_000;
+pub const MIN_CHUNK_SIZE_FILE: i64 = 64_000;
+/// `DLcZ` part size `v = 20971520` used by `Aoo2.I` (@4541960 / @3954875).
+pub const PART_SIZE: i64 = 20 * ONE_MIB;
+
+/// `multi_site_upload` remote config (`C8hE` @4278086) after the validator fallbacks: a value that
+/// fails validation keeps the official default, as `validateWithFallback(…, defaults, true)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MultiSiteUpload {
+    pub enable_multi_site_api: bool,
+    pub enable_my_cloud: bool,
+    pub file_type_enabled: bool,
+    pub send_msg_enabled: bool,
+    pub chunk_size: i64,
+    pub part_size: i64,
+    pub small_file_size_limit: i64,
+    pub zcloud_upload_file_max_size: i64,
+}
+
+impl Default for MultiSiteUpload {
+    fn default() -> Self {
+        Self {
+            enable_multi_site_api: false,
+            enable_my_cloud: false,
+            file_type_enabled: true,
+            send_msg_enabled: true,
+            chunk_size: 3_145_728,
+            part_size: PART_SIZE,
+            small_file_size_limit: 100 * ONE_MIB,
+            zcloud_upload_file_max_size: ONE_GIB,
+        }
+    }
+}
+
+/// Effective upload settings: client defaults merged with every server payload seen so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UploadSettings {
+    /// `maxFileSize` in MB.
+    pub max_file_size_mb: i64,
+    /// `settings.sharefile.chunk_size_file`, as sent.
+    pub chunk_size_file: Option<i64>,
+    pub multi_site: MultiSiteUpload,
+}
+
+impl Default for UploadSettings {
+    fn default() -> Self {
+        Self {
+            max_file_size_mb: DEFAULT_MAX_FILE_SIZE_MB,
+            chunk_size_file: None,
+            multi_site: MultiSiteUpload::default(),
+        }
+    }
+}
+
+impl UploadSettings {
+    /// Merges one payload. `max_size_share_file_v3` overrides only when it is a non-zero number
+    /// (@7877850 / @8068937). Multi-site values override per key; an invalid one falls back to the
+    /// default (`C8hE` validator: `zcloud_upload_file_max_size` >= 1 GiB, sizes >= 0).
+    pub fn apply(&mut self, report: &UploadSettingsReport) {
+        if let Some(mb) = report.max_size_share_file_v3.value().filter(|&v| v != 0) {
+            self.max_file_size_mb = mb;
+        }
+        if let Some(chunk) = report.chunk_size_file.value() {
+            self.chunk_size_file = Some(chunk);
+        }
+        let d = MultiSiteUpload::default();
+        let ms = &mut self.multi_site;
+        merge_bool(
+            &report.enable_multi_site_api,
+            &mut ms.enable_multi_site_api,
+            d.enable_multi_site_api,
+        );
+        merge_bool(
+            &report.enable_my_cloud,
+            &mut ms.enable_my_cloud,
+            d.enable_my_cloud,
+        );
+        merge_bool(
+            &report.multi_site_file_type,
+            &mut ms.file_type_enabled,
+            d.file_type_enabled,
+        );
+        merge_bool(
+            &report.multi_site_send_msg,
+            &mut ms.send_msg_enabled,
+            d.send_msg_enabled,
+        );
+        merge_int(
+            &report.multi_site_chunk_size,
+            &mut ms.chunk_size,
+            d.chunk_size,
+            0,
+        );
+        merge_int(
+            &report.multi_site_part_size,
+            &mut ms.part_size,
+            d.part_size,
+            0,
+        );
+        merge_int(
+            &report.small_file_size_limit,
+            &mut ms.small_file_size_limit,
+            d.small_file_size_limit,
+            0,
+        );
+        merge_int(
+            &report.zcloud_upload_file_max_size,
+            &mut ms.zcloud_upload_file_max_size,
+            d.zcloud_upload_file_max_size,
+            ONE_GIB,
+        );
+    }
+
+    /// Chunk size of the default (`asyncfile`) path.
+    #[must_use]
+    pub fn chunk_size(&self) -> i64 {
+        self.chunk_size_file
+            .filter(|&c| c >= MIN_CHUNK_SIZE_FILE)
+            .unwrap_or(DEFAULT_CHUNK_SIZE_FILE)
+    }
+
+    /// `ubQb.c` (@19371471) for a chat file send: multi-site is on, File and SendMsg are enabled,
+    /// and the My Cloud conversation also needs `enable_my_cloud`. Olaz chats over the WebSocket.
+    #[must_use]
+    pub fn uses_multi_site_for_file(&self, is_my_cloud: bool) -> bool {
+        let ms = &self.multi_site;
+        ms.enable_multi_site_api
+            && ms.file_type_enabled
+            && ms.send_msg_enabled
+            && (!is_my_cloud || ms.enable_my_cloud)
+    }
+
+    /// Largest file the official client sends, in bytes: the chat check (`_checkValidFile`
+    /// @5026065, `maxFileSize` MB without multi-site) and the upload manager re-check
+    /// (`UYGI.uploadFile` @10568999, `EWsi._getFileSizeLimit`) together give
+    /// `multi_site && paid ? zcloud_max : min(maxFileSize MB, zcloud_max)`.
+    #[must_use]
+    pub fn file_size_limit(&self, is_paid: bool, multi_site: bool) -> i64 {
+        let zcloud_max = self.multi_site.zcloud_upload_file_max_size;
+        if multi_site && is_paid {
+            return zcloud_max;
+        }
+        let mb = if self.max_file_size_mb == 0 {
+            FALLBACK_MAX_FILE_SIZE_MB
+        } else {
+            self.max_file_size_mb
+        };
+        mb.saturating_mul(ONE_MIB).min(zcloud_max)
+    }
+}
+
+fn merge_bool(found: &Found<bool>, slot: &mut bool, default: bool) {
+    match found {
+        Found::Absent => {}
+        Found::Invalid { .. } => *slot = default,
+        Found::Value { value, .. } => *slot = *value,
+    }
+}
+
+fn merge_int(found: &Found<i64>, slot: &mut i64, default: i64, min: i64) {
+    match found {
+        Found::Absent => {}
+        Found::Invalid { .. } => *slot = default,
+        Found::Value { value, .. } => *slot = if *value >= min { *value } else { default },
+    }
+}
+
+/// `YVBB._showErrorToast` (@12228774): below 1 GiB `round(MB) + " MB"`, else `round(GB) + " GB"`.
+#[must_use]
+pub fn file_size_limit_label(limit_bytes: i64) -> String {
+    #[expect(clippy::cast_precision_loss, reason = "byte counts far below 2^52")]
+    let gb = limit_bytes as f64 / ONE_GIB as f64;
+    #[expect(clippy::cast_possible_truncation, reason = "rounded label value")]
+    if gb < 1.0 {
+        format!("{} MB", js_round(1024.0 * gb) as i64)
+    } else {
+        format!("{} GB", js_round(gb) as i64)
+    }
+}
+
+/// JavaScript `Math.round` (halves round up).
+fn js_round(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+
+/// `STR_TOAST_ERROR_FILE_SIZE_EXCEEDED` (lang-vi @338590), user-decisions item 27.
+#[must_use]
+pub fn file_too_large_text(limit_bytes: i64) -> String {
+    format!(
+        "Không thể gửi file có kích thước vượt giới hạn {}.",
+        file_size_limit_label(limit_bytes)
+    )
+}
+
 /// `(path, settings object)` for `[data.]setttings` and `[data.]settings`, in that order.
 fn settings_roots(payload: &Map<String, Value>) -> Vec<(String, &Map<String, Value>)> {
     fn push_from<'a>(
@@ -316,5 +517,87 @@ mod tests {
         let line = report.engine_log_line("login_info");
         assert!(line.contains("max_size_share_file_v3=invalid@settings.sharefile"));
         assert!(!line.contains("big"), "text values never reach the log");
+    }
+
+    #[test]
+    fn default_limit_is_300_mb_and_text_is_official() {
+        let s = UploadSettings::default();
+        assert_eq!(s.file_size_limit(false, false), 300 * ONE_MIB);
+        assert_eq!(s.file_size_limit(true, false), 300 * ONE_MIB);
+        assert_eq!(
+            file_too_large_text(s.file_size_limit(false, false)),
+            "Không thể gửi file có kích thước vượt giới hạn 300 MB."
+        );
+        assert_eq!(s.chunk_size(), 256_000);
+        assert!(!s.uses_multi_site_for_file(false));
+    }
+
+    #[test]
+    fn limit_table_free_paid_multi_site() {
+        let mut s = UploadSettings::default();
+        for (mb, paid, ms, want) in [
+            (25, false, false, 25 * ONE_MIB),
+            (300, false, true, 300 * ONE_MIB),
+            (300, true, true, ONE_GIB),
+            (1024, false, false, ONE_GIB),
+            (2048, false, false, ONE_GIB),
+            (2048, true, false, ONE_GIB),
+            (2048, true, true, ONE_GIB),
+        ] {
+            s.max_file_size_mb = mb;
+            assert_eq!(
+                s.file_size_limit(paid, ms),
+                want,
+                "mb={mb} paid={paid} ms={ms}"
+            );
+        }
+        s.max_file_size_mb = 0;
+        assert_eq!(s.file_size_limit(false, false), 25 * ONE_MIB);
+        s.max_file_size_mb = 300;
+        s.multi_site.zcloud_upload_file_max_size = 2 * ONE_GIB;
+        assert_eq!(s.file_size_limit(true, true), 2 * ONE_GIB);
+    }
+
+    #[test]
+    fn labels_round_like_javascript() {
+        assert_eq!(file_size_limit_label(100 * ONE_MIB), "100 MB");
+        assert_eq!(file_size_limit_label(300 * ONE_MIB), "300 MB");
+        assert_eq!(file_size_limit_label(1024 * ONE_MIB), "1 GB");
+        assert_eq!(file_size_limit_label(ONE_GIB + ONE_GIB / 2), "2 GB");
+        assert_eq!(file_size_limit_label(1_572_864), "2 MB");
+    }
+
+    #[test]
+    fn apply_merges_payloads_and_falls_back_on_invalid() {
+        let mut s = UploadSettings::default();
+        s.apply(&UploadSettingsReport::from_payload(&obj(json!({
+            "data": {"settings": {
+                "sharefile": {"max_size_share_file_v3": 100, "chunk_size_file": 65536},
+                "features": {"multi_site_upload": {
+                    "enable_multi_site_api": true,
+                    "zcloud_upload_file_max_size": 5,
+                    "multi_site_api_config": {"chunk_size": 1048576}
+                }}
+            }}
+        }))));
+        assert_eq!(s.max_file_size_mb, 100);
+        assert_eq!(s.chunk_size(), 65_536);
+        assert!(s.uses_multi_site_for_file(false));
+        assert!(
+            !s.uses_multi_site_for_file(true),
+            "My Cloud needs enable_my_cloud"
+        );
+        assert_eq!(
+            s.multi_site.zcloud_upload_file_max_size, ONE_GIB,
+            "below 1 GiB is invalid"
+        );
+        assert_eq!(s.multi_site.chunk_size, 1_048_576);
+        // A later payload without the keys keeps them; a zero limit is ignored.
+        s.apply(&UploadSettingsReport::from_payload(&obj(json!({
+            "setttings": {"features": {"sharefile": {"max_size_share_file_v3": 0, "chunk_size_file": 1000}}}
+        }))));
+        assert_eq!(s.max_file_size_mb, 100);
+        assert_eq!(s.chunk_size(), 256_000, "below 64000 falls back to 256000");
+        assert!(s.multi_site.enable_multi_site_api);
     }
 }
