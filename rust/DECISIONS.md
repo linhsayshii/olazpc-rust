@@ -701,7 +701,7 @@ Where the result differs from the plan above:
 Total against `main` 4ec4d10: `Sources/Olaz` and `Tests` about −6,600 net Swift lines; `rust/crates` +2,193 (of which about 600 lines are the golden JSON).
 
 ## ADR-035: Big-file send (files over 100 MB) like Zalo PC 26.11.10
-Status: proposed (draft, 2026-12-01). Design only, nothing implemented. Ticket `rust-core-plan/big-file-send`, user-decisions item 27. ADR-034 is taken by the U0b flip branch, so this is ADR-035.
+Status: accepted and implemented (2026-12-01) on `feat/big-file-send`; the live check with the user is pending. The sections up to "Open decisions" are the design as drafted; "What landed" at the end records the result and where it differs. Ticket `rust-core-plan/big-file-send`, user-decisions item 27. ADR-034 is taken by the U0b flip branch, so this is ADR-035.
 
 Context: Olaz refuses files over `max(cloud.plan.file_limit, 100 MB)` (`olaz-core` `MediaState::effective_file_limit`, text "Tệp {name} vượt quá giới hạn {n} MB."), where `plan.file_limit` comes from `cloud_media_file_size_limit` or 1 GiB / 100 MiB by plan. The user wants files above 100 MB to behave as in the official Zalo PC.
 
@@ -947,3 +947,25 @@ H. **Unchanged**
 - D4. Progress and cancel stay absent, as the ticket says. A 290 MB send takes minutes. Should a minimal cancel come in this ticket?
 - D5. E2EE file crypto: in Rust, streaming (recommended), or Swift streams to a temporary ciphertext file that Rust uploads.
 - D6. Refusal: toast text only. No upgrade modal, since Olaz has no purchase UI.
+
+### What landed
+Commits on `feat/big-file-send`, each with its tests:
+1. Diag log of the account's upload settings (D1), then the official limit and refusal text in `olaz-core` (`upload_settings.rs`, `UploadSettings` in the session state).
+2. `olaz-media` `GcmEncryptStream` (streaming LINEAR AES-256-GCM).
+3. `olaz-api` `upload_file_chunked` (the official `asyncfile` loop behind `UploadIo`) and `olaz-net` `post_multipart_unchecked`.
+4. Every file send through it via `CoreHttp.upload_file_chunked`: plain, E2EE 1-1 and the video-to-file fallbacks.
+5. Progress and cancel like the official file bubble (D4).
+6. Review fixes: `send_media`'s file branch applies the limit; a lost connection waits for the network; a duplicate answer stops the upload; a first-answer shape log line; a panic is not shown as a cancel; redacted record `Debug`; "Gửi lại" seeds the E2EE chats and reports its outcome; the X only while cancellable; byte-exact progress.
+
+Where the result differs from the plan above:
+- **Upload plan location.** The core does not carry an `UploadPlan` in `Effect::MediaUploadFile`. It passes only `chunk_size` (from `UploadSettings`); the FFI builds `UploadPlan::official` for the file size. The host calls `CoreHttp.upload_file_chunked` from Swift instead of the core runner running the loop, so the recorded cases keep the same `upload_file` host seam (the chunk size is not traced).
+- **No `send_files_big` recorded case.** The 300 MB default, the "1 GB" label and the paid multi-site cap are covered by reducer unit tests (`send_files_limit_is_the_official_server_limit`, `upload_settings` tests). Only the inputs of `send_files_floor` / `send_files_validation` changed, plus their two text known-diffs.
+- **Progress.** No fake 7–10 % ramp at the start (`sendFileByChunkV2`); the bar shows acknowledged bytes from 0.
+- **Failover on timeout.** A chunk that times out is tried on each backup `file` host by `olaz-net` failover before it fails (up to 60 s per host); the official client posts to one file domain.
+- **Concurrency.** The 12-chunk window is per upload, not shared by every upload as `ie40`'s queue is. `send_files` uploads one file at a time per op, so this differs only when several sends run at once.
+- **Lost connection.** The official client waits for the network without a limit while disconnected (`pushWaitNetwork`). Olaz waits for the WebSocket to authenticate again for up to 300 s, at most 5 times per chunk, then retries the same chunk (10 s after a reconnect, 20 s if the network looked up); acknowledged chunks are not resent within the attempt. Resume across attempts (the official per checksum + clientId cache, kept 30 min) is not implemented: a failed upload starts again from chunk 1. Follow-up.
+- **`file_done` wait.** `olaz-ws` did not change: the core's driver already takes the caller's timeout. Swift answers the waits through `UploadWaiter`; a wait that ends early (no live socket) still lasts until its deadline, so the replays keep their official times.
+- **Chunk size outside `send_files`.** The video-to-file fallbacks and the self-test probe use the official default 256000; no core value reaches them.
+- **Cancelled rows** (`cancelled_uploads`) live for the session only; they are not persisted.
+- **Multi-site** is not implemented (server-gated, off for the user's account).
+
