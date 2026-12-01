@@ -3876,7 +3876,7 @@ mod tests {
         );
     }
 
-    /// Live 01/12: a 1.5 GB `.mov` dropped on a chat went to `video/file/upload` and the server
+    /// Live 01/12: a `.mov` over 1 GB dropped on a chat went to `video/file/upload` and the server
     /// refused every chunk. The official client runs `_checkValidFile(e, !0)` on every dropped or
     /// picked file before any upload (`_uploadDragFile` char@5023747, photo picker char@4975994),
     /// videos and photos included: the same limit and text as a file, and nothing is read,

@@ -62,8 +62,8 @@ internal final class MediaHostIOState: Sendable {
     }
 
     /// The staged photo or video bytes, read from disk on first use: the probe only measures the
-    /// file, so an over-limit one is refused before anything is read (live 01/12: a 1.5 GB `.mov`
-    /// was read into memory first). Nil when nothing is staged for `opId`.
+    /// file, so an over-limit one is refused before anything is read (live 01/12: a `.mov` over
+    /// 1 GB was read into memory first). Nil when nothing is staged for `opId`.
     func loadedData(for opId: UInt64) throws -> Data? {
         guard let entry = entry(for: opId) else { return nil }
         if !entry.data.isEmpty { return entry.data }

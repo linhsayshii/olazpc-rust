@@ -85,7 +85,7 @@ import Testing
         await engine.hostMediaReleaseOutgoingFile(opId: 9_020)
     }
 
-    /// Live 01/12: a 1.5 GB `.mov` dropped on a chat was read into memory before the core could
+    /// Live 01/12: a `.mov` over 1 GB dropped on a chat was read into memory before the core could
     /// refuse it. A photo or video is measured, not read; its bytes load when they are used.
     @Test func mediaModeMeasuresAPhotoOrVideoWithoutReadingIt() async throws {
         let dir = FileManager.default.temporaryDirectory
