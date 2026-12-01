@@ -119,7 +119,19 @@ impl GcmStream {
         self.cipher.apply_keystream(chunk);
     }
 
-    fn verify(mut self, tag: &[u8]) -> bool {
+    /// Encrypts `chunk` in place and feeds the resulting ciphertext to GHASH.
+    fn encrypt(&mut self, chunk: &mut [u8]) {
+        self.cipher.apply_keystream(chunk);
+        self.length += chunk.len() as u64;
+        self.pending.extend_from_slice(chunk);
+        let whole = self.pending.len() - self.pending.len() % 16;
+        if whole > 0 {
+            self.ghash.update_padded(&self.pending[..whole]);
+            self.pending.drain(..whole);
+        }
+    }
+
+    fn tag(mut self) -> [u8; 16] {
         if !self.pending.is_empty() {
             self.ghash.update_padded(&self.pending);
         }
@@ -127,12 +139,62 @@ impl GcmStream {
         lengths[8..].copy_from_slice(&self.length.wrapping_mul(8).to_be_bytes());
         self.ghash.update_padded(&lengths);
         let digest: [u8; 16] = self.ghash.finalize().into();
+        let mut tag = [0_u8; 16];
+        for i in 0..16 {
+            tag[i] = digest[i] ^ self.tag_mask[i];
+        }
+        tag
+    }
+
+    fn verify(self, tag: &[u8]) -> bool {
+        let computed = self.tag();
         let mut difference = 0_u8;
         for i in 0..16 {
-            difference |= (digest[i] ^ self.tag_mask[i]) ^ tag[i];
+            difference |= computed[i] ^ tag[i];
         }
         difference == 0
     }
+}
+
+/// Streaming AES-256-GCM encryption with a 96-bit IV and empty AAD (ADR-035, big E2EE files).
+///
+/// The official client encrypts a file as one LINEAR GCM stream while reading it part by part and
+/// takes the tag after the last part (`0iyf._readChunksArrayObject`, `vPsb.generateAesKey`
+/// @19485279). Chunks must be passed in file order; ciphertext has the plaintext length.
+pub struct GcmEncryptStream {
+    inner: GcmStream,
+}
+
+impl GcmEncryptStream {
+    /// # Errors
+    /// Never for a 32-byte key and 12-byte IV; kept fallible like the decrypt side.
+    pub fn new(key: &[u8; 32], iv: &[u8; 12]) -> Result<Self, DecryptError> {
+        Ok(Self {
+            inner: GcmStream::new(key, iv)?,
+        })
+    }
+
+    /// Encrypts the next chunk of the file in place.
+    pub fn update(&mut self, chunk: &mut [u8]) {
+        self.inner.encrypt(chunk);
+    }
+
+    /// The 16-byte tag over everything passed to [`Self::update`].
+    #[must_use]
+    pub fn finish(self) -> [u8; 16] {
+        self.inner.tag()
+    }
+}
+
+/// The `e2esession` token of a LINEAR GCM upload: `key(32) + iv(12) + tag(16)`
+/// (`vPsb.generateBase64AesKey` @19482731, before base64).
+#[must_use]
+pub fn e2ee_session_token(key: &[u8; 32], iv: &[u8; 12], tag: &[u8; 16]) -> Vec<u8> {
+    let mut token = Vec::with_capacity(60);
+    token.extend_from_slice(key);
+    token.extend_from_slice(iv);
+    token.extend_from_slice(tag);
+    token
 }
 
 impl SecureSpec {
@@ -488,5 +550,51 @@ mod tests {
         (0..s.len() / 2)
             .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn gcm_encrypt_stream_matches_one_shot_for_uneven_chunks() {
+        let key = [7_u8; 32];
+        let iv = [9_u8; 12];
+        for len in [0_usize, 1, 15, 16, 17, 4096, 70_001] {
+            let plain = pattern(len);
+            let (one_shot, token) = encrypt_e2ee_file(&plain, &key, &iv).unwrap();
+            let mut stream = GcmEncryptStream::new(&key, &iv).unwrap();
+            let mut out = Vec::new();
+            let mut rest = plain.as_slice();
+            let mut step = 1;
+            while !rest.is_empty() {
+                let n = step.min(rest.len());
+                let mut chunk = rest[..n].to_vec();
+                stream.update(&mut chunk);
+                out.extend_from_slice(&chunk);
+                rest = &rest[n..];
+                step = step * 3 + 5;
+            }
+            let tag = stream.finish();
+            assert_eq!(out, one_shot, "len {len}");
+            assert_eq!(e2ee_session_token(&key, &iv, &tag), token, "len {len}");
+        }
+    }
+
+    #[test]
+    fn gcm_encrypt_stream_output_decrypts_with_the_stream_decryptor() {
+        let key = [3_u8; 32];
+        let iv = [4_u8; 12];
+        let plain = pattern(300_000);
+        let mut stream = GcmEncryptStream::new(&key, &iv).unwrap();
+        let mut cipher = plain.clone();
+        for chunk in cipher.chunks_mut(65_536) {
+            stream.update(chunk);
+        }
+        let tag = stream.finish();
+        let dir = std::env::temp_dir().join(format!("olaz-gcm-enc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("c.bin");
+        let dst = dir.join("p.bin");
+        std::fs::write(&src, &cipher).unwrap();
+        gcm_spec(&key, &iv, &tag).decrypt_file(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), plain);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

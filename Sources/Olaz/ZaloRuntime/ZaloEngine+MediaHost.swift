@@ -29,6 +29,8 @@ internal final class MediaHostIOState: Sendable {
         var nextProgressToken: UInt64 = 1
         var nextResolveToken: UInt64 = 1
         var resolveFileProgress: [UInt64: @Sendable (Double) -> Void] = [:]
+        /// ADR-035: cancel handles of the file uploads in flight, by client id.
+        var uploadCancels: [String: MediaCancel] = [:]
     }
 
     private let inner = OSAllocatedUnfairLock(initialState: Inner())
@@ -59,6 +61,17 @@ internal final class MediaHostIOState: Sendable {
         inner.withLock { $0.stagedOutgoingFiles[opId] }
     }
 
+    /// The staged photo or video bytes, read from disk on first use: the probe only measures the
+    /// file, so an over-limit one is refused before anything is read (live 01/12: a `.mov` over
+    /// 1 GB was read into memory first). Nil when nothing is staged for `opId`.
+    func loadedData(for opId: UInt64) throws -> Data? {
+        guard let entry = entry(for: opId) else { return nil }
+        if !entry.data.isEmpty { return entry.data }
+        let data = try Data(contentsOf: entry.url)
+        updateData(data, for: opId)
+        return data
+    }
+
     func release(opId: UInt64) {
         let old: StagedOutgoingFile? = inner.withLock { st in
             st.stagedOutgoingFiles.removeValue(forKey: opId)
@@ -66,6 +79,23 @@ internal final class MediaHostIOState: Sendable {
         if let old, old.scoped {
             old.url.stopAccessingSecurityScopedResource()
         }
+    }
+
+    /// ADR-035: registers the cancel handle of the upload of `clientId`.
+    func registerUploadCancel(_ cancel: MediaCancel, clientId: String) {
+        inner.withLock { $0.uploadCancels[clientId] = cancel }
+    }
+
+    func unregisterUploadCancel(clientId: String) {
+        _ = inner.withLock { $0.uploadCancels.removeValue(forKey: clientId) }
+    }
+
+    /// Cancels the upload of `clientId`; false when none is in flight.
+    @discardableResult
+    func cancelUpload(clientId: String) -> Bool {
+        guard let cancel = inner.withLock({ $0.uploadCancels[clientId] }) else { return false }
+        cancel.cancel()
+        return true
     }
 
     func releaseAll() {
@@ -422,7 +452,30 @@ extension ZaloEngine {
         )
 
         if mode == "media" {
-            guard let raw = try? Data(contentsOf: url) else {
+            let utType = UTType(filenameExtension: url.pathExtension)
+            let isImage = utType?.conforms(to: .image) ?? false
+            let isVideo = !isImage && Self.isVideoURL(url)
+            if !isImage && !isVideo {
+                // ADR-035 review #12: a plain file goes up from disk (Rust reads it), so it is not
+                // read here; the core applies the size limit.
+                var isDir: ObjCBool = false
+                let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                return OutgoingFileProbeRecord(
+                    exists: exists,
+                    isDir: isDir.boolValue,
+                    readable: exists && !isDir.boolValue && FileManager.default.isReadableFile(atPath: url.path),
+                    size: Int64(size),
+                    mediaType: "file"
+                )
+            }
+            // A photo or video is measured, not read: the core applies the official limit first
+            // (`_checkValidFile`, live 01/12) and its bytes load when they are used.
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+                  !isDir.boolValue,
+                  FileManager.default.isReadableFile(atPath: url.path),
+                  let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
                 return OutgoingFileProbeRecord(
                     exists: false,
                     isDir: false,
@@ -431,17 +484,12 @@ extension ZaloEngine {
                     mediaType: nil
                 )
             }
-            let utType = UTType(filenameExtension: url.pathExtension)
-            let isImage = utType?.conforms(to: .image) ?? false
-            let isVideo = !isImage && Self.isVideoURL(url)
-            let mediaType = isImage ? "image" : (isVideo ? "video" : "file")
-            mediaHostIO.updateData(raw, for: opId)
             return OutgoingFileProbeRecord(
                 exists: true,
                 isDir: false,
                 readable: true,
-                size: Int64(raw.count),
-                mediaType: mediaType
+                size: Int64(size),
+                mediaType: isImage ? "image" : "video"
             )
         }
 
@@ -486,41 +534,13 @@ extension ZaloEngine {
                 mediaType: nil
             )
         }
-        let planLimit = await MainActor.run { self.cloud.plan?.fileLimit ?? 0 }
-        let maxBytes = max(planLimit, 100 * 1_048_576)
-        if maxBytes > 0 && size > maxBytes {
-            return OutgoingFileProbeRecord(
-                exists: true,
-                isDir: false,
-                readable: true,
-                size: size,
-                mediaType: nil
-            )
-        }
-        guard let raw = try? Data(contentsOf: url) else {
-            return OutgoingFileProbeRecord(
-                exists: true,
-                isDir: false,
-                readable: false,
-                size: size,
-                mediaType: nil
-            )
-        }
-        if raw.isEmpty {
-            return OutgoingFileProbeRecord(
-                exists: true,
-                isDir: false,
-                readable: true,
-                size: 0,
-                mediaType: nil
-            )
-        }
-        mediaHostIO.updateData(raw, for: opId)
+        // ADR-035: the file stays on disk (Rust reads it at upload time); the core owns the size
+        // limit (user-decisions item 27), so nothing is read here.
         return OutgoingFileProbeRecord(
             exists: true,
             isDir: false,
-            readable: true,
-            size: Int64(raw.count),
+            readable: FileManager.default.isReadableFile(atPath: url.path),
+            size: size,
             mediaType: nil
         )
     }
@@ -538,7 +558,7 @@ extension ZaloEngine {
         if let dims = await tryImageDimensionsHook(path: path, name: name, size: size) {
             return ImageDimensionsRecord(width: Int64(dims.width), height: Int64(dims.height))
         }
-        let data = mediaHostIO.entry(for: opId)?.data ?? Data()
+        let data = (try? mediaHostIO.loadedData(for: opId)) ?? Data()
         let dims = Self.computeImageDimensions(data)
         return ImageDimensionsRecord(width: Int64(dims.width), height: Int64(dims.height))
     }
@@ -590,8 +610,7 @@ extension ZaloEngine {
             ) {
                 res = hooked
             } else {
-                guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
-                let data = entry.data
+                guard let data = try mediaHostIO.loadedData(for: opId) else { throw MediaHostError.stagedFileMissing }
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEPhoto(
@@ -657,14 +676,15 @@ extension ZaloEngine {
             ) {
                 res = hooked
             } else {
-                guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
-                let data = entry.data
+                guard let entry = mediaHostIO.entry(for: opId),
+                      let data = try mediaHostIO.loadedData(for: opId) else { throw MediaHostError.stagedFileMissing }
                 let thumb = entry.videoThumbData
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEVideo(
                         convId: convId,
                         fileName: fileName,
+                        sourceURL: entry.url,
                         plaintextData: data,
                         thumbnailData: thumb,
                         durationMs: Int(durationMs),
@@ -678,6 +698,7 @@ extension ZaloEngine {
                     res = try await sessionClient.uploadAndSendVideo(
                         convId: convId,
                         fileName: fileName,
+                        sourceURL: entry.url,
                         data: data,
                         thumbnailData: thumb,
                         durationMs: Int(durationMs),
@@ -713,7 +734,8 @@ extension ZaloEngine {
         fileName: String,
         size: Int64,
         clientId: String?,
-        isE2ee: Bool
+        isE2ee: Bool,
+        chunkSize: Int64 = ZaloSessionClient.defaultChunkSize
     ) async -> UploadFileOutcomeRecord {
         do {
             let hasHook = await MainActor.run { self.uploadFileHostHandler != nil }
@@ -730,23 +752,37 @@ extension ZaloEngine {
             ) {
                 res = hooked
             } else {
+                // ADR-035: Rust reads the staged file from its path (security scope held by the
+                // staging entry until the op ends); no file bytes cross FFI.
                 guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
-                let data: Data
-                if !entry.data.isEmpty {
-                    data = entry.data
-                } else if let loaded = try? Data(contentsOf: entry.url) {
-                    data = loaded
-                } else {
-                    throw MediaHostError.stagedFileMissing
-                }
                 let cliInt = clientId.flatMap(Int64.init)
+                // ADR-035 D4: progress on the sending row and a cancel for its X button.
+                let cancel = MediaCancel()
+                let reporter = clientId.map { UploadProgressReporter(engine: self, clientId: $0) }
+                if let clientId {
+                    mediaHostIO.registerUploadCancel(cancel, clientId: clientId)
+                    await MainActor.run { _ = self.cancellableUploads.insert(clientId) }
+                }
+                defer {
+                    if let clientId {
+                        mediaHostIO.unregisterUploadCancel(clientId: clientId)
+                        Task { @MainActor in
+                            self.fileUploadProgress[clientId] = nil
+                            self.cancellableUploads.remove(clientId)
+                        }
+                    }
+                }
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEFile(
                         convId: convId,
+                        fileURL: entry.url,
                         fileName: fileName,
-                        plaintextData: data,
+                        size: size,
                         clientId: cliInt,
+                        chunkSize: chunkSize,
+                        progress: reporter,
+                        cancel: cancel,
                         e2eeManager: e2eeManager,
                         store: store,
                         webSocket: webSocket
@@ -754,14 +790,20 @@ extension ZaloEngine {
                 } else {
                     res = try await sessionClient.uploadAndSendFile(
                         convId: convId,
+                        fileURL: entry.url,
                         fileName: fileName,
-                        data: data,
+                        size: size,
                         clientId: cliInt,
+                        chunkSize: chunkSize,
+                        progress: reporter,
+                        cancel: cancel,
                         webSocket: webSocket
                     )
                 }
             }
             return .ok(url: res.url, msgId: res.msgId, cliMsgId: res.cliMsgId)
+        } catch is CancellationError {
+            return .cancelled
         } catch let sessionErr as ZaloSessionError {
             // The core writes the engine.log line for each failure below.
             return .sessionError(code: Int64(sessionErr.code), message: sessionErr.message)

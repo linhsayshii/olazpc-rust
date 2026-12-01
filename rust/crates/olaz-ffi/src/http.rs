@@ -141,6 +141,13 @@ pub struct CoreHttp {
     client: Arc<SessionClient<ReqwestTransport>>,
 }
 
+impl CoreHttp {
+    /// The session client (file uploads, ADR-035).
+    pub(crate) fn session_client(&self) -> &Arc<SessionClient<ReqwestTransport>> {
+        &self.client
+    }
+}
+
 #[uniffi::export]
 impl CoreHttp {
     #[uniffi::constructor]

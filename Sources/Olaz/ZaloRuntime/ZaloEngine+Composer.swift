@@ -284,6 +284,20 @@ extension ZaloEngine {
         guard let core = await ensureCoreEngine() else {
             return .failed(ComposerOutcome.genericFailure)
         }
+        await prepareCoreForFileSend(core, to: id)
+        let outcome = await core.sendFilesCore(
+            convId: id,
+            paths: urls.map(\.path),
+            nowMs: nowMs()
+        )
+        await waitForCoreMirrorDrain()
+        return ComposerOutcome(coreRecord: outcome)
+    }
+
+    /// Seeds the core before any file send to `id` ("Gửi lại" included, ADR-035 review #1): the E2EE
+    /// chats it decides encryption with (a chat may have become E2EE since the last send) and the
+    /// cloud plan seed.
+    func prepareCoreForFileSend(_ core: CoreEngine, to id: String) async {
         if !ZaloWireParser.isGroupId(id) {
             let loaded = await e2eeManager.hasLoadedPersistedThreads()
             let threads = e2eeManager.e2eeThreadIdsSync()
@@ -294,13 +308,6 @@ extension ZaloEngine {
         if let fileLimit = cloud.plan?.fileLimit {
             core.seedMediaCloudFileLimit(limit: fileLimit)
         }
-        let outcome = await core.sendFilesCore(
-            convId: id,
-            paths: urls.map(\.path),
-            nowMs: nowMs()
-        )
-        await waitForCoreMirrorDrain()
-        return ComposerOutcome(coreRecord: outcome)
     }
 
     nonisolated internal static func computeImageDimensions(_ data: Data) -> (width: Int, height: Int) {

@@ -74,6 +74,8 @@ pub enum DirtyKey {
     ComposerConfirm,
     // U15
     DownloadedFilePaths,
+    /// ADR-035: client ids of file uploads the user cancelled ("Đã hủy" rows).
+    CancelledUploads,
 }
 
 /// Set of keys dirtied by one `reduce` step.
@@ -160,6 +162,8 @@ pub struct CoreChanges {
     // U15
     /// Updated downloaded file path map (`downloadedFilePaths`).
     pub downloaded_file_paths: Option<BTreeMap<String, String>>,
+    /// ADR-035: client ids of the cancelled file uploads, sorted.
+    pub cancelled_upload_ids: Option<Vec<String>>,
 }
 
 impl fmt::Debug for CoreChanges {
@@ -231,6 +235,7 @@ struct DirtyBuffer {
     queued_composer_confirms: Option<Vec<ComposerConfirm>>,
     // U15
     downloaded_file_paths: Option<BTreeMap<String, String>>,
+    cancelled_upload_ids: Option<Vec<String>>,
     closed: bool,
 }
 
@@ -264,6 +269,7 @@ impl DirtyBuffer {
             || self.composer_confirm.is_some()
             || self.queued_composer_confirms.is_some()
             || self.downloaded_file_paths.is_some()
+            || self.cancelled_upload_ids.is_some()
     }
 }
 
@@ -442,6 +448,10 @@ impl ChangeHub {
                 DirtyKey::DownloadedFilePaths => {
                     buf.downloaded_file_paths = Some(state.media.downloaded_file_paths.clone());
                 }
+                DirtyKey::CancelledUploads => {
+                    buf.cancelled_upload_ids =
+                        Some(state.media.cancelled_uploads.keys().cloned().collect());
+                }
             }
             buf.dirty.insert(key);
         }
@@ -547,6 +557,7 @@ impl ChangeHub {
                             queued_composer_confirms: None,
                             // U15
                             downloaded_file_paths: None,
+                            cancelled_upload_ids: None,
                         });
                     }
                 }
@@ -631,6 +642,7 @@ impl ChangeHub {
                         queued_composer_confirms: buf.queued_composer_confirms.take(),
                         // U15
                         downloaded_file_paths: buf.downloaded_file_paths.take(),
+                        cancelled_upload_ids: buf.cancelled_upload_ids.take(),
                     });
                 }
                 if buf.closed {

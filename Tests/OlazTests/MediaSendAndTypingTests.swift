@@ -272,6 +272,7 @@ private func makeTinyVideoClip(
         let dmRes = try await client.uploadAndSendVideo(
             convId: "222333",
             fileName: "sample.mp4",
+            sourceURL: root.appendingPathComponent("unused.mp4"),
             data: videoBytes,
             thumbnailData: thumbBytes,
             durationMs: 3250,
@@ -301,6 +302,7 @@ private func makeTinyVideoClip(
         let grpRes = try await client.uploadAndSendVideo(
             convId: "g888999",
             fileName: "group.mov",
+            sourceURL: root.appendingPathComponent("unused.mp4"),
             data: Data(repeating: 0x3B, count: 4096),
             thumbnailData: thumbBytes,
             durationMs: 1200,
@@ -323,6 +325,7 @@ private func makeTinyVideoClip(
         let fallbackRes = try await client.uploadAndSendVideo(
             convId: "222333",
             fileName: "fallback.mp4",
+            sourceURL: root.appendingPathComponent("unused.mp4"),
             data: smallVideo,
             thumbnailData: thumbBytes,
             durationMs: 2000,
@@ -337,6 +340,172 @@ private func makeTinyVideoClip(
         #expect(JSONLossless.int64(asyncCall.payload.dict["fType"]) == 2)
         #expect(JSONLossless.string(asyncCall.payload.dict["checksum"]) == expectedMD5)
         #expect(JSONLossless.string(asyncCall.payload.dict["fileUrl"]) == "https://cdn.example/video_901234.mp4")
+    }
+
+    /// Live 01/12 (7d9483c): every `video/file/upload` chunk answered `error_code` 200 / 114 and the
+    /// video loop kept POSTing the next chunk (~590 requests in 3 min). A non-retryable chunk error
+    /// now ends the video upload at once (official `ie40`: only `in2_112` is retried, once), and the
+    /// send goes on to its existing file fallback.
+    @Test func videoChunkErrorsStopTheVideoUploadAtOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-video-abort-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let key = Data("0123456789abcdef".utf8)
+        let videoCode = OSAllocatedUnfairLock<Int>(initialState: 200)
+        let paths = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let server = try FakeZaloServer { req in
+            paths.withLock { $0.append(req.path) }
+            if req.path == "/api/message/video/file/upload" {
+                return .json(200, ["error_code": videoCode.withLock { $0 }, "error_message": "rejected"])
+            }
+            if req.path == "/api/message/asyncfile/upload" {
+                return .json(200, ["error_code": 0, "data": ["fileId": "80001", "finished": 1, "url": "https://cdn.example/v_as_file.mp4"]])
+            }
+            if req.path == "/api/message/asyncfile/msg" {
+                return .json(200, ["error_code": 0, "data": ["msgId": "55008888"]])
+            }
+            return .json(404, ["error_code": -1])
+        }
+        try await server.start()
+        defer { server.stop() }
+        let client = ZaloSessionClient(dataDirectory: root, useKeychain: false)
+        var account = ZaloLoginAccount()
+        account.userId = "100"
+        await client.updateCredentials(account: account, secretKey: key, zpwSek: "sek.1.2", domains: server.domains(for: ["file"]))
+
+        let video = Data(repeating: 0x2A, count: 3 * 1024 * 1024)
+        let source = root.appendingPathComponent("clip.mp4")
+        try video.write(to: source)
+        for (code, expectedPosts) in [(200, 1), (114, 1), (112, 2)] {
+            videoCode.withLock { $0 = code }
+            paths.withLock { $0.removeAll() }
+            let res = try await ZaloSessionClient.$uploadRetryDelays.withValue((server: .zero, network: .zero)) {
+                try await client.uploadAndSendVideo(
+                    convId: "222333",
+                    fileName: "clip.mp4",
+                    sourceURL: source,
+                    data: video,
+                    thumbnailData: Data(),
+                    durationMs: 1000,
+                    width: 640,
+                    height: 360
+                )
+            }
+            let seen = paths.withLock { $0 }
+            #expect(seen.filter { $0 == "/api/message/video/file/upload" }.count == expectedPosts, "code \(code)")
+            // The existing fallback still sends it, as a file.
+            #expect(res.msgId == "55008888", "code \(code)")
+        }
+    }
+
+    /// Same bug as the video loop: the plain photo loop (`try?` per chunk) POSTed every chunk after
+    /// a refusal. A non-retryable chunk error now ends the chunk upload at once (only `in2_112` is
+    /// retried, once), and the existing single-shot `/api/message/photo` fallback sends it.
+    @Test func photoChunkErrorsStopThePhotoUploadAtOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-photo-abort-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let key = Data("0123456789abcdef".utf8)
+        let photoCode = OSAllocatedUnfairLock<Int>(initialState: 200)
+        let paths = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let server = try FakeZaloServer { req in
+            paths.withLock { $0.append(req.path) }
+            if req.path == "/api/message/photo_original/upload" {
+                return .json(200, ["error_code": photoCode.withLock { $0 }, "error_message": "rejected"])
+            }
+            if req.path == "/api/message/photo" {
+                return .json(200, ["error_code": 0, "data": ["msgId": "55009999"]])
+            }
+            return .json(404, ["error_code": -1])
+        }
+        try await server.start()
+        defer { server.stop() }
+        let client = ZaloSessionClient(dataDirectory: root, useKeychain: false)
+        var account = ZaloLoginAccount()
+        account.userId = "100"
+        await client.updateCredentials(account: account, secretKey: key, zpwSek: "sek.1.2", domains: server.domains(for: ["file"]))
+
+        let photo = Data(repeating: 0x2A, count: 3 * 1024 * 1024)
+        for (code, expectedPosts) in [(200, 1), (114, 1), (112, 2)] {
+            photoCode.withLock { $0 = code }
+            paths.withLock { $0.removeAll() }
+            let res = try await ZaloSessionClient.$uploadRetryDelays.withValue((server: .zero, network: .zero)) {
+                try await client.uploadAndSendPhoto(convId: "222333", fileName: "scan.png", data: photo, width: 10, height: 10)
+            }
+            let seen = paths.withLock { $0 }
+            #expect(seen.filter { $0 == "/api/message/photo_original/upload" }.count == expectedPosts, "code \(code)")
+            #expect(seen.filter { $0 == "/api/message/photo" }.count == 1, "code \(code)")
+            #expect(res.msgId == "55009999", "code \(code)")
+        }
+    }
+
+    /// ADR-035: a file send runs the official `asyncfile` chunk loop in Rust (read from disk, parts,
+    /// `finished`), then `asyncfile/msg` with the MD5 of the plaintext.
+    @Test func fileSendUploadsChunksFromDiskThroughRustThenAsyncFileMsg() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-file-http-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let key = Data("0123456789abcdef".utf8)
+        struct Seen: @unchecked Sendable { let path: String; let query: String; let payload: ZaloJSONBox; let body: Data }
+        let captured = OSAllocatedUnfairLock<[Seen]>(initialState: [])
+        let server = try FakeZaloServer { req in
+            let box = ZaloJSONBox(req.decodeEncryptedParams(key: key) ?? [:])
+            captured.withLock { $0.append(Seen(path: req.path, query: req.query, payload: box, body: req.body)) }
+            if req.path == "/api/message/asyncfile/upload" {
+                let chunkId = JSONLossless.int64(box.dict["chunkId"]) ?? 0
+                let total = JSONLossless.int64(box.dict["totalChunk"]) ?? 0
+                if chunkId == total {
+                    return .json(200, ["error_code": 0, "data": [
+                        "fileId": "70001", "finished": 1, "url": "https://cdn.example/f_70001.bin",
+                    ]])
+                }
+                return .json(200, ["error_code": 0, "data": ["fileId": "70001"]])
+            }
+            if req.path == "/api/message/asyncfile/msg" {
+                return .json(200, ["error_code": 0, "data": ["msgId": "55007777"]])
+            }
+            return .json(404, ["error_code": -1])
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let client = ZaloSessionClient(dataDirectory: root, useKeychain: false)
+        var account = ZaloLoginAccount()
+        account.userId = "100"
+        await client.updateCredentials(account: account, secretKey: key, zpwSek: "sek.1.2", domains: server.domains(for: ["file"]))
+
+        let bytes = Data((0..<2_500).map { UInt8(($0 * 7) & 0xFF) })
+        let fileURL = root.appendingPathComponent("report.pdf")
+        try bytes.write(to: fileURL)
+        let res = try await client.uploadAndSendFile(
+            convId: "222333",
+            fileURL: fileURL,
+            fileName: "report.pdf",
+            size: Int64(bytes.count),
+            clientId: 5_000_000_000_123,
+            chunkSize: 1_000
+        )
+        #expect(res.msgId == "55007777")
+        #expect(res.url == "https://cdn.example/f_70001.bin")
+
+        let calls = captured.withLock { $0 }
+        let chunks = calls.filter { $0.path == "/api/message/asyncfile/upload" }
+        #expect(chunks.count == 3)
+        #expect(chunks.allSatisfy { $0.query.contains("type=2") })
+        #expect(Set(chunks.compactMap { JSONLossless.int64($0.payload.dict["chunkId"]) }) == [1, 2, 3])
+        #expect(chunks.allSatisfy { JSONLossless.int64($0.payload.dict["totalChunk"]) == 3 })
+        #expect(chunks.allSatisfy { JSONLossless.int64($0.payload.dict["totalSize"]) == 2_500 })
+        #expect(chunks.allSatisfy { $0.payload.dict["isE2EE"] == nil })
+        #expect(chunks.allSatisfy { JSONLossless.string($0.payload.dict["toid"]) == "222333" })
+        let msg = try #require(calls.first(where: { $0.path == "/api/message/asyncfile/msg" }))
+        let expectedMD5 = Insecure.MD5.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        #expect(JSONLossless.string(msg.payload.dict["checksum"]) == expectedMD5)
+        #expect(JSONLossless.int64(msg.payload.dict["fileId"]) == 70001)
+        #expect(JSONLossless.string(msg.payload.dict["fileUrl"]) == "https://cdn.example/f_70001.bin")
+        #expect(JSONLossless.int64(msg.payload.dict["totalSize"]) == 2_500)
     }
 
     @Test func videoUTTypeDetectionMetadataExtractionAndOptimisticMessage() async throws {
@@ -592,6 +761,55 @@ private func makeTinyVideoClip(
         #expect(observedPhotoIsE2EE == true)
         let msg = engine.messages[peerId]?.first(where: { $0.id == "99002" })
         #expect(msg?.isE2EE == true)
+
+        engine.stopCoreEngine()
+    }
+
+    /// Live 01/12: a `.mov` over 1 GB dropped on a chat went to `video/file/upload` with no message.
+    /// The official `_checkValidFile(e, !0)` refuses it before any upload with the size text; so
+    /// does `sendMedia`: nothing is measured or uploaded (sparse file, nothing written to disk).
+    @MainActor
+    @Test func sendMediaRefusesAnOverLimitVideoBeforeAnyUpload() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("olaz-media-too-big-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let uid = "2009903"
+        let peerId = "3009903"
+        try JSONSerialization.data(withJSONObject: ["plainAccount": ["userId": uid, "displayName": "Big Video User"]])
+            .write(to: dir.appendingPathComponent("native-session.json"))
+        let dbURL = dir
+            .appendingPathComponent("accounts", isDirectory: true)
+            .appendingPathComponent(uid, isDirectory: true)
+            .appendingPathComponent("history.sqlite3")
+        let seedStore = try ZaloSQLiteStore(path: dbURL.path)
+        try await seedStore.setPreferenceStrings(key: "e2eeThreadsV1", value: ["3009999"])
+
+        let clip = dir.appendingPathComponent("clip.mov")
+        FileManager.default.createFile(atPath: clip.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: clip)
+        try handle.truncate(atOffset: 1536 * 1_048_576)
+        try handle.close()
+
+        let engine = ZaloEngine(dataDirectory: dir, useKeychain: false)
+        var hostCalls: [String] = []
+        engine.videoMetadataHostHandler = { _ in
+            hostCalls.append("metadata")
+            return VideoMetadata(durationMs: 1000, width: 1, height: 1, thumbnailData: Data())
+        }
+        engine.uploadVideoHostHandler = { _ in
+            hostCalls.append("video")
+            throw URLError(.cannotConnectToHost)
+        }
+        engine.uploadFileHostHandler = { _ in
+            hostCalls.append("file")
+            throw URLError(.cannotConnectToHost)
+        }
+
+        let outcome = await engine.sendMedia([clip], to: peerId)
+        #expect(outcome == .failed("Không thể gửi file có kích thước vượt giới hạn 300 MB."))
+        #expect(hostCalls.isEmpty)
 
         engine.stopCoreEngine()
     }

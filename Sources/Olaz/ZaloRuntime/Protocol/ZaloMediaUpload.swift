@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 import OlazCore
+import os
 import UniformTypeIdentifiers
 
 /// Media uploads (photo, file, and their E2EE variants): host calls of `olaz-core` U15 (ADR-031). Swift keeps the bytes,
@@ -576,48 +577,32 @@ extension ZaloSessionClient {
         let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
         let cliInt = nextClientId()
         let cliId = "\(cliInt)"
-        let chunkSize = 1024 * 1024
-        let totalChunk = max(1, (data.count + chunkSize - 1) / chunkSize)
         let w = width > 0 ? width : 800
         let h = height > 0 ? height : 600
         let mime = Self.mimeType(forFileName: fileName)
         var uploadDataDict: [String: Any] = [:]
 
-        for chunkIndex in 0..<totalChunk {
-            let start = chunkIndex * chunkSize
-            let end = min(start + chunkSize, data.count)
-            let slice = data.subdata(in: start..<end)
-            var encPayload: [String: Any] = [
-                "totalChunk": totalChunk,
-                "fileName": fileName,
-                "clientId": cliInt,
-                "totalSize": data.count,
-                "imei": imei,
-                "isE2EE": 0,
-                "jxl": 0,
-                "chunkId": chunkIndex + 1
-            ]
-            if isGroup {
-                encPayload["grid"] = cleanId
-            } else {
-                encPayload["toid"] = cleanId
+        // A refused chunk ends the chunk upload at once (live 01/12: the earlier `try?` loop POSTed
+        // every chunk after a refusal); the single-shot `/api/message/photo` below then sends it.
+        try await uploadChunkedMultipartOrFallBack(
+            data: data,
+            makeSpec: { totalChunk, chunkId in
+                Self.buildPhotoChunkUploadSpec(
+                    convId: convId,
+                    fileName: fileName,
+                    totalChunk: totalChunk,
+                    chunkId: chunkId,
+                    totalSize: data.count,
+                    clientId: cliInt,
+                    imei: imei
+                )
+            },
+            onData: { d in
+                if !(JSONLossless.string(d["normalUrl"]).isEmpty && JSONLossless.string(d["hdUrl"]).isEmpty && JSONLossless.string(d["oriUrl"]).isEmpty) {
+                    uploadDataDict = d
+                }
             }
-            let uploadPath = isGroup ? "/api/group/photo_original/upload" : "/api/message/photo_original/upload"
-            let resp = try? await postMultipart(
-                service: "file",
-                path: uploadPath,
-                queryParams: ["type": isGroup ? "11" : "2"],
-                encryptedPayload: encPayload,
-                fieldName: "chunkContent",
-                fileName: fileName,
-                mimeType: mime,
-                chunkData: slice
-            )
-            if let d = resp?["data"] as? [String: Any],
-               !(JSONLossless.string(d["normalUrl"]).isEmpty && JSONLossless.string(d["hdUrl"]).isEmpty && JSONLossless.string(d["oriUrl"]).isEmpty) {
-                uploadDataDict = d
-            }
-        }
+        )
 
         let normalUrl = JSONLossless.string(uploadDataDict["normalUrl"] ?? uploadDataDict["hdUrl"] ?? uploadDataDict["oriUrl"])
         let hdUrl = JSONLossless.string(uploadDataDict["hdUrl"]).isEmpty ? normalUrl : JSONLossless.string(uploadDataDict["hdUrl"])
@@ -693,76 +678,69 @@ extension ZaloSessionClient {
         )
     }
 
-    private func uploadFileChunks(
+    // MARK: - Files (ADR-035: the official `asyncfile` chunk upload, run in Rust)
+
+    /// Official default chunk size (`Aoo2 getDefaultChunkSize` @3954684) for callers that have no
+    /// core-provided value (video fallback, probe). File sends take the core's server value.
+    static let defaultChunkSize: Int64 = 256_000
+
+    /// One upload through `CoreEngine.uploadFileChunked`: Rust reads the file at `fileURL` (and
+    /// encrypts it for E2EE), so no file bytes cross FFI. Writes one shape-only `upload:` line.
+    private func uploadChunked(
+        fileURL: URL,
         convId: String,
         fileName: String,
-        data: Data,
+        size: Int64,
         clientId: Int64,
         isE2EE: Bool,
+        chunkSize: Int64,
+        progress: MediaProgress?,
+        cancel: MediaCancel,
         webSocket: ZaloWebSocket?
-    ) async throws -> (fileId: String, fileUrl: String) {
-        let payloadData = Data(data)
-        let isGroup = ZaloWireParser.isGroupId(convId)
-        let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
-        let chunkSize = 1024 * 1024
-        let totalChunk = max(1, (payloadData.count + chunkSize - 1) / chunkSize)
-        let mime = Self.mimeType(forFileName: fileName)
-        var fileId = ""
-        var fileUrl = ""
-
-        for chunkIndex in 0..<totalChunk {
-            let start = chunkIndex * chunkSize
-            let end = min(start + chunkSize, payloadData.count)
-            let slice = payloadData.subdata(in: start..<end)
-            var encPayload: [String: Any] = [
-                "totalChunk": totalChunk,
-                "fileName": fileName,
-                "clientId": clientId,
-                "totalSize": payloadData.count,
-                "imei": imei,
-                "isE2EE": isE2EE ? 1 : 0,
-                "chunkId": chunkIndex + 1,
-            ]
-            if isGroup {
-                encPayload["grid"] = cleanId
-            } else {
-                encPayload["toid"] = cleanId
-            }
-            let uploadPath = isGroup ? "/api/group/asyncfile/upload" : "/api/message/asyncfile/upload"
-            let resp = try await postMultipart(
-                service: "file",
-                path: uploadPath,
-                queryParams: ["type": isGroup ? "11" : "2"],
-                encryptedPayload: encPayload,
-                fieldName: "chunkContent",
+    ) async throws -> ChunkedUploadRecord {
+        let uploadPath = ZaloWireParser.isGroupId(convId) ? "/api/group/asyncfile/upload" : "/api/message/asyncfile/upload"
+        guard let http = coreHttp() else { throw ZaloTransportError.notAuthenticated }
+        let started = Date()
+        let rec: ChunkedUploadRecord
+        do {
+            rec = try await http.uploadFileChunked(
+                path: fileURL.path,
+                convId: convId,
                 fileName: fileName,
-                mimeType: mime,
-                chunkData: slice
+                mimeType: Self.mimeType(forFileName: fileName),
+                size: size,
+                clientId: clientId,
+                isE2ee: isE2EE,
+                chunkSize: chunkSize,
+                progress: progress,
+                waiter: webSocket.map(WebSocketUploadWaiter.init),
+                cancel: cancel
             )
-            if let d = resp["data"] as? [String: Any] {
-                let fid = JSONLossless.string(d["fileId"])
-                let url = JSONLossless.string(d["fileUrl"] ?? d["url"])
-                if !fid.isEmpty { fileId = fid }
-                if !url.isEmpty { fileUrl = url }
-            }
+        } catch {
+            throw RustCore.mapError(error, path: uploadPath)
         }
-
-        if fileUrl.isEmpty, !fileId.isEmpty, let webSocket {
-            for _ in 0..<20 where !(await webSocket.isAuthed) {
-                try? await Task.sleep(for: .milliseconds(150))
-            }
-            if await webSocket.isAuthed {
-                fileUrl = await webSocket.waitForFileDone(fileId: fileId, timeoutSeconds: 15) ?? ""
-            }
-        }
-        return (fileId, fileUrl)
+        let secs = Int(Date().timeIntervalSince(started))
+        await EngineLog.shared.write(
+            "upload: file e2ee=\(isE2EE) size_mb=\(size / 1_048_576) chunk=\(chunkSize) parts=\(rec.parts) chunks=\(rec.chunks) retries=\(rec.retries) restarts=\(rec.restarts) replays=\(rec.replays) url_from=\(rec.urlFrom) secs=\(secs)"
+        )
+        return rec
     }
 
+    private static func isAuthUploadError(_ error: ZaloSessionError) -> Bool {
+        error.code == -108 || error.code == -104 || error.code == 401
+    }
+
+    /// Plain file send: Rust chunk upload, then `/api/{message,group}/asyncfile/msg`. A file of
+    /// 10 MB or less whose upload fails falls back to `sharefile_full` (unchanged Olaz behavior).
     func uploadAndSendFile(
         convId: String,
+        fileURL: URL,
         fileName: String,
-        data: Data,
+        size: Int64,
         clientId: Int64? = nil,
+        chunkSize: Int64 = ZaloSessionClient.defaultChunkSize,
+        progress: MediaProgress? = nil,
+        cancel: MediaCancel = MediaCancel(),
         webSocket: ZaloWebSocket? = nil
     ) async throws -> UploadedMediaResult {
         let isGroup = ZaloWireParser.isGroupId(convId)
@@ -771,28 +749,35 @@ extension ZaloSessionClient {
         let cliId = "\(cliInt)"
         let ext = URL(fileURLWithPath: fileName).pathExtension.lowercased()
         let mime = Self.mimeType(forFileName: fileName)
-        let checksum = Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()
 
         var fileId = ""
         var fileUrl = ""
+        var checksum = ""
         var capturedError: Error?
 
         do {
-            let uploaded = try await uploadFileChunks(
+            let uploaded = try await uploadChunked(
+                fileURL: fileURL,
                 convId: convId,
                 fileName: fileName,
-                data: data,
+                size: size,
                 clientId: cliInt,
                 isE2EE: false,
+                chunkSize: chunkSize,
+                progress: progress,
+                cancel: cancel,
                 webSocket: webSocket
             )
             fileId = uploaded.fileId
-            fileUrl = uploaded.fileUrl
+            fileUrl = uploaded.url
+            checksum = uploaded.md5Hex
         } catch let sessionErr as ZaloSessionError {
-            if sessionErr.code == -108 || sessionErr.code == -104 || sessionErr.code == 401 {
+            if Self.isAuthUploadError(sessionErr) {
                 throw sessionErr
             }
             capturedError = sessionErr
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             capturedError = error
         }
@@ -806,7 +791,7 @@ extension ZaloSessionClient {
                 fileUrl: fileUrl,
                 fileName: fileName,
                 ext: ext,
-                fileSize: data.count,
+                fileSize: Int(size),
                 checksum: checksum,
                 clientId: cliInt,
                 imei: imei
@@ -814,7 +799,7 @@ extension ZaloSessionClient {
             do {
                 sendResp = try await post(service: "file", path: msgSpec.path, encryptedPayload: msgSpec.payload)
             } catch let sessionErr as ZaloSessionError {
-                if sessionErr.code == -108 || sessionErr.code == -104 || sessionErr.code == 401 {
+                if Self.isAuthUploadError(sessionErr) {
                     throw sessionErr
                 }
                 capturedError = sessionErr
@@ -824,7 +809,7 @@ extension ZaloSessionClient {
         }
 
         if sendResp == nil {
-            if data.count <= 10 * 1024 * 1024 {
+            if size <= 10 * 1024 * 1024, let data = try? Data(contentsOf: fileURL) {
                 var shareBody: [String: Any] = ["clientId": cliId]
                 if isGroup { shareBody["grid"] = cleanId } else { shareBody["toid"] = cleanId }
                 let sharePath = isGroup ? "/api/group/sharefile_full" : "/api/message/sharefile_full"
@@ -857,11 +842,40 @@ extension ZaloSessionClient {
         )
     }
 
-    func uploadAndSendE2EEFile(
+    /// In-memory bytes (the self-test probe only): written to a temporary file, then sent as above.
+    /// Never used for E2EE (no plaintext temporary files there).
+    func uploadAndSendFile(
         convId: String,
         fileName: String,
-        plaintextData: Data,
+        data: Data,
         clientId: Int64? = nil,
+        webSocket: ZaloWebSocket? = nil
+    ) async throws -> UploadedMediaResult {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("olaz-upload-\(UUID().uuidString)", isDirectory: false)
+        try data.write(to: tmp, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        return try await uploadAndSendFile(
+            convId: convId,
+            fileURL: tmp,
+            fileName: fileName,
+            size: Int64(data.count),
+            clientId: clientId,
+            webSocket: webSocket
+        )
+    }
+
+    /// E2EE 1-1 file send: the file is encrypted while Rust reads it (one LINEAR AES-256-GCM
+    /// stream, tag after the last chunk), uploaded with `isE2EE: 1`, then sent as `16005`.
+    func uploadAndSendE2EEFile(
+        convId: String,
+        fileURL: URL,
+        fileName: String,
+        size: Int64,
+        clientId: Int64? = nil,
+        chunkSize: Int64 = ZaloSessionClient.defaultChunkSize,
+        progress: MediaProgress? = nil,
+        cancel: MediaCancel = MediaCancel(),
         e2eeManager: ZaloE2EEManager,
         store: ZaloSQLiteStore?,
         webSocket: ZaloWebSocket
@@ -882,31 +896,34 @@ extension ZaloSessionClient {
             throw ZaloSessionError(code: -1, message: "Chưa có phiên mã hóa đầu cuối với người nhận.", url: "/api/e2ee/pc/message/file")
         }
 
-        let encrypted = try SecureStream.encryptE2EEFile(plaintextData)
         let cliInt = clientId ?? nextClientId()
-        let uploaded = try await uploadFileChunks(
+        let uploaded = try await uploadChunked(
+            fileURL: fileURL,
             convId: convId,
             fileName: fileName,
-            data: encrypted.ciphertext,
+            size: size,
             clientId: cliInt,
             isE2EE: true,
+            chunkSize: chunkSize,
+            progress: progress,
+            cancel: cancel,
             webSocket: webSocket
         )
-        guard !uploaded.fileId.isEmpty, !uploaded.fileUrl.isEmpty else {
+        guard !uploaded.fileId.isEmpty, !uploaded.url.isEmpty, let token = uploaded.e2eeSession, token.count == 60 else {
             throw ZaloSessionError(code: -1, message: "Không nhận được liên kết tải tệp mã hóa.", url: "/api/message/asyncfile/upload")
         }
+        let sessionB64 = token.base64EncodedString()
 
         let ext = URL(fileURLWithPath: fileName).pathExtension.lowercased()
-        let checksum = Insecure.MD5.hash(data: plaintextData).map { String(format: "%02x", $0) }.joined()
         let fileMsgParams = Self.buildFileMsgParamsJSON(
-            md5Hex: checksum,
+            md5Hex: uploaded.md5Hex,
             fileExt: ext,
-            fileSize: Int64(plaintextData.count)
+            fileSize: size
         )
         let encryptedDevices = await e2eeManager.encryptFileMessage(
             peerUid: convId,
             myUid: myUid,
-            e2eSessionB64: encrypted.base64Session,
+            e2eSessionB64: sessionB64,
             fileMsgParamsJSON: fileMsgParams,
             fileName: fileName,
             store: store
@@ -925,7 +942,7 @@ extension ZaloSessionClient {
                 imei: imei,
                 registrationId: dev.registrationId,
                 senderIid: senderIid,
-                rawFileUrl: uploaded.fileUrl,
+                rawFileUrl: uploaded.url,
                 fileId: uploaded.fileId,
                 cipherSession: dev.ciphers[0],
                 cipherParams: dev.ciphers[2],
@@ -944,14 +961,50 @@ extension ZaloSessionClient {
             clientId: cliInt,
             listParams: listParams
         )
-        let sep = uploaded.fileUrl.contains("?") ? "&e2esession=" : "?e2esession="
+        let sep = uploaded.url.contains("?") ? "&e2esession=" : "?e2esession="
         return UploadedMediaResult(
-            url: "\(uploaded.fileUrl)\(sep)\(encrypted.base64Session)",
+            url: "\(uploaded.url)\(sep)\(sessionB64)",
             msgId: sendResult.msgId,
             cliMsgId: sendResult.cliMsgId,
             width: 0,
             height: 0
         )
     }
+}
 
+/// `file_done` waits for the Rust upload (ADR-035), answered by `ZaloWebSocket` (the core's socket
+/// when a core runs).
+final class WebSocketUploadWaiter: UploadWaiter, @unchecked Sendable {
+    private let webSocket: ZaloWebSocket
+    /// The first chunk answer's shape is logged once per process (ADR-035 review #4).
+    private static let loggedFirstAnswer = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+    init(_ webSocket: ZaloWebSocket) {
+        self.webSocket = webSocket
+    }
+
+    func waitFileDone(fileId: String, timeoutSecs: Double) async -> String? {
+        await webSocket.waitForFileDone(fileId: fileId, timeoutSeconds: timeoutSecs)
+    }
+
+    /// The official client waits for the network after a lost connection (`pushWaitNetwork`);
+    /// Olaz takes an authenticated WebSocket as the network being back (review #3).
+    func waitNetwork(timeoutSecs: Double) async -> NetworkWaitRecord {
+        if await webSocket.isAuthed { return .alreadyUp }
+        let deadline = Date().addingTimeInterval(timeoutSecs)
+        while Date() < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(1))
+            if await webSocket.isAuthed { return .restored }
+        }
+        return .timedOut
+    }
+
+    func firstAnswer(shape: String) {
+        let first = Self.loggedFirstAnswer.withLock { done -> Bool in
+            defer { done = true }
+            return !done
+        }
+        guard first else { return }
+        Task { @MainActor in EngineLog.shared.write("upload: first answer \(shape)") }
+    }
 }

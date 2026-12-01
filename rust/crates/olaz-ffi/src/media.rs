@@ -281,7 +281,7 @@ impl MediaCancel {
 }
 
 impl MediaCancel {
-    async fn cancelled(&self) {
+    pub(crate) async fn cancelled(&self) {
         let mut rx = self.tx.subscribe();
         let _ = rx.wait_for(|c| *c).await;
     }

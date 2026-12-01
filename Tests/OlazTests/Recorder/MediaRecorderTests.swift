@@ -269,7 +269,12 @@ final class MediaRecorderTests: XCTestCase {
                     ]
                 ),
                 server: [
-                    MessageRecorderHarness.loginInfoScript(uid: "2000201", displayName: "Media User 2"),
+                    MessageRecorderHarness.loginInfoScript(
+                        uid: "2000201",
+                        displayName: "Media User 2",
+                        // ADR-035: the send limit is the server's max_size_share_file_v3 (MB).
+                        settings: .object(["sharefile": .object(["max_size_share_file_v3": .int(200)])])
+                    ),
                     MessageRecorderHarness.profileMeScript(uid: "2000201", displayName: "Media User 2"),
                 ],
                 steps: [
@@ -332,7 +337,7 @@ final class MediaRecorderTests: XCTestCase {
                 ]
             ),
 
-            // 2b. send_files_floor: 100 MB floor applies when cloud.plan.fileLimit is lower (50 MB).
+            // 2b. send_files_floor: the server limit (100 MB) applies whatever cloud.plan.fileLimit says (50 MB).
             MediaRecorderHarness.ScenarioDef(
                 name: "send_files_floor",
                 seed: MessageRecorderHarness.readySessionSeed(
@@ -362,7 +367,11 @@ final class MediaRecorderTests: XCTestCase {
                     ]
                 ),
                 server: [
-                    MessageRecorderHarness.loginInfoScript(uid: "2000202", displayName: "Media User 2b"),
+                    MessageRecorderHarness.loginInfoScript(
+                        uid: "2000202",
+                        displayName: "Media User 2b",
+                        settings: .object(["sharefile": .object(["max_size_share_file_v3": .int(100)])])
+                    ),
                     MessageRecorderHarness.profileMeScript(uid: "2000202", displayName: "Media User 2b"),
                 ],
                 steps: [

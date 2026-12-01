@@ -33,5 +33,6 @@ pub use crate::naming::{
 };
 pub use crate::net::{MediaConfig, USER_AGENT};
 pub use crate::secure::{
-    Algorithm, DecryptError, GCM_ONE_SHOT_CAP, SecureChoice, SecureSpec, encrypt_e2ee_file,
+    Algorithm, DecryptError, GCM_ONE_SHOT_CAP, GcmEncryptStream, SecureChoice, SecureSpec,
+    e2ee_session_token, encrypt_e2ee_file,
 };

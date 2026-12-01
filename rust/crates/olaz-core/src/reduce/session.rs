@@ -9,6 +9,7 @@ use crate::reduce::{ReduceOutput, bootstrap, transport};
 use crate::state::{
     AttestFlags, CoreState, LoginState, LoginStep, PendingStore, Phase, Profile, SessionState,
 };
+use crate::upload_settings::UploadSettingsReport;
 
 /// Default Vietnamese display name when the server returns an empty string (Swift `applyAccountProfile`).
 pub const DEFAULT_DISPLAY_NAME: &str = "Người dùng Zalo";
@@ -324,6 +325,7 @@ pub fn reduce_session(state: &mut CoreState, input: Input, out: &mut ReduceOutpu
         }
 
         Input::ServerSettingsReceived { source, payload } => {
+            apply_upload_settings(&mut state.session, source, &payload, out);
             apply_server_settings(&mut state.session, source, &payload, out);
         }
 
@@ -575,6 +577,26 @@ fn apply_server_settings(
     }
 }
 
+/// ADR-035: merges the payload's upload settings and logs one shape-only line per distinct
+/// (source, settings) pair (numbers, booleans and key paths only).
+fn apply_upload_settings(
+    state: &mut SessionState,
+    source: ServerSettingsSource,
+    payload: &serde_json::Map<String, serde_json::Value>,
+    out: &mut ReduceOutput,
+) {
+    let source = match source {
+        ServerSettingsSource::ServerInfo => "server_info",
+        ServerSettingsSource::LoginInfo => "login_info",
+    };
+    let report = UploadSettingsReport::from_payload(payload);
+    state.upload_settings.apply(&report);
+    let line = report.engine_log_line(source);
+    if state.logged_upload_settings.insert(line.clone()) {
+        out.effects.push(Effect::EngineLog(line));
+    }
+}
+
 fn reset_session_fields(state: &mut SessionState) {
     state.boot_gen = state.boot_gen.saturating_add(1);
     state.pending_store = None;
@@ -584,6 +606,8 @@ fn reset_session_fields(state: &mut SessionState) {
     state.prefs.clear();
     state.attest_enforced = false;
     state.last_attest_flags = None;
+    state.logged_upload_settings.clear();
+    state.upload_settings = crate::upload_settings::UploadSettings::default();
 }
 
 fn apply_qr_failure(state: &mut SessionState, failure: SessionFailure, out: &mut ReduceOutput) {
@@ -962,6 +986,63 @@ mod tests {
         ));
     }
 
+    /// Effects other than the ADR-035 `upload settings:` diagnostic line.
+    fn non_upload(out: &ReduceOutput) -> Vec<&Effect> {
+        out.effects
+            .iter()
+            .filter(|e| !matches!(e, Effect::EngineLog(l) if l.starts_with("upload settings:")))
+            .collect()
+    }
+
+    #[test]
+    fn upload_settings_logged_once_per_distinct_line_even_without_attest() {
+        let mut state = CoreState::default();
+        let obj = |v: serde_json::Value| v.as_object().cloned().unwrap_or_default();
+        let upload_lines = |out: &ReduceOutput| -> Vec<String> {
+            out.effects
+                .iter()
+                .filter_map(|e| match e {
+                    Effect::EngineLog(l) if l.starts_with("upload settings:") => Some(l.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Attest learned first, so a later LoginInfo payload without attest hits the early return.
+        let _ = reduce(
+            &mut state,
+            Input::ServerSettingsReceived {
+                source: ServerSettingsSource::ServerInfo,
+                payload: obj(
+                    serde_json::json!({"setttings": {"features": {"attest": {"enable": 1}}}}),
+                ),
+            },
+        );
+        let login = obj(serde_json::json!({
+            "data": {"settings": {"sharefile": {"max_size_share_file_v3": 300}}}
+        }));
+        let out = reduce(
+            &mut state,
+            Input::ServerSettingsReceived {
+                source: ServerSettingsSource::LoginInfo,
+                payload: login.clone(),
+            },
+        );
+        let lines = upload_lines(&out);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("upload settings: source=login_info "));
+        assert!(lines[0].contains("max_size_share_file_v3=300@data.settings.sharefile"));
+        assert!(out.dirty.is_empty());
+        // Same payload again: deduplicated.
+        let out = reduce(
+            &mut state,
+            Input::ServerSettingsReceived {
+                source: ServerSettingsSource::LoginInfo,
+                payload: login,
+            },
+        );
+        assert!(upload_lines(&out).is_empty());
+    }
+
     #[test]
     fn attest_flags_absent_all_false_and_enforced_log_only_on_change() {
         let mut state = CoreState::default();
@@ -978,7 +1059,7 @@ mod tests {
         assert!(!state.session.attest_enforced);
         assert!(out.dirty.is_empty());
         assert!(matches!(
-            out.effects.as_slice(),
+            non_upload(&out).as_slice(),
             [Effect::EngineLog(msg)]
                 if msg == "attest: enable=false enable_on_login=false enforce=false enable_qos=false deactivated=false"
         ));
@@ -1006,7 +1087,7 @@ mod tests {
             },
         );
         assert!(!state.session.attest_enforced);
-        assert!(out.effects.is_empty());
+        assert!(non_upload(&out).is_empty());
         assert!(out.dirty.is_empty());
 
         // 3. Post-login settings enables enforce -> logs 5 booleans and sets attest_enforced = true.
@@ -1032,7 +1113,7 @@ mod tests {
         assert!(state.session.attest_enforced);
         assert!(out.dirty.contains(&DirtyKey::Session));
         assert!(matches!(
-            out.effects.as_slice(),
+            non_upload(&out).as_slice(),
             [Effect::EngineLog(msg)]
                 if msg == "attest: enable=true enable_on_login=true enforce=true enable_qos=false deactivated=false"
         ));
@@ -1046,7 +1127,7 @@ mod tests {
             },
         );
         assert!(state.session.attest_enforced);
-        assert!(out.effects.is_empty());
+        assert!(non_upload(&out).is_empty());
         assert!(out.dirty.is_empty());
 
         // 5. Same enforced flags repeated -> no duplicate log.
@@ -1070,6 +1151,6 @@ mod tests {
             },
         );
         assert!(state.session.attest_enforced);
-        assert!(out.effects.is_empty());
+        assert!(non_upload(&out).is_empty());
     }
 }

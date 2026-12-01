@@ -26,6 +26,7 @@ mod conversations;
 mod e2ee;
 mod error;
 mod features;
+mod file_upload;
 mod global_ids;
 mod group_polls;
 mod groups;
@@ -66,6 +67,11 @@ pub use features::{
     GifRow, PRIVACY_KEYS, QuickMessageRow, gif_data_shape, gif_send_request, group_note_payload,
     parse_gif_row, parse_gif_rows, parse_privacy_settings, parse_quick_messages, privacy_value,
     quick_message_payload, report_payload,
+};
+pub use file_upload::{
+    ChunkAck, NetworkWait, PartInfo, UploadError, UploadIo, UploadPlan, UploadStats, UploadTarget,
+    UploadedFile, UrlSource, answer_shape, build_chunk_request, parse_chunk_answer, plan_parts,
+    replay_delay, upload_file_chunked,
 };
 pub use messaging::{
     CallSpec, ReactionParams, ReactionRequestSpec, RecallParams, SendContactCardParams,

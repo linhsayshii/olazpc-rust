@@ -619,6 +619,10 @@ pub struct SessionState {
     pub(crate) pending_store: Option<PendingStore>,
     pub(crate) boot_ws_endpoints: Vec<String>,
     pub(crate) last_attest_flags: Option<AttestFlags>,
+    /// ADR-035 diagnostic: upload settings lines already logged this session (dedup only).
+    pub(crate) logged_upload_settings: BTreeSet<String>,
+    /// ADR-035: client defaults merged with the server upload settings of this session.
+    pub(crate) upload_settings: crate::upload_settings::UploadSettings,
 }
 
 impl SessionState {

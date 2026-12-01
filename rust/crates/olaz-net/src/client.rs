@@ -307,6 +307,58 @@ impl<T: Transport> SessionClient<T> {
         Err(last_error)
     }
 
+    /// `post_multipart` that returns the decrypted answer even when `error_code != 0` (an upload
+    /// chunk answered with inner `error_code` 1 still carries `data.fileId`, ADR-035), with a
+    /// per-request `timeout` (`None` = the default). Failover and winner memory as
+    /// [`Self::get_unchecked`].
+    pub async fn post_multipart_unchecked(
+        &self,
+        req: &ApiRequest,
+        part: &MultipartPart,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<Map<String, Value>, NetError> {
+        let suffix = multipart_suffix(req, self.secret_key().as_deref())?;
+        let boundary = new_multipart_boundary();
+        let body = multipart_body(&boundary, part);
+        let content_type = format!("multipart/form-data; boundary={boundary}");
+        let hosts = self.lock().domains.candidates(&req.service);
+        let mut last_error = NetError::InvalidUrl(req.service.clone());
+        for host in hosts {
+            let url = format!("{host}{suffix}");
+            let options = RequestOptions {
+                method: Method::Post,
+                url: url.clone(),
+                body: Some(body.clone()),
+                content_type: Some(content_type.clone()),
+                timeout,
+                extra_headers: Vec::new(),
+            };
+            let outcome = match self.raw_request(options).await {
+                Ok(o) => o,
+                Err(NetError::InvalidUrl(_)) => continue,
+                Err(e) if e.should_failover() => {
+                    last_error = e;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let key = self.secret_key();
+            match decode_response_unchecked(&outcome.response, key.as_deref(), true) {
+                Ok(result) => {
+                    if check_response_error(&result, &url_path(&url)).is_ok() {
+                        self.lock().domains.remember_winner(&req.service, &host);
+                    }
+                    return Ok(result);
+                }
+                Err(e) if e.should_failover() => {
+                    last_error = e;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last_error)
+    }
+
     /// Swift `post`: payload goes into a `params=` form body.
     pub async fn post(&self, req: &ApiRequest) -> Result<Map<String, Value>, NetError> {
         let (suffix, body) = post_suffix_and_body(req, self.secret_key().as_deref())?;

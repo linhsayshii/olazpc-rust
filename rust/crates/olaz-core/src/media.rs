@@ -23,9 +23,6 @@ pub const MEDIA_SETTLED_PRUNE_THRESHOLD: usize = 2000;
 /// Default maximum concurrent media resolutions (`MediaResolver(maxConcurrent: 3)`).
 pub const MEDIA_DEFAULT_MAX_CONCURRENT: usize = 3;
 
-/// Floor (100 MB) for outgoing file size validation (`ZaloEngine.sendFiles`).
-pub const OUTGOING_FILE_LIMIT_FLOOR_BYTES: i64 = 100 * 1_048_576;
-
 /// Kind of media requested from `resolve_media` (`MediaKind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MediaKind {
@@ -253,9 +250,14 @@ impl fmt::Debug for UploadedFileResult {
 /// Typed upload failure returned from `upload_file` (`ZaloSessionError` / `URLError` / other).
 #[derive(Clone, PartialEq, Eq)]
 pub enum UploadFileError {
-    Session { code: i64, message: String },
+    Session {
+        code: i64,
+        message: String,
+    },
     Network,
     Other(String),
+    /// ADR-035: the user cancelled the upload (official `cancelUpload`).
+    Cancelled,
 }
 
 impl fmt::Debug for UploadFileError {
@@ -268,6 +270,7 @@ impl fmt::Debug for UploadFileError {
                 .finish(),
             Self::Network => f.write_str("Network"),
             Self::Other(m) => f.debug_tuple("Other").field(&m.len()).finish(),
+            Self::Cancelled => f.write_str("Cancelled"),
         }
     }
 }
@@ -486,6 +489,21 @@ pub(crate) struct PendingSendFiles {
     pub current_file_name: String,
     pub current_size: i64,
     pub current_client_id: Option<String>,
+    /// ADR-035: a file of this op was cancelled by the user (no failure text for it).
+    pub cancelled_any: bool,
+}
+
+/// ADR-035: a file upload the user cancelled; its row stays as "Đã hủy" until "Gửi lại".
+#[derive(Clone, PartialEq, Eq)]
+pub struct CancelledUpload {
+    pub conv_id: String,
+    pub path: String,
+}
+
+impl fmt::Debug for CancelledUpload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CancelledUpload")
+    }
 }
 
 /// In-flight `resolve_file` operation.
@@ -506,7 +524,8 @@ pub struct MediaState {
     pub settled: HashMap<String, SettledMedia>,
     pub max_concurrent: usize,
     pub downloaded_file_paths: BTreeMap<String, String>,
-    /// Optional seeded cloud file limit (for tests/seeds before `cloud.snapshot.plan` is loaded).
+    /// Seeded cloud file limit, kept for the case snapshots (`cloud_file_limit`). Since ADR-035 the
+    /// send limit comes from the server upload settings, not from the cloud plan.
     pub seeded_cloud_file_limit: Option<i64>,
 
     pub(crate) running: usize,
@@ -517,6 +536,8 @@ pub struct MediaState {
 
     pub(crate) pending_send_media: HashMap<u64, PendingSendMedia>,
     pub(crate) pending_send_files: HashMap<u64, PendingSendFiles>,
+    /// ADR-035: cancelled file uploads by client id.
+    pub(crate) cancelled_uploads: BTreeMap<String, CancelledUpload>,
     pub(crate) pending_resolve_files: HashMap<u64, PendingResolveFile>,
     /// `ResolveMedia` host `request_token` -> actor `op_id`, while that op waits.
     pub(crate) resolve_tokens: HashMap<u64, u64>,
@@ -538,6 +559,7 @@ impl Default for MediaState {
             next_flight_id: 0,
             pending_send_media: HashMap::new(),
             pending_send_files: HashMap::new(),
+            cancelled_uploads: BTreeMap::new(),
             pending_resolve_files: HashMap::new(),
             resolve_tokens: HashMap::new(),
             cancelled_resolve_tokens: std::collections::VecDeque::new(),
@@ -562,15 +584,6 @@ impl MediaState {
     pub fn queued_count(&self) -> usize {
         self.queue.len()
     }
-
-    /// Effective outgoing file size limit in bytes (`max(cloud.plan?.fileLimit ?? 0, 100 MB)`).
-    #[must_use]
-    pub fn effective_file_limit(&self, cloud_plan_limit: Option<i64>) -> i64 {
-        cloud_plan_limit
-            .or(self.seeded_cloud_file_limit)
-            .unwrap_or(0)
-            .max(OUTGOING_FILE_LIMIT_FLOOR_BYTES)
-    }
 }
 
 impl fmt::Debug for MediaState {
@@ -583,6 +596,7 @@ impl fmt::Debug for MediaState {
             .field("downloaded_file_paths", &self.downloaded_file_paths.len())
             .field("pending_send_media", &self.pending_send_media.len())
             .field("pending_send_files", &self.pending_send_files.len())
+            .field("cancelled_uploads", &self.cancelled_uploads.len())
             .field("pending_resolve_files", &self.pending_resolve_files.len())
             .finish()
     }
@@ -631,8 +645,7 @@ pub fn validate_outgoing_file_probe(
         return Some(format!("Tệp {name} rỗng (0 byte) nên không thể gửi."));
     }
     if max_bytes > 0 && probe.size > max_bytes {
-        let limit_mb = (max_bytes / 1_048_576).max(1);
-        return Some(format!("Tệp {name} vượt quá giới hạn {limit_mb} MB."));
+        return Some(crate::upload_settings::file_too_large_text(max_bytes));
     }
     if !probe.readable {
         return Some(format!("Không đọc được tệp {name}."));
@@ -655,8 +668,12 @@ pub fn format_upload_file_error(file_name: &str, error: &UploadFileError) -> Str
         }
         UploadFileError::Network => UPLOAD_NETWORK_TEXT.to_owned(),
         UploadFileError::Other(_) => format!("Không thể gửi tệp {file_name}."),
+        UploadFileError::Cancelled => FILE_UPLOAD_CANCELLED_TEXT.to_owned(),
     }
 }
+
+/// `STR_CANCELLED` (lang-vi), the official cancelled file bubble.
+pub const FILE_UPLOAD_CANCELLED_TEXT: &str = "Đã hủy";
 
 const UPLOAD_SESSION_EXPIRED_TEXT: &str = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
 const UPLOAD_NETWORK_TEXT: &str = "Không có kết nối mạng. Vui lòng kiểm tra và thử lại.";
@@ -681,7 +698,7 @@ pub fn e2ee_media_failure_text(error: &UploadFileError) -> Option<String> {
             }
         }
         UploadFileError::Network => Some(UPLOAD_NETWORK_TEXT.to_owned()),
-        UploadFileError::Other(_) => None,
+        UploadFileError::Other(_) | UploadFileError::Cancelled => None,
     }
 }
 
@@ -1062,7 +1079,7 @@ mod tests {
         };
         assert_eq!(
             validate_outgoing_file_probe("huge.bin", &huge, 200 * 1_048_576).as_deref(),
-            Some("Tệp huge.bin vượt quá giới hạn 200 MB.")
+            Some("Không thể gửi file có kích thước vượt giới hạn 200 MB.")
         );
 
         let locked = OutgoingFileProbe {

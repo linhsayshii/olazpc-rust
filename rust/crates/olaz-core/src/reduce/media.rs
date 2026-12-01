@@ -32,6 +32,7 @@ pub const fn is_media_command(cmd: &Command) -> bool {
         cmd,
         Command::SendMedia { .. }
             | Command::SendFiles { .. }
+            | Command::ResendCancelledUpload { .. }
             | Command::ResolveMedia { .. }
             | Command::CancelMediaResolve { .. }
             | Command::ResolveFile { .. }
@@ -119,6 +120,10 @@ pub(crate) fn reset_media(state: &mut CoreState, out: &mut ReduceOutput) {
     if !state.media.downloaded_file_paths.is_empty() {
         state.media.downloaded_file_paths.clear();
         out.dirty.insert(DirtyKey::DownloadedFilePaths);
+    }
+    if !state.media.cancelled_uploads.is_empty() {
+        state.media.cancelled_uploads.clear();
+        out.dirty.insert(DirtyKey::CancelledUploads);
     }
 }
 
@@ -292,9 +297,7 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
             let Some(op_id) = op_id else {
                 return;
             };
-            let max_bytes = state
-                .media
-                .effective_file_limit(state.cloud.snapshot.plan.as_ref().map(|p| p.file_limit));
+            let max_bytes = outgoing_file_limit(state, &conv_id);
             let is_group = is_group_id(&conv_id);
             let needs_e2ee_load = !is_group && !state.send.e2ee_threads_loaded;
             let is_e2ee = if is_group {
@@ -318,6 +321,7 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                     current_file_name: String::new(),
                     current_size: 0,
                     current_client_id: None,
+                    cancelled_any: false,
                 },
             );
             if needs_e2ee_load {
@@ -455,6 +459,34 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
             complete_op(op_id, OpResult::Unit, false, out);
         }
 
+        Command::ResendCancelledUpload {
+            conv_id: _,
+            cli_id,
+            now_ms,
+        } => {
+            let Some(entry) = state.media.cancelled_uploads.remove(&cli_id) else {
+                complete_op(
+                    op_id,
+                    OpResult::ComposerOutcome(ComposerOutcome::Cancelled),
+                    false,
+                    out,
+                );
+                return;
+            };
+            out.dirty.insert(DirtyKey::CancelledUploads);
+            remove_optimistic_file(state, &entry.conv_id, &cli_id, out);
+            handle_command(
+                state,
+                op_id,
+                Command::SendFiles {
+                    conv_id: entry.conv_id,
+                    paths: vec![entry.path],
+                    now_ms,
+                },
+                out,
+            );
+        }
+
         Command::SeedMediaCloudFileLimit(limit) => {
             state.media.seeded_cloud_file_limit = limit;
             complete_op(op_id, OpResult::Unit, false, out);
@@ -470,6 +502,78 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
 }
 
 // MARK: - Outgoing send_media / send_files
+
+/// ADR-035 (user-decisions item 27): the official send limit from the server upload settings.
+/// Paid means the zCloud plan is `Paid` (`CloudConfigv2.isPaidUser` @18662975 treats the grace
+/// periods as not paid).
+fn outgoing_file_limit(state: &CoreState, conv_id: &str) -> i64 {
+    let (is_paid, multi_site) = limit_inputs(state, conv_id);
+    state
+        .session
+        .upload_settings
+        .file_size_limit(is_paid, multi_site)
+}
+
+/// `(paid, multi-site for this file)` of the limit formula.
+fn limit_inputs(state: &CoreState, conv_id: &str) -> (bool, bool) {
+    let is_paid = state
+        .cloud
+        .snapshot
+        .plan
+        .as_ref()
+        .is_some_and(|p| p.kind == crate::cloud::CloudPlanKind::Paid);
+    let is_my_cloud = state.session.self_conversation_id.as_deref() == Some(conv_id);
+    let multi_site = state
+        .session
+        .upload_settings
+        .uses_multi_site_for_file(is_my_cloud);
+    (is_paid, multi_site)
+}
+
+/// Why `validate_outgoing_file_probe` refused, in its order (for the log line only).
+fn refusal_reason(probe: &OutgoingFileProbe, max_bytes: i64) -> &'static str {
+    if probe.is_dir {
+        "dir"
+    } else if !probe.exists {
+        "missing"
+    } else if probe.size <= 0 {
+        "empty"
+    } else if max_bytes > 0 && probe.size > max_bytes {
+        "too_large"
+    } else {
+        "unreadable"
+    }
+}
+
+/// Live report 01/12: one shape-only line per refused outgoing file (sizes and settings, no name
+/// or path).
+fn refusal_log_line(
+    state: &CoreState,
+    send_path: &str,
+    conv_id: &str,
+    probe: &OutgoingFileProbe,
+    limit: i64,
+    reason: &str,
+) -> String {
+    const MIB: i64 = crate::upload_settings::ONE_MIB;
+    let (is_paid, multi_site) = limit_inputs(state, conv_id);
+    let s = &state.session.upload_settings;
+    format!(
+        "file refused: path={send_path} reason={reason} size_bytes={} size_mb={} limit_bytes={limit} \
+         limit_mb={} limit_from={} max_file_size_mb={} zcloud_mb={} paid={is_paid} \
+         multi_site={multi_site}",
+        probe.size,
+        probe.size / MIB,
+        limit / MIB,
+        if s.max_file_size_from_server {
+            "server"
+        } else {
+            "default"
+        },
+        s.max_file_size_mb,
+        s.multi_site.zcloud_upload_file_max_size / MIB,
+    )
+}
 
 fn my_session_uid(state: &CoreState) -> String {
     state
@@ -598,6 +702,14 @@ fn advance_send_files(state: &mut CoreState, op_id: u64, out: &mut ReduceOutput)
                 true,
                 out,
             );
+        } else if finished.last_failure.is_none() && finished.cancelled_any {
+            // ADR-035: a cancel is the user's choice; its row already says "Đã hủy".
+            complete_op(
+                Some(op_id),
+                OpResult::ComposerOutcome(ComposerOutcome::Cancelled),
+                false,
+                out,
+            );
         } else {
             complete_op(
                 Some(op_id),
@@ -635,6 +747,31 @@ fn on_outgoing_file_read(
     now_ms: i64,
     out: &mut ReduceOutput,
 ) {
+    let media_file_limit = state
+        .media
+        .pending_send_media
+        .get(&op_id)
+        .map(|p| (outgoing_file_limit(state, &p.conv_id), p.conv_id.clone()));
+    if let Some((limit, conv)) = &media_file_limit {
+        let refused = if !probe.exists || probe.is_dir || !probe.readable {
+            Some(refusal_reason(&probe, 0))
+        } else if *limit > 0 && probe.size > *limit {
+            Some("too_large")
+        } else {
+            None
+        };
+        if let Some(reason) = refused {
+            out.effects.push(Effect::EngineLog(refusal_log_line(
+                state,
+                "send_media",
+                conv,
+                &probe,
+                *limit,
+                reason,
+            )));
+        }
+    }
+    let media_file_limit = media_file_limit.map(|(limit, _)| limit);
     if let Some(pending) = state.media.pending_send_media.get_mut(&op_id) {
         if !probe.exists || probe.is_dir || !probe.readable {
             advance_send_media(state, op_id, out);
@@ -655,7 +792,13 @@ fn on_outgoing_file_read(
             (img, vid)
         };
 
-        if is_image {
+        if let Some(limit) = media_file_limit.filter(|&l| l > 0 && size > l) {
+            // The official `_checkValidFile(e, !0)` runs on every dropped or picked file before
+            // any upload, photos and videos included (`_uploadDragFile` char@5023747, photo
+            // picker char@4975994; ADR-035 review #12, live 01/12).
+            pending.last_failure = Some(crate::upload_settings::file_too_large_text(limit));
+            advance_send_media(state, op_id, out);
+        } else if is_image {
             out.effects.push(Effect::MediaImageDimensions {
                 op_id,
                 path,
@@ -677,19 +820,34 @@ fn on_outgoing_file_read(
                 size,
                 client_id: None,
                 is_e2ee,
+                chunk_size: state.session.upload_settings.chunk_size(),
             });
         }
         return;
     }
 
-    if let Some(pending) = state.media.pending_send_files.get_mut(&op_id) {
-        let name = pending.current_file_name.clone();
-        let max_bytes = pending.max_bytes;
-        if let Some(reason) = validate_outgoing_file_probe(&name, &probe, max_bytes) {
-            pending.last_failure = Some(reason);
-            advance_send_files(state, op_id, out);
-            return;
+    if let Some((name, max_bytes, conv)) = state
+        .media
+        .pending_send_files
+        .get(&op_id)
+        .map(|p| (p.current_file_name.clone(), p.max_bytes, p.conv_id.clone()))
+        && let Some(text) = validate_outgoing_file_probe(&name, &probe, max_bytes)
+    {
+        out.effects.push(Effect::EngineLog(refusal_log_line(
+            state,
+            "send_files",
+            &conv,
+            &probe,
+            max_bytes,
+            refusal_reason(&probe, max_bytes),
+        )));
+        if let Some(pending) = state.media.pending_send_files.get_mut(&op_id) {
+            pending.last_failure = Some(text);
         }
+        advance_send_files(state, op_id, out);
+        return;
+    }
+    if let Some(pending) = state.media.pending_send_files.get_mut(&op_id) {
         pending.current_size = probe.size;
         pending.now_ms = now_ms;
         out.effects.push(Effect::MediaAllocClientId { op_id });
@@ -915,6 +1073,7 @@ fn on_client_id_allocated(
         size: file_size,
         client_id: Some(cli_id),
         is_e2ee,
+        chunk_size: state.session.upload_settings.chunk_size(),
     });
 }
 
@@ -981,6 +1140,12 @@ fn on_upload_file_done(
         return;
     };
 
+    if matches!(result, Err(crate::media::UploadFileError::Cancelled)) {
+        mark_upload_cancelled(state, op_id, &conv_id, &cli_id, out);
+        advance_send_files(state, op_id, out);
+        return;
+    }
+
     match result {
         Ok(res) => {
             let effective_cli = if res.cli_msg_id.is_empty() {
@@ -1018,6 +1183,48 @@ fn on_upload_file_done(
         }
     }
     advance_send_files(state, op_id, out);
+}
+
+/// ADR-035 (official `Cancelled` file bubble @2237163): the row stays, marked failed, and the core
+/// keeps its path for "Gửi lại". No failure card or text.
+fn mark_upload_cancelled(
+    state: &mut CoreState,
+    op_id: u64,
+    conv_id: &str,
+    cli_id: &str,
+    out: &mut ReduceOutput,
+) {
+    let Some(pending) = state.media.pending_send_files.get_mut(&op_id) else {
+        return;
+    };
+    pending.cancelled_any = true;
+    let Some(path) = pending.paths.get(pending.idx.saturating_sub(1)).cloned() else {
+        return;
+    };
+    out.effects
+        .push(Effect::EngineLog("sendFiles cancelled".to_owned()));
+    if cli_id.is_empty() {
+        return;
+    }
+    let row = state.messages.windows.get(conv_id).and_then(|list| {
+        list.iter()
+            .find(|m| m.id == cli_id || m.client_id == cli_id)
+            .cloned()
+    });
+    if let Some(mut row) = row {
+        row.status = Status::Failed;
+        let snap = state.identity_snapshot();
+        state.messages.merge_message(row, None, &snap);
+        out.dirty.insert(DirtyKey::Messages);
+    }
+    state.media.cancelled_uploads.insert(
+        cli_id.to_owned(),
+        crate::media::CancelledUpload {
+            conv_id: conv_id.to_owned(),
+            path,
+        },
+    );
+    out.dirty.insert(DirtyKey::CancelledUploads);
 }
 
 fn remove_optimistic_file(
@@ -3434,19 +3641,19 @@ mod tests {
         );
     }
 
-    /// Live check 30/11: a large file was refused with "vượt quá giới hạn 100 MB.". Same rule as
-    /// old Swift `sendFiles` (beta.7.1): `max(cloud.plan.fileLimit, 100 MB)` over the plan the
-    /// bootstrap loads. A free plan (or none yet) stays at 100 MB; a paid plan's limit is used.
+    /// ADR-035 (user-decisions item 27): the official limit replaces Olaz's old
+    /// `max(cloud.plan.fileLimit, 100 MB)` (live check 30/11 refused 150 MB on a free plan).
+    /// Default 300 MB; the server's `max_size_share_file_v3` overrides; a paid plan reaches the
+    /// zCloud maximum only on the multi-site path; the refusal text is the official toast.
     #[test]
-    fn send_files_limit_follows_the_loaded_cloud_plan_like_old_swift() {
-        let big = 150 * 1_048_576;
-        let read_big = |op_id: u64| Input::MediaOutgoingFileRead {
+    fn send_files_limit_is_the_official_server_limit() {
+        let read = |op_id: u64, size: i64| Input::MediaOutgoingFileRead {
             op_id,
             probe: OutgoingFileProbe {
                 exists: true,
                 is_dir: false,
                 readable: true,
-                size: big,
+                size,
                 media_type: None,
             },
             now_ms: 1_700_000_090_000,
@@ -3459,31 +3666,610 @@ mod tests {
                 now_ms: 1_700_000_090_000,
             },
         };
+        let mib = 1_048_576_i64;
+        let settings = |state: &mut CoreState, payload: serde_json::Value| {
+            let _ = reduce(
+                state,
+                Input::ServerSettingsReceived {
+                    source: olaz_net::ServerSettingsSource::LoginInfo,
+                    payload: payload.as_object().cloned().unwrap_or_default(),
+                },
+            );
+        };
 
-        // No plan loaded yet, then the free plan: 100 MB.
+        // No server setting, free plan or none: 150 MB goes to the upload, 301 MB is refused.
         for plan in [None, Some(crate::cloud::CloudPlan::default_free(0))] {
             let mut state = CoreState::default();
             state.cloud.snapshot.plan = plan;
             let _ = reduce(&mut state, send(1000));
-            let out = reduce(&mut state, read_big(1000));
+            let out = reduce(&mut state, read(1000, 150 * mib));
+            assert!(matches!(
+                out.effects.as_slice(),
+                [Effect::MediaAllocClientId { op_id: 1000 }]
+            ));
+            let _ = reduce(&mut state, send(1001));
+            let out = reduce(&mut state, read(1001, 301 * mib));
             assert_eq!(
-                outcome_of(&out, 1000),
+                outcome_of(&out, 1001),
                 Some(ComposerOutcome::Failed(
-                    "Tệp big.zip vượt quá giới hạn 100 MB.".to_owned()
+                    "Không thể gửi file có kích thước vượt giới hạn 300 MB.".to_owned()
                 ))
             );
         }
 
-        // A paid plan with a 1 GB limit lets the same file through to the upload.
+        // The server limit applies whatever the cloud plan says.
         let mut state = CoreState::default();
         let mut paid = crate::cloud::CloudPlan::default_free(0);
+        paid.kind = crate::cloud::CloudPlanKind::Paid;
         paid.file_limit = 1_073_741_824;
         state.cloud.snapshot.plan = Some(paid);
-        let _ = reduce(&mut state, send(1001));
-        let out = reduce(&mut state, read_big(1001));
+        settings(
+            &mut state,
+            serde_json::json!({"data": {"settings": {"sharefile": {"max_size_share_file_v3": 100}}}}),
+        );
+        let _ = reduce(&mut state, send(1002));
+        let out = reduce(&mut state, read(1002, 150 * mib));
+        assert_eq!(
+            outcome_of(&out, 1002),
+            Some(ComposerOutcome::Failed(
+                "Không thể gửi file có kích thước vượt giới hạn 100 MB.".to_owned()
+            ))
+        );
+
+        // Paid on the multi-site path: the zCloud maximum (1 GB).
+        settings(
+            &mut state,
+            serde_json::json!({"data": {"settings": {"features": {"multi_site_upload": {"enable_multi_site_api": true}}}}}),
+        );
+        let _ = reduce(&mut state, send(1003));
+        let out = reduce(&mut state, read(1003, 1025 * mib));
+        assert_eq!(
+            outcome_of(&out, 1003),
+            Some(ComposerOutcome::Failed(
+                "Không thể gửi file có kích thước vượt giới hạn 1 GB.".to_owned()
+            ))
+        );
+        let _ = reduce(&mut state, send(1004));
+        let out = reduce(&mut state, read(1004, 900 * mib));
         assert!(matches!(
             out.effects.as_slice(),
-            [Effect::MediaAllocClientId { op_id: 1001 }]
+            [Effect::MediaAllocClientId { op_id: 1004 }]
         ));
+    }
+
+    /// ADR-035 D4 (official `Cancelled` bubble @2237163): a cancelled upload keeps its row as
+    /// failed, shows no failure text, and "Gửi lại" drops that row and sends the file again.
+    #[test]
+    fn cancelled_upload_keeps_the_row_and_resend_sends_the_file_again() {
+        let conv = "g3001020";
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2000,
+                cmd: Command::SendFiles {
+                    conv_id: conv.into(),
+                    paths: vec!["/tmp/big.zip".into()],
+                    now_ms: 1_700_000_100_000,
+                },
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 2000,
+                probe: OutgoingFileProbe {
+                    exists: true,
+                    is_dir: false,
+                    readable: true,
+                    size: 150 * 1_048_576,
+                    media_type: None,
+                },
+                now_ms: 1_700_000_100_000,
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaClientIdAllocated {
+                op_id: 2000,
+                client_id: 5_001_300_000_001,
+            },
+        );
+        let out = reduce(
+            &mut state,
+            Input::MediaUploadFileDone {
+                op_id: 2000,
+                result: Err(crate::media::UploadFileError::Cancelled),
+                now_ms: 1_700_000_100_500,
+            },
+        );
+        assert_eq!(outcome_of(&out, 2000), Some(ComposerOutcome::Cancelled));
+        assert_eq!(card_of(&out), None);
+        assert!(out.dirty.contains(&DirtyKey::CancelledUploads));
+        let row = state
+            .messages
+            .windows
+            .get(conv)
+            .and_then(|l| l.iter().find(|m| m.id == "5001300000001").cloned());
+        assert_eq!(row.map(|m| m.status), Some(Status::Failed));
+        assert!(state.media.cancelled_uploads.contains_key("5001300000001"));
+
+        let out = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2001,
+                cmd: Command::ResendCancelledUpload {
+                    conv_id: conv.into(),
+                    cli_id: "5001300000001".into(),
+                    now_ms: 1_700_000_200_000,
+                },
+            },
+        );
+        assert!(state.media.cancelled_uploads.is_empty());
+        assert!(
+            state
+                .messages
+                .windows
+                .get(conv)
+                .is_none_or(|l| l.iter().all(|m| m.id != "5001300000001"))
+        );
+        assert!(out.effects.iter().any(|e| matches!(
+            e,
+            Effect::MediaReadOutgoingFile { op_id: 2001, path, .. } if path == "/tmp/big.zip"
+        )));
+        // A second "Gửi lại" on the same row does nothing.
+        let out = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2002,
+                cmd: Command::ResendCancelledUpload {
+                    conv_id: conv.into(),
+                    cli_id: "5001300000001".into(),
+                    now_ms: 1_700_000_200_001,
+                },
+            },
+        );
+        assert_eq!(outcome_of(&out, 2002), Some(ComposerOutcome::Cancelled));
+    }
+
+    /// ADR-035 review #12: the official `checkValidFile` covers every file send, so a non-image,
+    /// non-video file sent through `send_media` gets the same limit and refusal text.
+    #[test]
+    fn send_media_file_branch_applies_the_official_limit() {
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2100,
+                cmd: Command::SendMedia {
+                    conv_id: "g3001030".into(),
+                    paths: vec!["/tmp/huge.iso".into()],
+                    now_ms: 1_700_000_300_000,
+                },
+            },
+        );
+        let out = reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 2100,
+                probe: OutgoingFileProbe {
+                    exists: true,
+                    is_dir: false,
+                    readable: true,
+                    size: 301 * 1_048_576,
+                    media_type: Some("file".into()),
+                },
+                now_ms: 1_700_000_300_000,
+            },
+        );
+        assert!(
+            !out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::MediaUploadFile { .. })),
+            "nothing is uploaded"
+        );
+        assert_eq!(
+            outcome_of(&out, 2100),
+            Some(ComposerOutcome::Failed(
+                "Không thể gửi file có kích thước vượt giới hạn 300 MB.".to_owned()
+            ))
+        );
+    }
+
+    /// Live 01/12: a `.mov` over 1 GB dropped on a chat went to `video/file/upload` and the server
+    /// refused every chunk. The official client runs `_checkValidFile(e, !0)` on every dropped or
+    /// picked file before any upload (`_uploadDragFile` char@5023747, photo picker char@4975994),
+    /// videos and photos included: the same limit and text as a file, and nothing is read,
+    /// measured or uploaded.
+    #[test]
+    fn send_media_refuses_an_over_limit_video_or_photo_before_any_upload() {
+        let mb = 1_048_576_i64;
+        let live_login = serde_json::json!({
+            "error_code": 0,
+            "data": {"settings": {"sharefile": {"max_size_share_file_v3": 1024, "chunk_size_file": 256000}}}
+        });
+        for (op_id, path, media_type) in [
+            (2150_u64, "/tmp/clip.mov", Some("video")),
+            (2151, "/tmp/clip.mp4", None),
+            (2152, "/tmp/scan.png", Some("image")),
+        ] {
+            let mut state = CoreState::default();
+            let _ = reduce(
+                &mut state,
+                Input::ServerSettingsReceived {
+                    source: olaz_net::ServerSettingsSource::LoginInfo,
+                    payload: live_login.as_object().cloned().unwrap_or_default(),
+                },
+            );
+            // A loaded list (another chat is E2EE), so this 1-1 send reads at once.
+            let _ = reduce(
+                &mut state,
+                Input::Command(Command::SetE2eeThreads(
+                    std::iter::once("3009999".to_owned()).collect(),
+                )),
+            );
+            let _ = reduce(
+                &mut state,
+                Input::OpRequest {
+                    op_id,
+                    cmd: Command::SendMedia {
+                        conv_id: "3001060".into(),
+                        paths: vec![path.into()],
+                        now_ms: 1_700_000_500_000,
+                    },
+                },
+            );
+            let out = reduce(
+                &mut state,
+                Input::MediaOutgoingFileRead {
+                    op_id,
+                    probe: OutgoingFileProbe {
+                        exists: true,
+                        is_dir: false,
+                        readable: true,
+                        size: 1536 * mb,
+                        media_type: media_type.map(str::to_owned),
+                    },
+                    now_ms: 1_700_000_500_000,
+                },
+            );
+            assert!(
+                !out.effects.iter().any(|e| matches!(
+                    e,
+                    Effect::MediaVideoMetadata { .. }
+                        | Effect::MediaImageDimensions { .. }
+                        | Effect::MediaUploadFile { .. }
+                        | Effect::MediaUploadPhoto { .. }
+                        | Effect::MediaUploadVideo { .. }
+                )),
+                "{path}: nothing is measured or uploaded"
+            );
+            assert_eq!(
+                outcome_of(&out, op_id),
+                Some(ComposerOutcome::Failed(
+                    "Không thể gửi file có kích thước vượt giới hạn 1 GB.".to_owned()
+                )),
+                "{path}"
+            );
+            let logs: Vec<&String> = out
+                .effects
+                .iter()
+                .filter_map(|e| match e {
+                    Effect::EngineLog(line) if line.starts_with("file refused:") => Some(line),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(logs.len(), 1, "{path}: one refusal line");
+            assert!(logs[0].contains("reason=too_large"), "{}", logs[0]);
+            assert!(
+                !logs[0].contains("clip") && !logs[0].contains("scan"),
+                "{}",
+                logs[0]
+            );
+        }
+    }
+
+    /// ADR-035 review #1: "Gửi lại" decides E2EE when it resends. A file cancelled in a plain
+    /// 1-1 chat that has become E2EE since goes up encrypted (`is_e2ee: true`), never plaintext.
+    #[test]
+    fn resend_after_the_chat_became_e2ee_uploads_encrypted() {
+        let conv = "3001040";
+        let cli = "5001400000001";
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::Command(Command::SetE2eeThreads(std::collections::BTreeSet::new())),
+        );
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2200,
+                cmd: Command::SendFiles {
+                    conv_id: conv.into(),
+                    paths: vec!["/tmp/plan.pdf".into()],
+                    now_ms: 1_700_000_400_000,
+                },
+            },
+        );
+        let read = |op_id: u64| Input::MediaOutgoingFileRead {
+            op_id,
+            probe: OutgoingFileProbe {
+                exists: true,
+                is_dir: false,
+                readable: true,
+                size: 2048,
+                media_type: None,
+            },
+            now_ms: 1_700_000_400_000,
+        };
+        let _ = reduce(&mut state, read(2200));
+        let out = reduce(
+            &mut state,
+            Input::MediaClientIdAllocated {
+                op_id: 2200,
+                client_id: 5_001_400_000_001,
+            },
+        );
+        assert!(
+            out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::MediaUploadFile { is_e2ee: false, .. }))
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaUploadFileDone {
+                op_id: 2200,
+                result: Err(crate::media::UploadFileError::Cancelled),
+                now_ms: 1_700_000_400_100,
+            },
+        );
+
+        // The peer turns on E2EE; the host seeds the threads before "Gửi lại".
+        let _ = reduce(
+            &mut state,
+            Input::Command(Command::SetE2eeThreads(
+                std::iter::once(conv.to_owned()).collect(),
+            )),
+        );
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2201,
+                cmd: Command::ResendCancelledUpload {
+                    conv_id: conv.into(),
+                    cli_id: cli.into(),
+                    now_ms: 1_700_000_500_000,
+                },
+            },
+        );
+        let _ = reduce(&mut state, read(2201));
+        let out = reduce(
+            &mut state,
+            Input::MediaClientIdAllocated {
+                op_id: 2201,
+                client_id: 5_001_400_000_002,
+            },
+        );
+        assert!(
+            out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::MediaUploadFile { is_e2ee: true, .. })),
+            "{:?}",
+            out.effects
+        );
+    }
+
+    /// Live report 01/12: a ~400 MB drag-and-drop was refused with "… vượt giới hạn 1 GB." on an
+    /// account whose login settings are `sharefile.max_size_share_file_v3=1024`,
+    /// `chunk_size_file=256000`, no `multi_site_upload`. With those exact settings 400 MB must
+    /// pass on every send path, with or without a cloud plan.
+    #[test]
+    fn four_hundred_mb_passes_with_the_live_account_settings_on_every_path() {
+        let mb = 1_048_576_i64;
+        let live_login = serde_json::json!({
+            "error_code": 0,
+            "data": {"settings": {"sharefile": {"max_size_share_file_v3": 1024, "chunk_size_file": 256000}}}
+        });
+        let probe = |size: i64, media_type: Option<&str>| OutgoingFileProbe {
+            exists: true,
+            is_dir: false,
+            readable: true,
+            size,
+            media_type: media_type.map(str::to_owned),
+        };
+        for plan in [
+            None,
+            Some(crate::cloud::CloudPlan::default_free(0)),
+            Some({
+                let mut p = crate::cloud::CloudPlan::default_free(0);
+                p.kind = crate::cloud::CloudPlanKind::Paid;
+                p
+            }),
+        ] {
+            for conv in ["3001050", "g3001050"] {
+                let mut state = CoreState::default();
+                state.cloud.snapshot.plan = plan.clone();
+                let _ = reduce(
+                    &mut state,
+                    Input::Command(Command::SetE2eeThreads(std::collections::BTreeSet::new())),
+                );
+                let _ = reduce(
+                    &mut state,
+                    Input::ServerSettingsReceived {
+                        source: olaz_net::ServerSettingsSource::LoginInfo,
+                        payload: live_login.as_object().cloned().unwrap_or_default(),
+                    },
+                );
+                assert_eq!(state.session.upload_settings.max_file_size_mb, 1024);
+
+                // send_files (attach button and Finder drag-and-drop of a non-media file).
+                let _ = reduce(
+                    &mut state,
+                    Input::OpRequest {
+                        op_id: 2300,
+                        cmd: Command::SendFiles {
+                            conv_id: conv.into(),
+                            paths: vec!["/Users/x/Downloads/big.zip".into()],
+                            now_ms: 1_700_000_600_000,
+                        },
+                    },
+                );
+                let out = reduce(
+                    &mut state,
+                    Input::MediaOutgoingFileRead {
+                        op_id: 2300,
+                        probe: probe(400 * mb, None),
+                        now_ms: 1_700_000_600_000,
+                    },
+                );
+                assert!(
+                    matches!(
+                        out.effects.as_slice(),
+                        [Effect::MediaAllocClientId { op_id: 2300 }]
+                    ),
+                    "send_files {conv} {:?}: {:?}",
+                    plan.as_ref().map(|p| p.kind),
+                    outcome_of(&out, 2300)
+                );
+
+                // send_media's file branch ("Ảnh hoặc Video" picker with a plain file).
+                let _ = reduce(
+                    &mut state,
+                    Input::OpRequest {
+                        op_id: 2301,
+                        cmd: Command::SendMedia {
+                            conv_id: conv.into(),
+                            paths: vec!["/Users/x/Downloads/big.zip".into()],
+                            now_ms: 1_700_000_600_000,
+                        },
+                    },
+                );
+                let out = reduce(
+                    &mut state,
+                    Input::MediaOutgoingFileRead {
+                        op_id: 2301,
+                        probe: probe(400 * mb, Some("file")),
+                        now_ms: 1_700_000_600_000,
+                    },
+                );
+                assert!(
+                    out.effects
+                        .iter()
+                        .any(|e| matches!(e, Effect::MediaUploadFile { op_id: 2301, .. })),
+                    "send_media {conv}: {:?}",
+                    outcome_of(&out, 2301)
+                );
+            }
+        }
+    }
+
+    /// Live report 01/12: every refused outgoing file writes one shape-only line (path, reason,
+    /// sizes in bytes and MB, the limit and where it came from), so a refusal is diagnosable.
+    #[test]
+    fn every_refusal_writes_a_shape_only_log_line() {
+        let mb = 1_048_576_i64;
+        let refusal_lines = |out: &ReduceOutput| -> Vec<String> {
+            out.effects
+                .iter()
+                .filter_map(|e| match e {
+                    Effect::EngineLog(l) if l.starts_with("file refused:") => Some(l.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::ServerSettingsReceived {
+                source: olaz_net::ServerSettingsSource::LoginInfo,
+                payload: serde_json::json!({"data": {"settings": {"sharefile": {"max_size_share_file_v3": 1024}}}})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2400,
+                cmd: Command::SendFiles {
+                    conv_id: "g3001060".into(),
+                    paths: vec!["/tmp/a.bin".into(), "/tmp/folder".into()],
+                    now_ms: 1_700_000_700_000,
+                },
+            },
+        );
+        let out = reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 2400,
+                probe: OutgoingFileProbe {
+                    exists: true,
+                    is_dir: false,
+                    readable: true,
+                    size: 1100 * mb,
+                    media_type: None,
+                },
+                now_ms: 1_700_000_700_000,
+            },
+        );
+        assert_eq!(
+            refusal_lines(&out),
+            vec![
+                "file refused: path=send_files reason=too_large size_bytes=1153433600 size_mb=1100 \
+                 limit_bytes=1073741824 limit_mb=1024 limit_from=server max_file_size_mb=1024 \
+                 zcloud_mb=1024 paid=false multi_site=false"
+                    .to_owned()
+            ]
+        );
+        let out = reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 2400,
+                probe: OutgoingFileProbe {
+                    exists: true,
+                    is_dir: true,
+                    readable: false,
+                    size: 0,
+                    media_type: None,
+                },
+                now_ms: 1_700_000_700_000,
+            },
+        );
+        let lines = refusal_lines(&out);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("file refused: path=send_files reason=dir size_bytes=0 "));
+
+        // send_media's file branch, with the client default limit.
+        let mut state = CoreState::default();
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2401,
+                cmd: Command::SendMedia {
+                    conv_id: "g3001060".into(),
+                    paths: vec!["/tmp/b.iso".into()],
+                    now_ms: 1_700_000_700_000,
+                },
+            },
+        );
+        let out = reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 2401,
+                probe: OutgoingFileProbe {
+                    exists: true,
+                    is_dir: false,
+                    readable: true,
+                    size: 301 * mb,
+                    media_type: Some("file".into()),
+                },
+                now_ms: 1_700_000_700_000,
+            },
+        );
+        let lines = refusal_lines(&out);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("file refused: path=send_media reason=too_large "));
+        assert!(lines[0].contains(" limit_mb=300 limit_from=default "));
     }
 }
