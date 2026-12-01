@@ -969,3 +969,15 @@ Where the result differs from the plan above:
 - **Cancelled rows** (`cancelled_uploads`) live for the session only; they are not persisted.
 - **Multi-site** is not implemented (server-gated, off for the user's account).
 
+
+### Oversized videos (live 01/12)
+A 1.5 GB `.mov` dropped on a chat showed no message and set off hundreds of `video/file/upload` requests. Main (beta.9, c636bab) does the same.
+
+- **Root cause.** The Swift video chunk loop (`uploadChunkedMultipart`, 1 MiB chunks, U15) swallowed every non-auth chunk error and POSTed the next chunk. The server refused each one (`error_code` 200 / 114). `send_media` also had no size check for photos or videos, and the host read the whole video into memory before the core saw it.
+- **Official behavior.** Every dropped or picked file goes through `_checkValidFile(e, !0)` before any upload, videos included (`_uploadDragFile` char@5023747 with the check at char@5024653; `_uploadFileFromPaths` char@5008411). Over the limit, the toast "Không thể gửi file có kích thước vượt giới hạn {300 MB|1 GB}." shows and nothing is uploaded.
+- **Official video route.** A dropped non-photo goes `_uploadDrag` (char@5006178) → `_uploadDragFile` → `_sendMessage(…, MSG_FILE, …)`. The photo picker (char@4975994) accepts only `supportPhoto` = jpg, png, gif, jpeg, webp, jxl. `video/file/upload` (cmd 12058/12061, `getInfoUploadVideoFromData` char@4545827) is reached only from `uploadVideoMessage` (char@3563711) ← `sendVideoMessage` ← a forward "reupload" of an existing `MSG_VIDEO` (char@3569562). So the official client sends every local video as a file through `asyncfile`.
+- **What Olaz does now.**
+  - `send_media` applies the official limit to photos and videos as to files: the official text, one `file refused:` line, and no metadata, dimensions or upload effect.
+  - The host measures a photo or video (size from resource values) and loads its bytes only when the dimensions or the upload need them.
+  - The video chunk loop retries `in2_112` once after 10 s and a lost connection once after 20 s (official `ie40`). Any other chunk error ends the upload at once, with one shape-only `upload: chunked media stopped chunk=i/n error=… retried=…` line. The existing fallback then sends the video as a file through the Rust `asyncfile` loop (bounded, stops on the first refusal). That is the official route for a local video. A failure there ends the op through the core (`sendMedia failed:` line).
+- **Open.** Olaz still sends a local video as a video message (`video/file/upload` + forward) first, unlike the official client, which sends it as a file. Matching that would change how sent videos look (a file card, not a video bubble), so it is left to a decision.
