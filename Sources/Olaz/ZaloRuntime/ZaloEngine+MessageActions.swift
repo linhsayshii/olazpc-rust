@@ -187,15 +187,25 @@ extension ZaloEngine {
 
     func copyPhoto(conversationId: String, messageId: String, url: URL?) {
         Task {
-            guard let original = await photoOriginal(conversationId: conversationId, messageId: messageId, url: url),
-                  let image = NSImage(data: original.data) else {
+            guard let original = await photoOriginal(conversationId: conversationId, messageId: messageId, url: url) else {
+                CardActionCenter.shared.show("Không sao chép được hình ảnh. Hãy thử lại.", in: conversationId)
+                return
+            }
+            // Decode and encode a full-size photo off the main actor; only Sendable Data comes back.
+            let data = original.data
+            let encoded: (tiff: Data?, png: Data?)? = await Task.detached(priority: .userInitiated) {
+                guard let image = NSImage(data: data) else { return nil }
+                guard let tiff = image.tiffRepresentation else { return (tiff: nil, png: nil) }
+                return (tiff: tiff, png: NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+            }.value
+            guard let encoded else {
                 CardActionCenter.shared.show("Không sao chép được hình ảnh. Hãy thử lại.", in: conversationId)
                 return
             }
             let item = NSPasteboardItem()
-            if let tiff = image.tiffRepresentation {
+            if let tiff = encoded.tiff {
                 item.setData(tiff, forType: .tiff)
-                if let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                if let png = encoded.png {
                     item.setData(png, forType: .png)
                 }
             }

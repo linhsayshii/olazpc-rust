@@ -7,6 +7,13 @@ enum PerfSignposts {
     static let signposter = OSSignposter(subsystem: "app.olaz.mac", category: .pointsOfInterest)
 }
 
+/// Body evaluations of the chat frame. Tests read it: a new preview or unread count of the open chat changes on every
+/// message and must not re-run the frame (its toolbar, bars and composer).
+@MainActor
+enum ChatFrameBodyCounter {
+    static var chatView = 0
+}
+
 /// `--perf-probe <outdir>`: a scripted, repeatable measurement of the chat UI on the live session.
 /// (a) opens conversations one after another and times selection → first presented frame with the chat on screen;
 /// (b) scrolls the longest loaded chat at a steady speed and records every frame interval (hitches).
