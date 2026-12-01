@@ -1,4 +1,5 @@
 import Foundation
+import os
 import OlazCore
 
 // Friends, groups, friend requests, add friend — thin `@Observable` mirror over `olaz-core` (U9).
@@ -183,8 +184,18 @@ extension ZaloEngine {
 
     /// Lower-cased, diacritic-folded text (Vietnamese đ/Đ included) delegated to `olaz-core`.
     nonisolated static func contactFold(_ text: String) -> String {
-        contactFoldFfi(text: text)
+        if let known = contactFoldCache.withLock({ $0[text] }) { return known }
+        let folded = contactFoldFfi(text: text)
+        contactFoldCache.withLock { cache in
+            if cache.count >= 16_384 { cache.removeAll(keepingCapacity: true) }
+            cache[text] = folded
+        }
+        return folded
     }
+
+    /// Folded forms already computed. The search fields (friends, new group, Cloud) fold every name again on every
+    /// keystroke, one FFI call each for thousands of names; the fold depends on the text alone, so it is remembered.
+    nonisolated private static let contactFoldCache = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
 
     /// Name an @mention of `uid` shows (official `getMemberFriendlyName` -> `getDName`: alias, else the Zalo name);
     /// nil keeps the text as sent (me, everyone, or nobody known).

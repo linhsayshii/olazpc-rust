@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -12,13 +12,13 @@ use olaz_api::{PollState, ZaloApi};
 use olaz_net::{
     LoginAccount, SessionClient, SessionSnapshot as NetSessionSnapshot, Transport, ZaloDomains,
 };
-use olaz_store::{CloudMediaQuery, SaveOptions, Store};
+use olaz_store::{CloudMediaQuery, ReadOnlyStore, SaveOptions, Store};
 use olaz_wire::{ChatMessage, decode_stored_message, extract_profiles_map};
 use olaz_ws::{CryptoDecryptor, CursorMap, WsClient, WsConfig, WsHandle};
 use serde_json::{Map, Value};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, JoinSet};
 
 use crate::actions::swift_error_type_name;
 use crate::actor::{ActorSink, InFlightGuard};
@@ -5060,12 +5060,78 @@ fn unix_now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// Test hook run on the blocking pool right before a detached search read scans.
+type SearchReadGate = Arc<dyn Fn() + Send + Sync>;
+
+/// The store worker's own read-only connection for in-chat search, opened from the attached
+/// store's path. It belongs to one attached [`Store`] (compared by identity, so an account switch
+/// or a detach drops it at the next store job) and is never exported over FFI.
+struct SearchReader {
+    store: Weak<Mutex<Store>>,
+    /// `None` when the store has no file to read (in-memory) or the open failed: search then
+    /// keeps the awaited path through the store mutex.
+    reader: Option<Arc<Mutex<ReadOnlyStore>>>,
+}
+
+impl SearchReader {
+    fn belongs_to(&self, store: Option<&Arc<Mutex<Store>>>) -> bool {
+        store.is_some_and(|s| Weak::ptr_eq(&self.store, &Arc::downgrade(s)))
+    }
+
+    async fn open(store: &Arc<Mutex<Store>>, runtime: &Handle) -> Self {
+        let store_arc = Arc::clone(store);
+        let reader = runtime
+            .spawn_blocking(move || {
+                let path = store_arc
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .path()
+                    .to_owned();
+                if path.is_empty() {
+                    return None;
+                }
+                ReadOnlyStore::open(&path)
+            })
+            .await
+            .ok()
+            .flatten()
+            .map(|r| Arc::new(Mutex::new(r)));
+        Self {
+            store: Arc::downgrade(store),
+            reader,
+        }
+    }
+}
+
 async fn run_store_worker(
-    mut rx: mpsc::UnboundedReceiver<StoreJob>,
+    rx: mpsc::UnboundedReceiver<StoreJob>,
     shared_store: SharedStoreSlot,
     runtime: Handle,
 ) {
+    run_store_worker_with(rx, shared_store, runtime, None).await;
+}
+
+async fn run_store_worker_with(
+    mut rx: mpsc::UnboundedReceiver<StoreJob>,
+    shared_store: SharedStoreSlot,
+    runtime: Handle,
+    search_gate: Option<SearchReadGate>,
+) {
+    let mut search_reader: Option<SearchReader> = None;
+    // Search reads running on the dedicated reader; `Drain` waits for them.
+    let mut detached_reads: JoinSet<()> = JoinSet::new();
     while let Some(job) = rx.recv().await {
+        while detached_reads.try_join_next().is_some() {}
+        if search_reader.as_ref().is_some_and(|r| {
+            !r.belongs_to(
+                shared_store
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_ref(),
+            )
+        }) {
+            search_reader = None;
+        }
         match job {
             StoreJob::Op { op, sink, _guard } => {
                 let store_opt = shared_store
@@ -5180,6 +5246,51 @@ async fn run_store_worker(
                         limit,
                     } => {
                         let page_limit = usize::try_from(limit).unwrap_or(50);
+                        let reader = if let Some(store_arc) = store_opt.as_ref() {
+                            if search_reader.is_none() {
+                                search_reader = Some(SearchReader::open(store_arc, &runtime).await);
+                            }
+                            search_reader.as_ref().and_then(|r| r.reader.clone())
+                        } else {
+                            None
+                        };
+                        if let Some(reader) = reader {
+                            // Started only now, so every write queued before this op is committed
+                            // and in the reader's snapshot; later store jobs run while it scans.
+                            let gate = search_gate.clone();
+                            let blocking = runtime.clone();
+                            detached_reads.spawn_on(
+                                async move {
+                                    let rows = blocking
+                                        .spawn_blocking(move || {
+                                            if let Some(gate) = gate {
+                                                gate();
+                                            }
+                                            let reader = reader
+                                                .lock()
+                                                .unwrap_or_else(PoisonError::into_inner);
+                                            let cursor =
+                                                before.as_ref().map(|(ts, id)| (*ts, id.as_str()));
+                                            reader
+                                                .search_messages_page(
+                                                    &conv_id, &query, cursor, limit,
+                                                )
+                                                .unwrap_or_default()
+                                        })
+                                        .await
+                                        .unwrap_or_default();
+                                    sink.send(Input::SearchMessagesPageLoaded {
+                                        op_id,
+                                        rows,
+                                        page_limit,
+                                    });
+                                    // Released only after the input is queued: no idle gap.
+                                    drop(_guard);
+                                },
+                                &runtime,
+                            );
+                            continue;
+                        }
                         let rows = if let Some(store_arc) = store_opt {
                             runtime
                                 .spawn_blocking(move || {
@@ -6156,6 +6267,8 @@ async fn run_store_worker(
                 });
             }
             StoreJob::Drain(tx) => {
+                // Detached search reads are pending store work too: their inputs go out first.
+                while detached_reads.join_next().await.is_some() {}
                 let _ = tx.send(());
             }
         }
@@ -8329,5 +8442,300 @@ mod tests {
         );
 
         core.stop();
+    }
+
+    // ---- in-chat search on the store worker's dedicated reader ----
+
+    #[allow(clippy::expect_used)]
+    mod search_reader {
+        use super::*;
+
+        const SEARCH_WAIT: Duration = Duration::from_secs(60);
+
+        fn search_row(
+            conv_id: &str,
+            id: &str,
+            text: &str,
+            ts_ms: i64,
+        ) -> olaz_store::StoredMessage {
+            let raw = serde_json::json!({
+                "id": id, "clientId": format!("c_{id}"), "conversationId": conv_id,
+                "senderId": "111", "senderName": "A", "isMine": false,
+                "kind": {"type": "text"}, "text": text, "date": ts_ms, "status": "sent"
+            });
+            olaz_store::StoredMessage {
+                id: id.to_owned(),
+                conv_id: conv_id.to_owned(),
+                client_id: format!("c_{id}"),
+                sender_id: "111".to_owned(),
+                sender_name: "A".to_owned(),
+                text: text.to_owned(),
+                kind_tag: "text".to_owned(),
+                ts_ms,
+                status: "sent".to_owned(),
+                raw_json_data: raw.to_string().into_bytes(),
+                ..Default::default()
+            }
+        }
+
+        /// A file store with one conversation `big` of `rows` messages, none containing "zzqx".
+        fn big_conversation_store(dir: &std::path::Path, rows: i64) -> Arc<Mutex<Store>> {
+            let mut store = Store::open(dir.join("store.sqlite")).expect("open file store");
+            let batch: Vec<_> = (0..rows)
+                .map(|i| {
+                    search_row(
+                        "big",
+                        &format!("m{i:06}"),
+                        &format!("tin nhắn số {i} trong cuộc trò chuyện dài"),
+                        1_700_000_000_000 + i,
+                    )
+                })
+                .collect();
+            store.save_messages(&batch).expect("seed rows");
+            Arc::new(Mutex::new(store))
+        }
+
+        /// A gate the test opens by sending on the returned channel; counts how often it ran.
+        fn search_gate() -> (
+            std::sync::mpsc::Sender<()>,
+            SearchReadGate,
+            Arc<AtomicUsize>,
+        ) {
+            let (open_tx, open_rx) = std::sync::mpsc::channel::<()>();
+            let open_rx = Mutex::new(open_rx);
+            let calls = Arc::new(AtomicUsize::new(0));
+            let calls_in_gate = Arc::clone(&calls);
+            let gate: SearchReadGate = Arc::new(move || {
+                calls_in_gate.fetch_add(1, Ordering::SeqCst);
+                let _ = open_rx
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .recv();
+            });
+            (open_tx, gate, calls)
+        }
+
+        fn store_op(sink: &ActorSink, op: StoreOp) -> StoreJob {
+            StoreJob::Op {
+                op,
+                sink: sink.clone(),
+                _guard: sink.track(),
+            }
+        }
+
+        fn search_op(op_id: u64, conv_id: &str, query: &str, limit: i64) -> StoreOp {
+            StoreOp::SearchMessagesPage {
+                op_id,
+                conv_id: conv_id.to_owned(),
+                query: query.to_owned(),
+                before: None,
+                limit,
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn search_scan_does_not_hold_back_a_save_queued_behind_it() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let store = big_conversation_store(dir.path(), 40_000);
+            let slot: SharedStoreSlot = Arc::new(Mutex::new(Some(Arc::clone(&store))));
+            let (open_gate, gate, gate_calls) = search_gate();
+            let (tx, rx) = mpsc::unbounded_channel();
+            let worker = tokio::spawn(run_store_worker_with(
+                rx,
+                slot,
+                Handle::current(),
+                Some(gate),
+            ));
+            let (sink, mut inputs) = CoreHandle::detached_test_sink();
+
+            // Absent term: the scan walks every row of the conversation.
+            tx.send(store_op(&sink, search_op(7, "big", "zzqx", 1000)))
+                .expect("queue search");
+            tx.send(store_op(
+                &sink,
+                StoreOp::SaveMessages {
+                    rows: vec![search_row("big", "fresh", "vừa tới", 1_800_000_000_000)],
+                    preserve_existing_reactions: false,
+                },
+            ))
+            .expect("queue save");
+            tx.send(store_op(
+                &sink,
+                StoreOp::LoadOpenLocalMessages {
+                    open_seq: 1,
+                    conv_id: "big".to_owned(),
+                    limit: 1,
+                    op_id: Some(8),
+                },
+            ))
+            .expect("queue read-back");
+
+            // The save (read back by the next op) completes while the search is still held.
+            let first = tokio::time::timeout(SEARCH_WAIT, inputs.recv())
+                .await
+                .expect("first input in time")
+                .expect("first input");
+            let Input::OpenLocalMessagesLoaded { rows, op_id, .. } = first else {
+                panic!("the search finished before the save queued behind it");
+            };
+            assert_eq!(op_id, Some(8));
+            assert_eq!(rows.last().map(|r| r.id.as_str()), Some("fresh"));
+            assert!(inputs.try_recv().is_none(), "search must still be running");
+
+            let released = std::time::Instant::now();
+            open_gate.send(()).expect("open gate");
+            let second = tokio::time::timeout(SEARCH_WAIT, inputs.recv())
+                .await
+                .expect("search result in time")
+                .expect("search result");
+            let scan = released.elapsed();
+            let Input::SearchMessagesPageLoaded {
+                op_id,
+                rows,
+                page_limit,
+            } = second
+            else {
+                panic!("expected the search page");
+            };
+            assert_eq!((op_id, rows.len(), page_limit), (7, 0, 1000));
+            assert_eq!(gate_calls.load(Ordering::SeqCst), 1);
+            eprintln!("absent-term scan over 40000 rows: {scan:?}");
+            worker.abort();
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn drain_waits_for_a_detached_search_to_post_its_result() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let store = big_conversation_store(dir.path(), 2_000);
+            let slot: SharedStoreSlot = Arc::new(Mutex::new(Some(Arc::clone(&store))));
+            let (open_gate, gate, _) = search_gate();
+            let (tx, rx) = mpsc::unbounded_channel();
+            let worker = tokio::spawn(run_store_worker_with(
+                rx,
+                slot,
+                Handle::current(),
+                Some(gate),
+            ));
+            let (sink, mut inputs) = CoreHandle::detached_test_sink();
+
+            tx.send(store_op(&sink, search_op(9, "big", "số 1999", 50)))
+                .expect("queue search");
+            // `flush_store` is exactly this: a `Drain` job and its ack.
+            let (drained_tx, mut drained_rx) = oneshot::channel();
+            tx.send(StoreJob::Drain(drained_tx)).expect("queue drain");
+
+            assert!(
+                tokio::time::timeout(Duration::from_millis(300), &mut drained_rx)
+                    .await
+                    .is_err(),
+                "drain acked while a search read was still running"
+            );
+            assert!(inputs.try_recv().is_none());
+
+            open_gate.send(()).expect("open gate");
+            tokio::time::timeout(SEARCH_WAIT, drained_rx)
+                .await
+                .expect("drain in time")
+                .expect("drain ack");
+            // The result was posted before the drain acked.
+            let Some(Input::SearchMessagesPageLoaded { op_id, rows, .. }) = inputs.try_recv()
+            else {
+                panic!("drain acked before the search result was posted");
+            };
+            assert_eq!(op_id, 9);
+            assert_eq!(
+                rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+                ["m001999"]
+            );
+            worker.abort();
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn in_memory_store_search_keeps_the_awaited_path() {
+            let mut store = Store::open_in_memory().expect("in-memory store");
+            store
+                .save_messages(&[
+                    search_row("c", "a", "kim chỉ nam", 10),
+                    search_row("c", "b", "không khớp", 20),
+                    search_row("c", "d", "Kim loại", 30),
+                ])
+                .expect("seed rows");
+            let slot: SharedStoreSlot = Arc::new(Mutex::new(Some(Arc::new(Mutex::new(store)))));
+            let (_open_gate, gate, gate_calls) = search_gate();
+            let (tx, rx) = mpsc::unbounded_channel();
+            let worker = tokio::spawn(run_store_worker_with(
+                rx,
+                slot,
+                Handle::current(),
+                Some(gate),
+            ));
+            let (sink, mut inputs) = CoreHandle::detached_test_sink();
+
+            tx.send(store_op(&sink, search_op(3, "c", "kim", 50)))
+                .expect("queue search");
+            let Some(Input::SearchMessagesPageLoaded { op_id, rows, .. }) =
+                tokio::time::timeout(SEARCH_WAIT, inputs.recv())
+                    .await
+                    .expect("search result in time")
+            else {
+                panic!("expected the search page");
+            };
+            assert_eq!(op_id, 3);
+            assert_eq!(
+                rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+                ["d", "a"]
+            );
+            // No reader for an in-memory database: the gate on the detached path never ran.
+            assert_eq!(gate_calls.load(Ordering::SeqCst), 0);
+            worker.abort();
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn search_reader_follows_the_attached_store() {
+            let dir_a = tempfile::tempdir().expect("tempdir");
+            let dir_b = tempfile::tempdir().expect("tempdir");
+            let mut store_a = Store::open(dir_a.path().join("a.sqlite")).expect("store a");
+            store_a
+                .save_messages(&[search_row("c", "from_a", "chung", 10)])
+                .expect("seed a");
+            let mut store_b = Store::open(dir_b.path().join("b.sqlite")).expect("store b");
+            store_b
+                .save_messages(&[search_row("c", "from_b", "chung", 10)])
+                .expect("seed b");
+            let slot: SharedStoreSlot = Arc::new(Mutex::new(Some(Arc::new(Mutex::new(store_a)))));
+            let (open_gate, gate, gate_calls) = search_gate();
+            let (tx, rx) = mpsc::unbounded_channel();
+            let worker = tokio::spawn(run_store_worker_with(
+                rx,
+                Arc::clone(&slot),
+                Handle::current(),
+                Some(gate),
+            ));
+            let (sink, mut inputs) = CoreHandle::detached_test_sink();
+            let mut search = async |op_id: u64| {
+                tx.send(store_op(&sink, search_op(op_id, "c", "chung", 50)))
+                    .expect("queue search");
+                let _ = open_gate.send(());
+                match tokio::time::timeout(SEARCH_WAIT, inputs.recv())
+                    .await
+                    .expect("search result in time")
+                {
+                    Some(Input::SearchMessagesPageLoaded { rows, .. }) => {
+                        rows.into_iter().map(|r| r.id).collect::<Vec<_>>()
+                    }
+                    _ => panic!("expected the search page"),
+                }
+            };
+
+            assert_eq!(search(1).await, ["from_a"]);
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Arc::new(Mutex::new(store_b)));
+            assert_eq!(search(2).await, ["from_b"]);
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            assert_eq!(search(3).await, Vec::<String>::new());
+            // Both file stores were searched on the detached reader; the detached slot was not.
+            assert_eq!(gate_calls.load(Ordering::SeqCst), 2);
+            worker.abort();
+        }
     }
 }

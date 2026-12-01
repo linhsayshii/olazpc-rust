@@ -92,4 +92,125 @@ import Testing
         let last = try #require(list.offsetOnScreen(of: "r100"))
         #expect(last < 400 - 57 && last > 400 - 57 - 120)
     }
+
+    // MARK: A sent message taking its server id
+
+    private func mine(_ id: String, clientId: String, at seconds: Double, text: String = "Đã gửi nhé") -> ChatMessage {
+        var m = ChatMessage(
+            id: id, conversationId: "c1", senderId: "me", senderName: "Bạn", senderAvatar: nil, isMine: true, kind: .text,
+            text: text, date: Date(timeIntervalSince1970: seconds), status: .sent, quote: nil, reactions: [], isE2EE: false
+        )
+        m.clientId = clientId
+        return m
+    }
+
+    private func row(_ m: ChatMessage) -> ChatRow {
+        ChatRow(id: m.id, kind: .message(m, first: true, last: true, status: false))
+    }
+
+    /// Message rows read the engine and the shell from the environment.
+    private func messageEnvironment() throws -> (EnvironmentValues, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-chatlist-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var environment = EnvironmentValues()
+        environment[ZaloEngine.self] = ZaloEngine(dataDirectory: dir, useKeychain: false)
+        environment[ShellModel.self] = ShellModel()
+        return (environment, dir)
+    }
+
+    private func show(_ list: ChatListController, _ rows: [ChatRow], environment: EnvironmentValues) {
+        list.update(conversationId: "c1", rows: rows, isGroup: false, newestId: rows.last?.id, highlightedId: nil,
+                    loadingOlder: false, insets: EdgeInsets(), environment: environment)
+    }
+
+    /// The server acknowledges the newest message: its row keeps its host and its place, and the list is not rebuilt.
+    @Test func acknowledgedNewestRowKeepsItsHostAndPlace() throws {
+        let (environment, dir) = try messageEnvironment()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = makeList()
+        let sent = mine("900001", clientId: "900001", at: 100 * 86_400)
+        show(list, rows(1...60) + [row(sent)], environment: environment)
+        #expect(list.isAtBottom)
+        let host = try #require(list.hostViewForTesting(of: "900001"))
+        let before = try #require(list.offsetOnScreen(of: "900001"))
+        let applies = list.fullApplyCountForTesting
+
+        let acknowledged = mine("7000000000001", clientId: "900001", at: 100 * 86_400)
+        show(list, rows(1...60) + [row(acknowledged)], environment: environment)
+        #expect(list.fullApplyCountForTesting == applies)
+        #expect(list.hostViewForTesting(of: "7000000000001") === host)
+        #expect(list.hostViewForTesting(of: "900001") == nil)
+        #expect(list.offsetOnScreen(of: "900001") == nil)
+        let after = try #require(list.offsetOnScreen(of: "7000000000001"))
+        #expect(abs(after - before) < 0.5)
+        #expect(list.isAtBottom)
+    }
+
+    /// The acknowledged message is the first of its day: the day separator, named after it, is renamed with it.
+    @Test func acknowledgedFirstMessageOfADayRenamesItsSeparatorToo() throws {
+        let (environment, dir) = try messageEnvironment()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = makeList()
+        let day = Date(timeIntervalSince1970: 100 * 86_400)
+        let sent = mine("900002", clientId: "900002", at: 100 * 86_400)
+        show(list, rows(1...60) + [ChatRow(id: ChatRow.dayPrefix + "900002", kind: .day(day)), row(sent)], environment: environment)
+        let separator = try #require(list.offsetOnScreen(of: ChatRow.dayPrefix + "900002"))
+        let applies = list.fullApplyCountForTesting
+
+        let acknowledged = mine("7000000000002", clientId: "900002", at: 100 * 86_400)
+        show(list, rows(1...60) + [ChatRow(id: ChatRow.dayPrefix + "7000000000002", kind: .day(day)), row(acknowledged)],
+             environment: environment)
+        #expect(list.fullApplyCountForTesting == applies)
+        let renamed = try #require(list.offsetOnScreen(of: ChatRow.dayPrefix + "7000000000002"))
+        #expect(abs(renamed - separator) < 0.5)
+        #expect(list.offsetOnScreen(of: ChatRow.dayPrefix + "900002") == nil)
+        #expect(list.isAtBottom)
+    }
+
+    /// The acknowledged message also moves (the server's time put it after a message that arrived meanwhile): the list is
+    /// rebuilt, and the row still keeps its host under the new id.
+    @Test func acknowledgedRowThatMovesKeepsItsHost() throws {
+        let (environment, dir) = try messageEnvironment()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = makeList()
+        let sent = mine("900003", clientId: "900003", at: 100 * 86_400)
+        let other = mine("7000000000009", clientId: "900009", at: 100 * 86_400 + 1, text: "Tin khác")
+        show(list, rows(1...60) + [row(sent), row(other)], environment: environment)
+        let host = try #require(list.hostViewForTesting(of: "900003"))
+
+        let acknowledged = mine("7000000000010", clientId: "900003", at: 100 * 86_400 + 2)
+        show(list, rows(1...60) + [row(other), row(acknowledged)], environment: environment)
+        #expect(list.hostViewForTesting(of: "7000000000010") === host)
+        #expect(list.hostViewForTesting(of: "900003") == nil)
+        let first = try #require(list.offsetOnScreen(of: "7000000000009"))
+        let second = try #require(list.offsetOnScreen(of: "7000000000010"))
+        #expect(first < second)
+        #expect(list.isAtBottom)
+    }
+
+    /// A list that still holds the row under its client id is not a rename.
+    @Test func aRowKeptUnderItsClientIdIsNotRenamed() throws {
+        let (environment, dir) = try messageEnvironment()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let list = makeList()
+        let sent = mine("900004", clientId: "900004", at: 100 * 86_400)
+        show(list, rows(1...60) + [row(sent)], environment: environment)
+        let host = try #require(list.hostViewForTesting(of: "900004"))
+        let copy = mine("7000000000004", clientId: "900004", at: 100 * 86_400 + 1)
+        show(list, rows(1...60) + [row(sent), row(copy)], environment: environment)
+        #expect(list.hostViewForTesting(of: "900004") === host)
+        #expect(list.offsetOnScreen(of: "7000000000004") != nil)
+    }
+
+    @Test func onlyAnOwnMessageTakingItsServerIdCountsAsAnAcknowledgement() {
+        let acknowledged = mine("7000000000001", clientId: "900001", at: 1)
+        #expect(ChatRow.isAcknowledgement(of: "900001", newLast: acknowledged))
+        // A different previous last message, the optimistic row itself, an incoming message, an empty list.
+        #expect(!ChatRow.isAcknowledgement(of: "r60", newLast: acknowledged))
+        #expect(!ChatRow.isAcknowledgement(of: "900001", newLast: mine("900001", clientId: "900001", at: 1)))
+        var incoming = acknowledged
+        incoming.isMine = false
+        #expect(!ChatRow.isAcknowledgement(of: "900001", newLast: incoming))
+        #expect(!ChatRow.isAcknowledgement(of: "900001", newLast: nil))
+    }
 }

@@ -361,12 +361,33 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
         payloadJson: String
     ) async -> String? {
         guard let engine else { return nil }
+        // The traced path (tests) keeps the main-actor implementation. Without a trace the JSON parse, the cipher scan
+        // and the re-serialization of every non-plain frame and long-poll batch run here, off the main thread.
+        guard engine.hasHostTrace else {
+            return await Self.decryptEnvelopeOffMain(engine: engine, payloadJson: payloadJson)
+        }
         return await engine.hostOnBatchReceived(
             cmd: cmd,
             incrementUnread: incrementUnread,
             notifyIncoming: notifyIncoming,
             payloadJson: payloadJson
         )
+    }
+
+    /// `ZaloEngine.hostDecryptEnvelope` without holding the main actor: one short hop reads the account id and the E2EE
+    /// handles, the rest (same parse, same decrypt, same serialization, so the same bytes) runs on the caller.
+    private static func decryptEnvelopeOffMain(engine: ZaloEngine, payloadJson: String) async -> String {
+        let context = await MainActor.run {
+            (myUid: engine.profile?.userId ?? "", e2ee: engine.e2eeManager, store: engine.sqliteStore)
+        }
+        guard !context.myUid.isEmpty else { return payloadJson }
+        let dict = JSONLossless.parseObject(string: payloadJson) ?? [:]
+        let decrypted = await context.e2ee.decryptEnvelopeIfNeeded(
+            ZaloJSONBox(dict),
+            myUid: context.myUid,
+            store: context.store
+        )
+        return ZaloEngine.jsonString(for: decrypted.dict)
     }
 
     func onParsedEventsReceived(
@@ -378,6 +399,9 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
         payload: CoreWirePayload
     ) async -> Bool {
         guard let engine else { return false }
+        // This hook only feeds the host trace (tests): the core resolves names and applies the events itself. Without a
+        // trace it used to cost two main-actor hops per live frame on the serial host worker, for a result of `true`.
+        guard engine.hasHostTrace else { return true }
         let context = await engine.hostLookupNameContext(uids: uids)
         let resolvedWire = payload.resolve(
             myUid: context.myUid,
@@ -501,7 +525,7 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
 
     func decryptEnvelope(payloadJson: String) async -> String {
         guard let engine else { return payloadJson }
-        return await engine.hostDecryptEnvelope(payloadJson: payloadJson)
+        return await Self.decryptEnvelopeOffMain(engine: engine, payloadJson: payloadJson)
     }
 
     func markE2eeConversations(convIds: [String]) async {
@@ -677,6 +701,9 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
 
     func showTyping(convId: String, uid: String, onPc: Bool) async {
         guard let engine else { return }
+        // With a core running and no host trace the body below does nothing (the core owns the typing state): do not
+        // hold the serial host worker until the main actor has drained the mirror.
+        if !engine.hasHostTrace, engine.hasInstalledCore { return }
         await engine.waitForCoreMirrorDrain()
         await MainActor.run {
             if engine.traceHost("show_typing", args: ["conv_id": convId, "uid": uid, "on_pc": onPc]),
@@ -2169,22 +2196,45 @@ extension ZaloEngine {
                         list.removeAll { rm.contains($0.id) }
                         if list.count != prevCount { changed = true }
                     }
+                    // A page of older history arrives as one patch of many upserts. The list used to be scanned for
+                    // every upsert and fully sorted after every insert, which froze long chats: ids go through an
+                    // index, and a run of inserts is sorted once (before the next in-place update or at the end, so
+                    // every step sees the list exactly as it did with a sort per insert).
+                    let byDateThenId: (ChatMessage, ChatMessage) -> Bool = { a, b in
+                        if a.date != b.date { return a.date < b.date }
+                        return a.id < b.id
+                    }
+                    let indexed = upserts.count > 4
+                    var indexById: [String: Int] = [:]
+                    func rebuildIndex() {
+                        indexById.removeAll(keepingCapacity: true)
+                        indexById.reserveCapacity(list.count + upserts.count)
+                        for (i, m) in list.enumerated() where indexById[m.id] == nil { indexById[m.id] = i }
+                    }
+                    if indexed { rebuildIndex() }
+                    var pendingSort = false
                     for rec in upserts {
                         let msg = ChatMessage(record: rec)
-                        if let idx = list.firstIndex(where: { $0.id == msg.id }) {
+                        var found = indexed ? indexById[msg.id] : list.firstIndex(where: { $0.id == msg.id })
+                        if found != nil, pendingSort {
+                            list.sort(by: byDateThenId)
+                            pendingSort = false
+                            if indexed { rebuildIndex() }
+                            found = indexed ? indexById[msg.id] : list.firstIndex(where: { $0.id == msg.id })
+                        }
+                        if let idx = found {
                             if list[idx] != msg {
                                 list[idx] = msg
                                 changed = true
                             }
                         } else {
                             list.append(msg)
-                            list.sort { a, b in
-                                if a.date != b.date { return a.date < b.date }
-                                return a.id < b.id
-                            }
+                            if indexed { indexById[msg.id] = list.count - 1 }
+                            pendingSort = true
                             changed = true
                         }
                     }
+                    if pendingSort { list.sort(by: byDateThenId) }
                     if changed {
                         messages[convId] = list
                     }
@@ -3312,6 +3362,18 @@ extension ZaloEngine {
         }
     }
 
+    /// `syncCachedIdentityPreferencesFromStore` runs after every chat open and every older page, and its five preference
+    /// blobs almost never change in between. Each slot keeps the last bytes read and what they decoded to, so an
+    /// unchanged blob costs a byte compare, not a JSON decode of every cached profile on the main actor. The decoded
+    /// value is the same, so what the caller compares and assigns is unchanged.
+    internal struct IdentityPreferenceMemo {
+        var aliases: (data: Data, value: [String: String]?)?
+        var profiles: (data: Data, value: [String: ZaloWebKitMigrator.CachedProfile]?)?
+        var groups: (data: Data, value: [String: ZaloWebKitMigrator.CachedGroup]?)?
+        var ranks: (data: Data, value: [String: Int64]?)?
+        var gidToUid: (data: Data, value: [String: String]?)?
+    }
+
     internal struct IdentityPushKey: Equatable {
         let coreId: ObjectIdentifier
         let friends: [ContactsState.Friend]
@@ -3355,7 +3417,9 @@ extension ZaloEngine {
         sendIdentitiesToCore(core, force: false)
     }
 
-    internal func currentContactsStateRecord() -> ContactsStateRecord {
+    /// `includeGroupDetails: false` leaves out the serialized detail of every cached group (MBs of JSON for an account
+    /// with big groups): the core's contacts seed never reads that field, only the poll helpers do.
+    internal func currentContactsStateRecord(includeGroupDetails: Bool = true) -> ContactsStateRecord {
         ContactsStateRecord(
             friends: contacts.friends.map {
                 FriendEntryRecord(
@@ -3426,9 +3490,9 @@ extension ZaloEngine {
                 BlockedUserRecord(id: $0.id, name: $0.name, avatar: $0.avatar?.absoluteString)
             },
             aliases: cachedAliases.map { StringPairEntry(key: $0.key, value: $0.value) },
-            groupDetailsJson: cachedGroupDetails.map {
+            groupDetailsJson: includeGroupDetails ? cachedGroupDetails.map {
                 StringPairEntry(key: $0.key, value: Self.jsonString(for: $0.value))
-            },
+            } : [],
             receivedRawJson: cachedReceivedRequestsRaw.isEmpty ? nil : Self.jsonArrayString(for: cachedReceivedRequestsRaw),
             sentRawJson: cachedSentRequestsRaw.isEmpty ? nil : Self.jsonArrayString(for: cachedSentRequestsRaw),
             friendGlobalIds: cachedFriendGlobalIds.map { StringPairEntry(key: $0.key, value: $0.value) }
@@ -3437,7 +3501,7 @@ extension ZaloEngine {
 
     internal func pushCoreContactsIfRunning() {
         guard !isApplyingCoreMirror, let core = coreLifecycle.core else { return }
-        core.seedContacts(contacts: currentContactsStateRecord())
+        core.seedContacts(contacts: currentContactsStateRecord(includeGroupDetails: false))
     }
 
     internal func currentGroupsStateRecord() -> GroupsStateRecord {
@@ -3640,14 +3704,32 @@ extension ZaloEngine {
     }
 
     internal func applyGroupsMirror(_ gRec: GroupsStateRecord) {
-        var details: [String: [String: Any]] = [:]
-        details.reserveCapacity(gRec.detailsJson.count)
+        // The core ships every cached group's detail JSON on any group change (a member joining one group, a mention
+        // lookup). Parse only the groups whose JSON changed since the last mirror: parsing all of them (tens of KB each
+        // for big groups) on the main actor was a hitch per group event.
+        var rawByGroup: [String: String] = [:]
+        rawByGroup.reserveCapacity(gRec.detailsJson.count)
         for pair in gRec.detailsJson {
-            if let parsed = JSONLossless.parseObject(string: pair.value) {
-                details[pair.key] = parsed
-            }
+            rawByGroup[pair.key] = pair.value
         }
-        cachedGroupDetails = details
+        // Nothing else wrote `cachedGroupDetails` since the last mirror, so its entries still are the parsed form of
+        // `mirroredGroupDetailsRaw`.
+        let untouched = cachedGroupDetailsRevision == mirroredGroupDetailsRevision
+        if !(untouched && rawByGroup == mirroredGroupDetailsRaw) {
+            var details: [String: [String: Any]] = [:]
+            details.reserveCapacity(rawByGroup.count)
+            for (gid, raw) in rawByGroup {
+                if untouched, mirroredGroupDetailsRaw[gid] == raw {
+                    // Absent when it did not parse last time either.
+                    if let kept = cachedGroupDetails[gid] { details[gid] = kept }
+                } else if let parsed = JSONLossless.parseObject(string: raw) {
+                    details[gid] = parsed
+                }
+            }
+            cachedGroupDetails = details
+            mirroredGroupDetailsRaw = rawByGroup
+            mirroredGroupDetailsRevision = cachedGroupDetailsRevision
+        }
 
         var nextMemberCache: [String: [MentionCandidate]] = [:]
         nextMemberCache.reserveCapacity(gRec.memberCache.count)
@@ -3805,6 +3887,19 @@ extension ZaloEngine {
         return Self.jsonString(for: decrypted.dict)
     }
 
+    /// The value decoded from `data`, reusing the previous result when the bytes are the ones decoded last time.
+    private static func memoized<T>(
+        _ data: Data?,
+        _ slot: inout (data: Data, value: T?)?,
+        decode: (Data) -> T?
+    ) -> T? {
+        guard let data else { return nil }
+        if let slot, slot.data == data { return slot.value }
+        let value = decode(data)
+        slot = (data: data, value: value)
+        return value
+    }
+
     internal func syncCachedIdentityPreferencesFromStore() async {
         guard let store = sqliteStore else { return }
         let aliasesData = try? await store.getPreferenceData(key: "aliases")
@@ -3813,16 +3908,17 @@ extension ZaloEngine {
         let ranksData = try? await store.getPreferenceData(key: "activityRanks")
         let gidData = try? await store.getPreferenceData(key: "gidToUidMap")
 
-        let decodedAliases = aliasesData.flatMap {
+        // The blobs rarely change between two calls: decode only bytes not seen last time (see `IdentityPreferenceMemo`).
+        let decodedAliases = Self.memoized(aliasesData, &identityPreferenceMemo.aliases) {
             (try? JSONSerialization.jsonObject(with: $0)) as? [String: String]
         }
-        let decodedProfiles = profData.flatMap {
+        let decodedProfiles = Self.memoized(profData, &identityPreferenceMemo.profiles) {
             try? JSONDecoder().decode([String: ZaloWebKitMigrator.CachedProfile].self, from: $0)
         }
-        let decodedGroups = grpData.flatMap {
+        let decodedGroups = Self.memoized(grpData, &identityPreferenceMemo.groups) {
             try? JSONDecoder().decode([String: ZaloWebKitMigrator.CachedGroup].self, from: $0)
         }
-        let decodedRanks: [String: Int64]? = ranksData.flatMap { data in
+        let decodedRanks: [String: Int64]? = Self.memoized(ranksData, &identityPreferenceMemo.ranks) { data in
             guard let rawRanks = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
             var parsed: [String: Int64] = [:]
             for (k, v) in rawRanks {
@@ -3830,7 +3926,7 @@ extension ZaloEngine {
             }
             return parsed
         }
-        let decodedGidToUid = gidData.flatMap {
+        let decodedGidToUid = Self.memoized(gidData, &identityPreferenceMemo.gidToUid) {
             (try? JSONSerialization.jsonObject(with: $0)) as? [String: String]
         }
         if let decodedGidToUid {
@@ -3912,7 +4008,7 @@ extension ZaloEngine {
         )
     }
 
-    internal static func jsonString(for dict: [String: Any]) -> String {
+    nonisolated internal static func jsonString(for dict: [String: Any]) -> String {
         guard JSONSerialization.isValidJSONObject(dict),
               let data = try? JSONSerialization.data(withJSONObject: dict),
               let str = String(data: data, encoding: .utf8) else {

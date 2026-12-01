@@ -150,6 +150,7 @@ struct CloudConversationsView: View {
     private func displayName(_ conv: CloudState.Conversation) -> String { conv.name }
 
     var body: some View {
+        let shownRows = rows  // evaluated once per pass (it folds and sorts every conversation)
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
@@ -166,10 +167,10 @@ struct CloudConversationsView: View {
                 } else if !engine.cloud.hiddenLookup {
                     ContentUnavailableView("Chưa thể hiển thị", systemImage: "lock.shield",
                                            description: Text("Chưa xác định được các trò chuyện ẩn nên dữ liệu theo trò chuyện tạm thời bị ẩn."))
-                } else if rows.isEmpty {
+                } else if shownRows.isEmpty {
                     ContentUnavailableView(search.isEmpty ? "Chưa có dữ liệu" : "Không tìm thấy", systemImage: "bubble.left.and.bubble.right")
                 } else {
-                    List(rows) { conv in
+                    List(shownRows) { conv in
                         Button { path = [conv] } label: {
                             HStack(spacing: 12) {
                                 RemoteAvatar(url: conv.avatar, name: displayName(conv), size: 40)

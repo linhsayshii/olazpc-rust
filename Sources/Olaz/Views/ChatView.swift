@@ -43,6 +43,7 @@ struct ChatView: View {
     // body rebuilds the whole toolbar. The parts that show messages observe them in their own views below.
     var body: some View {
         @Bindable var shell = shell
+        let _ = ChatFrameBodyCounter.chatView += 1
         ChatMessagesPane(
             conversation: conversation,
             sendTick: sendTick,
@@ -593,12 +594,16 @@ private struct ChatReadTracker: View {
 
     private var id: String { conversation.id }
 
+    /// Read from the engine here, not from `conversation`: the chat frame above is given the conversation without its
+    /// unread count, so that it is not evaluated again for every message.
+    private var unread: Int { engine.conversations.first { $0.id == id }?.unread ?? 0 }
+
     var body: some View {
         Color.clear
             .accessibilityHidden(true)
             .onAppear { markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: false) }
             .onChange(of: engine.messages(in: id)?.last?.id) { _, _ in markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: true) }
-            .onChange(of: conversation.unread) { _, _ in markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: false) }
+            .onChange(of: unread) { _, _ in markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: false) }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: false) }
             }
@@ -608,10 +613,10 @@ private struct ChatReadTracker: View {
     /// last message whose id has not been marked yet. Avoids redundant server round trips.
     private func markReadIfNeeded(last: ChatMessage?, newIncomingOnly: Bool) {
         guard scenePhase == .active, engine.openConversationId == id else { return }
-        if let last, !last.isMine, last.id != lastMarkedId, newIncomingOnly || conversation.unread > 0 {
+        if let last, !last.isMine, last.id != lastMarkedId, newIncomingOnly || unread > 0 {
             lastMarkedId = last.id
             engine.markRead(id)
-        } else if !newIncomingOnly, conversation.unread > 0 {
+        } else if !newIncomingOnly, unread > 0 {
             engine.markRead(id)
         }
         if lastMarkedId == nil { lastMarkedId = last?.id }
@@ -756,6 +761,25 @@ struct ChatRow: Identifiable, Equatable {
     static let dayPrefix = "day-"
     let id: String
     let kind: Kind
+
+    /// The last message is the one that had id `oldLastId` as its client id: a sent message taking its server id.
+    static func isAcknowledgement(of oldLastId: String, newLast: ChatMessage?) -> Bool {
+        guard let newLast else { return false }
+        return newLast.isMine && newLast.clientId == oldLastId && newLast.id != oldLastId
+    }
+
+    /// `calendar.startOfDay(for:)` of every message. Messages come sorted by date, so consecutive ones nearly always
+    /// share a day: the calendar is asked only when a date leaves the day last looked up (a calendar call per message
+    /// cost ms on every change of a long chat).
+    static func dayStarts(of msgs: [ChatMessage], calendar: Calendar) -> [Date] {
+        var day: DateInterval?
+        return msgs.map { m in
+            if let day, m.date >= day.start, m.date < day.end { return day.start }
+            guard let found = calendar.dateInterval(of: .day, for: m.date) else { return calendar.startOfDay(for: m.date) }
+            day = found
+            return found.start
+        }
+    }
 }
 
 /// Rebuilds rows only when the message array actually changed.
@@ -771,8 +795,7 @@ private final class RowCache {
     }
 
     private static func build(_ msgs: [ChatMessage]) -> [ChatRow] {
-        let cal = ChatFormat.calendar
-        let days = msgs.map { cal.startOfDay(for: $0.date) }
+        let days = ChatRow.dayStarts(of: msgs, calendar: ChatFormat.calendar)
         // Notices / e-cards are not bubbles: they never carry the status line and do not take part in grouping.
         let lastMineId = msgs.last(where: { $0.isMine && !$0.kind.isStandalone })?.id
         func grouped(_ i: Int, _ j: Int) -> Bool {
@@ -889,7 +912,9 @@ private struct MessageList: View {
     private func withNavigationObservers<V: View>(_ content: V, msgs: [ChatMessage]) -> some View {
         content
             .onChange(of: msgs.last?.id) { old, _ in
-                guard old != nil else { return }
+                guard let old else { return }
+                // The newest message only changed id (the server acknowledged it): the same row, already scrolled to.
+                if ChatRow.isAcknowledgement(of: old, newLast: msgs.last) { return }
                 if nearBottom || msgs.last?.isMine == true { commands.scrollToBottom(animated: true) }
             }
             .onChange(of: scrollToBottomTick) { _, _ in commands.scrollToBottom(animated: true) }

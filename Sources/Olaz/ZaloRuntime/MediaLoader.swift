@@ -106,7 +106,7 @@ actor MediaLoader {
     private final class MemoryCache: @unchecked Sendable {
         private let cache: NSCache<NSString, CachedImage> = {
             let cache = NSCache<NSString, CachedImage>()
-            cache.countLimit = 600
+            cache.countLimit = 4000  // ~700 conversation avatars alone; totalCostLimit bounds memory
             cache.totalCostLimit = 160 << 20
             return cache
         }()

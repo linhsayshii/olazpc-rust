@@ -186,6 +186,7 @@ private struct ContentColumn: View {
         let isConv = destination.isConversationList
         let isCloud = destination == .zcloud
         let isContacts = destination.isContacts
+        let header = columnHeader
 
         ZStack {
             ConversationListColumn()
@@ -201,7 +202,7 @@ private struct ContentColumn: View {
                 .allowsHitTesting(isContacts)
                 .accessibilityHidden(!isContacts)
         }
-        .columnTitle(columnHeader.title, subtitle: columnHeader.subtitle)
+        .columnTitle(header.title, subtitle: header.subtitle)
         .toolbar {
             if isContacts {
                 if destination == .requests {
@@ -305,7 +306,8 @@ private struct InspectorColumn: View {
         if shell.destination.isConversationList, engine.conversationActions.hiddenKnown,
            let conversation = ConversationDetail.summary(for: shell.selection, engine: engine),
            !engine.isConversationLocked(conversation.id) {
-            ChatInspector(conversation: conversation)
+            // Like the chat frame: the inspector shows nothing of the preview or the unread count.
+            ChatInspector(conversation: conversation.withoutActivity)
                 .id(conversation.id)
         } else {
             ContentUnavailableView("Không có cuộc trò chuyện", systemImage: "info.circle")
@@ -379,9 +381,12 @@ struct ConversationDetail: View {
             }
         case .chat:
             if let conversation {
+                // The frame shows who the chat is with, not its preview or unread count: those change with every message
+                // sent or received, and handing them down re-ran the whole frame (toolbar, bars, composer) each time.
+                let frame = conversation.withoutActivity
                 // No `.id(conversation.id)`: the chat view and its toolbar are reused from chat to chat (see `ChatView`).
-                ChatView(conversation: conversation)
-                    .chatToolbar(conversation: conversation)
+                ChatView(conversation: frame)
+                    .chatToolbar(conversation: frame)
             }
         case .none:
             ContentUnavailableView("Chọn một cuộc trò chuyện", systemImage: "bubble.left.and.bubble.right",

@@ -59,6 +59,15 @@ final class ZaloEngine {
         var preview: Preview?
 
         var displayName: String { name.isEmpty ? (isGroup ? "Nhóm" : "Người dùng Zalo") : name }
+
+        /// The conversation without what changes on every message (preview, unread count): equal from one message to
+        /// the next, so a view given this value is not evaluated again for them.
+        var withoutActivity: ConversationSummary {
+            var copy = self
+            copy.preview = nil
+            copy.unread = 0
+            return copy
+        }
     }
 
     private(set) var phase: Phase = .starting
@@ -209,9 +218,21 @@ final class ZaloEngine {
     nonisolated internal var hasU4HostTrace: Bool {
         u4HostTraceActive.withLock { $0 }
     }
+    @ObservationIgnored private let hostTraceActive = OSAllocatedUnfairLock<Bool>(initialState: false)
+    /// True while a host trace is installed (tests only). Host callbacks whose whole job is to feed the trace read this
+    /// off the main actor and return at once without it, so a live frame never waits for the main thread.
+    nonisolated internal var hasHostTrace: Bool {
+        hostTraceActive.withLock { $0 }
+    }
+    /// True while a core is installed: read off the main actor by host callbacks.
+    nonisolated internal var hasInstalledCore: Bool {
+        coreLifecycle.core != nil
+    }
     @ObservationIgnored internal var hostTrace: ((String, [String: Any]) -> Bool)? {
         didSet {
-            let active = (hostTrace != nil) && traceU4HostEnabled
+            let installed = hostTrace != nil
+            hostTraceActive.withLock { $0 = installed }
+            let active = installed && traceU4HostEnabled
             u4HostTraceActive.withLock { $0 = active }
         }
     }
@@ -243,6 +264,8 @@ final class ZaloEngine {
         }
     }
     @ObservationIgnored internal var traceNotifyHostEnabled: Bool = false
+    /// Tests: every `markRead(_:)` request, before it reaches the core.
+    @ObservationIgnored internal var markReadObserver: ((String) -> Void)?
     @ObservationIgnored internal var optimisticMessageOverlays: [OptimisticMessageOverlay] = []
     @ObservationIgnored internal var optimisticOverlayFenceTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored internal var lastOptimisticDeletedMessages: [String: [ChatMessage]] = [:]
@@ -317,7 +340,19 @@ final class ZaloEngine {
     @ObservationIgnored internal var groupMemberCache: [String: [MentionCandidate]] = [:] { didSet { pushCoreGroupsIfRunning() } }
     @ObservationIgnored internal var cachedSentRequestsRaw: [[String: Any]] = []
     @ObservationIgnored internal var cachedReceivedRequestsRaw: [[String: Any]] = []
-    @ObservationIgnored internal var cachedGroupDetails: [String: [String: Any]] = [:] { didSet { pushCoreGroupsIfRunning() } }
+    @ObservationIgnored internal var cachedGroupDetails: [String: [String: Any]] = [:] {
+        didSet {
+            cachedGroupDetailsRevision &+= 1
+            pushCoreGroupsIfRunning()
+        }
+    }
+    /// Bumped by every write to `cachedGroupDetails`; with the two fields below it lets `applyGroupsMirror` reuse the
+    /// parsed detail of every group whose JSON the core did not change.
+    @ObservationIgnored internal var cachedGroupDetailsRevision: UInt64 = 0
+    @ObservationIgnored internal var mirroredGroupDetailsRaw: [String: String] = [:]
+    @ObservationIgnored internal var mirroredGroupDetailsRevision: UInt64 = .max
+    /// Last bytes read and last value decoded per identity preference (`syncCachedIdentityPreferencesFromStore`).
+    @ObservationIgnored internal var identityPreferenceMemo = IdentityPreferenceMemo()
     @ObservationIgnored internal var cachedFriendGlobalIds: [String: String] = [:] {
         didSet {
             friendUidByGlobalId = nil

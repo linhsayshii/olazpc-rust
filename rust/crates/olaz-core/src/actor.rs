@@ -842,6 +842,18 @@ impl CoreHandle {
         let _ = self.enqueue_non_identity(ActorMsg::Stop);
     }
 
+    /// A sink with no actor behind it: the inputs it posts come out of the returned receiver
+    /// (unit tests of an effect worker).
+    #[cfg(test)]
+    pub(crate) fn detached_test_sink() -> (ActorSink, TestInputs) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let sink = ActorSink {
+            tx,
+            tracker: Arc::new(ActivityTracker::new()),
+        };
+        (sink, TestInputs { rx })
+    }
+
     #[cfg(test)]
     pub(crate) fn test_sink(&self) -> ActorSink {
         ActorSink {
@@ -854,6 +866,42 @@ impl CoreHandle {
 impl Drop for CoreHandle {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Inputs posted to a [`CoreHandle::detached_test_sink`].
+#[cfg(test)]
+pub(crate) struct TestInputs {
+    rx: mpsc::UnboundedReceiver<ActorMsg>,
+}
+
+#[cfg(test)]
+impl TestInputs {
+    fn unwrap_input(msg: ActorMsg) -> Option<Input> {
+        match msg {
+            ActorMsg::Input { input, .. } => Some(*input),
+            _ => None,
+        }
+    }
+
+    /// Next posted input (`None` once every sink is dropped).
+    pub(crate) async fn recv(&mut self) -> Option<Input> {
+        loop {
+            let msg = self.rx.recv().await?;
+            if let Some(input) = Self::unwrap_input(msg) {
+                return Some(input);
+            }
+        }
+    }
+
+    /// An input already posted, without waiting.
+    pub(crate) fn try_recv(&mut self) -> Option<Input> {
+        while let Ok(msg) = self.rx.try_recv() {
+            if let Some(input) = Self::unwrap_input(msg) {
+                return Some(input);
+            }
+        }
+        None
     }
 }
 

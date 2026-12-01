@@ -1238,15 +1238,23 @@ extension ZaloEngine {
             for offset in stride(from: 0, to: uidsToFetch.count, by: 50) {
                 let slice = Array(uidsToFetch[offset..<min(offset + 50, uidsToFetch.count)])
                 if let profileRows = try? await sessionClient.fetchProfileRows(uids: slice) {
+                    // One write per page of profiles: every write to `cachedProfiles` pushes the whole identity table
+                    // to the core, and a write per profile did that up to 50 times in a row on the main actor.
+                    var updatedProfiles = cachedProfiles
+                    var pageDirty = false
                     for (uid, row) in profileRows.objectValues {
                         let clean = ZaloWireParser.stripUserPrefix(uid)
                         let n = ZaloWireParser.preferredName(row)
                         let a = JSONLossless.string(row["avatar"] ?? row["avt"])
                         if !clean.isEmpty, (!n.isEmpty || !a.isEmpty) {
                             extraProfiles[clean] = (n, a)
-                            cachedProfiles[clean] = ZaloWebKitMigrator.CachedProfile(name: n, avatar: a)
-                            profileCacheDirty = true
+                            updatedProfiles[clean] = ZaloWebKitMigrator.CachedProfile(name: n, avatar: a)
+                            pageDirty = true
                         }
+                    }
+                    if pageDirty {
+                        cachedProfiles = updatedProfiles
+                        profileCacheDirty = true
                     }
                 }
             }

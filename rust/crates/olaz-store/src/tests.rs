@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 
 use crate::helpers::{is_signal_ciphertext, url_has_undecrypted_signal_cipher};
 use crate::schema::{PRAGMAS_SQL, SCHEMA_SQL};
-use crate::{CloudMediaQuery, SaveOptions, Store, StoredConversation, StoredMessage};
+use crate::{
+    CloudMediaQuery, ReadOnlyStore, SaveOptions, Store, StoredConversation, StoredMessage,
+};
 
 fn conv(id: &str, group: bool, name: &str, pinned: bool, prev_ts: i64) -> StoredConversation {
     StoredConversation {
@@ -64,6 +66,62 @@ fn ids(v: &[StoredMessage]) -> Vec<&str> {
 
 fn raw_value(m: &StoredMessage) -> Value {
     serde_json::from_slice(&m.raw_json_data).unwrap()
+}
+
+/// Asserts that a separate [`ReadOnlyStore`] on `path` returns exactly the writer's rows for every
+/// page of every query (first page and each cursor page, several page sizes), plus the guards.
+fn assert_reader_search_parity(
+    store: &Store,
+    path: &std::path::Path,
+    conv: &str,
+    queries: &[&str],
+) {
+    let reader = ReadOnlyStore::open(path).expect("read-only search connection");
+    for query in queries {
+        for page in [1, 2, 3, 50, 1000] {
+            let mut cursor: Option<(i64, String)> = None;
+            loop {
+                let before = cursor.as_ref().map(|(ts, id)| (*ts, id.as_str()));
+                let writer_rows = store
+                    .search_messages_page(conv, query, before, page)
+                    .unwrap();
+                let reader_rows = reader
+                    .search_messages_page(conv, query, before, page)
+                    .unwrap();
+                assert_eq!(
+                    writer_rows, reader_rows,
+                    "query {query:?} page {page} before {before:?}"
+                );
+                let Some(last) = writer_rows.last() else {
+                    break;
+                };
+                if i64::try_from(writer_rows.len()).unwrap() < page {
+                    break;
+                }
+                cursor = Some((last.ts_ms, last.id.clone()));
+            }
+        }
+        for limit in [0, -1] {
+            assert!(
+                reader
+                    .search_messages_page(conv, query, None, limit)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+    assert!(
+        reader
+            .search_messages_page(conv, "   ", None, 50)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        reader
+            .search_messages_page("", "hello", None, 50)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 // NativeSQLiteAndWireTests.sqliteStoreConversationsMessagesMediaAndPrefs
@@ -220,6 +278,71 @@ fn sqlite_search_escapes_wildcards_is_case_insensitive_scoped_and_ordered() {
     );
     assert!(store.search_messages("c1", "   ", 50).unwrap().is_empty());
     assert!(store.search_messages("c1", "hello", 0).unwrap().is_empty());
+}
+
+/// The worker's read-only search connection returns the writer's rows for the cases the search
+/// test above covers, on every page (with and without a cursor).
+#[test]
+fn read_only_search_matches_writer_rows_and_cursor_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    let t = |id: &str, text: &str, ts: i64| msg(id, "c1", "", text, ts, "text", "sent");
+    store
+        .save_messages(&[
+            t("m1", "Hello World", 1000),
+            t("m2", "Đà Nẵng cuối tuần", 2000),
+            t("m3", "Discount 50% today", 3000),
+            t("m4", "Discount 500 today", 3100),
+            t("m5", "file_name_v1 and path\\to\\doc", 4000),
+            t("m6", "fileXnameXv1", 4100),
+            with_raw(
+                msg("m7", "c1", "", "", 5000, "link", "sent"),
+                json!({"id": "m7", "conversationId": "c1", "senderId": "u1", "senderName": "An",
+                    "isMine": false, "text": "Example", "date": 5000, "status": "sent",
+                    "kind": {"type": "link", "title": "Example", "url": "https://example.com",
+                             "description": "Special Caption Body"}}),
+            ),
+            t("m8", "HELLO again", 6000),
+            t("m8b", "hello same ts", 6000),
+            msg("m9", "c1", "", "hello recalled", 7000, "recalled", "sent"),
+            msg("m10", "c1", "", "hello locked", 8000, "placeholder", "e2ee_locked"),
+            msg("other", "c2", "", "hello from other conv", 9000, "text", "sent"),
+            with_raw(
+                msg("m11", "c1", "", "", 6500, "oaMessage", "sent"),
+                json!({"id": "m11", "conversationId": "c1", "senderId": "u1", "senderName": "OA",
+                    "isMine": false, "text": "", "date": 6500, "status": "sent",
+                    "kind": {"type": "oaMessage", "parts": [
+                        {"header": true, "title": "Weekly Digest", "description": "Summary inside OA"}]}}),
+            ),
+            StoredMessage {
+                raw_json_data: b"not-valid-json".to_vec(),
+                ..msg("m12", "c1", "", "Fallback plain body", 6600, "text", "sent")
+            },
+        ])
+        .unwrap();
+    // Not vacuous: the writer finds rows (equal timestamps included) the reader must also find.
+    assert_eq!(
+        ids(&store.search_messages_page("c1", "hello", None, 50).unwrap()),
+        ["m8b", "m8", "m1"]
+    );
+
+    assert_reader_search_parity(
+        &store,
+        &path,
+        "c1",
+        &[
+            "hello",
+            "đà nẵng",
+            "50%",
+            "file_name",
+            r"path\to",
+            "caption body",
+            "summary inside oa",
+            "fallback plain",
+            "absent term",
+        ],
+    );
 }
 
 // NativeSQLiteAndWireTests.sqliteClientIdIndexExistsBulkSaveIsFastAndE2EETwinProtectionIntact
@@ -1487,5 +1610,356 @@ fn store_search_matches_unicode_fix2_fields_and_cursor_pages() {
         .collect();
     assert_eq!(mine_hits, vec!["q1"]);
 
+    assert_reader_search_parity(
+        &store,
+        &path,
+        "c",
+        &[
+            "2 phút",
+            "giao ban",
+            "đấu ấm",
+            "300k",
+            "i",
+            "\u{0130}stan",
+            "ß",
+            "needle",
+            "legacy shared",
+            "absent term",
+        ],
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- Perf: E2EE repair rowid watermark ----
+
+fn poisoned_sticker(id: &str, conv_id: &str, client_id: &str, ts: i64) -> StoredMessage {
+    let broken_url =
+        format!("https://api.zaloapp.com/api/emoticon/sticker/webpc?eid={PREKEY_CIPHER}&size=130");
+    with_raw(
+        msg(id, conv_id, client_id, "[Sticker]", ts, "sticker", "sent"),
+        json!({"id": id, "clientId": client_id, "conversationId": conv_id,
+            "senderId": conv_id, "senderName": "Người A", "senderAvatar": "", "isMine": false,
+            "kind": {"type": "sticker", "url": broken_url}, "text": "[Sticker]",
+            "date": ts, "status": "sent", "isE2EE": false}),
+    )
+}
+
+fn max_message_rowid(store: &Store) -> i64 {
+    store
+        .db()
+        .unwrap()
+        .query_row("SELECT COALESCE(MAX(rowid), 0) FROM messages", [], |r| {
+            r.get(0)
+        })
+        .unwrap()
+}
+
+fn message_status(store: &Store, conv_id: &str, id: &str) -> String {
+    store
+        .db()
+        .unwrap()
+        .query_row(
+            "SELECT status FROM messages WHERE conv_id = ?1 AND id = ?2",
+            [conv_id, id],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// Rewrites an existing row in place (same rowid) to the poisoned sticker shape.
+fn poison_in_place(store: &Store, conv_id: &str, id: &str) {
+    let p = poisoned_sticker(id, conv_id, "", 1);
+    store
+        .db()
+        .unwrap()
+        .execute(
+            "UPDATE messages SET kind_tag = 'sticker', raw_json = ?1 WHERE conv_id = ?2 AND id = ?3",
+            rusqlite::params![String::from_utf8(p.raw_json_data).unwrap(), conv_id, id],
+        )
+        .unwrap();
+}
+
+#[test]
+fn e2ee_repair_watermark_scans_new_rows_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("h.sqlite3")).unwrap();
+    let conv_id = "3000202";
+    assert_eq!(
+        store.get_preference_string("e2eeRepairRowid").unwrap(),
+        None
+    );
+    store
+        .save_messages(&[
+            msg("clean_1", conv_id, "", "xin chào", 1_000, "text", "sent"),
+            poisoned_sticker("poison_1", conv_id, "", 2_000),
+        ])
+        .unwrap();
+
+    // (b) a row inserted before the first call is repaired and the watermark is set.
+    assert_eq!(store.repair_undecrypted_e2ee_messages().unwrap(), 1);
+    assert_eq!(message_status(&store, conv_id, "poison_1"), "e2ee_locked");
+    let first_max = max_message_rowid(&store);
+    assert_eq!(
+        store.get_preference_string("e2eeRepairRowid").unwrap(),
+        Some(first_max.to_string())
+    );
+
+    // Rows at or below the watermark are not scanned again (in-place poison keeps its rowid).
+    poison_in_place(&store, conv_id, "clean_1");
+    assert_eq!(store.repair_undecrypted_e2ee_messages().unwrap(), 0);
+    assert_eq!(message_status(&store, conv_id, "clean_1"), "sent");
+
+    // (c) a row inserted after the first call (higher rowid) is still repaired.
+    store
+        .save_messages(&[poisoned_sticker("poison_2", conv_id, "", 3_000)])
+        .unwrap();
+    assert_eq!(store.repair_undecrypted_e2ee_messages().unwrap(), 1);
+    assert_eq!(message_status(&store, conv_id, "poison_2"), "e2ee_locked");
+    let second_max = max_message_rowid(&store);
+    assert!(second_max > first_max);
+    assert_eq!(
+        store.get_preference_string("e2eeRepairRowid").unwrap(),
+        Some(second_max.to_string())
+    );
+
+    // The candidate scan is a rowid range search, not a full table scan.
+    let plan: Vec<String> = {
+        let db = store.db().unwrap();
+        let mut stmt = db
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT id FROM messages WHERE rowid > ?1 AND status != 'e2ee_locked'
+  AND (text LIKE 'AzM%' OR raw_json LIKE '%eid=AzM%')",
+            )
+            .unwrap();
+        stmt.query_map([second_max], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert!(plan.iter().any(|d| d.contains("rowid>?")), "{plan:?}");
+}
+
+#[test]
+fn e2ee_repair_watermark_above_max_rowid_falls_back_to_full_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("h.sqlite3")).unwrap();
+    let conv_id = "3000303";
+    store
+        .save_messages(&[msg("m1", conv_id, "", "xin chào", 1_000, "text", "sent")])
+        .unwrap();
+    poison_in_place(&store, conv_id, "m1");
+    let max = max_message_rowid(&store);
+    // (d) e.g. rowids renumbered by VACUUM.
+    store
+        .set_preference_string("e2eeRepairRowid", &(max + 1000).to_string())
+        .unwrap();
+    assert_eq!(store.repair_undecrypted_e2ee_messages().unwrap(), 1);
+    assert_eq!(message_status(&store, conv_id, "m1"), "e2ee_locked");
+    assert_eq!(
+        store.get_preference_string("e2eeRepairRowid").unwrap(),
+        Some(max.to_string())
+    );
+}
+
+#[test]
+fn e2ee_repair_preview_pass_ignores_the_watermark() {
+    let mut store = Store::open_in_memory().unwrap();
+    let conv_id = "3000404";
+    store
+        .save_messages(&[msg("m1", conv_id, "", "xin chào", 1_000, "text", "sent")])
+        .unwrap();
+    assert_eq!(store.repair_undecrypted_e2ee_messages().unwrap(), 0);
+    let mut c = conv(conv_id, false, "Người A", false, 5);
+    c.preview_text = PREKEY_CIPHER.into();
+    store.save_conversations(std::slice::from_ref(&c)).unwrap();
+    assert_eq!(store.repair_undecrypted_e2ee_messages().unwrap(), 1);
+    assert_eq!(
+        store.load_conversations().unwrap()[0].preview_text,
+        "🔒 Tin nhắn mã hóa đầu cuối"
+    );
+    // The sanitized row is no longer "as last saved": saving the same item writes it again.
+    store.save_conversations(&[c]).unwrap();
+    assert_eq!(
+        store.load_conversations().unwrap()[0].preview_text,
+        PREKEY_CIPHER
+    );
+}
+
+// ---- Perf: save_conversations skips rows unchanged since this Store wrote them ----
+
+fn conv_updated_at(store: &Store, id: &str) -> i64 {
+    store
+        .load_conversations()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id == id)
+        .unwrap()
+        .updated_at_ms
+}
+
+#[test]
+fn save_conversations_skips_rows_identical_to_the_last_write() {
+    let mut store = Store::open_in_memory().unwrap();
+    let mut a = conv("u1", false, "An", false, 1_000);
+    let mut b = conv("u2", false, "Bình", false, 2_000);
+    a.updated_at_ms = 100;
+    b.updated_at_ms = 100;
+    store.save_conversations(&[a.clone(), b.clone()]).unwrap();
+
+    // Same rows, new timestamp: nothing is written.
+    a.updated_at_ms = 200;
+    b.updated_at_ms = 200;
+    store.save_conversations(&[a.clone(), b.clone()]).unwrap();
+    assert_eq!(conv_updated_at(&store, "u1"), 100);
+    assert_eq!(conv_updated_at(&store, "u2"), 100);
+
+    // A changed row is rewritten; the unchanged one is not.
+    a.unread = 3;
+    a.updated_at_ms = 300;
+    b.updated_at_ms = 300;
+    store.save_conversations(&[a.clone(), b.clone()]).unwrap();
+    assert_eq!(conv_updated_at(&store, "u1"), 300);
+    assert_eq!(conv_updated_at(&store, "u2"), 100);
+    assert_eq!(store.load_conversations().unwrap()[0].unread, 0); // u2 sorts first (newer preview)
+    assert_eq!(
+        store
+            .load_conversations()
+            .unwrap()
+            .iter()
+            .find(|c| c.id == "u1")
+            .unwrap()
+            .unread,
+        3
+    );
+}
+
+#[test]
+fn conversation_writes_outside_save_invalidate_the_skip_cache() {
+    let mut store = Store::open_in_memory().unwrap();
+    let mut a = conv("u1", false, "An", false, 1_000);
+    a.preview_text = "chào".into();
+    a.updated_at_ms = 100;
+    store.save_conversations(std::slice::from_ref(&a)).unwrap();
+
+    let resave = |store: &mut Store, a: &mut StoredConversation, at: i64| {
+        a.updated_at_ms = at;
+        store.save_conversations(std::slice::from_ref(a)).unwrap();
+        store.load_conversations().unwrap().remove(0)
+    };
+
+    store.set_conversation_unread("u1", 9).unwrap();
+    let got = resave(&mut store, &mut a, 200);
+    assert_eq!((got.unread, got.updated_at_ms), (0, 200));
+
+    store.set_conversation_pinned("u1", true).unwrap();
+    let got = resave(&mut store, &mut a, 300);
+    assert_eq!((got.pinned, got.updated_at_ms), (false, 300));
+
+    store
+        .set_conversation_preview("u1", "", 0, false, 350)
+        .unwrap();
+    let got = resave(&mut store, &mut a, 400);
+    assert_eq!(
+        (
+            got.preview_text.as_str(),
+            got.preview_ts_ms,
+            got.updated_at_ms
+        ),
+        ("chào", 1_000, 400)
+    );
+
+    store.delete_conversation("u1").unwrap();
+    let got = resave(&mut store, &mut a, 500);
+    assert_eq!((got.name.as_str(), got.updated_at_ms), ("An", 500));
+
+    // Unchanged again: skipped.
+    let got = resave(&mut store, &mut a, 600);
+    assert_eq!(got.updated_at_ms, 500);
+}
+
+#[test]
+fn save_conversations_keeps_last_wins_for_repeated_ids_in_one_batch() {
+    let mut store = Store::open_in_memory().unwrap();
+    let a = conv("u1", false, "An", false, 1_000);
+    let mut b = a.clone();
+    b.name = "Bình".into();
+    store.save_conversations(std::slice::from_ref(&a)).unwrap();
+    // `a` equals the cached row, but it is applied after `b`, so it must still be written.
+    store.save_conversations(&[b, a]).unwrap();
+    assert_eq!(store.load_conversations().unwrap()[0].name, "An");
+}
+
+#[test]
+fn save_conversations_skip_cache_matches_uncached_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cached = Store::open(dir.path().join("cached.sqlite3")).unwrap();
+    let fresh_path = dir.path().join("fresh.sqlite3");
+
+    let mut a = conv("u1", false, "An", false, 1_000);
+    let mut b = conv("g1", true, "Nhóm", true, 2_000);
+    b.members = 5;
+    let mut batches = Vec::new();
+    batches.push(vec![a.clone(), b.clone()]);
+    batches.push(vec![a.clone(), b.clone()]);
+    a.preview_text = "mới".into();
+    a.preview_ts_ms = 3_000;
+    batches.push(vec![a.clone(), b.clone()]);
+    // Older preview, empty name and zero members never overwrite.
+    let mut stale = b.clone();
+    stale.name = String::new();
+    stale.members = 0;
+    stale.preview_ts_ms = 10;
+    stale.preview_text = "cũ".into();
+    batches.push(vec![a.clone(), stale.clone()]);
+    batches.push(vec![a.clone(), stale]);
+    batches.push(vec![a.clone(), b.clone()]);
+
+    for (i, batch) in batches.iter().enumerate() {
+        let at = 100 * (i as i64 + 1);
+        let stamped: Vec<StoredConversation> = batch
+            .iter()
+            .cloned()
+            .map(|mut c| {
+                c.updated_at_ms = at;
+                c
+            })
+            .collect();
+        cached.save_conversations(&stamped).unwrap();
+        // A fresh Store per save has no cache: today's behaviour.
+        Store::open(&fresh_path)
+            .unwrap()
+            .save_conversations(&stamped)
+            .unwrap();
+    }
+    let strip = |v: Vec<StoredConversation>| -> Vec<StoredConversation> {
+        v.into_iter()
+            .map(|mut c| {
+                c.updated_at_ms = 0;
+                c
+            })
+            .collect()
+    };
+    assert_eq!(
+        strip(cached.load_conversations().unwrap()),
+        strip(
+            Store::open(&fresh_path)
+                .unwrap()
+                .load_conversations()
+                .unwrap()
+        )
+    );
+}
+
+// ---- Perf: per-connection tuning ----
+
+#[test]
+fn writer_connection_uses_larger_page_cache_and_memory_temp_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("h.sqlite3")).unwrap();
+    let db = store.db().unwrap();
+    let cache: i64 = db.query_row("PRAGMA cache_size", [], |r| r.get(0)).unwrap();
+    let temp: i64 = db.query_row("PRAGMA temp_store", [], |r| r.get(0)).unwrap();
+    assert_eq!((cache, temp), (-16_384, 2));
+    assert!(store.read_messages_now("x", None, 10).is_some());
 }

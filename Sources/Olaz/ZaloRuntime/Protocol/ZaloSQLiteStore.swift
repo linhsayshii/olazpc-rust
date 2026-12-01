@@ -355,12 +355,38 @@ actor ZaloSQLiteStore {
 
     /// Scans for any legacy undecrypted Signal ciphertext rows (`AzM...` / `AjM...` / `?eid=AzM...` / `?e2esession=AzM...`),
     /// deletes duplicates that already have a plaintext twin, and converts remaining ones into clean `.placeholder` lock cards.
+    ///
+    /// Each row is scanned once. The scan reads every row's `raw_json` (2 s for a 500 MB store, on every launch), yet
+    /// only rows written by old builds can match: the wire parser turns undecrypted ciphertext into lock placeholders
+    /// before it is saved. The `e2eeRepairRowid` preference (shared with `olaz-store`, same contract) holds the highest
+    /// rowid already scanned; only newer rows are looked at. A stored value above `MAX(rowid)` means the rowids were
+    /// renumbered (VACUUM), and the whole table is scanned again.
     @discardableResult
-    func repairUndecryptedE2EEMessages() throws -> Int {
+    func repairUndecryptedE2EEMessages() async throws -> Int {
+        let maxRowid = try maxMessageRowid()
+        let stored = ((try? await getPreferenceString(key: Self.e2eeRepairRowidKey)) ?? nil).flatMap { Int64($0) } ?? 0
+        let repaired = try repairUndecryptedE2EEMessages(afterRowid: stored > maxRowid ? 0 : stored)
+        if stored != maxRowid {
+            try? await setPreferenceString(key: Self.e2eeRepairRowidKey, value: String(maxRowid))
+        }
+        return repaired
+    }
+
+    private static let e2eeRepairRowidKey = "e2eeRepairRowid"
+
+    private func maxMessageRowid() throws -> Int64 {
+        let stmt = try prepare("SELECT COALESCE(MAX(rowid), 0) FROM messages;")
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { throw ZaloSQLiteError.stepFailed(lastError) }
+        return sqlite3_column_int64(stmt, 0)
+    }
+
+    private func repairUndecryptedE2EEMessages(afterRowid watermark: Int64) throws -> Int {
         let querySQL = """
         SELECT id, conv_id, client_id, kind_tag, text, raw_json
         FROM messages
-        WHERE status != 'e2ee_locked'
+        WHERE rowid > ?1
+          AND status != 'e2ee_locked'
           AND (
               text LIKE 'AzM%' OR text LIKE 'AjM%'
               OR raw_json LIKE '%eid=AzM%' OR raw_json LIKE '%eid=AjM%'
@@ -369,6 +395,7 @@ actor ZaloSQLiteStore {
         """
         let stmt = try prepare(querySQL)
         defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, watermark)
 
         struct Candidate {
             let id: String

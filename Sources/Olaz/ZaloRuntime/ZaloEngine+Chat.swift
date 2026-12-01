@@ -353,6 +353,7 @@ extension ZaloEngine {
 
     func markRead(_ id: String) {
         guard !id.isEmpty else { return }
+        markReadObserver?(id)
         guard let core = coreLifecycle.core else { return }
         core.markRead(id: id)
     }
