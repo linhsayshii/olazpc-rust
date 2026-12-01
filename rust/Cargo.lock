@@ -1589,7 +1589,9 @@ dependencies = [
 name = "olaz-api"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
+ "futures-util",
  "olaz-crypto",
  "olaz-json",
  "olaz-net",
