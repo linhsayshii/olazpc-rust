@@ -31,6 +31,7 @@ pub mod state;
 pub mod stickers;
 pub mod typed_chat;
 pub mod typing;
+pub mod upload_settings;
 
 // U6
 pub use actions::{
