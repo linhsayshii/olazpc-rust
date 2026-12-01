@@ -720,7 +720,7 @@ Context: Olaz refuses files over `max(cloud.plan.file_limit, 100 MB)` (`olaz-cor
 3. The default path (RawFile / E2EEFile handlers) uploads every size through `/api/{message,group}/asyncfile/upload`. It uses 20 MiB part windows. The chunk is `settings.sharefile.chunk_size_file` (when ≥ 64000), else 256000 bytes.
 4. The ticket's offsets are char offsets and are correct, except one. @4278549 is `zcloud_upload_file_max_size`; `small_file_size_limit` is at char@4278588 / byte@4291531.
 5. Besides the cap, three Olaz behaviors would likely break a 150–290 MB send. None of them has been observed live yet:
-   - the core's `file_done` wait is fixed at 12 s (`olaz-ws` `FILE_WAIT_TIMEOUT_SECS`; the 15 s that Swift passes is ignored on the core path), and Olaz never replays the last chunk;
+   - the core's `file_done` wait is fixed at 12 s (`olaz-ws` `FILE_WAIT_TIMEOUT_SECS`; the 15 s that Swift passes is ignored on the core path), and Olaz never re-POSTs a chunk to get the URL;
    - Swift reads the whole file into memory, and E2EE seals it with one CryptoKit call (about 2× the file size in RAM);
    - chunks are 1 MiB and sent one at a time.
 
@@ -788,14 +788,16 @@ Context: Olaz refuses files over `max(cloud.plan.file_limit, 100 MB)` (`olaz-cor
   - accepted when HTTP 200, outer `error_code` 0, and the decrypted inner `error_code` is 0 or 1;
   - last chunk = inner 0 with `data.finished && data.fileId`;
   - inner 1 with `data.fileId` = already uploaded (DUPLICATE);
-  - every chunk acknowledged but no `finished` = `ECLIENT_NO_FINISH_FLAG`: the whole upload restarts once with the chunk cache cleared.
+  - every chunk acknowledged but no `finished` = `ECLIENT_NO_FINISH_FLAG`: the upload restarts once (`_handleUploadError`). The chunk cache is cleared first (`forceClearCached`), so every chunk is sent again. For E2EE the restart re-enters `uploadFile`, which generates a new key.
 - Resume:
   - acknowledged chunk ids are cached per (checksum, clientId), in memory only (`eQV0`);
-  - a restarted session skips them;
+  - an entry older than 30 min is dropped when it is read with the expiry check (`_verifyExpired`);
+  - another attempt at the same file (same checksum and clientId) skips the cached chunks;
   - nothing resumes across an app restart.
 - Completion (`POak.__waitAsyncFileInfo`, char@8567432 / byte@8593419):
   - waits for the WS control event `file_done` (`handleEventFromCtrl` "FILE", char@8561713);
-  - after T s it re-POSTs the last posted chunk; that response carries `fileId` + `url`. T = [30, 35, 40, 45, 50, 60][min(floor(size / 30 MiB), 5)], or the server's `upload_file_timeout_replay_last_chunk`;
+  - after T s it re-POSTs a chunk; that response carries `fileId` + `url`. T = [30, 35, 40, 45, 50, 60][min(floor(size / 30 MiB), 5)], or the server's `upload_file_timeout_replay_last_chunk`;
+  - the code calls this "resend last chunk", but `eQV0.trackLastPostData` stores a post only while its slot is empty. The chunk resent is therefore the first chunk posted in the session, kept in memory until the send ends;
   - after `upload_file_timeout_wait_ctrl_event` (default 120 s) it replays once more, then fails. The replay is on unless the server sets `upload_file_enable_resend_lastchunk` to false.
 - Send:
   - `POak._sendMsgFileAsync` (char@8565461) builds `fileMsgParams {fileSize, checksum, checksumSha, fileExt, fdata, fType}`; checksum is the MD5 of the plaintext file;
@@ -843,12 +845,19 @@ A. **Settings (`olaz-core`)**
    - `apply_server_settings` (session domain) also parses `sharefile.max_size_share_file_v3`, `sharefile.chunk_size_file` and `features.multi_site_upload` from both payloads, including the `setttings` typo.
    - It applies the official defaults and validator fallbacks and stores the result as `UploadSettings`.
    - On change it writes one shape-only `engine.log` line, with numbers and booleans only, for example `upload settings: max_mb=300 chunk=<n|none> multi_site=false paid_cap_mb=1024`.
+   - The parsing must run before the early return in `apply_server_settings`, which skips a LoginInfo payload without `features.attest`.
+   - `session_status_detailed` calls `get_login_info` (`olaz-net` `login.rs`), so the login settings are recorded on every launch, not only after a QR login.
 
 B. **Limit and text (`media.rs`)**
    - Pure `outgoing_file_limit(&UploadSettings, is_paid, multi_site) -> i64` (formula in section 1), `file_size_limit_label(bytes)` and the official refusal text.
-   - These replace `effective_file_limit` and the `seed_media_cloud_file_limit` seed.
+   - These replace `effective_file_limit`.
+   - The cloud plan is still read for `is_paid`.
+   - The `cloud_file_limit` snapshot field and its seed stay, because all 15 `media.jsonl` cases carry it in `expect.final`.
    - Directory, empty and unreadable texts stay as they are.
-   - `known-diffs.jsonl` leaves in `media/send_files_floor` and `media/send_files_validation`, with reason "user-decisions item 27".
+   - Recorded cases: under the 300 MB default, the over-limit probes in `media/send_files_floor` (105 MiB) and `media/send_files_validation` (210 MiB) would turn from a refusal into an upload, which a leaf diff cannot express.
+     - Those two cases get `settings.sharefile.max_size_share_file_v3` (100 and 200) in their login payload, so they still refuse.
+     - Only the text leaves go to `known-diffs.jsonl`, with reason "user-decisions item 27".
+     - A new case covers the 300 MB default and the "1 GB" label.
 
 C. **Upload plan (`reduce/media.rs`)**
    - `Effect::MediaUploadFile` gains an `UploadPlan {route: Raw|MultiSite, chunk_size, part_size, max_concurrent: 12, chunk_timeout_ms: 60_000, grow_timeout: false, replay_after_ms, wait_ctrl_ms: 120_000}`.
@@ -857,7 +866,12 @@ C. **Upload plan (`reduce/media.rs`)**
    - Every threshold and timer is a plan value on an injectable clock, so tests use KB-sized files and a fake clock.
 
 D. **Chunk loop (`olaz-api` `file_upload.rs`)**
-   - `upload_file_raw(client, spec, source, plan, clock, cancel)` implements section 2: parts, the concurrent chunk window, retry and timeout growth, the `finished` / duplicate rules, one `ECLIENT_NO_FINISH_FLAG` restart that skips acknowledged chunks, and last-chunk replay.
+   - `upload_file_raw(client, spec, source, plan, clock, cancel)` implements section 2:
+     - parts and the concurrent chunk window;
+     - retry and timeout growth;
+     - the `finished` / duplicate rules;
+     - one `ECLIENT_NO_FINISH_FLAG` restart that resends every chunk, with a new key for E2EE;
+     - replay of the first posted chunk.
    - `source` is `Plain { path }` or `Gcm { path, key, iv }`.
    - The GCM variant encrypts as it reads, using an encrypt twin of `olaz-media` `GcmStream` (`ghash` is already a dependency), and returns the tag at the end.
    - `olaz-ws` file waiters take a caller-supplied timeout instead of the fixed 12 s.
@@ -889,14 +903,14 @@ H. **Unchanged**
   - labels: 300 MB, 1 GB, 1024 MB → "1 GB";
   - the refusal text.
 - Recorded cases:
-  - `send_files_floor` / `send_files_validation` with item-27 known-diffs;
+  - `send_files_floor` / `send_files_validation` with the server limit added to their login payload and item-27 text known-diffs;
   - a new `send_files_big` case for a large probe size: it is only a number, with no bytes, so the limit and the upload-plan effect can be checked;
   - the multi-file op releases each staged path.
 - `olaz-api`, `MockTransport` / local server, with chunk 4 KiB and part 16 KiB on a 50 KiB temp file:
   - part and chunk counts, the concurrency cap, part ordering, `finished`, inner `error_code` 1;
-  - the no-finish restart that skips acknowledged chunks;
+  - the no-finish restart that resends every chunk;
   - timeout growth (with `enable_retry_timeout`) and failure (without it), and the `in2_112` retry, on the fake clock;
-  - last-chunk replay at T and the 120 s cap;
+  - first-posted-chunk replay at T and the 120 s cap;
   - cancel between chunks.
 - Crypto: Rust streaming GCM over uneven chunks equals one-shot `aes-gcm`. A Swift test opens the Rust output with CryptoKit and with `GCMStream`.
 - `olaz-ws`: a file waiter with a custom timeout.
