@@ -747,21 +747,15 @@ fn on_outgoing_file_read(
     now_ms: i64,
     out: &mut ReduceOutput,
 ) {
-    let media_file_limit = state.media.pending_send_media.get(&op_id).map(|p| {
-        (
-            outgoing_file_limit(state, &p.conv_id),
-            p.conv_id.clone(),
-            p.current_file_name.clone(),
-        )
-    });
-    if let Some((limit, conv, name)) = &media_file_limit {
-        let is_file = match probe.media_type.as_deref() {
-            Some(hint) => hint != "image" && hint != "video",
-            None => !is_image_extension(name) && !is_video_extension(name),
-        };
+    let media_file_limit = state
+        .media
+        .pending_send_media
+        .get(&op_id)
+        .map(|p| (outgoing_file_limit(state, &p.conv_id), p.conv_id.clone()));
+    if let Some((limit, conv)) = &media_file_limit {
         let refused = if !probe.exists || probe.is_dir || !probe.readable {
             Some(refusal_reason(&probe, 0))
-        } else if is_file && *limit > 0 && probe.size > *limit {
+        } else if *limit > 0 && probe.size > *limit {
             Some("too_large")
         } else {
             None
@@ -777,7 +771,7 @@ fn on_outgoing_file_read(
             )));
         }
     }
-    let media_file_limit = media_file_limit.map(|(limit, _, _)| limit);
+    let media_file_limit = media_file_limit.map(|(limit, _)| limit);
     if let Some(pending) = state.media.pending_send_media.get_mut(&op_id) {
         if !probe.exists || probe.is_dir || !probe.readable {
             advance_send_media(state, op_id, out);
@@ -798,7 +792,13 @@ fn on_outgoing_file_read(
             (img, vid)
         };
 
-        if is_image {
+        if let Some(limit) = media_file_limit.filter(|&l| l > 0 && size > l) {
+            // The official `_checkValidFile(e, !0)` runs on every dropped or picked file before
+            // any upload, photos and videos included (`_uploadDragFile` char@5023747, photo
+            // picker char@4975994; ADR-035 review #12, live 01/12).
+            pending.last_failure = Some(crate::upload_settings::file_too_large_text(limit));
+            advance_send_media(state, op_id, out);
+        } else if is_image {
             out.effects.push(Effect::MediaImageDimensions {
                 op_id,
                 path,
@@ -812,10 +812,6 @@ fn on_outgoing_file_read(
                 name,
                 size,
             });
-        } else if let Some(limit) = media_file_limit.filter(|&l| l > 0 && size > l) {
-            // ADR-035 review #12: the official `checkValidFile` covers every file send.
-            pending.last_failure = Some(crate::upload_settings::file_too_large_text(limit));
-            advance_send_media(state, op_id, out);
         } else {
             out.effects.push(Effect::MediaUploadFile {
                 op_id,
@@ -3878,6 +3874,99 @@ mod tests {
                 "Không thể gửi file có kích thước vượt giới hạn 300 MB.".to_owned()
             ))
         );
+    }
+
+    /// Live 01/12: a 1.5 GB `.mov` dropped on a chat went to `video/file/upload` and the server
+    /// refused every chunk. The official client runs `_checkValidFile(e, !0)` on every dropped or
+    /// picked file before any upload (`_uploadDragFile` char@5023747, photo picker char@4975994),
+    /// videos and photos included: the same limit and text as a file, and nothing is read,
+    /// measured or uploaded.
+    #[test]
+    fn send_media_refuses_an_over_limit_video_or_photo_before_any_upload() {
+        let mb = 1_048_576_i64;
+        let live_login = serde_json::json!({
+            "error_code": 0,
+            "data": {"settings": {"sharefile": {"max_size_share_file_v3": 1024, "chunk_size_file": 256000}}}
+        });
+        for (op_id, path, media_type) in [
+            (2150_u64, "/tmp/clip.mov", Some("video")),
+            (2151, "/tmp/clip.mp4", None),
+            (2152, "/tmp/scan.png", Some("image")),
+        ] {
+            let mut state = CoreState::default();
+            let _ = reduce(
+                &mut state,
+                Input::ServerSettingsReceived {
+                    source: olaz_net::ServerSettingsSource::LoginInfo,
+                    payload: live_login.as_object().cloned().unwrap_or_default(),
+                },
+            );
+            // A loaded list (another chat is E2EE), so this 1-1 send reads at once.
+            let _ = reduce(
+                &mut state,
+                Input::Command(Command::SetE2eeThreads(
+                    std::iter::once("3009999".to_owned()).collect(),
+                )),
+            );
+            let _ = reduce(
+                &mut state,
+                Input::OpRequest {
+                    op_id,
+                    cmd: Command::SendMedia {
+                        conv_id: "3001060".into(),
+                        paths: vec![path.into()],
+                        now_ms: 1_700_000_500_000,
+                    },
+                },
+            );
+            let out = reduce(
+                &mut state,
+                Input::MediaOutgoingFileRead {
+                    op_id,
+                    probe: OutgoingFileProbe {
+                        exists: true,
+                        is_dir: false,
+                        readable: true,
+                        size: 1536 * mb,
+                        media_type: media_type.map(str::to_owned),
+                    },
+                    now_ms: 1_700_000_500_000,
+                },
+            );
+            assert!(
+                !out.effects.iter().any(|e| matches!(
+                    e,
+                    Effect::MediaVideoMetadata { .. }
+                        | Effect::MediaImageDimensions { .. }
+                        | Effect::MediaUploadFile { .. }
+                        | Effect::MediaUploadPhoto { .. }
+                        | Effect::MediaUploadVideo { .. }
+                )),
+                "{path}: nothing is measured or uploaded"
+            );
+            assert_eq!(
+                outcome_of(&out, op_id),
+                Some(ComposerOutcome::Failed(
+                    "Không thể gửi file có kích thước vượt giới hạn 1 GB.".to_owned()
+                )),
+                "{path}"
+            );
+            let logs: Vec<&String> = out
+                .effects
+                .iter()
+                .filter_map(|e| match e {
+                    Effect::EngineLog(line) if line.starts_with("file refused:") => Some(line),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(logs.len(), 1, "{path}: one refusal line");
+            assert!(logs[0].contains("reason=too_large"), "{}", logs[0]);
+            assert!(
+                !logs[0].contains("clip") && !logs[0].contains("scan"),
+                "{}",
+                logs[0]
+            );
+        }
     }
 
     /// ADR-035 review #1: "Gửi lại" decides E2EE when it resends. A file cancelled in a plain
