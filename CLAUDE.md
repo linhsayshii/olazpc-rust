@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Olaz is an unofficial, reverse-engineered native macOS Zalo client (SwiftUI + a Swift protocol engine with a Rust core exported via UniFFI). This repo is standalone (https://github.com/linhsayshii/olazpc-rust, no longer a fork) and continues the GPL-3.0 project by Quan Nguyen (qnguyen3/zalo-swift-re), whose app and reverse-engineering work it builds on; see `NOTICE.md`. The ongoing goal is feature parity with the official **Zalo PC for macOS** (client `zpw_ver=694`, Zalo PC 26.10.x): when implementing or fixing a feature, the official client's behavior, wording (Vietnamese UI strings) and server calls are the reference. See `README.md` and `REVERSE-ENGINEERING-NOTES.md` for the wire protocol (signing, ParamCipher, QR login, `zpw_ws` framing and cmd numbers, service-map failover).
+Olaz is an unofficial, reverse-engineered native macOS Zalo client (SwiftUI + a Swift protocol engine with a Rust core exported via UniFFI). This repo is standalone (https://github.com/linhsayshii/olazpc-rust, no longer a fork) and continues the GPL-3.0 project by Quan Nguyen (qnguyen3/zalo-swift-re), whose app and reverse-engineering work it builds on; see `NOTICE.md`. The ongoing goal is feature parity with the official **Zalo PC for macOS** (client `zpw_ver=695`, Zalo PC 26.11.x): when implementing or fixing a feature, the official client's behavior, wording (Vietnamese UI strings) and server calls are the reference. See `README.md` and `REVERSE-ENGINEERING-NOTES.md` for the wire protocol (signing, ParamCipher, QR login, `zpw_ws` framing and cmd numbers, service-map failover).
 
 Requirements: macOS 26+, Swift 6 toolchain (Xcode, not just CommandLineTools: SwiftUI macros need Xcode's plugins; the scripts auto-pick `/Applications/Xcode*.app` via `DEVELOPER_DIR`). No third-party SwiftPM dependencies. Rust via rustup (1.88+; `build-rust.sh` adds the arm64/x86_64 darwin targets); on a fresh checkout run `./scripts/build-rust.sh` before `swift build` (it produces the git-ignored `rust/build/OlazCoreFFI.xcframework`).
 
@@ -13,7 +13,7 @@ Requirements: macOS 26+, Swift 6 toolchain (Xcode, not just CommandLineTools: Sw
 ```bash
 ./scripts/build-rust.sh                      # fresh checkout / after Rust changes: xcframework + Swift bindings
 swift build                                  # debug build → .build/debug/Olaz
-swift test                                   # all tests (Swift Testing: @Suite / @Test / #expect)
+swift test                                   # all tests (Swift Testing: @Suite / @Test / #expect); see the note below
 swift test --filter PollTests                # one suite
 swift test --filter PollTests/detailParsing  # one test
 ./scripts/make-app.sh debug                  # bundle build/Olaz.app (ad-hoc signed with JIT entitlement)
@@ -22,6 +22,11 @@ open build/Olaz.app
 ```
 
 CI/release workflows live in `.github/workflows/` (`ci.yml`, `release.yml`; see `docs/RELEASING.md`).
+
+Running the tests:
+
+- The scripts pick Xcode by themselves; a bare `swift build` / `swift test` does not. When `xcode-select -p` is the CommandLineTools, set `DEVELOPER_DIR` to an Xcode first (`export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`), or the SwiftUI macros fail to load.
+- A full `swift test` in its default parallel mode can stop in the Swift Testing part with exit code 0 and no summary. Run it the way `scripts/gate-core.sh` does: `swift test --no-parallel --skip "$TIMING_SWIFT"`, check the log with `scripts/check-test-summary.py`, then run the timing tests alone on a quiet machine. The 19 XCTest recorder suites take about 20 minutes.
 
 Run the bundled app (not the bare binary) for real use: the JIT entitlement in `scripts/Olaz.entitlements` is required for JavaScriptCore, and the SwiftPM resource bundle `Olaz_Olaz.bundle` (JSModules/, Resources/) is copied into the .app and located by `JSBridge/ResourceLocator.swift`.
 
@@ -60,7 +65,7 @@ JSBridge/ (JavaScriptCore)            ── JSRuntime (WebCrypto shim over Cryp
 - **`ShellModel`** (`Shell/ShellModel.swift`) owns navigation: sidebar destination → content column (conversation list variants: inbox/“Khác”/unread/stranger folder/hidden chats/label/Cloud) → detail column (chat + inspector). Shell names mirror the official tabs.
 - **HTTP**: every Zalo API request goes through `ZaloSessionClient` (`get`/`post`/`postMultipart`/`rawRequest`/`rawDownloadData`/`downloadSyncBatch`), which delegates unconditionally to the Rust core (`CoreApi`, `CoreHttp`, `CoreRawHttp` in `olaz-api`/`olaz-net`), applying ParamCipher encryption, `signkey`, and per-service host failover from `ZaloDomains` (`SERVICE_MAP_V3`; fail over only on 404/5xx/network, never on `ZaloSessionError`). Don't build URLSession requests to Zalo directly.
 - **Realtime**: `ZaloWebSocket` delegates connection management, `zpw_ws` binary frame decoding (header `u8 ver | u16 LE cmd | u8 subCmd`, AES-GCM + gzip/zlib), and queue cursors unconditionally to Rust `CoreWs` (`olaz-ws`); `ZaloEngine` dispatches by cmd. Message ids are 64-bit and exceed `Double` precision: Rust uses `serde_json` (`arbitrary_precision`), and Swift callers parse through `JSONLossless` (in `ZaloCrypto.swift`), never plain `JSONSerialization` on raw server bytes.
-- **Storage**: `ZaloSQLiteStore` is an actor over SQLite3 (WAL) that delegates core message, conversation, search, and preference operations unconditionally to Rust `CoreStore` (`olaz-store`), while keeping the schema DDL, migrations and the E2EE repair helpers on `sqlite3`. `ZaloWebKitMigrator` reads the legacy WebKit IndexedDB from older Olaz/SwiftZalo builds; `App/LegacyMigration.swift` migrates the old `dev.swiftzalo.app` bundle id and must run before anything opens cookies/preferences.
+- **Storage**: `ZaloSQLiteStore` is an actor over SQLite3 (WAL) that delegates core message, conversation, search, and preference operations unconditionally to Rust `CoreStore` (`olaz-store`), while keeping the schema DDL, migrations and the E2EE repair helpers on `sqlite3`. `ZaloWebKitMigrator` reads the legacy WebKit IndexedDB from older Olaz/SwiftZalo builds; `App/LegacyMigration.swift` migrates the old `dev.swiftzalo.app` bundle id and must run before anything opens cookies/preferences. In-chat search reads through a second, read-only connection owned by the core's store worker, so a long scan does not hold back saves; the launch E2EE repair scans each row once (`e2eeRepairRowid` preference, same rule in Swift and Rust). See ADR-036.
 - **E2EE**: 1-1 Signal E2EE runs Zalo's own `libsignal-protocol.js` in JavaScriptCore (`ZaloE2EEManager` + `SignalE2EE`), with Rust `olaz-signal` (`CoreSignal`) running shadow decrypt by default or authoritative mode behind `OLAZ_E2EE_RUST=1`, keys persisted in SQLite.
 - **Phone → Mac history sync**: `ZaloPhoneSync` runs Zalo's `libzproto` WASM via `JSModules/zalo-zproto-sync.js` in JavaScriptCore. The WASM is pulled out of the official `app.asar`. Its messages (and `ZaloWebKitMigrator`'s rows) are parsed by `olaz-wire` through `ZaloWireParser.parseWireMessage`; it still writes SQLite itself (plan decision D6, `ingest_sync_batch`, is open, see `rust/MAP.md`).
 - **Official runtime**: `ZaloRuntimeInstaller` downloads the pinned official Zalo PC DMG from VNG (or copies an installed `Zalo.app` of the same version), verifies VNG's signature and keeps `app.asar` + `ZaloHelper.app` under `~/Library/Application Support/Olaz/ZaloRuntime/current/`. Olaz never redistributes VNG files; `.gitignore` excludes extracted assets (`reanalysis/app_extracted/`, `lang_vi.json`, Zalo logos).
@@ -68,6 +73,13 @@ JSBridge/ (JavaScriptCore)            ── JSRuntime (WebCrypto shim over Cryp
 - **Uploads**: photo / file / video uploads, plain and E2EE (`ZaloMediaUpload*.swift`), are host calls of the `olaz-core` media domain (ADR-031): Swift keeps the bytes, ImageIO and CryptoKit, every request goes through `CoreHttp`. E2EE `listParams` entries and the send itself come from `olaz-api` (`e2ee_list_param_entry`, `CoreApi.sendE2eeMessage`).
 - **Calls**: call signalling (`ZaloVoiceCallProtocol.swift`, `/api/voicecall/*`, `/api/znoise`) stays Swift with the call host. `CallBridge`/`CallTransport` launch VNG's signed `ZaloCall` (inside `ZaloHelper.app`) only for an active call, talk to it over an AES-128-CBC framed UNIX socket (`UnixSocketServer`), and terminate it when call state returns to `"free"`. No idle helper processes.
 - **Media**: `MediaLoader`/`DownloadManager` load CDN media and files unconditionally through Rust `CoreMedia` (`olaz-media`, which owns DoH fallback for `*.zadn.vn`, pinned TLS, and the disk files cache; Swift keeps `URLCache` image bytes, ImageIO decode, `NSCache`, and quarantine); `DoHResolver` and `PinnedHTTPSClient` are kept solely for `ZaloRuntimeInstaller`.
+
+## Performance
+
+`docs/chat-scroll-perf.md` covers scrolling (the AppKit-backed message and conversation lists, `Olaz --scroll-bench`). `docs/app-performance.md` covers launch, incoming messages, opening a chat and in-chat search, with what is still open. Two rules those pages rest on:
+
+- A view above the message list must not read what changes on every message. `ConversationDetail` hands `ChatView` and `ChatInspector` a `ConversationSummary.withoutActivity` (no preview, no unread count); a view that needs the unread count reads it from the engine itself, as `ChatReadTracker` does. `ChatFrameRenderTests` counts `ChatView.body` runs.
+- Host callbacks that only feed the test trace check `engine.hasHostTrace` off the main actor and return at once without it. Do not add main-actor hops to a host callback on the frame path.
 
 ## Gotchas
 
