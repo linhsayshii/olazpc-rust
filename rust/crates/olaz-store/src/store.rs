@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::functions::FunctionFlags;
@@ -21,6 +21,15 @@ use crate::schema::{CLOUD_ITEM_SIZE_SQL, PRAGMAS_SQL, SCHEMA_SQL};
 const MESSAGE_COLS: &str = "id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json";
 const MEMORY_PATH: &str = ":memory:";
 const E2EE_PREVIEW: &str = "🔒 Tin nhắn mã hóa đầu cuối";
+/// Preference holding the highest `messages.rowid` already scanned by
+/// [`Store::repair_undecrypted_e2ee_messages`] (decimal `i64` string; shared with the Swift twin).
+const E2EE_REPAIR_ROWID_KEY: &str = "e2eeRepairRowid";
+/// Per-connection tuning run after every open (not stored in the database file, so kept out of
+/// [`PRAGMAS_SQL`], which is pinned to the Swift DDL): a 16 MB page cache instead of the 2 MB
+/// default, and in-memory temp storage for sorter spills.
+const CONNECTION_TUNING_SQL: &str = "PRAGMA cache_size=-16384;
+PRAGMA temp_store=MEMORY;
+";
 
 // ---- row helpers (sqlite3_column_text / column_int semantics) ----
 
@@ -140,12 +149,27 @@ fn register_search_functions(conn: &Connection) -> rusqlite::Result<()> {
 /// Local SQLite store: conversations, message history, shared-media index, preferences.
 ///
 /// Reads take `&self`, writes `&mut self` (the Swift actor serializes both).
-#[derive(Debug)]
 pub struct Store {
     path: String,
     conn: Option<Connection>,
     /// Second, read-only handle (Swift `readDb`) for `read_messages_now`; file databases only.
     read_conn: Option<Connection>,
+    /// Last item [`Store::save_conversations`] wrote per id, with `updated_at_ms` normalized to 0.
+    /// Every other write to a `conversations` row drops its entry, so a cached item means
+    /// re-applying it would change nothing but `updated_at`.
+    saved_conversations: HashMap<String, StoredConversation>,
+}
+
+// Shape-only: the skip cache holds conversation names and previews.
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Store")
+            .field("path", &self.path)
+            .field("open", &self.conn.is_some())
+            .field("has_reader", &self.read_conn.is_some())
+            .field("saved_conversations", &self.saved_conversations.len())
+            .finish()
+    }
 }
 
 impl Store {
@@ -164,6 +188,7 @@ impl Store {
         conn.set_prepared_statement_cache_capacity(128);
         register_search_functions(&conn)?;
         conn.execute_batch(PRAGMAS_SQL)?;
+        conn.execute_batch(CONNECTION_TUNING_SQL)?;
         conn.execute_batch(SCHEMA_SQL)?;
         // Older builds kept a sent message twice when its server copy (websocket echo) was saved before the send
         // reply, which for 1-1 E2EE carries no msgId: drop the provisional `id = client_id` row of such pairs.
@@ -182,6 +207,8 @@ impl Store {
                 c.busy_timeout(std::time::Duration::from_millis(5000))
                     .ok()?;
                 register_search_functions(&c).ok()?;
+                // Tuning only: a failure must not cost the reader.
+                let _ = c.execute_batch(CONNECTION_TUNING_SQL);
                 Some(c)
             })
         };
@@ -189,6 +216,7 @@ impl Store {
             path: path_str,
             conn: Some(conn),
             read_conn,
+            saved_conversations: HashMap::new(),
         })
     }
 
@@ -207,6 +235,7 @@ impl Store {
     pub fn close(&mut self) {
         self.read_conn = None;
         self.conn = None;
+        self.saved_conversations.clear();
     }
 
     pub(crate) fn db(&self) -> Result<&Connection> {
@@ -221,47 +250,52 @@ impl Store {
 
     /// Upserts conversations in one transaction (empty name/avatar and zero members never
     /// overwrite; the preview only advances when `preview_ts` is not older).
+    ///
+    /// Rows equal (ignoring `updated_at_ms`) to what this `Store` last wrote for their id, with no
+    /// other write to that row since, are skipped: re-applying the same upsert would change
+    /// nothing but `updated_at`. The only observable difference is that such an unchanged row
+    /// keeps its older `updated_at`, which is just the last tie-break in
+    /// [`Store::load_conversations`]' `ORDER BY`. When nothing is left, no transaction is opened.
     pub fn save_conversations(&mut self, items: &[StoredConversation]) -> Result<()> {
         if items.is_empty() {
             return Ok(());
         }
-        let tx = self
-            .db_mut()?
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        {
-            let mut stmt = tx.prepare_cached(
-                "INSERT INTO conversations(id, is_group, name, avatar, pinned, members, unread, preview_text, preview_ts, preview_from_me, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-ON CONFLICT(id) DO UPDATE SET
-    is_group = excluded.is_group,
-    name = CASE WHEN excluded.name != '' THEN excluded.name ELSE conversations.name END,
-    avatar = CASE WHEN excluded.avatar != '' THEN excluded.avatar ELSE conversations.avatar END,
-    pinned = excluded.pinned,
-    members = CASE WHEN excluded.members > 0 THEN excluded.members ELSE conversations.members END,
-    unread = excluded.unread,
-    preview_text = CASE WHEN excluded.preview_ts >= conversations.preview_ts THEN excluded.preview_text ELSE conversations.preview_text END,
-    preview_ts = CASE WHEN excluded.preview_ts >= conversations.preview_ts THEN excluded.preview_ts ELSE conversations.preview_ts END,
-    preview_from_me = CASE WHEN excluded.preview_ts >= conversations.preview_ts THEN excluded.preview_from_me ELSE conversations.preview_from_me END,
-    updated_at = excluded.updated_at;",
-            )?;
-            for c in items {
-                stmt.execute(params![
-                    c.id,
-                    i32::from(c.is_group),
-                    c.name,
-                    c.avatar,
-                    i32::from(c.pinned),
-                    c.members,
-                    c.unread,
-                    c.preview_text,
-                    c.preview_ts_ms,
-                    i32::from(c.preview_from_me),
-                    c.updated_at_ms,
-                ])?;
+        // An id that appears more than once is always written: skipping one copy could change
+        // which copy is applied last.
+        let mut id_counts: HashMap<&str, usize> = HashMap::with_capacity(items.len());
+        for c in items {
+            *id_counts.entry(c.id.as_str()).or_default() += 1;
+        }
+        let pending: Vec<&StoredConversation> = items
+            .iter()
+            .filter(|c| {
+                id_counts.get(c.id.as_str()).copied() != Some(1)
+                    || !self
+                        .saved_conversations
+                        .get(&c.id)
+                        .is_some_and(|saved| conversation_eq_ignoring_updated_at(saved, c))
+            })
+            .collect();
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.as_mut().ok_or(StoreError::Closed)?;
+        match upsert_conversations(conn, &pending) {
+            Ok(()) => {
+                for c in pending {
+                    let mut saved = c.clone();
+                    saved.updated_at_ms = 0;
+                    self.saved_conversations.insert(saved.id.clone(), saved);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                for c in pending {
+                    self.saved_conversations.remove(&c.id);
+                }
+                Err(e)
             }
         }
-        tx.commit()?;
-        Ok(())
     }
 
     /// Single-row [`Store::save_conversations`].
@@ -296,6 +330,7 @@ ORDER BY pinned DESC, preview_ts DESC, updated_at DESC;",
 
     /// Sets the unread counter (negative values clamp to 0).
     pub fn set_conversation_unread(&mut self, id: &str, unread: i64) -> Result<()> {
+        self.saved_conversations.remove(id);
         self.db()?
             .prepare_cached("UPDATE conversations SET unread = ?1 WHERE id = ?2;")?
             .execute(params![unread.max(0), id])?;
@@ -304,6 +339,7 @@ ORDER BY pinned DESC, preview_ts DESC, updated_at DESC;",
 
     /// Sets the pinned flag.
     pub fn set_conversation_pinned(&mut self, id: &str, pinned: bool) -> Result<()> {
+        self.saved_conversations.remove(id);
         self.db()?
             .prepare_cached("UPDATE conversations SET pinned = ?1 WHERE id = ?2;")?
             .execute(params![i32::from(pinned), id])?;
@@ -320,6 +356,7 @@ ORDER BY pinned DESC, preview_ts DESC, updated_at DESC;",
         preview_from_me: bool,
         updated_at_ms: i64,
     ) -> Result<()> {
+        self.saved_conversations.remove(id);
         self.db()?
             .prepare_cached(
                 "UPDATE conversations SET preview_text = ?1, preview_ts = ?2, preview_from_me = ?3, updated_at = ?4 WHERE id = ?5;",
@@ -336,6 +373,7 @@ ORDER BY pinned DESC, preview_ts DESC, updated_at DESC;",
 
     /// Deletes a conversation and all of its messages.
     pub fn delete_conversation(&mut self, id: &str) -> Result<()> {
+        self.saved_conversations.remove(id);
         let tx = self
             .db_mut()?
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -442,119 +480,10 @@ ORDER BY conv_id ASC, ts_ms ASC, id ASC;"
         before: Option<(i64, &str)>,
         limit: i64,
     ) -> Result<Vec<StoredMessage>> {
-        let trimmed = trim_ws(query);
-        if conversation_id.is_empty() || trimmed.is_empty() || limit <= 0 {
+        let Some((folded_needle, clamped)) = search_page_args(conversation_id, query, limit) else {
             return Ok(Vec::new());
-        }
-        let clamped = limit.clamp(1, 1000);
-        let folded_needle = crate::search_text::fold_search_text(trimmed);
-        if folded_needle.is_empty() {
-            return Ok(Vec::new());
-        }
-        if let Some((before_ts, before_id)) = before {
-            let mut stmt = self.db()?.prepare_cached(
-                r"SELECT id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json
-FROM messages
-WHERE conv_id = ?1
-  AND kind_tag != 'recalled'
-  AND status != 'e2ee_locked'
-  AND (ts_ms < ?4 OR (ts_ms = ?4 AND id < ?5))
-  AND (
-      olaz_contains(text, ?2)
-      OR (
-          json_valid(raw_json)
-          AND (
-              olaz_contains(COALESCE(json_extract(raw_json, '$.text'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.caption'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.body'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.caption'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.title'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.description'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.name'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.address'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.detail'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.reminderTitle'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.question'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.header'), ''), ?2)
-              OR (
-                  kind_tag IN ('zinstant', 'notice')
-                  AND olaz_contains(COALESCE(json_extract(raw_json, '$.kind.text'), ''), ?2)
-              )
-              OR (
-                  kind_tag = 'oaMessage'
-                  AND json_type(raw_json, '$.kind.parts') = 'array'
-                  AND EXISTS (
-                      SELECT 1 FROM json_each(raw_json, '$.kind.parts')
-                      WHERE olaz_contains(COALESCE(json_extract(value, '$.title'), ''), ?2)
-                         OR olaz_contains(COALESCE(json_extract(value, '$.description'), ''), ?2)
-                  )
-              )
-          )
-      )
-  )
-ORDER BY ts_ms DESC, id DESC
-LIMIT ?3;",
-            )?;
-            let rows = stmt.query_map(
-                params![
-                    conversation_id,
-                    folded_needle,
-                    clamped,
-                    before_ts,
-                    before_id
-                ],
-                read_stored_message,
-            )?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        } else {
-            let mut stmt = self.db()?.prepare_cached(
-                r"SELECT id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json
-FROM messages
-WHERE conv_id = ?1
-  AND kind_tag != 'recalled'
-  AND status != 'e2ee_locked'
-  AND (
-      olaz_contains(text, ?2)
-      OR (
-          json_valid(raw_json)
-          AND (
-              olaz_contains(COALESCE(json_extract(raw_json, '$.text'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.caption'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.body'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.caption'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.title'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.description'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.name'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.address'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.detail'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.reminderTitle'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.question'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.header'), ''), ?2)
-              OR (
-                  kind_tag IN ('zinstant', 'notice')
-                  AND olaz_contains(COALESCE(json_extract(raw_json, '$.kind.text'), ''), ?2)
-              )
-              OR (
-                  kind_tag = 'oaMessage'
-                  AND json_type(raw_json, '$.kind.parts') = 'array'
-                  AND EXISTS (
-                      SELECT 1 FROM json_each(raw_json, '$.kind.parts')
-                      WHERE olaz_contains(COALESCE(json_extract(value, '$.title'), ''), ?2)
-                         OR olaz_contains(COALESCE(json_extract(value, '$.description'), ''), ?2)
-                  )
-              )
-          )
-      )
-  )
-ORDER BY ts_ms DESC, id DESC
-LIMIT ?3;",
-            )?;
-            let rows = stmt.query_map(
-                params![conversation_id, folded_needle, clamped],
-                read_stored_message,
-            )?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        }
+        };
+        search_messages_page_in(self.db()?, conversation_id, &folded_needle, before, clamped)
     }
 
     /// Finds newest earlier non-recalled messages matching `trimmed_text` (exact after Swift
@@ -1169,6 +1098,11 @@ WHERE json_valid(raw_json)
 
     /// Converts legacy un-decrypted Signal ciphertext rows to lock placeholders (or deletes them
     /// when a clean twin exists) and sanitizes poisoned conversation previews.
+    ///
+    /// Message rows are scanned once: only rows with a `rowid` above the `e2eeRepairRowid`
+    /// preference are candidates, and after a successful commit the preference advances to the
+    /// `MAX(rowid)` read before the scan. A stored value above `MAX(rowid)` (rowids renumbered,
+    /// e.g. by `VACUUM`) falls back to a full scan. The preview pass always runs.
     pub fn repair_undecrypted_e2ee_messages(&mut self) -> Result<usize> {
         struct Candidate {
             id: String,
@@ -1178,18 +1112,30 @@ WHERE json_valid(raw_json)
             text: String,
             raw_json: String,
         }
+        let max_rowid = self
+            .db()?
+            .prepare_cached("SELECT COALESCE(MAX(rowid), 0) FROM messages;")?
+            .query_row([], |r| col_i64(r, 0))?;
+        let stored_watermark = self
+            .get_preference_string(E2EE_REPAIR_ROWID_KEY)?
+            .and_then(|s| s.parse::<i64>().ok());
+        let watermark = match stored_watermark {
+            Some(w) if w <= max_rowid => w,
+            _ => 0,
+        };
         let candidates: Vec<Candidate> = {
             let mut stmt = self.db()?.prepare_cached(
                 "SELECT id, conv_id, client_id, kind_tag, text, raw_json
 FROM messages
-WHERE status != 'e2ee_locked'
+WHERE rowid > ?1
+  AND status != 'e2ee_locked'
   AND (
       text LIKE 'AzM%' OR text LIKE 'AjM%'
       OR raw_json LIKE '%eid=AzM%' OR raw_json LIKE '%eid=AjM%'
       OR raw_json LIKE '%e2esession=AzM%' OR raw_json LIKE '%e2esession=AjM%'
   );",
             )?;
-            let it = stmt.query_map([], |r| {
+            let it = stmt.query_map(params![watermark], |r| {
                 Ok(Candidate {
                     id: col_text(r, 0)?,
                     conv_id: col_text(r, 1)?,
@@ -1203,8 +1149,11 @@ WHERE status != 'e2ee_locked'
         };
 
         let mut repaired = 0usize;
+        // Field borrow (not `db_mut`) so sanitized previews can drop their `saved_conversations` entry.
         let tx = self
-            .db_mut()?
+            .conn
+            .as_mut()
+            .ok_or(StoreError::Closed)?
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
             let mut twin_check = tx.prepare_cached(
@@ -1313,12 +1262,16 @@ WHERE conv_id = ?3 AND id = ?4;",
                     "UPDATE conversations SET preview_text = '{E2EE_PREVIEW}' WHERE id = ?1;"
                 ))?;
                 for cid in poisoned_convs {
+                    self.saved_conversations.remove(&cid);
                     fix.execute(params![cid])?;
                     repaired += 1;
                 }
             }
         }
         tx.commit()?;
+        if stored_watermark != Some(max_rowid) {
+            self.set_preference_string(E2EE_REPAIR_ROWID_KEY, &max_rowid.to_string())?;
+        }
         Ok(repaired)
     }
 
@@ -1431,6 +1384,8 @@ impl ReadOnlyStore {
         conn.busy_timeout(std::time::Duration::from_millis(5000))
             .ok()?;
         register_search_functions(&conn).ok()?;
+        // Tuning only: a failure must not cost the connection.
+        let _ = conn.execute_batch(CONNECTION_TUNING_SQL);
         conn.set_prepared_statement_cache_capacity(16);
         Some(Self { conn })
     }
@@ -1445,9 +1400,221 @@ impl ReadOnlyStore {
     ) -> Option<Vec<StoredMessage>> {
         query_messages(&self.conn, conv_id, before_ts_ms, limit).ok()
     }
+
+    /// Same query and rows as [`Store::search_messages_page`], read from this connection's WAL
+    /// snapshot (the in-chat search runs here so a long scan never holds the writer's lock).
+    pub fn search_messages_page(
+        &self,
+        conversation_id: &str,
+        query: &str,
+        before: Option<(i64, &str)>,
+        limit: i64,
+    ) -> Result<Vec<StoredMessage>> {
+        let Some((folded_needle, clamped)) = search_page_args(conversation_id, query, limit) else {
+            return Ok(Vec::new());
+        };
+        search_messages_page_in(&self.conn, conversation_id, &folded_needle, before, clamped)
+    }
 }
 
 // ---- free functions shared by Store methods (operate on a Connection / Transaction) ----
+
+/// The [`Store::save_conversations`] upsert, in one IMMEDIATE transaction.
+fn upsert_conversations(conn: &mut Connection, items: &[&StoredConversation]) -> Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO conversations(id, is_group, name, avatar, pinned, members, unread, preview_text, preview_ts, preview_from_me, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+ON CONFLICT(id) DO UPDATE SET
+    is_group = excluded.is_group,
+    name = CASE WHEN excluded.name != '' THEN excluded.name ELSE conversations.name END,
+    avatar = CASE WHEN excluded.avatar != '' THEN excluded.avatar ELSE conversations.avatar END,
+    pinned = excluded.pinned,
+    members = CASE WHEN excluded.members > 0 THEN excluded.members ELSE conversations.members END,
+    unread = excluded.unread,
+    preview_text = CASE WHEN excluded.preview_ts >= conversations.preview_ts THEN excluded.preview_text ELSE conversations.preview_text END,
+    preview_ts = CASE WHEN excluded.preview_ts >= conversations.preview_ts THEN excluded.preview_ts ELSE conversations.preview_ts END,
+    preview_from_me = CASE WHEN excluded.preview_ts >= conversations.preview_ts THEN excluded.preview_from_me ELSE conversations.preview_from_me END,
+    updated_at = excluded.updated_at;",
+        )?;
+        for c in items {
+            stmt.execute(params![
+                c.id,
+                i32::from(c.is_group),
+                c.name,
+                c.avatar,
+                i32::from(c.pinned),
+                c.members,
+                c.unread,
+                c.preview_text,
+                c.preview_ts_ms,
+                i32::from(c.preview_from_me),
+                c.updated_at_ms,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// `a == b` with `updated_at_ms` ignored (exhaustive, so a new field cannot be missed).
+fn conversation_eq_ignoring_updated_at(a: &StoredConversation, b: &StoredConversation) -> bool {
+    let StoredConversation {
+        id,
+        is_group,
+        name,
+        avatar,
+        pinned,
+        members,
+        unread,
+        preview_text,
+        preview_ts_ms,
+        preview_from_me,
+        updated_at_ms: _,
+    } = a;
+    *id == b.id
+        && *is_group == b.is_group
+        && *name == b.name
+        && *avatar == b.avatar
+        && *pinned == b.pinned
+        && *members == b.members
+        && *unread == b.unread
+        && *preview_text == b.preview_text
+        && *preview_ts_ms == b.preview_ts_ms
+        && *preview_from_me == b.preview_from_me
+}
+
+/// The guards of [`Store::search_messages_page`]: `None` when nothing can match (empty
+/// conversation id, blank query or folded needle, non-positive limit), otherwise the folded
+/// needle and the limit clamped to `1..=1000`.
+fn search_page_args(conversation_id: &str, query: &str, limit: i64) -> Option<(String, i64)> {
+    let trimmed = trim_ws(query);
+    if conversation_id.is_empty() || trimmed.is_empty() || limit <= 0 {
+        return None;
+    }
+    let clamped = limit.clamp(1, 1000);
+    let folded_needle = crate::search_text::fold_search_text(trimmed);
+    if folded_needle.is_empty() {
+        return None;
+    }
+    Some((folded_needle, clamped))
+}
+
+/// The [`Store::search_messages_page`] scan over any connection, shared with
+/// [`ReadOnlyStore::search_messages_page`] so the two can never drift.
+fn search_messages_page_in(
+    conn: &Connection,
+    conversation_id: &str,
+    folded_needle: &str,
+    before: Option<(i64, &str)>,
+    clamped: i64,
+) -> Result<Vec<StoredMessage>> {
+    if let Some((before_ts, before_id)) = before {
+        let mut stmt = conn.prepare_cached(
+            r"SELECT id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json
+FROM messages
+WHERE conv_id = ?1
+  AND kind_tag != 'recalled'
+  AND status != 'e2ee_locked'
+  AND (ts_ms < ?4 OR (ts_ms = ?4 AND id < ?5))
+  AND (
+      olaz_contains(text, ?2)
+      OR (
+          json_valid(raw_json)
+          AND (
+              olaz_contains(COALESCE(json_extract(raw_json, '$.text'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.caption'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.body'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.caption'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.title'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.description'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.name'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.address'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.detail'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.reminderTitle'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.question'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.header'), ''), ?2)
+              OR (
+                  kind_tag IN ('zinstant', 'notice')
+                  AND olaz_contains(COALESCE(json_extract(raw_json, '$.kind.text'), ''), ?2)
+              )
+              OR (
+                  kind_tag = 'oaMessage'
+                  AND json_type(raw_json, '$.kind.parts') = 'array'
+                  AND EXISTS (
+                      SELECT 1 FROM json_each(raw_json, '$.kind.parts')
+                      WHERE olaz_contains(COALESCE(json_extract(value, '$.title'), ''), ?2)
+                         OR olaz_contains(COALESCE(json_extract(value, '$.description'), ''), ?2)
+                  )
+              )
+          )
+      )
+  )
+ORDER BY ts_ms DESC, id DESC
+LIMIT ?3;",
+        )?;
+        let rows = stmt.query_map(
+            params![
+                conversation_id,
+                folded_needle,
+                clamped,
+                before_ts,
+                before_id
+            ],
+            read_stored_message,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    } else {
+        let mut stmt = conn.prepare_cached(
+            r"SELECT id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json
+FROM messages
+WHERE conv_id = ?1
+  AND kind_tag != 'recalled'
+  AND status != 'e2ee_locked'
+  AND (
+      olaz_contains(text, ?2)
+      OR (
+          json_valid(raw_json)
+          AND (
+              olaz_contains(COALESCE(json_extract(raw_json, '$.text'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.caption'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.body'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.caption'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.title'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.description'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.name'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.address'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.detail'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.reminderTitle'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.question'), ''), ?2)
+              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.header'), ''), ?2)
+              OR (
+                  kind_tag IN ('zinstant', 'notice')
+                  AND olaz_contains(COALESCE(json_extract(raw_json, '$.kind.text'), ''), ?2)
+              )
+              OR (
+                  kind_tag = 'oaMessage'
+                  AND json_type(raw_json, '$.kind.parts') = 'array'
+                  AND EXISTS (
+                      SELECT 1 FROM json_each(raw_json, '$.kind.parts')
+                      WHERE olaz_contains(COALESCE(json_extract(value, '$.title'), ''), ?2)
+                         OR olaz_contains(COALESCE(json_extract(value, '$.description'), ''), ?2)
+                  )
+              )
+          )
+      )
+  )
+ORDER BY ts_ms DESC, id DESC
+LIMIT ?3;",
+        )?;
+        let rows = stmt.query_map(
+            params![conversation_id, folded_needle, clamped],
+            read_stored_message,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
 
 fn query_messages(
     conn: &Connection,

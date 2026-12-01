@@ -456,28 +456,34 @@ impl ChangeHub {
             buf.dirty.insert(key);
         }
 
+        // Every op of this publish sees the same `state`, so a conversation whose final pending
+        // op is `Reset` gets its window cloned once after the loop, not once per queued op.
+        let mut touched: BTreeSet<&String> = BTreeSet::new();
         for (conv_id, op) in window_ops {
             let already_shipped = buf.shipped_windows.contains(conv_id);
             let existing = buf.pending_windows.remove(conv_id);
             let next = coalesce_window_op(already_shipped, existing, op.clone());
-            match next {
-                PendingWindowOp::Reset => {
-                    let full = state
-                        .messages
-                        .windows
-                        .get(conv_id)
-                        .cloned()
-                        .unwrap_or_default();
-                    buf.latest_windows.insert(conv_id.clone(), full);
-                }
-                PendingWindowOp::Remove => {
-                    buf.latest_windows.remove(conv_id);
-                    buf.shipped_windows.remove(conv_id);
-                }
-                _ => {}
+            if matches!(next, PendingWindowOp::Remove) {
+                buf.latest_windows.remove(conv_id);
+                buf.shipped_windows.remove(conv_id);
             }
             buf.pending_windows.insert(conv_id.clone(), next);
             buf.dirty.insert(DirtyKey::Messages);
+            touched.insert(conv_id);
+        }
+        for conv_id in touched {
+            if matches!(
+                buf.pending_windows.get(conv_id),
+                Some(PendingWindowOp::Reset)
+            ) {
+                let full = state
+                    .messages
+                    .windows
+                    .get(conv_id)
+                    .cloned()
+                    .unwrap_or_default();
+                buf.latest_windows.insert(conv_id.clone(), full);
+            }
         }
 
         drop(buf);
@@ -787,5 +793,188 @@ mod tests {
                 on_pc: false,
             })
         );
+    }
+
+    fn window_msg(id: &str, date_ms: i64) -> olaz_wire::ChatMessage {
+        olaz_wire::ChatMessage {
+            id: id.to_owned(),
+            conversation_id: "3000616".to_owned(),
+            sender_id: "3000616".to_owned(),
+            sender_name: "Peer".to_owned(),
+            sender_avatar: None,
+            is_mine: false,
+            kind: olaz_wire::Kind::Text,
+            text: format!("tin {id}"),
+            date_ms,
+            status: olaz_wire::Status::Sent,
+            quote: None,
+            reactions: Vec::new(),
+            is_e2ee: false,
+            mentions: Vec::new(),
+            card_buttons: Vec::new(),
+            suggests_stickers: false,
+            menu: olaz_wire::MessageMenu::default(),
+            fallback_urls: Vec::new(),
+            client_id: format!("cli_{id}"),
+            text_styles: Vec::new(),
+            ttl_ms: 0,
+            urgency: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn many_reset_ops_for_one_window_ship_a_single_current_reset() {
+        let hub = ChangeHub::new();
+        let mut state = CoreState::default();
+        let conv = "3000616".to_owned();
+        let window: Vec<_> = (0..120).map(|i| window_msg(&i.to_string(), i)).collect();
+        state.messages.windows.insert(conv.clone(), window.clone());
+        let ops: Vec<_> = (0..50)
+            .map(|_| (conv.clone(), PendingWindowOp::Reset))
+            .collect();
+        hub.publish_with_window_ops(&DirtySet::new(), &ops, &state);
+
+        let Some(batch) = hub.next_changes().await else {
+            panic!("expected batch");
+        };
+        assert_eq!(
+            batch.window_deltas,
+            vec![WindowDelta::Reset {
+                conv_id: conv,
+                messages: window,
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn reset_then_remove_in_one_publish_ships_remove() {
+        let hub = ChangeHub::new();
+        let mut state = CoreState::default();
+        let conv = "3000616".to_owned();
+        state
+            .messages
+            .windows
+            .insert(conv.clone(), vec![window_msg("1", 1)]);
+        let ops = vec![
+            (conv.clone(), PendingWindowOp::Reset),
+            (conv.clone(), PendingWindowOp::Remove),
+        ];
+        hub.publish_with_window_ops(&DirtySet::new(), &ops, &state);
+        let Some(batch) = hub.next_changes().await else {
+            panic!("expected batch");
+        };
+        assert_eq!(
+            batch.window_deltas,
+            vec![WindowDelta::Remove { conv_id: conv }]
+        );
+    }
+
+    #[tokio::test]
+    async fn remove_then_append_in_one_publish_ships_current_reset() {
+        let hub = ChangeHub::new();
+        let mut state = CoreState::default();
+        let conv = "3000616".to_owned();
+        let other = "3000717".to_owned();
+        state
+            .messages
+            .windows
+            .insert(conv.clone(), vec![window_msg("1", 1)]);
+        // Ship a base so later ops on `conv` are measured against it.
+        hub.publish_with_window_ops(
+            &DirtySet::new(),
+            &[(conv.clone(), PendingWindowOp::Reset)],
+            &state,
+        );
+        assert!(hub.next_changes().await.is_some());
+
+        let window = vec![window_msg("1", 1), window_msg("2", 2)];
+        state.messages.windows.insert(conv.clone(), window.clone());
+        let ops = vec![
+            (conv.clone(), PendingWindowOp::Remove),
+            (
+                conv.clone(),
+                PendingWindowOp::Append(vec![window_msg("2", 2)]),
+            ),
+            // A window never shipped and absent from state still ships an empty Reset.
+            (
+                other.clone(),
+                PendingWindowOp::Append(vec![window_msg("9", 9)]),
+            ),
+        ];
+        hub.publish_with_window_ops(&DirtySet::new(), &ops, &state);
+        let Some(batch) = hub.next_changes().await else {
+            panic!("expected batch");
+        };
+        assert_eq!(
+            batch.window_deltas,
+            vec![
+                WindowDelta::Reset {
+                    conv_id: conv.clone(),
+                    messages: window,
+                },
+                WindowDelta::Reset {
+                    conv_id: other,
+                    messages: Vec::new(),
+                },
+            ]
+        );
+
+        // Now shipped again: a plain Append passes through.
+        let ops = vec![(
+            conv.clone(),
+            PendingWindowOp::Append(vec![window_msg("3", 3)]),
+        )];
+        hub.publish_with_window_ops(&DirtySet::new(), &ops, &state);
+        let Some(batch) = hub.next_changes().await else {
+            panic!("expected batch");
+        };
+        assert_eq!(
+            batch.window_deltas,
+            vec![WindowDelta::Append {
+                conv_id: conv,
+                messages: vec![window_msg("3", 3)],
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn older_rows_merged_into_a_shipped_window_ship_one_patch() {
+        let hub = ChangeHub::new();
+        let mut state = CoreState::default();
+        let conv = "3000616".to_owned();
+        let snap = crate::messages::IdentitySnapshot::default();
+        state
+            .messages
+            .merge_message(window_msg("100", 100), None, &snap);
+        let ops = std::mem::take(&mut state.messages.pending_window_ops);
+        hub.publish_with_window_ops(&DirtySet::new(), &ops, &state);
+        assert!(hub.next_changes().await.is_some());
+
+        // One older page, merged row by row as `LoadOlderStoreRead` / history pass 1 do.
+        for i in (0..50).rev() {
+            state
+                .messages
+                .merge_message(window_msg(&format!("{i:02}"), i), None, &snap);
+        }
+        let ops = std::mem::take(&mut state.messages.pending_window_ops);
+        assert_eq!(ops.len(), 50);
+        hub.publish_with_window_ops(&DirtySet::new(), &ops, &state);
+        let Some(batch) = hub.next_changes().await else {
+            panic!("expected batch");
+        };
+        let [
+            WindowDelta::Patch {
+                conv_id,
+                upserts,
+                removed_ids,
+            },
+        ] = batch.window_deltas.as_slice()
+        else {
+            panic!("expected one Patch, got {:?}", batch.window_deltas);
+        };
+        assert_eq!(conv_id, &conv);
+        assert_eq!(upserts.len(), 50);
+        assert!(removed_ids.is_empty());
+        assert_eq!(state.messages.windows[&conv].len(), 51);
     }
 }

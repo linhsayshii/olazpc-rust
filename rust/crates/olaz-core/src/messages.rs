@@ -75,10 +75,11 @@ impl HistoryFreshness {
 /// - The first change a conversation's window ships in a mirror session is always [`Self::Reset`].
 /// - [`Self::Append`] is shipped ONLY when, since the last pull, that window got nothing but tail
 ///   appends on top of a base already shipped.
-/// - [`Self::Patch`] is shipped ONLY when, since the last pull, that window got in-place upserts
-///   or removals with no reorder on top of a base already shipped.
-/// - Anything else (including `Append + Patch`, `Patch + Append`, `Remove + Append`, or any sort /
-///   page merge) coalesces to [`Self::Reset`].
+/// - [`Self::Patch`] is shipped ONLY when, since the last pull, that window got in-place upserts,
+///   removals, or single-message inserts not newer than its last message (the mirror appends an
+///   unknown id and sorts by (date, id)), on top of a base already shipped.
+/// - Anything else (including `Append + Patch`, `Patch + Append`, `Remove + Append`, an in-place
+///   update that reorders, or a bulk page merge) coalesces to [`Self::Reset`].
 #[derive(Clone, PartialEq)]
 pub enum WindowDelta {
     Reset {
@@ -1231,6 +1232,17 @@ impl MessagesState {
         } else if list.is_empty() && removed_ids.is_empty() && had_window {
             list.push(msg.clone());
             PendingWindowOp::Append(vec![msg])
+        } else if had_window {
+            // Not newer than the window's last message (e.g. one row of an older history page):
+            // the mirror applies an unknown-id upsert by appending it and sorting by (date, id),
+            // the same total order as `cmp_msg_page`, so a Patch keeps it identical without
+            // re-shipping the whole window.
+            list.push(msg.clone());
+            list.sort_by(cmp_msg_page);
+            PendingWindowOp::Patch {
+                upserts: vec![msg],
+                removed_ids,
+            }
         } else {
             list.push(msg);
             list.sort_by(cmp_msg_page);
@@ -2837,5 +2849,71 @@ mod tests {
             ms.history_freshness.get("g2"),
             Some(&HistoryFreshness::Stale)
         );
+    }
+
+    /// Applies a Patch the way the Swift mirror does (`ZaloEngine+Core.swift`): removals, then
+    /// in-place replace for known ids, append + sort by (date, id) for unknown ones.
+    fn mirror_apply_patch(
+        list: &mut Vec<ChatMessage>,
+        upserts: &[ChatMessage],
+        removed: &[String],
+    ) {
+        list.retain(|m| !removed.contains(&m.id));
+        for u in upserts {
+            if let Some(idx) = list.iter().position(|m| m.id == u.id) {
+                list[idx] = u.clone();
+            } else {
+                list.push(u.clone());
+                list.sort_by(|a, b| a.date_ms.cmp(&b.date_ms).then_with(|| a.id.cmp(&b.id)));
+            }
+        }
+    }
+
+    #[test]
+    fn older_message_into_existing_window_is_a_patch_the_mirror_reproduces() {
+        let conv = "3000818";
+        let snap = IdentitySnapshot::default();
+        let mut ms = MessagesState::default();
+        // No window yet: still a Reset.
+        assert_eq!(
+            ms.merge_message(sample_msg("50", conv, 50, "a"), None, &snap),
+            WindowChange::Changed(PendingWindowOp::Reset)
+        );
+        ms.merge_message(sample_msg("90", conv, 90, "b"), None, &snap);
+        let mut mirror = ms.windows[conv].clone();
+        ms.pending_window_ops.clear();
+
+        // An older page, newest first, including a same-date tie broken by id.
+        for (id, date) in [("70", 70), ("40", 40), ("41", 50), ("10", 10)] {
+            let change = ms.merge_message(sample_msg(id, conv, date, "older"), None, &snap);
+            let WindowChange::Changed(PendingWindowOp::Patch {
+                upserts,
+                removed_ids,
+            }) = change
+            else {
+                panic!("expected a Patch for {id}");
+            };
+            assert_eq!(upserts.len(), 1);
+            assert_eq!(upserts[0].id, id);
+            assert!(removed_ids.is_empty());
+            mirror_apply_patch(&mut mirror, &upserts, &removed_ids);
+            assert_eq!(mirror, ms.windows[conv]);
+        }
+        assert_eq!(
+            ms.windows[conv]
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["10", "40", "41", "50", "70", "90"]
+        );
+        // Patches of one publish coalesce into a single Patch with every upsert.
+        let mut pending = None;
+        for (_, op) in ms.pending_window_ops.drain(..) {
+            pending = Some(coalesce_window_op(true, pending, op));
+        }
+        let Some(PendingWindowOp::Patch { upserts, .. }) = pending else {
+            panic!("expected one coalesced Patch");
+        };
+        assert_eq!(upserts.len(), 4);
     }
 }
