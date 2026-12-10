@@ -43,14 +43,32 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 - VNG's signed `ZaloCall` (`ZaloHelper.app`) communicates over encrypted UNIX domain sockets (`AES-128-CBC` `$`-framed chunks).
 - Olaz launches `ZaloCall` **only** when placing or receiving a call and calls `reset()` to terminate it as soon as `callState` returns to `"free"`.
 
-## 4. Sao lưu tin nhắn từ máy tính (PC → mobile backup), not implemented yet
+## 4. Sao lưu tin nhắn từ máy tính (PC → mobile backup)
 
-Read from Zalo PC 26.11.10 (`pc-dist/lazy/main-startup.*.js`, `BackupMsgController` and friends, module `OYc/` in `compact-app-pc.*.js`). Olaz does not do this yet.
+Read from Zalo PC 26.11.10 (`pc-dist/lazy/main-startup.*.js` backup-msg controller, `pc-dist/shared-worker.*.js` `BackupWorker`,
+`compact-app-pc.*.js` socket API). Olaz: `ZaloPCBackup.swift` (file format), `ZaloEngine+PCBackup.swift` (flow),
+`JSModules/zalo-zproto-backup.js` (the official wasm-bindgen glue, module `dGpS`), Cài đặt ▸ Dữ liệu ▸ "Sao lưu tin nhắn".
 
-- Entry points: Cài đặt ▸ Đồng bộ và sao lưu ▸ "Sao lưu tin nhắn từ máy tính" (`STR_SETTING_MSG_BACKUP`), profile menu "Sao lưu tin nhắn từ Zalo PC". Text messages only; the backup lives `backup_ttl_ms` on the server and the phone restores it ("Khôi phục trên điện thoại"). A new backup replaces the existing one (`STR_BACKUP_MSG_EXISTING_POPUP_DESC_LINE1`).
-- Status: `GET file/api/message/get_backupmsginfo` (cmd 12096) → `{bkid, size, created_time, expired_time, pc_device_name}`.
-- Session: `createBackupSession()` → `{bkid, server_nonce}`; `initBackupSession({..., bkid, client_salt})` → `{bkid}`; both go through the sync-v2 (zproto) socket API (`op.a.instance()`, `backup-msg-socket-dispatcher`), not plain HTTP. Three tries, 10 s apart, on timeouts and network errors only.
-- File: built by `BackupWorker` in `shared-worker.*.js` (`backup-proto`, `BackupEncryptionError`), encrypted with a key derived from `server_nonce` + `client_salt`; SHA-256 checksum of the whole file.
-- Upload: `POST https://bkpc2mb.zaloapp.com/api/backuppc2mb/upload` (`BACKUP_PC_MOBILE` service-map domain, cmd 13538), one chunk per request, 60 s timeout, retries on server errors 112/220 and on timeouts (escalating), waits up to 50 s for the network.
-- Finish: `signalRestoreOnMobile()`; progress and the phone's answer arrive as `backup_pc2mb` control events on the websocket.
-- Guards: spam lock (`STR_BACKUP_MSG_SPAM_LOCKED_DESC`), cooldown `create_backup_waiting_time`, blocked while exporting/importing or syncing.
+- Strings: `STR_BACKUP_MSG_*` ("Sao lưu tin nhắn văn bản Zalo PC để khôi phục trên điện thoại", "Tạo bản sao lưu mới sẽ thay thế
+  bản sao lưu hiện tại."). Remote config `backup_msg` defaults: `chunk_size` 3145728, `max_file_size` 0, `backup_ttl_ms` 3 days,
+  `encryption_enabled` true, `crypto_version` 1, `db_format_version` 1, `backup_progress_weight` 90.
+- WebSocket `BACKUP_MSG` (`requestAsyncV2`, body = `data` + `reqId`): 631 create → `data {reqId, err, bkid, server_nonce}`;
+  630 init with `data {pc_device_name (os.hostname), min_msg_ts 0, size, original_size, msg_count, thread_count, crypto_version,
+  db_format_version, checksum, bkid, client_salt}` → `{bkid}`; 632 metadata → `data.metadata {bkid, size, created_time,
+  expired_time, pc_device_name}`, `error_code` 1001 = no backup; 633 signal restore on the phone; 634 configs
+  (`data.configs.retention_time`). A session (631) is good for 29 minutes. `client_salt` = 32 random bytes, base64.
+- File: only the Message store. Scopes = every conversation (partition = PC uid, groups `g…`), dropped when Zalo gives no global id
+  (`GET_BACKUP_NOISED_IDS`: friends `getGlobalIdsFromUserIds` = `/api/gid/encrypt`, groups `globalId` of the group info).
+  Blocks of ≤ 5000 messages (msgId ascending), each: `transform2CrossData` (uids → global noised ids; a message whose sender,
+  quote owner or contact card can't be mapped is dropped) → `proto.Sync2.Message.SyncChunk {platform 3 (PC), partitions
+  [{id "oneone/<gid>" | "group/<gid>", messages}]}` → zstd → `ZprotoBackupCryptoSession(server_nonce bytes, client_salt bytes,
+  key).encryptMessage` → appended to one file as `u32 LE length + block`. `key` = `concat(qg/u.c, qg/u.a, ta)` XOR `qg/u.d`
+  (64 bytes, in `ZaloPCBackup.sessionKey`). `checksum` = lowercase hex SHA-256 of the file.
+- Message fields (`un`): msgType map `xi` (text 0, photo 3, voice 6, sticker 10, contact/link 12, location 18, video 19,
+  file 22, gif 23, …), status map `Li` (PC 1 → 3), attach = the PC `message` object (`action, params, title, href, thumb,
+  description, type, childNumber, catId, id`), content = text for text messages only.
+- Upload: `POST <backuppcmobile domain, default https://bkpc2mb.zaloapp.com>/api/backuppc2mb/upload?zpw_ver&zpw_type`
+  (cmd 13538), multipart `param` = encodeAES(`{bkid, batch_data: JSON {last, chunk_id (1-based), total_chunk, size}}`) and
+  `file_data` (`backup_chunk`, `application/octet-stream`). 60 s timeout; retry on server errors 112 / 220 and timeouts.
+- Olaz differences: zstd frames of stored (uncompressed) blocks; no resume, spam lock or cooldown; messages Olaz keeps only as
+  display text (info lines, cards, polls, calls) and end-to-end encrypted ones are left out.

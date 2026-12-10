@@ -51,6 +51,7 @@ struct DataSettings: View {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
             }
         }
+        PCBackupSection()
         Section("Xuất dữ liệu/ Nhập dữ liệu") {
             Toggle("Xuất kèm ảnh, video và file đã tải về máy", isOn: $includeMedia)
             LabeledContent("Xuất dữ liệu tin nhắn và media") {
@@ -163,6 +164,80 @@ struct DataSettings: View {
 
     static func bytes(_ value: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
+    }
+}
+
+/// "Sao lưu tin nhắn" (official backup-msg, `STR_BACKUP_MSG_*`): back up this Mac's messages for the phone to restore.
+private struct PCBackupSection: View {
+    @Environment(ZaloEngine.self) private var engine
+    @State private var existing: PCBackupInfo?
+    @State private var checking = false
+    @State private var running: (Double, String)?
+    @State private var result: String?
+    @State private var confirmReplace = false
+
+    var body: some View {
+        Section("Sao lưu tin nhắn") {
+            Text("Sao lưu tin nhắn văn bản Zalo PC để khôi phục trên điện thoại")
+            Text("Bản sao lưu tồn tại trong 3 ngày kể từ ngày tạo. Khôi phục trên điện thoại trước khi hết hạn.")
+                .font(.caption).foregroundStyle(.secondary)
+            if checking {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Đang kiểm tra...").foregroundStyle(.secondary) }
+            } else if let existing {
+                LabeledContent("Bản sao lưu", value: DataSettings.bytes(existing.sizeBytes))
+                if !existing.deviceName.isEmpty { LabeledContent("Thiết bị", value: existing.deviceName) }
+                if let created = existing.createdAt {
+                    LabeledContent("Thời gian", value: created.formatted(date: .numeric, time: .shortened))
+                }
+                if let expires = existing.expiresAt {
+                    Text("Bản sao lưu này chỉ tồn tại đến \(expires.formatted(date: .numeric, time: .shortened)).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let running {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: running.0)
+                    Text(running.1).font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                HStack {
+                    if let result { Text(result).font(.caption).foregroundStyle(.secondary) }
+                    Spacer()
+                    Button(existing == nil ? "Sao lưu" : "Tạo mới bản sao lưu") {
+                        if existing != nil { confirmReplace = true } else { start() }
+                    }
+                    .disabled(checking || engine.profile == nil)
+                }
+            }
+        }
+        .task { await check() }
+        .alert("Bạn đang có bản sao lưu tin nhắn", isPresented: $confirmReplace) {
+            Button("Để sau", role: .cancel) {}
+            Button("Tạo mới bản sao lưu", role: .destructive) { start() }
+        } message: {
+            Text("Tạo bản sao lưu mới sẽ thay thế bản sao lưu hiện tại.")
+        }
+    }
+
+    private func check() async {
+        checking = true
+        existing = try? await engine.pcBackupStatus()
+        checking = false
+    }
+
+    private func start() {
+        result = nil
+        running = (0, "Đang sao lưu tin nhắn...")
+        Task {
+            do {
+                let summary = try await engine.createPCBackup { value, text in running = (value, text) }
+                result = "Đã sao lưu \(summary.messages) tin nhắn của \(summary.conversations) trò chuyện. Mở Zalo trên điện thoại để khôi phục."
+                await check()
+            } catch {
+                result = "Đã xảy ra lỗi trong quá trình sao lưu. " + ((error as? PCBackupError)?.errorDescription ?? "Vui lòng thử lại sau.")
+            }
+            running = nil
+        }
     }
 }
 
