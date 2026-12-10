@@ -334,6 +334,7 @@ pub(crate) fn reduce_bootstrap(state: &mut CoreState, input: Input, out: &mut Re
                     boot_gen,
                     out,
                 );
+                crate::reduce::conversations::apply_remote_clear_unreads(state, &root_val, out);
             }
             if awaiting_probe {
                 state.bootstrap.stage = BootstrapStage::PreloadOverviewProbe;
