@@ -41,9 +41,8 @@ struct ChatView: View {
 
     // The body reads nothing of `engine.messages` / `engine.typing`: those change for every conversation, and re-running this
     // body rebuilds the whole toolbar. The parts that show messages observe them in their own views below.
-    var body: some View {
-        @Bindable var shell = shell
-        let _ = ChatFrameBodyCounter.chatView += 1
+    // Its own property: one more modifier in `body` and CI's compiler gives up type-checking it.
+    private var messagesPane: some View {
         ChatMessagesPane(
             conversation: conversation,
             sendTick: sendTick,
@@ -53,6 +52,12 @@ struct ChatView: View {
         )
         .onChange(of: CardActionCenter.shared.quoteJump) { _, request in jumpToQuoted(request) }
         .onChange(of: shell.messageJump?.id, initial: true) { _, _ in takeMessageJump() }
+    }
+
+    var body: some View {
+        @Bindable var shell = shell
+        let _ = ChatFrameBodyCounter.chatView += 1
+        messagesPane
         .background {
             ChatWallpaperBackground()
             Button("") { openSearch() }
