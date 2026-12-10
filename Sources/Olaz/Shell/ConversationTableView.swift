@@ -19,6 +19,8 @@ enum ConversationTableEntry: Equatable, Identifiable {
     case section(String)
     case conversation(ConversationRowModel)
     case strangerBox
+    /// The person found by the phone number typed in the search field; the key changes with the lookup state (height re-measured).
+    case phoneLookup(String)
 
     var id: String {
         switch self {
@@ -27,6 +29,7 @@ enum ConversationTableEntry: Equatable, Identifiable {
         case .section(let title): "\u{1}section-" + title
         case .conversation(let m): m.conversation.id
         case .strangerBox: ConversationExtras.strangerBoxId
+        case .phoneLookup(let key): "\u{1}phone-" + key
         }
     }
 
@@ -37,7 +40,7 @@ enum ConversationTableEntry: Equatable, Identifiable {
     /// Lines above the rows (no row padding, no separator).
     var isHeader: Bool {
         switch self {
-        case .banner, .pins, .section: true
+        case .banner, .pins, .section, .phoneLookup: true
         case .conversation, .strangerBox: false
         }
     }
