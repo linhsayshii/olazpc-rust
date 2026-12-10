@@ -34,7 +34,7 @@ use olaz_core::composer::{ComposerConfirm, ComposerOutcome, MyCardInfo, Reminder
 use olaz_core::conversations::{
     BatchApplyDelta, CachedGroup, CachedProfile, ConvMessageDelta, ConvPreviewOverride,
     ConversationPreview, FriendIdentity, GroupIdentity, IdentityTable, MessagePreviewInput,
-    message_preview_label, to_wire_stored,
+    conversation_preview_text_for_input, message_preview_label, to_wire_stored,
 };
 use olaz_core::effect::{Effect, OpResult};
 use olaz_core::forward::{
@@ -2414,7 +2414,7 @@ impl RecordingHost {
                 let delta = unread_delta_by_conv.get(&conv_id).copied().unwrap_or(0);
                 ConvMessageDelta {
                     conv_id,
-                    preview_text: message_preview_label(&latest),
+                    preview_text: self.mention_preview_text(&latest),
                     preview_date_ms: latest.date_ms,
                     preview_from_me: latest.is_mine,
                     is_mine: latest.is_mine,
@@ -2431,6 +2431,33 @@ impl RecordingHost {
             preview_overrides,
             persist_conversations,
         }
+    }
+
+    /// Batch preview with @mentions renamed like the core does (alias first, never me).
+    fn mention_preview_text(&self, msg: &ChatMessage) -> String {
+        let my_uid = self
+            .self_profile
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|p| p.user_id.clone())
+            .unwrap_or_default();
+        conversation_preview_text_for_input(&MessagePreviewInput::from_chat_message(msg), |uid| {
+            if uid == my_uid {
+                return None;
+            }
+            let alias = self
+                .identities
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .aliases
+                .get(uid)
+                .filter(|a| !a.is_empty())
+                .cloned();
+            alias
+                .or_else(|| self.lookup_person(uid).map(|hit| hit.name))
+                .filter(|n| !n.trim().is_empty())
+        })
     }
 
     fn preview_from_stored_message(row: &StoredMessage) -> ConversationPreview {
