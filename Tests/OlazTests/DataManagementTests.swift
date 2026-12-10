@@ -95,7 +95,7 @@ import Testing
     /// A conversation's downloaded copies are found by the resolver's hash and by the media URL's cache name, and
     /// deleting them removes only files inside the media folders.
     @Test func conversationFilesAndDeletion() throws {
-        let root = try tempDir("files").resolvingSymlinksInPath()
+        let root = try tempDir("files")
         defer { try? FileManager.default.removeItem(at: root) }
         let loc = locations(root)
         let fm = FileManager.default
@@ -112,12 +112,13 @@ import Testing
         for url in [cachedPhoto, cachedFile, unrelated] { try Data(repeating: 1, count: 10).write(to: url) }
 
         let index = LocalMediaIndex(locations: loc)
-        let found = Set(index.files(conversationId: "300", messages: [photo, file]))
-        #expect(found == [cachedPhoto, cachedFile])
+        let found = index.files(conversationId: "300", messages: [photo, file])
+        let path: (URL) -> String = { $0.resolvingSymlinksInPath().path }
+        #expect(Set(found.map(path)) == Set([cachedPhoto, cachedFile].map(path)))
 
         let outside = root.appendingPathComponent("keep.txt")
         try Data("x".utf8).write(to: outside)
-        ZaloEngine.removeOwnFiles(Array(found) + [outside], locations: loc)
+        ZaloEngine.removeOwnFiles(found + [outside], locations: loc)
         #expect(!fm.fileExists(atPath: cachedPhoto.path))
         #expect(!fm.fileExists(atPath: cachedFile.path))
         #expect(fm.fileExists(atPath: unrelated.path))
