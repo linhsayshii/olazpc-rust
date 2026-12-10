@@ -2178,28 +2178,43 @@ async fn fetch_reminder_responders_is_a_group_board_get() {
 /// Port of Swift `ReportPrivacyTests` + `fetchPrivacyAPI` / `updatePrivacyAPI` wire shapes.
 #[tokio::test]
 async fn privacy_values_defaults_and_wire() {
-    assert_eq!(privacy_value(Some(&json!(0))), Some(false));
-    assert_eq!(privacy_value(Some(&json!(1))), Some(true));
-    assert_eq!(privacy_value(Some(&json!(false))), Some(false));
+    assert_eq!(privacy_value(Some(&json!(0))), Some(0));
+    assert_eq!(privacy_value(Some(&json!(4))), Some(4));
+    assert_eq!(privacy_value(Some(&json!(false))), Some(0));
+    assert_eq!(privacy_value(Some(&json!(true))), Some(1));
     assert_eq!(privacy_value(None), None);
 
-    let api = api_with(|_| ok(json!({"show_online_status": 0})));
+    let api = api_with(|_| {
+        ok(
+            json!({"show_online_status": 0, "receive_message": 2, "accept_stranger_call": 4,
+                  "add_friend_via_qr": true, "other_key": 7}),
+        )
+    });
     let map = api.fetch_privacy_settings().await.unwrap();
-    assert!(!map["show_online_status"]);
-    assert!(map["display_seen_status"]); // missing reads as on
+    assert_eq!(map["show_online_status"], 0);
+    assert_eq!(map["display_seen_status"], 1); // missing reads as on
+    assert_eq!(map["receive_message"], 2);
+    assert_eq!(map["accept_stranger_call"], 4);
+    assert_eq!(map["add_friend_via_qr"], 1);
+    assert!(!map.contains_key("view_birthday")); // missing picker is left out
+    assert!(!map.contains_key("other_key"));
     let req = last(&api);
     assert_eq!(req.method, olaz_net::Method::Get);
     assert_service(&api, &req, "auth");
     assert_eq!(req.path(), "/api/setting/me");
     assert!(req.query_value("params").is_none());
 
-    api.update_privacy_setting("display_seen_status", false)
+    api.update_privacy_setting("display_seen_status", 0)
         .await
         .unwrap();
     let req = last(&api);
     assert_eq!(req.method, olaz_net::Method::Get);
     assert_eq!(req.path(), "/api/setting/update");
     assert_eq!(params_of(&req), json!({"display_seen_status": 0}));
+    api.update_privacy_setting("accept_stranger_call", 4)
+        .await
+        .unwrap();
+    assert_eq!(params_of(&last(&api)), json!({"accept_stranger_call": 4}));
 }
 
 /// Port of Swift `QuickMessageTests.listAndMatches` (parse + payload) + the four endpoints.
@@ -2378,4 +2393,52 @@ async fn gif_parse_and_wire() {
     let req = last(&api);
     assert_eq!(req.path(), "/api/message/gif");
     assert_eq!(params_of(&req)["toid"], "300");
+}
+
+/// My profile: official `updateProfileMe`, `updateProfileAvatar`, `getQRProfileUser` wire shapes.
+#[tokio::test]
+async fn my_profile_update_avatar_and_qr_wire() {
+    let api = api_with(|req| {
+        if req.path() == "/api/friend/mget-qr" {
+            ok(json!({"100": "https://qr.example/100.png"}))
+        } else {
+            ok(json!({}))
+        }
+    });
+    api.update_my_profile("Linh", 1, "1999-09-05")
+        .await
+        .unwrap();
+    let req = last(&api);
+    assert_eq!(req.method, olaz_net::Method::Post);
+    assert_service(&api, &req, "profile");
+    assert_eq!(req.path(), "/api/social/profile/update");
+    let p = params_of(&req);
+    assert_eq!(
+        parsed_json_string(&p["profile"]),
+        json!({"name": "Linh", "gender": 1, "dob": "1999-09-05"})
+    );
+    assert_eq!(p["biz"], "{}");
+    assert_eq!(p["language"], "vi");
+
+    api.upload_my_avatar(&[0xFF, 0xD8, 0xFF], 640)
+        .await
+        .unwrap();
+    let req = last(&api);
+    assert_service(&api, &req, "file");
+    assert_eq!(req.path(), "/api/profile/upavatar");
+    let p = params_of(&req);
+    assert_eq!(p["avatarSize"], 160);
+    assert_eq!(p["language"], "vi");
+    assert_eq!(
+        parsed_json_string(&p["metaData"]),
+        json!({"origin": {"width": 640, "height": 640}, "processed": {"width": 640, "height": 640, "size": 3}})
+    );
+    assert!(api.upload_my_avatar(&[], 640).await.is_err());
+
+    let qr = api.fetch_qr_code("100").await.unwrap();
+    assert_eq!(qr.as_deref(), Some("https://qr.example/100.png"));
+    let req = last(&api);
+    assert_service(&api, &req, "friend");
+    assert_eq!(req.path(), "/api/friend/mget-qr");
+    assert_eq!(params_of(&req), json!({"fids": ["100"]}));
 }

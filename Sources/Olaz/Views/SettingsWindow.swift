@@ -21,7 +21,7 @@ struct SettingsView: View {
                 SettingsPane(height: 160) { StickerSettingsSection() }
             }
             Tab("Tài khoản", systemImage: "person.crop.circle") {
-                SettingsPane(height: 420) { AccountSettings() }
+                SettingsPane(height: 480) { AccountSettings() }
             }
         }
     }
@@ -136,22 +136,58 @@ private struct QuickMessagesSection: View {
     }
 }
 
-/// Official privacy toggles: online status and "Đã xem" on the server, the typing indicator here.
+/// Official Cài đặt ▸ Quyền riêng tư sections, in the official order: birthday and online status; messages and calls;
+/// "Nguồn tìm kiếm"; "Cho phép người lạ kết bạn". All live on the server except the typing indicator. A setting the
+/// server did not send stays disabled.
 private struct AccountPrivacySection: View {
     @Environment(ZaloEngine.self) private var engine
     @AppStorage(OlazPrefs.sendTyping) private var sendTyping = true
 
     var body: some View {
-        Section("Quyền riêng tư") {
-            ForEach(PrivacyKey.allCases, id: \.self) { key in
-                Toggle(key.title, isOn: Binding(
-                    get: { engine.privacy?[key] ?? true },
-                    set: { value in Task { await engine.setPrivacy(key, on: value) } }))
-                .disabled(engine.privacy == nil)
+        Group {
+            Section("Quyền riêng tư") {
+                picker(.viewBirthday)
+                toggle(.showOnlineStatus)
             }
-            Toggle("Hiển thị trạng thái đang soạn tin", isOn: $sendTyping)
+            Section("Tin nhắn và cuộc gọi") {
+                toggle(.displaySeenStatus)
+                picker(.receiveMessage, subtitle: "Ai được nhắn tin cho bạn")
+                picker(.acceptStrangerCall, subtitle: "Ai được gọi điện cho bạn")
+                Toggle("Hiển thị trạng thái đang soạn tin", isOn: $sendTyping)
+            }
+            Section("Nguồn tìm kiếm") {
+                toggle(.addFriendViaPhone, subtitle: engine.profile?.phone.flatMap { $0.isEmpty ? nil : $0 })
+            }
+            Section("Cho phép người lạ kết bạn") {
+                toggle(.addFriendViaQR)
+                toggle(.addFriendViaGroup)
+                toggle(.addFriendViaContact)
+                toggle(.displayOnRecommendFriend)
+            }
         }
         .task { if engine.privacy == nil { await engine.loadPrivacy() } }
+    }
+
+    private func toggle(_ key: PrivacyKey, subtitle: String? = nil) -> some View {
+        Toggle(isOn: Binding(
+            get: { (engine.privacy?[key] ?? 0) != 0 },
+            set: { on in Task { await engine.setPrivacy(key, value: on ? 1 : 0) } })) {
+            Text(key.title)
+            if let subtitle { Text(subtitle) }
+        }
+        .disabled(engine.privacy?[key] == nil)
+    }
+
+    private func picker(_ key: PrivacyKey, subtitle: String? = nil) -> some View {
+        Picker(selection: Binding(
+            get: { engine.privacy?[key] ?? key.options[0].value },
+            set: { value in Task { await engine.setPrivacy(key, value: value) } })) {
+            ForEach(key.options, id: \.value) { Text($0.label).tag($0.value) }
+        } label: {
+            Text(key.title)
+            if let subtitle { Text(subtitle) }
+        }
+        .disabled(engine.privacy?[key] == nil)
     }
 }
 
@@ -196,6 +232,8 @@ private struct BlockedUsersSection: View {
 
 private struct AccountSettings: View {
     @Environment(ZaloEngine.self) private var engine
+    @State private var editingProfile = false
+    @State private var showingQR = false
 
     var body: some View {
         Section {
@@ -220,6 +258,13 @@ private struct AccountSettings: View {
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
         }
+        Section {
+            Button("Cập nhật thông tin") { editingProfile = true }
+            Button("Mã QR của tôi") { showingQR = true }
+        }
+        .disabled(engine.profile == nil)
+        .sheet(isPresented: $editingProfile) { MyProfileEditSheet() }
+        .sheet(isPresented: $showingQR) { MyQRCodeSheet() }
         Section("Sao lưu & đồng bộ") {
             LabeledContent("Đồng bộ tin nhắn từ điện thoại") {
                 Button("Đồng bộ ngay") { engine.startTransfer() }

@@ -16,25 +16,46 @@ use crate::util::{conv_target, data_object, swift_json};
 
 // ------------------------------------------------------------------------------------------------ privacy
 
-/// Privacy keys shown in Settings (official `PrivacySettingsConfig`), in display order.
-pub const PRIVACY_KEYS: [&str; 2] = ["show_online_status", "display_seen_status"];
+/// Privacy keys shown in Settings (official `PrivacySettingsConfig`), in display order. The toggles are 0/1; the
+/// pickers are `view_birthday` (0 Không hiện, 1 đầy đủ, 2 ngày tháng), `receive_message` (1 Mọi người, 2 Bạn bè)
+/// and `accept_stranger_call` (2 Bạn bè, 4 Bạn bè và người lạ từng liên hệ, 3 Mọi người).
+pub const PRIVACY_KEYS: [&str; 10] = [
+    "view_birthday",
+    "show_online_status",
+    "display_seen_status",
+    "receive_message",
+    "accept_stranger_call",
+    "add_friend_via_phone",
+    "add_friend_via_qr",
+    "add_friend_via_group",
+    "add_friend_via_contact",
+    "display_on_recommend_friend",
+];
 
-/// Swift `PrivacyKey.value`: a setting comes as 0/1 or a boolean.
+/// Keys that read as on (1) when the server leaves them out; the others are left out of the map, so Settings
+/// shows them disabled rather than guess.
+const PRIVACY_DEFAULT_ON: [&str; 2] = ["show_online_status", "display_seen_status"];
+
+/// Swift `PrivacyKey.value`: a setting comes as a number or a boolean (true = 1).
 #[must_use]
-pub fn privacy_value(raw: Option<&Value>) -> Option<bool> {
+pub fn privacy_value(raw: Option<&Value>) -> Option<i64> {
     match raw {
-        Some(Value::Bool(b)) => Some(*b),
-        other => int64(other).map(|n| n != 0),
+        Some(Value::Bool(b)) => Some(i64::from(*b)),
+        other => int64(other),
     }
 }
 
-/// Swift `fetchPrivacyAPI` parse: every [`PRIVACY_KEYS`] entry, a missing or unreadable one reads as on
-/// (the official default).
+/// Swift `fetchPrivacyAPI` parse: every [`PRIVACY_KEYS`] entry the server sent; a missing online / "Đã xem"
+/// setting reads as on (the official default).
 #[must_use]
-pub fn parse_privacy_settings(data: &JsonObject) -> BTreeMap<String, bool> {
+pub fn parse_privacy_settings(data: &JsonObject) -> BTreeMap<String, i64> {
     PRIVACY_KEYS
         .iter()
-        .map(|k| ((*k).to_owned(), privacy_value(data.get(*k)).unwrap_or(true)))
+        .filter_map(|k| {
+            let v = privacy_value(data.get(*k))
+                .or_else(|| PRIVACY_DEFAULT_ON.contains(k).then_some(1))?;
+            Some(((*k).to_owned(), v))
+        })
         .collect()
 }
 
@@ -259,16 +280,16 @@ pub fn gif_send_request(
 
 impl<T: Transport> ZaloApi<T> {
     /// Swift `fetchPrivacyAPI`: `GET auth /api/setting/me`.
-    pub async fn fetch_privacy_settings(&self) -> Result<BTreeMap<String, bool>, ApiError> {
+    pub async fn fetch_privacy_settings(&self) -> Result<BTreeMap<String, i64>, ApiError> {
         let resp = self.get(ApiRequest::new("auth", "/api/setting/me")).await?;
         Ok(parse_privacy_settings(&data_object(&resp)))
     }
 
-    /// Swift `updatePrivacyAPI`: `GET auth /api/setting/update {key: 0/1}` (official `setSettings` sends only
-    /// the changed key).
-    pub async fn update_privacy_setting(&self, key: &str, on: bool) -> Result<(), ApiError> {
+    /// Swift `updatePrivacyAPI`: `GET auth /api/setting/update {key: value}` (official `setSettings` sends only
+    /// the changed key, a toggle as 0/1).
+    pub async fn update_privacy_setting(&self, key: &str, value: i64) -> Result<(), ApiError> {
         let mut p = Map::new();
-        p.insert(key.to_owned(), Value::from(i64::from(on)));
+        p.insert(key.to_owned(), Value::from(value));
         self.get(ApiRequest::new("auth", "/api/setting/update").payload(Value::Object(p)))
             .await?;
         Ok(())

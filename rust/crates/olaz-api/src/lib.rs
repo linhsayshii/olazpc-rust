@@ -31,6 +31,7 @@ mod global_ids;
 mod group_polls;
 mod groups;
 mod history;
+mod me;
 mod messaging;
 mod notify;
 mod pins;
@@ -73,6 +74,7 @@ pub use file_upload::{
     UploadedFile, UrlSource, answer_shape, build_chunk_request, parse_chunk_answer, plan_parts,
     replay_delay, upload_file_chunked,
 };
+pub use me::{MyProfileDetail, parse_my_profile_detail, update_profile_payload};
 pub use messaging::{
     CallSpec, ReactionParams, ReactionRequestSpec, RecallParams, SendContactCardParams,
     SendTextArgs, SendTextParams, build_reaction_request, build_recall_message_request,

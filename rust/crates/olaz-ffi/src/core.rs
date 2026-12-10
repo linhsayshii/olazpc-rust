@@ -3548,6 +3548,10 @@ impl CoreEngine {
     pub(crate) fn shared_api_client(&self) -> Arc<olaz_api::ZaloApi<ReqwestTransport>> {
         Arc::clone(self.runner.api())
     }
+
+    pub(crate) fn shared_handle(&self) -> Arc<CoreHandle> {
+        Arc::clone(&self.handle)
+    }
 }
 
 #[uniffi::export]

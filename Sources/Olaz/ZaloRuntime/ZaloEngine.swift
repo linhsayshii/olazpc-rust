@@ -112,7 +112,7 @@ final class ZaloEngine {
         didSet { syncAutoDeleteToCore(from: oldValue, to: autoDelete) }
     }
     /// Account privacy settings (Cài đặt ▸ Quyền riêng tư); nil until loaded.
-    var privacy: [PrivacyKey: Bool]?
+    var privacy: [PrivacyKey: Int]?
     /// "Tin nhắn nhanh"; nil until loaded.
     var quickMessages: [QuickMessage]?
     var hasMoreHistory: [String: Bool] = [:] {
