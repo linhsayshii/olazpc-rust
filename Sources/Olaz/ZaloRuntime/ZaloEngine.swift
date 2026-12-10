@@ -1694,4 +1694,10 @@ extension ZaloEngine {
         typingSignal.track(id)
         return _typing[id]
     }
+
+    /// `readReceipts[convId]`, observed for this conversation only (in this file: `_readReceipts` is private).
+    func readReceipts(in convId: String) -> [String: ReadReceipt] {
+        readReceiptSignal.track(convId)
+        return _readReceipts[convId] ?? [:]
+    }
 }

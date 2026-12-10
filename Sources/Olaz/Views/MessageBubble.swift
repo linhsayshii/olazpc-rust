@@ -419,7 +419,7 @@ struct MessageRow: View {
         }
     }
 
-    private func statusText(_ read: DeliveryStatus?) -> String {
+    private func statusText(_ read: ChatMessage.Status?) -> String {
         switch read ?? message.status {
         case .sending: "Đang gửi"
         case .sent: "Đã gửi"

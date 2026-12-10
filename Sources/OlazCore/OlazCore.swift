@@ -746,6 +746,11 @@ public protocol CoreApiProtocol: AnyObject, Sendable {
     func fetchHistory(convId: String, lastMsgId: String?, count: Int64, isOld: Bool?) async throws  -> HistoryRecord
     
     /**
+     * Who has received / seen messages in `conv_id` (`getStatusMsg`); `member_ids` for groups.
+     */
+    func fetchMessageStatus(convId: String, memberIds: [String]) async throws  -> [ReadReceiptRecord]
+    
+    /**
      * Mute rows (`type` 1 = peer, 2 = group): one lossless JSON object each.
      */
     func fetchMuteList() async throws  -> [String]
@@ -1081,6 +1086,25 @@ open func fetchHistory(convId: String, lastMsgId: String?, count: Int64, isOld: 
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeHistoryRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Who has received / seen messages in `conv_id` (`getStatusMsg`); `member_ids` for groups.
+     */
+open func fetchMessageStatus(convId: String, memberIds: [String])async throws  -> [ReadReceiptRecord]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreapi_fetch_message_status(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterSequenceString.lower(memberIds)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeReadReceiptRecord.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -1426,6 +1450,11 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * Applies server-fetched pinned and archived conversation ID sets during bootstrap sync.
      */
     func applyBootstrapPinArchive(pinnedIds: [String]?, archivedIds: [String]?) async throws  -> UInt64
+    
+    /**
+     * Merges a `getStatusMsg` answer for `conv_id` ("Đã nhận" / "Đã xem").
+     */
+    func applyMessageStatus(convId: String, entries: [ReadReceiptRecord]) 
     
     func applyParsedEventsDirect(events: [WireEvent], incrementUnread: Bool, notifyIncoming: Bool, persistConversations: Bool) async throws  -> Int64
     
@@ -2593,6 +2622,19 @@ open func applyBootstrapPinArchive(pinnedIds: [String]?, archivedIds: [String]?)
             liftFunc: FfiConverterUInt64.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * Merges a `getStatusMsg` answer for `conv_id` ("Đã nhận" / "Đã xem").
+     */
+open func applyMessageStatus(convId: String, entries: [ReadReceiptRecord])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_coreengine_apply_message_status(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(convId),
+        FfiConverterSequenceTypeReadReceiptRecord.lower(entries),uniffiCallStatus
+    )
+}
 }
     
 open func applyParsedEventsDirect(events: [WireEvent], incrementUnread: Bool, notifyIncoming: Bool, persistConversations: Bool)async throws  -> Int64  {
@@ -13329,6 +13371,11 @@ public protocol CoreStoreProtocol: AnyObject, Sendable {
     func markRecalled(convId: String, id: String, cliMsgId: String) async throws 
     
     /**
+     * "Nhắc bạn": newest incoming messages mentioning `my_uid` or "@All", or sent as important / urgent.
+     */
+    func mentionedMessagesChat(myUid: String, limit: Int64) async throws  -> [StoredChat]
+    
+    /**
      * One message by server id or client id.
      */
     func message(convId: String, idOrClientId: String) async throws  -> MessageRow?
@@ -13602,6 +13649,25 @@ open func markRecalled(convId: String, id: String, cliMsgId: String)async throws
             completeFunc: ffi_olaz_ffi_rust_future_complete_void,
             freeFunc: ffi_olaz_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Nhắc bạn": newest incoming messages mentioning `my_uid` or "@All", or sent as important / urgent.
+     */
+open func mentionedMessagesChat(myUid: String, limit: Int64)async throws  -> [StoredChat]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_corestore_mentioned_messages_chat(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(myUid),FfiConverterInt64.lower(limit)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeStoredChat.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -19432,13 +19498,20 @@ public struct CoreChangesRecord: Equatable, Hashable {
      * ADR-035: client ids of cancelled file uploads ("Đã hủy" rows).
      */
     public var cancelledUploadIds: [String]?
+    /**
+     * "Đã nhận" / "Đã xem" marks, the whole table when it changed.
+     */
+    public var readReceipts: [ReadReceiptRecord]?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(version: UInt64, session: SessionStateRecord?, conversations: [ConversationSummaryRecord]?, conversationFlags: ConversationActionsRecord?, conversationExtras: ConversationExtrasRecord?, conversationUi: ConversationActionUiRecord?, conversationPrompt: PromptUpdateRecord?, windowDeltas: [WindowDeltaRecord], messagesResetAll: Bool, messageMeta: MessageMetaRecord?, contacts: ContactsStateRecord?, groups: GroupsStateRecord? = nil, typing: [TypingEntryRecord]?, forwardRequest: ForwardRequestUpdateRecord?, clearSelection: Bool, deleteUndo: DeleteUndoUpdateRecord?, messageConfirm: MessageConfirmUpdateRecord?, autoDelete: AutoDeleteUpdateRecord?, starredIds: [String]?, cachedProfiles: [CachedProfileEntry]?, notificationSettings: NotificationSettingsRecord? = nil, aliases: [AliasEntryRecord]? = nil, pins: PinsSnapshotRecord? = nil, cachedGroups: [CachedGroupEntry]? = nil, polls: PollsMirrorRecord? = nil, cloud: CloudStateRecord? = nil, stickerSuggest: StickerSuggestUpdateRecord?, composerConfirm: ComposerConfirmUpdateRecord?, queuedComposerConfirms: [ComposerConfirmRecord]?, downloadedFilePaths: [DownloadedFilePathEntryRecord]? = nil, 
         /**
          * ADR-035: client ids of cancelled file uploads ("Đã hủy" rows).
-         */cancelledUploadIds: [String]? = nil) {
+         */cancelledUploadIds: [String]? = nil, 
+        /**
+         * "Đã nhận" / "Đã xem" marks, the whole table when it changed.
+         */readReceipts: [ReadReceiptRecord]? = nil) {
         self.version = version
         self.session = session
         self.conversations = conversations
@@ -19470,6 +19543,7 @@ public struct CoreChangesRecord: Equatable, Hashable {
         self.queuedComposerConfirms = queuedComposerConfirms
         self.downloadedFilePaths = downloadedFilePaths
         self.cancelledUploadIds = cancelledUploadIds
+        self.readReceipts = readReceipts
     }
 
     
@@ -19518,7 +19592,8 @@ public struct FfiConverterTypeCoreChangesRecord: FfiConverterRustBuffer {
                 composerConfirm: FfiConverterOptionTypeComposerConfirmUpdateRecord.read(from: &buf), 
                 queuedComposerConfirms: FfiConverterOptionSequenceTypeComposerConfirmRecord.read(from: &buf), 
                 downloadedFilePaths: FfiConverterOptionSequenceTypeDownloadedFilePathEntryRecord.read(from: &buf), 
-                cancelledUploadIds: FfiConverterOptionSequenceString.read(from: &buf)
+                cancelledUploadIds: FfiConverterOptionSequenceString.read(from: &buf), 
+                readReceipts: FfiConverterOptionSequenceTypeReadReceiptRecord.read(from: &buf)
         )
     }
 
@@ -19554,6 +19629,7 @@ public struct FfiConverterTypeCoreChangesRecord: FfiConverterRustBuffer {
         FfiConverterOptionSequenceTypeComposerConfirmRecord.write(value.queuedComposerConfirms, into: &buf)
         FfiConverterOptionSequenceTypeDownloadedFilePathEntryRecord.write(value.downloadedFilePaths, into: &buf)
         FfiConverterOptionSequenceString.write(value.cancelledUploadIds, into: &buf)
+        FfiConverterOptionSequenceTypeReadReceiptRecord.write(value.readReceipts, into: &buf)
     }
 }
 
@@ -28326,6 +28402,71 @@ public func FfiConverterTypeReactionRecord_lift(_ buf: RustBuffer) throws -> Rea
 #endif
 public func FfiConverterTypeReactionRecord_lower(_ value: ReactionRecord) -> RustBuffer {
     return FfiConverterTypeReactionRecord.lower(value)
+}
+
+
+/**
+ * One member's "Đã nhận" / "Đã xem" mark in a conversation: newest message ids received and seen (0 = none).
+ */
+public struct ReadReceiptRecord: Equatable, Hashable {
+    public var convId: String
+    public var uid: String
+    public var seen: Int64
+    public var deliver: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(convId: String, uid: String, seen: Int64, deliver: Int64) {
+        self.convId = convId
+        self.uid = uid
+        self.seen = seen
+        self.deliver = deliver
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReadReceiptRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReadReceiptRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReadReceiptRecord {
+        return
+            try ReadReceiptRecord(
+                convId: FfiConverterString.read(from: &buf), 
+                uid: FfiConverterString.read(from: &buf), 
+                seen: FfiConverterInt64.read(from: &buf), 
+                deliver: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReadReceiptRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.convId, into: &buf)
+        FfiConverterString.write(value.uid, into: &buf)
+        FfiConverterInt64.write(value.seen, into: &buf)
+        FfiConverterInt64.write(value.deliver, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReadReceiptRecord_lift(_ buf: RustBuffer) throws -> ReadReceiptRecord {
+    return try FfiConverterTypeReadReceiptRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReadReceiptRecord_lower(_ value: ReadReceiptRecord) -> RustBuffer {
+    return FfiConverterTypeReadReceiptRecord.lower(value)
 }
 
 
@@ -38035,6 +38176,30 @@ fileprivate struct FfiConverterOptionSequenceTypeQuickMessageRecord: FfiConverte
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionSequenceTypeReadReceiptRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [ReadReceiptRecord]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeReadReceiptRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeReadReceiptRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionSequenceTypeStickerEntryRecord: FfiConverterRustBuffer {
     typealias SwiftType = [StickerEntryRecord]?
 
@@ -39680,6 +39845,31 @@ fileprivate struct FfiConverterSequenceTypeReactionRecord: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeReadReceiptRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [ReadReceiptRecord]
+
+    public static func write(_ value: [ReadReceiptRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeReadReceiptRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ReadReceiptRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ReadReceiptRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeReadReceiptRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeReminderResponderPersonRecord: FfiConverterRustBuffer {
     typealias SwiftType = [ReminderResponderPersonRecord]
 
@@ -41298,6 +41488,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_history() != 6187) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_message_status() != 10823) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_mute_list() != 49700) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -41368,6 +41561,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_apply_bootstrap_pin_archive() != 46002) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_apply_message_status() != 39778) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_apply_parsed_events_direct() != 64846) {
@@ -42565,6 +42761,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corestore_mark_recalled() != 3221) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corestore_mentioned_messages_chat() != 14112) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corestore_message() != 1925) {

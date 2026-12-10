@@ -17,7 +17,7 @@ struct ReadState: Equatable {
     /// Every other member has seen it (the tooltip then ends with "Tất cả").
     var seenByAll = false
 
-    var status: DeliveryStatus? {
+    var status: ChatMessage.Status? {
         if !seenBy.isEmpty { return .seen }
         if !deliveredTo.isEmpty { return .delivered }
         return nil
@@ -27,12 +27,6 @@ struct ReadState: Equatable {
 extension ZaloEngine {
     /// Official `max_member_group_show_seen`: "Đã xem" / "Đã nhận" details only for groups up to this size.
     static let maxMembersShowingSeen = 20
-
-    /// `readReceipts[convId]`, observed for this conversation only.
-    func readReceipts(in convId: String) -> [String: ReadReceipt] {
-        readReceiptSignal.track(convId)
-        return _readReceipts[convId] ?? [:]
-    }
 
     /// Who has seen / received `message` (mine, sent) in its conversation.
     func readState(of message: ChatMessage, isGroup: Bool) -> ReadState {
@@ -64,7 +58,7 @@ extension ZaloEngine {
             guard let info = groupMemberIds(convId), info.total <= Self.maxMembersShowingSeen, !info.ids.isEmpty else { return }
             members = info.ids
         }
-        guard let api = sessionClient.coreApi(), let core = await ensureCoreEngine(),
+        guard let api = await sessionClient.coreApi(), let core = await ensureCoreEngine(),
               let rows = try? await api.fetchMessageStatus(convId: convId, memberIds: members), !rows.isEmpty else { return }
         core.applyMessageStatus(convId: convId, entries: rows)
     }
