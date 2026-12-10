@@ -95,7 +95,7 @@ import Testing
     /// A conversation's downloaded copies are found by the resolver's hash and by the media URL's cache name, and
     /// deleting them removes only files inside the media folders.
     @Test func conversationFilesAndDeletion() throws {
-        let root = try tempDir("files")
+        let root = try tempDir("files").resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: root) }
         let loc = locations(root)
         let fm = FileManager.default
