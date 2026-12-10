@@ -177,8 +177,8 @@ extension ZaloEngine {
 
     // MARK: - Xuất dữ liệu / Nhập dữ liệu
 
-    static let exportFolderName = "OlazExport"
-    static let exportFormat = "olaz-export"
+    nonisolated static let exportFolderName = "OlazExport"
+    nonisolated static let exportFormat = "olaz-export"
 
     /// "Xuất dữ liệu": a zip with the signed-in account's conversations and messages (and, with `includeMedia`, the
     /// downloaded photos, videos and files), which "Nhập dữ liệu" on another Mac reads back. No session or keys.
@@ -264,7 +264,7 @@ extension ZaloEngine {
             await persistConversationsToSQLite()
         }
 
-        try await Task.detached {
+        await Task.detached {
             for (name, target) in [("MediaCache", locations.mediaCacheDirectory), ("files", locations.filesDirectory)] {
                 Self.copyMissingFiles(from: folder.appendingPathComponent(name, isDirectory: true), to: target)
             }
