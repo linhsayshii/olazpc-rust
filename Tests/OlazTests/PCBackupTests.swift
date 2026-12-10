@@ -83,7 +83,7 @@ import Testing
     @Test func recordsKeysAndUploadParams() throws {
         #expect(Array(ZaloPCBackup.record(Data([9, 9]))) == [2, 0, 0, 0, 9, 9])
         #expect(ZaloPCBackup.sessionKey.count == 64)
-        #expect(ZaloPCBackup.sessionKey.first == 151 ^ 237)
+        #expect(ZaloPCBackup.sessionKey.first == 122)   // 151 ^ 237
         #expect(Data(base64Encoded: ZaloPCBackup.makeClientSalt())?.count == 32)
 
         let param = ZaloPCBackup.chunkParam(bkid: "bk1", chunkId: 2, totalChunks: 2, fileSize: 10)
