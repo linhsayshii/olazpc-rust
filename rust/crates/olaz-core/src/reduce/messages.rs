@@ -1460,7 +1460,12 @@ fn ingest_parsed_events_with_now(
         }
         updates.push(ConvMessageDelta {
             conv_id: conv_id.clone(),
-            preview_text: crate::conversations::message_preview_label(&latest),
+            preview_text: state.conversations.message_preview_text(
+                &state.contacts,
+                &latest,
+                &snap.my_uid,
+                snap.my_avatar.as_deref(),
+            ),
             preview_date_ms: latest.date_ms,
             preview_from_me: latest.is_mine,
             is_mine: latest.is_mine,
