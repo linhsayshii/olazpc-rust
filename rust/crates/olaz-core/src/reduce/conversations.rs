@@ -14,6 +14,7 @@ use crate::effect::{Effect, OpResult, StoreOp};
 use crate::input::{Command, HiddenPinSyncKind, Input};
 use crate::reduce::ReduceOutput;
 use crate::state::CoreState;
+use serde_json::Value;
 
 const RESOLVE_NAMES_CHUNK_SIZE: usize = 50;
 
@@ -1452,6 +1453,78 @@ pub(crate) fn mark_conversation_read(
     complete_op(op_id, OpResult::Unit, true, out);
 }
 
+/// Lowers unread badges for conversations read on another device (`data.clearUnreads` in a chat
+/// batch). Each row carries the last message id read elsewhere; the official client
+/// (`processLastMessages`) treats every message up to it as read. Rows of `type` 2 belong to
+/// sub-chat tabs and are skipped like the official client does. Without a loaded window the
+/// count is left alone, since nothing proves the newest message was the one read.
+pub(crate) fn apply_remote_clear_unreads(
+    state: &mut CoreState,
+    root: &Value,
+    out: &mut ReduceOutput,
+) {
+    let data = root.get("data").filter(|d| d.is_object()).unwrap_or(root);
+    let Some(rows) = data.get("clearUnreads").and_then(Value::as_array) else {
+        return;
+    };
+    let mut changed = false;
+    for row in rows {
+        if olaz_wire::lossless::int64(row.get("type")) == Some(2) {
+            continue;
+        }
+        let raw_id = olaz_wire::lossless::string(row.get("idTo"));
+        let last_read = olaz_wire::lossless::int64(row.get("lastMsgId")).unwrap_or(0);
+        if raw_id.is_empty() || raw_id == "0" || last_read <= 0 {
+            continue;
+        }
+        let is_group = olaz_wire::lossless::int64(row.get("isGroup")) == Some(1)
+            || row.get("isGroup").and_then(Value::as_bool) == Some(true);
+        let conv_id = if is_group {
+            olaz_wire::group_conv_id(&raw_id)
+        } else {
+            olaz_wire::strip_user_prefix(&raw_id)
+        };
+        let Some(window) = state.messages.windows.get(&conv_id) else {
+            continue;
+        };
+        let still_unread = window
+            .iter()
+            .filter(|m| !m.is_mine && m.id.parse::<i64>().is_ok_and(|id| id > last_read))
+            .count();
+        let Some(conv) = state
+            .conversations
+            .conversations
+            .iter_mut()
+            .find(|c| c.id == conv_id)
+        else {
+            continue;
+        };
+        let unread = conv
+            .unread
+            .min(i64::try_from(still_unread).unwrap_or(i64::MAX));
+        if unread == conv.unread {
+            continue;
+        }
+        conv.unread = unread;
+        changed = true;
+        out.effects
+            .push(Effect::Store(StoreOp::SetConversationUnread {
+                id: conv_id,
+                unread,
+            }));
+    }
+    if changed {
+        out.dirty.insert(DirtyKey::Conversations);
+        let self_conv_id = state.session.self_conversation_id.clone();
+        if state
+            .conversations
+            .rebuild_conversation_extras(&state.contacts, self_conv_id.as_deref())
+        {
+            out.dirty.insert(DirtyKey::ConversationExtras);
+        }
+    }
+}
+
 // U4-bootstrap
 pub(crate) fn sorted_set_vec(set: &BTreeSet<String>) -> Vec<String> {
     set.iter().cloned().collect()
@@ -1461,6 +1534,127 @@ pub(crate) fn sorted_set_vec(set: &BTreeSet<String>) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::conversations::ConversationSummary;
+
+    fn incoming(conv_id: &str, id: &str) -> olaz_wire::ChatMessage {
+        olaz_wire::ChatMessage {
+            id: id.to_owned(),
+            conversation_id: conv_id.to_owned(),
+            sender_id: "200".to_owned(),
+            sender_name: "Peer".to_owned(),
+            sender_avatar: None,
+            is_mine: false,
+            kind: olaz_wire::Kind::Text,
+            text: format!("tin {id}"),
+            date_ms: 0,
+            status: olaz_wire::Status::Sent,
+            quote: None,
+            reactions: Vec::new(),
+            is_e2ee: false,
+            mentions: Vec::new(),
+            card_buttons: Vec::new(),
+            suggests_stickers: false,
+            menu: olaz_wire::MessageMenu::default(),
+            fallback_urls: Vec::new(),
+            client_id: format!("cli_{id}"),
+            text_styles: Vec::new(),
+            ttl_ms: 0,
+            urgency: 0,
+        }
+    }
+
+    fn unread_conv(id: &str, unread: i64) -> ConversationSummary {
+        ConversationSummary {
+            id: id.to_owned(),
+            is_group: id.starts_with('g'),
+            name: "Conv".to_owned(),
+            avatar: None,
+            pinned: false,
+            members: 0,
+            unread,
+            preview: None,
+        }
+    }
+
+    #[test]
+    fn clear_unreads_in_a_live_batch_lower_badges_read_on_another_device() {
+        let mut state = CoreState::default();
+        for (id, unread) in [("200", 2), ("g300", 3), ("400", 1), ("500", 1)] {
+            state
+                .conversations
+                .conversations
+                .push(unread_conv(id, unread));
+        }
+        state.messages.windows.insert(
+            "200".to_owned(),
+            vec![incoming("200", "1001"), incoming("200", "1002")],
+        );
+        state.messages.windows.insert(
+            "g300".to_owned(),
+            vec![
+                incoming("g300", "2001"),
+                incoming("g300", "2002"),
+                incoming("g300", "2003"),
+            ],
+        );
+        state
+            .messages
+            .windows
+            .insert("400".to_owned(), vec![incoming("400", "3001")]);
+        state
+            .messages
+            .windows
+            .insert("500".to_owned(), vec![incoming("500", "4001")]);
+        // 200: all read. g300: read up to 2002, one newer left. 400: sub-chat row (type 2),
+        // ignored. 500 has no row.
+        let payload = serde_json::json!({
+            "data": {
+                "msgs": [],
+                "clearUnreads": [
+                    {"idTo": "200", "lastMsgId": "1002", "isGroup": 0, "type": 0},
+                    {"idTo": "300", "lastMsgId": 2002, "isGroup": 1},
+                    {"idTo": "400", "lastMsgId": "3001", "isGroup": 0, "type": 2, "sct": 2},
+                ],
+            }
+        });
+        let serde_json::Value::Object(payload) = payload else {
+            unreachable!()
+        };
+
+        let out = crate::reduce::reduce(
+            &mut state,
+            Input::Command(Command::ApplyBatchDirect {
+                payload,
+                default_cmd: 501,
+                fallback_conv_id: None,
+                is_group_hint: None,
+                increment_unread: true,
+                notify_incoming: true,
+                persist_conversations: true,
+                probe_freshness: false,
+                now_ms: Some(0),
+            }),
+        );
+
+        let unread: Vec<(&str, i64)> = state
+            .conversations
+            .conversations
+            .iter()
+            .map(|c| (c.id.as_str(), c.unread))
+            .collect();
+        assert_eq!(unread, [("200", 0), ("g300", 1), ("400", 1), ("500", 1)]);
+        let writes: Vec<(&str, i64)> = out
+            .effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Store(StoreOp::SetConversationUnread { id, unread }) => {
+                    Some((id.as_str(), *unread))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(writes, [("200", 0), ("g300", 1)]);
+        assert!(out.dirty.contains(&DirtyKey::Conversations));
+    }
 
     #[test]
     fn delete_api_done_persists_removed_pin_archive_unread_prefs() {
