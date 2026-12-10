@@ -575,6 +575,16 @@ private struct ChatHeaderTitle: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+        .contentShape(Rectangle())
+        // A 1-1 chat's avatar / name opens that person's profile, as on Zalo PC.
+        .onTapGesture { if opensProfile { showProfile() } }
+        .accessibilityActions { if opensProfile { Button("Xem thông tin", action: showProfile) } }
+    }
+
+    private var opensProfile: Bool { !conversation.isGroup && id != engine.selfConversationId }
+
+    private func showProfile() {
+        CardActionCenter.shared.showProfile(uid: id, conversationId: id, name: conversation.displayName, avatar: conversation.avatar)
     }
 
     private func subtitle(last: ChatMessage?) -> String {
