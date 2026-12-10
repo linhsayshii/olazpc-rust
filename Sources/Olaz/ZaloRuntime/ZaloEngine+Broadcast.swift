@@ -32,7 +32,7 @@ extension ZaloEngine {
     }
 
     /// Calendar keys of `date` in the user's calendar: equal within the same day, week and month.
-    static func broadcastPeriod(_ date: Date, calendar: Calendar = .current) -> (day: Int64, week: Int64, month: Int64) {
+    nonisolated static func broadcastPeriod(_ date: Date, calendar: Calendar = .current) -> (day: Int64, week: Int64, month: Int64) {
         let c = calendar.dateComponents([.year, .month, .yearForWeekOfYear, .weekOfYear], from: date)
         let day = calendar.ordinality(of: .day, in: .era, for: date) ?? 0
         return (Int64(day), Int64((c.yearForWeekOfYear ?? 0) * 100 + (c.weekOfYear ?? 0)),
