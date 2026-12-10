@@ -118,6 +118,7 @@ actor MediaLoader {
         }
         func markStill(_ url: URL) { lock.lock(); if stills.count > 5000 { stills.removeAll() }; stills.insert(url); lock.unlock() }
         func isStill(_ url: URL) -> Bool { lock.lock(); defer { lock.unlock() }; return stills.contains(url) }
+        func removeAll() { cache.removeAllObjects(); lock.lock(); stills.removeAll(); lock.unlock() }
     }
 
     private static let memory = MemoryCache()
@@ -506,6 +507,24 @@ actor MediaLoader {
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
         return String(hash, radix: 16)
+    }
+
+    // MARK: Storage management ("Quản lý dữ liệu")
+
+    /// On-disk bytes of the image cache (photos, avatars, stickers): the "Bộ nhớ đệm" of the data settings.
+    var imageCacheDiskBytes: Int64 { Int64(urlCache.currentDiskUsage) }
+
+    /// Empties the image cache, on disk and in memory. Everything in it downloads again when shown.
+    func clearImageCache() {
+        urlCache.removeAllCachedResponses()
+        Self.memory.removeAll()
+        failures.removeAll()
+    }
+
+    /// Name under `filesDirectory` of the downloaded copy of `url` (nil: not a CDN media URL).
+    nonisolated static func cachedFileNameIfMedia(_ url: URL) -> String? {
+        guard !url.isFileURL, let media = ZaloMediaURL.parse(url) else { return nil }
+        return cachedFileName(for: media)
     }
 
     /// Test hook: has this host been switched to the DoH path?

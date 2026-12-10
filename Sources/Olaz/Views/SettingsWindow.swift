@@ -17,6 +17,9 @@ struct SettingsView: View {
             Tab("Quyền riêng tư", systemImage: "lock") {
                 SettingsPane(height: 720) { PrivacySettings() }
             }
+            Tab("Dữ liệu", systemImage: "internaldrive") {
+                SettingsPane(height: 600) { DataSettings() }
+            }
             Tab("Sticker", systemImage: "face.smiling") {
                 SettingsPane(height: 160) { StickerSettingsSection() }
             }

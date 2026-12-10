@@ -561,23 +561,39 @@ actor ZaloSQLiteStore {
             let rc = sqlite3_step(stmt)
             if rc == SQLITE_DONE { break }
             guard rc == SQLITE_ROW else { throw ZaloSQLiteError.stepFailed(lastError) }
-            let rawStr = columnText(stmt, 11)
-            out.append(StoredMessage(
-                id: columnText(stmt, 0),
-                convId: columnText(stmt, 1),
-                clientId: columnText(stmt, 2),
-                senderId: columnText(stmt, 3),
-                senderName: columnText(stmt, 4),
-                senderAvatar: columnText(stmt, 5),
-                isMine: sqlite3_column_int64(stmt, 6) != 0,
-                text: columnText(stmt, 7),
-                kindTag: columnText(stmt, 8),
-                tsMs: sqlite3_column_int64(stmt, 9),
-                status: columnText(stmt, 10),
-                rawJSONData: Data(rawStr.utf8)
-            ))
+            out.append(Self.storedMessageRow(stmt))
         }
         return out
+    }
+
+    /// The `StoredMessage` of a row selected as `id, conv_id, client_id, sender_id, sender_name, sender_avatar,
+    /// is_mine, text, kind_tag, ts_ms, status, raw_json`.
+    fileprivate static func storedMessageRow(_ stmt: OpaquePointer) -> StoredMessage {
+        func text(_ idx: Int32) -> String { sqlite3_column_text(stmt, idx).map { String(cString: $0) } ?? "" }
+        return StoredMessage(
+            id: text(0), convId: text(1), clientId: text(2), senderId: text(3), senderName: text(4), senderAvatar: text(5),
+            isMine: sqlite3_column_int64(stmt, 6) != 0, text: text(7), kindTag: text(8), tsMs: sqlite3_column_int64(stmt, 9),
+            status: text(10), rawJSONData: Data(text(11).utf8))
+    }
+
+    // MARK: - Export archive ("Xuất dữ liệu")
+
+    /// Copies the conversations and messages tables, and nothing else (no session, keys or preferences), into a new
+    /// SQLite file at `path`, which must not exist yet. `ZaloArchiveReader` reads it back.
+    func exportArchive(to path: String) throws {
+        guard !FileManager.default.fileExists(atPath: path) else { throw ZaloSQLiteError.openFailed("archive exists") }
+        let attach = try prepare("ATTACH DATABASE ? AS archive;")
+        bindText(attach, 1, path)
+        let rc = sqlite3_step(attach)
+        sqlite3_finalize(attach)
+        guard rc == SQLITE_DONE else { throw ZaloSQLiteError.stepFailed(lastError) }
+        defer { try? exec("DETACH DATABASE archive;") }
+        try inTransaction {
+            try exec("""
+            CREATE TABLE archive.conversations AS SELECT * FROM main.conversations;
+            CREATE TABLE archive.messages AS SELECT * FROM main.messages;
+            """)
+        }
     }
 
     /// Loads messages for `convId` in chronological ascending order (oldest -> newest).
@@ -880,5 +896,74 @@ actor ZaloSQLiteStore {
         guard rc == SQLITE_DONE || rc == SQLITE_ROW else {
             throw ZaloSQLiteError.stepFailed(lastError)
         }
+    }
+}
+
+/// Reads an archive written by `ZaloSQLiteStore.exportArchive` ("Nhập dữ liệu"), read-only, in pages.
+final class ZaloArchiveReader {
+    private let db: OpaquePointer
+
+    init(path: String) throws {
+        var handle: OpaquePointer?
+        let rc = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil)
+        guard rc == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close(handle) }
+            throw ZaloSQLiteError.openFailed("archive rc=\(rc)")
+        }
+        db = handle
+    }
+
+    deinit { sqlite3_close(db) }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw ZaloSQLiteError.prepareFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        return stmt
+    }
+
+    func messageCount() throws -> Int {
+        let stmt = try prepare("SELECT COUNT(*) FROM messages;")
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { throw ZaloSQLiteError.stepFailed(String(cString: sqlite3_errmsg(db))) }
+        return Int(sqlite3_column_int64(stmt, 0))
+    }
+
+    func conversations() throws -> [StoredConversation] {
+        let stmt = try prepare("""
+        SELECT id, is_group, name, avatar, pinned, members, unread, preview_text, preview_ts, preview_from_me, updated_at
+        FROM conversations;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        func text(_ idx: Int32) -> String { sqlite3_column_text(stmt, idx).map { String(cString: $0) } ?? "" }
+        var out: [StoredConversation] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            out.append(StoredConversation(
+                id: text(0), isGroup: sqlite3_column_int64(stmt, 1) != 0, name: text(2), avatar: text(3),
+                pinned: sqlite3_column_int64(stmt, 4) != 0, members: Int(sqlite3_column_int64(stmt, 5)),
+                unread: Int(sqlite3_column_int64(stmt, 6)), previewText: text(7), previewTsMs: sqlite3_column_int64(stmt, 8),
+                previewFromMe: sqlite3_column_int64(stmt, 9) != 0, updatedAtMs: sqlite3_column_int64(stmt, 10)))
+        }
+        return out
+    }
+
+    /// Up to `limit` messages after `rowid` (0: from the start), and the rowid to pass for the next page.
+    func messages(afterRowid rowid: Int64, limit: Int) throws -> (rows: [StoredMessage], next: Int64) {
+        let stmt = try prepare("""
+        SELECT id, conv_id, client_id, sender_id, sender_name, sender_avatar,
+               is_mine, text, kind_tag, ts_ms, status, raw_json, rowid
+        FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, rowid)
+        sqlite3_bind_int(stmt, 2, Int32(limit))
+        var rows: [StoredMessage] = []
+        var next = rowid
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            rows.append(ZaloSQLiteStore.storedMessageRow(stmt))
+            next = sqlite3_column_int64(stmt, 12)
+        }
+        return (rows, next)
     }
 }
