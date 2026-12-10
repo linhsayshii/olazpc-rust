@@ -43,10 +43,14 @@ struct ConversationListColumn: View {
     @State private var lastSearch: String?
     /// The hidden-chat state did not arrive for a long while: say so instead of spinning forever (everything stays locked).
     @State private var hiddenStateStalled = false
+    /// The profile opened from the "Tìm bạn qua số điện thoại:" result.
+    @State private var phoneProfile: ProfileRequest?
 
     private var extras: ConversationExtras { engine.conversationExtras }
     private var query: String { shell.search.trimmingCharacters(in: .whitespaces) }
     private var isSearching: Bool { !query.isEmpty }
+    /// The search text as a phone number to look up on Zalo (official global search), nil when it is not one.
+    private var phoneQuery: String? { isSearching ? PhoneLookup.query(query) : nil }
     /// The label filtering the inbox, nil when none (or while searching: search spans every chat, so the filter is paused).
     private var activeLabel: ConversationExtras.Label? {
         isSearching ? nil : extras.label(filteredBy: shell.destination)
@@ -117,6 +121,7 @@ struct ConversationListColumn: View {
             content(listing)
         }
         .sheet(isPresented: $showLabelManager) { LabelManagerView() }
+        .sheet(item: $phoneProfile) { ContactProfileSheet(request: $0) }
             .background { pinShortcuts(listing.pins) }
             .task(id: shell.search) {
                 pinMatches = query.count == 4 ? (await engine.hiddenConversations(matching: query) ?? []) : []
@@ -124,6 +129,17 @@ struct ConversationListColumn: View {
                 // Not while the mailbox itself is unlocked: that lives until "Khoá" or a minute away.
                 if let lastSearch, lastSearch != shell.search, pinMatches.isEmpty, shell.unlockedHiddenIds == nil { engine.conversationUI.relock() }
                 lastSearch = shell.search
+            }
+            // Official `_searchPhone` from the global search: a phone number is looked up on Zalo as it is typed.
+            .task(id: phoneQuery) {
+                guard let phone = phoneQuery else {
+                    // The "Thêm bạn" form shares this state; it resets it itself.
+                    if shell.destination != .addFriend, engine.contacts.search.status != .idle { engine.resetFriendSearch() }
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+                engine.findFriend(byPhone: phone)
             }
             .task(id: engine.conversationActions.hiddenKnown) {
                 hiddenStateStalled = false
@@ -144,6 +160,7 @@ struct ConversationListColumn: View {
                     ConversationListLabelFilter(showLabelManager: $showLabelManager)
                         .disabled(isSearching)
                 }
+                AddFriendButton()
                 CreateGroupButton()
             }
             if let label = activeLabel {
@@ -166,7 +183,7 @@ struct ConversationListColumn: View {
             ConversationListLoading(stalled: hiddenStateStalled && !engine.conversationActions.hiddenKnown)
         } else if isLocked {
             ConversationListLocked()
-        } else if listing.isEmpty {
+        } else if listing.isEmpty && phoneQuery == nil {
             VStack(spacing: 0) {
                 if destination == .hidden, shell.unlockedHiddenIds != nil { banner.padding(.horizontal, 12) }
                 ConversationListEmpty(destination: destination, searchText: isSearching ? query : nil)
@@ -196,7 +213,12 @@ struct ConversationListColumn: View {
         out.reserveCapacity(listing.rows.count + 3)
         if !isSearching, hasBanner { out.append(.banner) }
         if !listing.pins.isEmpty { out.append(.pins(listing.pins)) }
-        if isSearching { out.append(.section("Cuộc trò chuyện")) }
+        if let phone = phoneQuery {
+            let search = engine.contacts.search
+            out.append(.section("Tìm bạn qua số điện thoại:"))
+            out.append(.phoneLookup("\(phone)|\(search.status.rawValue)|\(search.user?.id ?? "")"))
+        }
+        if isSearching, !listing.rows.isEmpty { out.append(.section("Cuộc trò chuyện")) }
         let actions = engine.conversationActions
         let selfId = engine.selfConversationId
         let pinGlyph = !(destination == .inbox && !isSearching)
@@ -234,6 +256,11 @@ struct ConversationListColumn: View {
                     .contextMenu {
                         ConversationActionsMenu(conversationId: m.conversation.id, preset: .thread, showLabelManager: $showLabelManager)
                     })
+        case .phoneLookup:
+            return AnyView(PhoneLookupRow(phone: phoneQuery ?? query, search: engine.contacts.search) { user in
+                phoneProfile = ProfileRequest(uid: user.id, conversationId: user.id, name: user.name,
+                                              avatar: user.avatar, phone: phoneQuery ?? query)
+            })
         case .strangerBox:
             return AnyView(StrangerBoxRow(box: extras.strangerBox,
                                           newest: extras.strangerBox.newestId.flatMap { id in engine.conversations.first { $0.id == id && !engine.conversationActions.isHidden(id) } }) {
@@ -358,5 +385,85 @@ private struct CreateGroupButton: View {
         .fixedSize()
         .help("Tạo nhóm trò chuyện (⇧⌘N)")
         .accessibilityLabel("Tạo nhóm")
+    }
+}
+
+/// "Thêm bạn" beside the search field, where the official list header has it: opens the find-by-phone form of Danh bạ.
+private struct AddFriendButton: View {
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        Button { shell.destination = .addFriend } label: {
+            Image(systemName: "person.badge.plus")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("Thêm bạn bằng số điện thoại")
+        .accessibilityLabel("Thêm bạn")
+    }
+}
+
+/// When the search text is a phone number (official global search `_addListPhoneSearch`).
+enum PhoneLookup {
+    /// The number to look up (separators dropped, a leading "+" kept), nil when `text` is not a phone number:
+    /// digits with spaces, dots, dashes or brackets between them, 9 to 15 digits.
+    static func query(_ text: String) -> String? {
+        var out = ""
+        for (index, ch) in text.trimmingCharacters(in: .whitespaces).enumerated() {
+            if ch.isASCII, ch.isNumber { out.append(ch) }
+            else if ch == "+", index == 0 { out.append(ch) }
+            else if !" .-()".contains(ch) { return nil }
+        }
+        let digits = out.filter(\.isNumber).count
+        return (9...15).contains(digits) ? out : nil
+    }
+}
+
+/// The result line of "Tìm bạn qua số điện thoại:": progress, the reason nothing was found, or the person (opens the profile).
+private struct PhoneLookupRow: View {
+    let phone: String
+    let search: ContactsState.Search
+    let open: (ContactsState.FoundUser) -> Void
+
+    var body: some View {
+        Group {
+            if search.status == .found, let user = search.user {
+                Button { open(user) } label: {
+                    HStack(spacing: 10) {
+                        RemoteAvatar(url: user.avatar, name: user.name, size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(user.name).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
+                            Text("Số điện thoại: \(phone)").font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Xem thông tin tài khoản")
+            } else if search.status == .error {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 16)).foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                    Text(search.error ?? "Không tìm thấy người dùng với số điện thoại này.")
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small).frame(width: 44, height: 44)
+                    Text("Đang tìm…").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
