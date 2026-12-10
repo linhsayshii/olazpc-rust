@@ -4394,14 +4394,16 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     name,
                     members,
                     avatar,
+                    community,
                     now_ms,
                 } => {
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
+                        let group_type = community.then_some(crate::groups::GROUP_TYPE_COMMUNITY);
                         let result = api
-                            .create_group(&name, &members)
+                            .create_group(&name, &members, group_type)
                             .await
                             .map_err(|olaz_api::ApiError::Net(n)| SessionFailure::from(n));
                         sink.send(Input::GroupCreatedApi {
@@ -4409,6 +4411,7 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                             name,
                             members,
                             avatar,
+                            community,
                             now_ms,
                             result,
                         });
@@ -4514,17 +4517,29 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                         drop(guard);
                     });
                 }
-                Effect::LeaveGroupApi { op_id, gid, silent } => {
+                Effect::LeaveGroupApi {
+                    op_id,
+                    gid,
+                    silent,
+                    disperse,
+                } => {
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
-                        let result = api
-                            .leave_group(&gid, silent)
-                            .await
-                            .map(|_| ())
-                            .map_err(|olaz_api::ApiError::Net(n)| SessionFailure::from(n));
-                        sink.send(Input::GroupLeftApi { op_id, gid, result });
+                        let result = if disperse {
+                            api.disperse_group(&gid).await
+                        } else {
+                            api.leave_group(&gid, silent).await
+                        }
+                        .map(|_| ())
+                        .map_err(|olaz_api::ApiError::Net(n)| SessionFailure::from(n));
+                        sink.send(Input::GroupLeftApi {
+                            op_id,
+                            gid,
+                            disperse,
+                            result,
+                        });
                         drop(guard);
                     });
                 }
@@ -4590,8 +4605,14 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                             GroupAdminAction::ReviewPending { uids, approve } => {
                                 api.review_group_pending(&gid, uids, *approve).await
                             }
-                            GroupAdminAction::SetJoinApproval { settings } => {
+                            GroupAdminAction::UpdateSettings { settings } => {
                                 api.update_group_settings(&gid, settings).await
+                            }
+                            GroupAdminAction::UnblockMember { uid } => {
+                                api.set_group_member_blocked(&gid, uid, false).await
+                            }
+                            GroupAdminAction::UpgradeCommunity => {
+                                api.upgrade_group_to_community(&gid).await
                             }
                         };
                         let result = res

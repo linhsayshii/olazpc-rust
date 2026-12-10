@@ -34,6 +34,16 @@ use crate::messages::{
 /// Default failure message when group creation fails (`STR_CREATE_GROUP_FAIL`).
 pub const GROUP_CREATE_DEFAULT_FAILURE: &str = "Tạo nhóm không thành công.";
 
+/// `STR_COMMUNITY_CREATE_GROUP_FAIL`.
+pub const COMMUNITY_CREATE_DEFAULT_FAILURE: &str = "Tạo cộng đồng không thành công.";
+
+/// Group info `type` of a community (official `GroupType.COMMUNITY`; 1 is a normal group).
+pub const GROUP_TYPE_COMMUNITY: i64 = 2;
+
+/// `group_privacy.community.grouptype_threshold` default: a group with more members reads as a community.
+// shortcut: the client default, not the server's `group_privacy` value; read it from server settings if it ever differs.
+pub const COMMUNITY_MEMBER_THRESHOLD: i64 = 100;
+
 /// Official toast when an admin API fails with error code 166 (not owner/deputy).
 pub const GROUP_ADMIN_CODE_166_TEXT: &str = "Chỉ có trưởng/phó nhóm thực hiện được tính năng này.";
 
@@ -78,6 +88,11 @@ pub struct GroupRoles {
     pub admins: BTreeSet<String>,
     /// Official `setting.joinAppr == 1`: new members wait for approval.
     pub join_approval: bool,
+    /// Official `isCommunityFromInfo`: `type == 2`, or more members than the community threshold.
+    pub community: bool,
+    pub total_member: i64,
+    /// The group's `setting` flags (`blockName`, `lockSendMsg`, `joinAppr`, …), as sent.
+    pub settings: BTreeMap<String, i64>,
 }
 
 impl fmt::Debug for GroupRoles {
@@ -86,6 +101,8 @@ impl fmt::Debug for GroupRoles {
             .field("has_owner", &!self.owner.is_empty())
             .field("admins", &self.admins.len())
             .field("join_approval", &self.join_approval)
+            .field("community", &self.community)
+            .field("settings", &self.settings.len())
             .finish()
     }
 }
@@ -117,7 +134,12 @@ impl GroupRoles {
             )),
             admins: BTreeSet::new(),
             join_approval: false,
+            community: false,
+            total_member: lossless::int64(info.get("totalMember")).unwrap_or(0),
+            settings: BTreeMap::new(),
         };
+        roles.community = lossless::int64(info.get("type")) == Some(GROUP_TYPE_COMMUNITY)
+            || roles.total_member > COMMUNITY_MEMBER_THRESHOLD;
         for key in ["adminIds", "admin_ids", "admins"] {
             if let Some(Value::Array(arr)) = info.get(key) {
                 for raw in arr {
@@ -130,6 +152,10 @@ impl GroupRoles {
         }
         if let Some(setting) = info.get("setting").and_then(Value::as_object) {
             roles.join_approval = lossless::int64(setting.get("joinAppr")) == Some(1);
+            roles.settings = setting
+                .iter()
+                .filter_map(|(k, v)| lossless::int64(Some(v)).map(|n| (k.clone(), n)))
+                .collect();
         }
         roles
     }
@@ -199,11 +225,29 @@ impl fmt::Debug for GroupCreateOutcome {
 /// Admin mutation dispatched through `Effect::GroupAdminApi`.
 #[derive(Clone, PartialEq, Eq)]
 pub enum GroupAdminAction {
-    SetAdmin { uid: String, admin: bool },
-    ChangeOwner { uid: String },
-    BlockMember { uid: String },
-    ReviewPending { uids: Vec<String>, approve: bool },
-    SetJoinApproval { settings: JsonObject },
+    SetAdmin {
+        uid: String,
+        admin: bool,
+    },
+    ChangeOwner {
+        uid: String,
+    },
+    BlockMember {
+        uid: String,
+    },
+    ReviewPending {
+        uids: Vec<String>,
+        approve: bool,
+    },
+    /// "Quản lý nhóm" switches: the whole `setting` object with one flag changed (sent whole, as officially).
+    UpdateSettings {
+        settings: JsonObject,
+    },
+    UnblockMember {
+        uid: String,
+    },
+    /// "Nâng cấp lên cộng đồng" (`/api/group/upgrade/community`).
+    UpgradeCommunity,
 }
 
 impl GroupAdminAction {
@@ -214,7 +258,10 @@ impl GroupAdminAction {
             Self::SetAdmin { admin: false, .. } => "Đã xóa quyền phó nhóm",
             Self::ChangeOwner { .. } => "Đã chuyển quyền trưởng nhóm",
             Self::BlockMember { .. } => "Đã chặn khỏi nhóm",
-            Self::ReviewPending { .. } | Self::SetJoinApproval { .. } => "",
+            Self::UnblockMember { .. } => "Đã bỏ chặn",
+            // STR_GROUP_PRIVACY_UPGRADE_COMMUNITY_TIP
+            Self::UpgradeCommunity => "Nhóm của bạn đã được nâng cấp lên cộng đồng",
+            Self::ReviewPending { .. } | Self::UpdateSettings { .. } => "",
         }
     }
 
@@ -226,7 +273,10 @@ impl GroupAdminAction {
             Self::ChangeOwner { .. } => "Có lỗi xảy ra không thể thay đổi trưởng nhóm!",
             Self::BlockMember { .. } => "Chặn thành viên không thành công",
             Self::ReviewPending { .. } => "Không thể thực hiện, vui lòng thử lại",
-            Self::SetJoinApproval { .. } => "Không thể thay đổi cài đặt nhóm",
+            Self::UpdateSettings { .. } => "Thay đổi cài đặt nhóm không thành công",
+            Self::UnblockMember { .. } => "Bỏ chặn không thành công",
+            // STR_GROUP_PRIVACY_CANNOT_UPGRADE_COMMUNITY
+            Self::UpgradeCommunity => "Chưa thể nâng cấp nhóm lên cộng đồng",
         }
     }
 }
@@ -244,10 +294,12 @@ impl fmt::Debug for GroupAdminAction {
                 .field("uids", &uids.len())
                 .field("approve", approve)
                 .finish(),
-            Self::SetJoinApproval { settings } => f
-                .debug_struct("SetJoinApproval")
+            Self::UpdateSettings { settings } => f
+                .debug_struct("UpdateSettings")
                 .field("keys", &settings.len())
                 .finish(),
+            Self::UnblockMember { .. } => f.write_str("UnblockMember"),
+            Self::UpgradeCommunity => f.write_str("UpgradeCommunity"),
         }
     }
 }
@@ -424,6 +476,38 @@ pub fn not_added_text(names: &[String]) -> String {
     } else {
         format!("Chưa thêm được {shown} vào nhóm.")
     }
+}
+
+/// Official `HnA5.get`: in a community every group text names the community instead ("trưởng nhóm" →
+/// "trưởng cộng đồng", …). The `STR_COMMUNITY_*` strings differ from the group ones only by that word.
+#[must_use]
+pub fn community_text(text: &str, community: bool) -> String {
+    if community {
+        text.replace("nhóm", "cộng đồng")
+            .replace("Nhóm", "Cộng đồng")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// `STR_CREATE_GROUP_ERR_<code>` / `STR_COMMUNITY_CREATE_GROUP_ERR_<code>`: the create refusals the official
+/// compose shows by code; others read as the default failure.
+#[must_use]
+pub fn create_group_error_text(code: Option<i64>, community: bool) -> String {
+    let text = match code {
+        Some(160 | 250) => "Tên nhóm không hợp lệ",
+        Some(173) => {
+            "Một số thành viên đã vượt quá số lượng nhóm cho phép. Số thành viên còn lại không đủ để tạo nhóm (tối thiếu là 3)."
+        }
+        Some(175) => "Tất cả thành viên đã chặn bạn.",
+        // The number of groups, not the community: same text in both.
+        Some(177) => return "Bạn đã vượt quá số lượng nhóm cho phép.".to_owned(),
+        Some(181) => "Không đủ số thành viên để tạo nhóm (tối thiếu là 3).",
+        Some(254) => "Bạn không có quyền tạo nhóm vào lúc này",
+        Some(270) => "Bạn đã đạt giới hạn tạo nhóm trong ngày.",
+        _ => GROUP_CREATE_DEFAULT_FAILURE,
+    };
+    community_text(text, community)
 }
 
 /// Maps a group admin API error code to the official action-card text.

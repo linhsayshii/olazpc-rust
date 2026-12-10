@@ -1787,6 +1787,8 @@ pub enum Effect {
         name: String,
         members: Vec<String>,
         avatar: Option<GroupAvatarUpload>,
+        /// `groupType` 2: a community.
+        community: bool,
         now_ms: i64,
     },
     UploadGroupAvatarApi {
@@ -1818,6 +1820,8 @@ pub enum Effect {
         op_id: Option<u64>,
         gid: String,
         silent: bool,
+        /// "Giải tán nhóm" (`/api/group/disperse`) instead of leaving.
+        disperse: bool,
     },
     FetchGroupDetailApi {
         gid: String,
@@ -2688,10 +2692,16 @@ impl fmt::Debug for Effect {
                 .debug_struct("KickGroupMemberApi")
                 .field("op_id", op_id)
                 .finish(),
-            Self::LeaveGroupApi { op_id, silent, .. } => f
+            Self::LeaveGroupApi {
+                op_id,
+                silent,
+                disperse,
+                ..
+            } => f
                 .debug_struct("LeaveGroupApi")
                 .field("op_id", op_id)
                 .field("silent", silent)
+                .field("disperse", disperse)
                 .finish(),
             Self::FetchGroupDetailApi { purpose, .. } => f
                 .debug_struct("FetchGroupDetailApi")

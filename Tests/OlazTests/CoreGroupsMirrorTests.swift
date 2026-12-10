@@ -40,6 +40,21 @@ import Testing
         )
     }
 
+    /// Official `isCommunityFromInfo` and the "nhóm" → "cộng đồng" wording.
+    @Test func communityRolesAndWording() {
+        let community = GroupRoles.from(["creatorId": "1", "type": 2, "totalMember": 12, "setting": ["lockSendMsg": 1]])
+        #expect(community.community)
+        #expect(community.totalMember == 12)
+        #expect(community.setting("lockSendMsg"))
+        #expect(!community.setting("blockName"))
+        #expect(community.text("Rời nhóm") == "Rời cộng đồng")
+        #expect(community.text("Nhóm") == "Cộng đồng")
+        #expect(GroupRoles.from(["creatorId": "1", "totalMember": 101]).community)
+        let group = GroupRoles.from(["creatorId": "1", "type": 1, "totalMember": 100])
+        #expect(!group.community)
+        #expect(group.text("Rời nhóm") == "Rời nhóm")
+    }
+
     @MainActor
     @Test func groupsMirrorUpdatesStateAndPreservesNonGroupNavigationRequest() throws {
         let dir = FileManager.default.temporaryDirectory
@@ -80,7 +95,7 @@ import Testing
         #expect(engine.cachedGroups["g500100"]?.members == 2)
         // Non-group navigationRequest must survive a groups mirror with navigationRequest == nil.
         #expect(engine.navigationRequest == "2000101")
-        #expect(engine.groupRoles("g500100") == GroupRoles(owner: "100", admins: ["200"], joinApproval: true))
+        #expect(engine.groupRoles("g500100") == GroupRoles(owner: "100", admins: ["200"], joinApproval: true, settings: ["joinAppr": 1]))
         #expect(engine.groupMemberIds(in: "g500100") == ["100", "200"])
 
         // When core requests navigation to a newly created group, Swift mirrors it.

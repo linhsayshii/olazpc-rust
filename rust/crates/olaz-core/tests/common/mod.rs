@@ -10982,6 +10982,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                             name,
                             members,
                             avatar,
+                            community: false,
                             now_ms: step_now,
                         })
                         .await;
@@ -11062,7 +11063,11 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                     let group_id = str_arg(args, "id");
                     let silent = args.get("silent").and_then(Value::as_bool).unwrap_or(false);
                     let _ = core
-                        .request_bool(Command::LeaveGroup { group_id, silent })
+                        .request_bool(Command::LeaveGroup {
+                            group_id,
+                            silent,
+                            disperse: false,
+                        })
                         .await;
                     let _ = tokio::time::timeout(Duration::from_secs(5), core.wait_idle()).await;
                 }
@@ -11180,8 +11185,9 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                     let on = args.get("on").and_then(Value::as_bool).unwrap_or(true);
                     let step_now = now_ms.unwrap_or(FIXED_TEST_NOW_SECS * 1000);
                     let _ = core
-                        .request_bool(Command::SetGroupJoinApproval {
+                        .request_bool(Command::SetGroupSetting {
                             group_id,
+                            key: "joinAppr".to_owned(),
                             on,
                             now_ms: step_now,
                         })

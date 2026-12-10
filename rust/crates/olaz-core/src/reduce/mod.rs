@@ -70,7 +70,9 @@ fn is_group_command(cmd: &Command) -> bool {
             | Command::BlockGroupMember { .. }
             | Command::FetchGroupPending { .. }
             | Command::ReviewGroupPending { .. }
-            | Command::SetGroupJoinApproval { .. }
+            | Command::SetGroupSetting { .. }
+            | Command::UnblockGroupMember { .. }
+            | Command::UpgradeGroupToCommunity { .. }
             | Command::FetchGroupLink { .. }
             | Command::SetGroupLink { .. }
             | Command::HandleGroupEventNotice { .. }

@@ -40,6 +40,7 @@
 
 mod api;
 mod chat;
+mod community;
 mod conversations;
 mod core;
 mod crypto;
@@ -68,6 +69,7 @@ pub use api::{
     poll_state_initial,
 };
 pub use chat::*;
+pub use community::{CommunityGateRecord, CommunityVerifySendRecord};
 pub use conversations::*;
 pub use core::{
     AutoDeleteEntryRecord, AutoDeleteUpdateRecord, CardActionOutcomeRecord, ComposerConfirmRecord,

@@ -87,6 +87,7 @@ pub fn clean_group_member_ids(member_ids: &[String]) -> Vec<String> {
 pub fn build_create_group_request(
     name: &str,
     members: &[String],
+    group_type: Option<i64>,
     client_id: i64,
     imei: &str,
 ) -> CallSpec {
@@ -107,7 +108,7 @@ pub fn build_create_group_request(
             "createLink": 1,
             "clientLang": "vi",
             "imei": imei,
-            "groupType": Value::Null,
+            "groupType": group_type.map_or(Value::Null, Value::from),
         }),
     }
 }
@@ -320,6 +321,16 @@ pub fn parse_group_pending_members(data: &JsonObject) -> Vec<GroupPendingMember>
     out
 }
 
+/// `/api/group/blockedmems/list` page: its `blocked_members` rows, read like pending members.
+#[must_use]
+pub fn parse_group_blocked_members(data: &JsonObject) -> Vec<GroupPendingMember> {
+    let mut rows = Map::new();
+    if let Some(list) = data.get("blocked_members") {
+        rows.insert("users".to_owned(), list.clone());
+    }
+    parse_group_pending_members(&rows)
+}
+
 /// Port of `GroupLink.from(_:)`: `{link, expiration_date, enabled}`.
 #[must_use]
 pub fn parse_group_link(data: &JsonObject) -> GroupLink {
@@ -355,13 +366,15 @@ impl<T: Transport> ZaloApi<T> {
     }
 
     /// Creates a new group (`createGroupAPI`: `GET /api/group/create/v2`).
+    /// `group_type` 2 creates a community (official `createGroupV2` `groupType`).
     pub async fn create_group(
         &self,
         name: &str,
         members: &[String],
+        group_type: Option<i64>,
     ) -> Result<JsonObject, ApiError> {
         let client_id = self.client().next_client_id();
-        let spec = build_create_group_request(name, members, client_id, &self.imei());
+        let spec = build_create_group_request(name, members, group_type, client_id, &self.imei());
         self.get(ApiRequest::new(spec.service, spec.path).payload(spec.payload))
             .await
     }
@@ -571,6 +584,94 @@ impl<T: Transport> ZaloApi<T> {
         })
     }
 
+    /// Every member the owner / deputies blocked (official `_getAllGroupBlockedMembers`: pages of 50 until
+    /// `has_more` is not 1, at most 100 pages).
+    pub async fn fetch_group_blocked(
+        &self,
+        group_id: &str,
+    ) -> Result<Vec<GroupPendingMember>, ApiError> {
+        let mut out = Vec::new();
+        for page in 1..=100 {
+            let payload = json!({
+                "grid": clean_group_id(group_id),
+                "page": page,
+                "count": 50,
+                "imei": self.imei(),
+            });
+            let data = self
+                .group_admin_call("/api/group/blockedmems/list", payload, false)
+                .await?;
+            out.extend(parse_group_blocked_members(&data));
+            if lossless::int64(data.get("has_more")) != Some(1) {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Disbands the group (`disperseGroup`: `POST /api/group/disperse`).
+    pub async fn disperse_group(&self, group_id: &str) -> Result<JsonObject, ApiError> {
+        let payload = json!({
+            "imei": self.imei(),
+            "grid": clean_group_id(group_id),
+        });
+        self.group_admin_call("/api/group/disperse", payload, true)
+            .await
+    }
+
+    /// Community quota of the owner (`getQuotaCommunity`: `GET /api/group/quota/community`); `group_id` set when
+    /// it is about upgrading that group. Answers `{canUpgr, …}`.
+    pub async fn community_quota(&self, group_id: Option<&str>) -> Result<JsonObject, ApiError> {
+        let payload = json!({
+            "language": "vi",
+            "grId": group_id.map(clean_group_id),
+        });
+        self.group_admin_call("/api/group/quota/community", payload, false)
+            .await
+    }
+
+    /// Turns a group into a community (`upgradeGroupToCommunity`: `GET /api/group/upgrade/community`).
+    pub async fn upgrade_group_to_community(&self, group_id: &str) -> Result<JsonObject, ApiError> {
+        let payload = json!({
+            "grId": clean_group_id(group_id),
+            "language": "vi",
+        });
+        self.group_admin_call("/api/group/upgrade/community", payload, false)
+            .await
+    }
+
+    /// The account's identity verification status (`getProfileVerificationStatus`:
+    /// `GET /api/social/profile/verification/status`, `{status}`; 1 = verified).
+    pub async fn profile_verification_status(&self) -> Result<Option<i64>, ApiError> {
+        let resp = self
+            .get(ApiRequest::new(
+                "profile",
+                "/api/social/profile/verification/status",
+            ))
+            .await?;
+        Ok(resp
+            .get("data")
+            .and_then(Value::as_object)
+            .and_then(|d| lossless::int64(d.get("status"))))
+    }
+
+    /// Asks Zalo to send the identity verification message to the phone (`pushProfileVerificationMessage`:
+    /// `POST /api/social/ekyc/push-oa` `{uid, groupName, type}`; `kind` is `CREATE_COMMUNITY`, `UPGRADE_COMMUNITY`…).
+    pub async fn push_verification_message(
+        &self,
+        uid: &str,
+        group_name: Option<&str>,
+        kind: &str,
+    ) -> Result<JsonObject, ApiError> {
+        let payload = json!({
+            "uid": strip_user_prefix(uid),
+            "groupName": group_name,
+            "type": kind,
+        });
+        self.post(ApiRequest::new("profile", "/api/social/ekyc/push-oa").payload(payload))
+            .await
+    }
+
     /// Updates group settings (`updateGroupSettingsAPI`: `GET /api/group/setting/update`).
     pub async fn update_group_settings(
         &self,
@@ -658,6 +759,7 @@ mod tests {
         let create = build_create_group_request(
             "Team",
             &[" 100 ".to_owned(), "".to_owned(), "200".to_owned()],
+            None,
             42,
             "imei-1",
         );

@@ -19,6 +19,9 @@ struct CreateGroupSheet: View {
     @State private var notice: Notice?
     @State private var problem: Problem?
     @State private var confirmCancel = false
+    /// Official chooser "Nhóm" / "Cộng đồng" (create with `groupType` 2).
+    @State private var community = false
+    @State private var verifyText: String?
     @FocusState private var focus: Field?
 
     private enum Field { case name, search }
@@ -52,10 +55,11 @@ struct CreateGroupSheet: View {
     var body: some View {
         let roster = roster
         VStack(spacing: 0) {
-            Text("Tạo nhóm")
+            Text(t("Tạo nhóm"))
                 .font(.system(size: 16, weight: .semibold))
                 .padding(.top, 18)
-                .padding(.bottom, 14)
+                .padding(.bottom, 10)
+            kindPicker
             identity
             searchField
             if !selection.ids.isEmpty { chips(roster) }
@@ -79,7 +83,7 @@ struct CreateGroupSheet: View {
         .fileImporter(isPresented: $pickingAvatar, allowedContentTypes: [.image]) { result in
             if case .success(let url) = result { loadAvatar(url) }
         }
-        .alert("Bạn muốn hủy tạo nhóm này?", isPresented: $confirmCancel) {
+        .alert(t("Bạn muốn hủy tạo nhóm này?"), isPresented: $confirmCancel) {
             Button("Có", role: .destructive) { dismiss() }
             Button("Không", role: .cancel) {}
         }
@@ -88,6 +92,34 @@ struct CreateGroupSheet: View {
         } message: { shown in
             Text(shown.message)
         }
+        .sheet(isPresented: Binding(get: { verifyText != nil }, set: { if !$0 { verifyText = nil } })) {
+            CommunityVerifySheet(text: verifyText ?? "", groupName: nil, upgrading: false)
+        }
+    }
+
+    private func t(_ text: String) -> String {
+        GroupRoles(community: community).text(text)
+    }
+
+    /// Official create chooser: what each kind is for and its size.
+    private var kindPicker: some View {
+        VStack(spacing: 6) {
+            Picker("Loại", selection: $community) {
+                Text("Nhóm").tag(false)
+                Text("Cộng đồng").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 220)
+            Text(community
+                 ? "Tối đa 1000 thành viên · Dành cho các trò chuyện kinh doanh, giúp tiếp cận khách hàng hiệu quả hơn"
+                 : "Tối đa 100 thành viên · Dành cho các trò chuyện với gia đình, bạn bè, đồng nghiệp")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+        }
+        .padding(.bottom, 12)
     }
 
     // MARK: Photo and name
@@ -96,7 +128,7 @@ struct CreateGroupSheet: View {
         HStack(alignment: .top, spacing: 12) {
             avatarButton
             VStack(alignment: .leading, spacing: 4) {
-                TextField("Nhập tên nhóm...", text: $name)
+                TextField(t("Nhập tên nhóm..."), text: $name)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
                     .focused($focus, equals: .name)
@@ -110,7 +142,7 @@ struct CreateGroupSheet: View {
                         let clamped = limits.clampedName(typed)
                         if clamped != typed { name = clamped }
                     }
-                    .accessibilityLabel("Tên nhóm")
+                    .accessibilityLabel(t("Tên nhóm"))
                 Text(nameIsValid ? "Để trống để dùng tên các thành viên" : GroupCreateLimits.invalidNameText)
                     .font(.system(size: 11.5))
                     .foregroundStyle(nameIsValid ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.red))
@@ -340,7 +372,7 @@ struct CreateGroupSheet: View {
                     if creating {
                         ProgressView().controlSize(.small).frame(width: 58)
                     } else {
-                        Text("Tạo nhóm")
+                        Text(t("Tạo nhóm"))
                     }
                 }
                 .buttonStyle(.glassProminent)
@@ -374,16 +406,31 @@ struct CreateGroupSheet: View {
         guard canCreate else { return }
         creating = true
         Task {
-            let outcome = await engine.createGroup(name: name.trimmingCharacters(in: .whitespacesAndNewlines), members: selection.ids, avatar: avatar)
+            if community {
+                // Official: a community needs a verified account ("Định danh tài khoản").
+                switch await engine.checkCommunity(upgrading: nil) {
+                case .ready: break
+                case .verify(let text):
+                    creating = false
+                    verifyText = text
+                    return
+                case .refused(let text):
+                    creating = false
+                    problem = Problem(title: t("Không thể tạo nhóm"), message: text, closes: false)
+                    return
+                }
+            }
+            let outcome = await engine.createGroup(name: name.trimmingCharacters(in: .whitespacesAndNewlines), members: selection.ids,
+                                                   avatar: avatar, community: community)
             creating = false
             switch outcome {
             case .created, .exists, .pending:
                 dismiss()
             case .invalid(let text, let dropped):
                 selection.keep { !dropped.contains($0) }
-                problem = Problem(title: "Không thể tạo nhóm", message: text, closes: false)
+                problem = Problem(title: t("Không thể tạo nhóm"), message: text, closes: false)
             case .failed(let title, let message, let closes):
-                problem = Problem(title: title ?? "Không thể tạo nhóm", message: message, closes: closes)
+                problem = Problem(title: title ?? t("Không thể tạo nhóm"), message: message, closes: closes)
             }
         }
     }

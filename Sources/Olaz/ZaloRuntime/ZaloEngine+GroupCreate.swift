@@ -314,12 +314,12 @@ extension ZaloEngine {
         GroupCreateLimits()
     }
 
-    func createGroup(name: String, members: [String], avatar: GroupAvatarImage?) async -> GroupCreateOutcome {
+    func createGroup(name: String, members: [String], avatar: GroupAvatarImage?, community: Bool = false) async -> GroupCreateOutcome {
         guard let core = await ensureCoreEngine() else {
             return .failed(title: nil, message: GroupCreateOutcome.defaultFailure)
         }
         let avatarRecord = avatar.map { GroupAvatarUploadRecord(jpeg: $0.jpeg, side: UInt32($0.side)) }
-        guard let res = try? await core.createGroup(name: name, members: members, avatar: avatarRecord, nowMs: nowMs()) else {
+        guard let res = try? await core.createGroup(name: name, members: members, avatar: avatarRecord, community: community, nowMs: nowMs()) else {
             return .failed(title: nil, message: GroupCreateOutcome.defaultFailure)
         }
         await waitForMirrorVersion(res.version)
