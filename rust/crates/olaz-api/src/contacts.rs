@@ -58,10 +58,21 @@ pub fn build_search_friend_by_phone_payload(phone: &str, imei: &str) -> Value {
 /// Builds the `/api/friend/sendreq` payload (`ZaloSessionClient.sendFriendRequestAPI`).
 #[must_use]
 pub fn build_send_friend_request_payload(to_uid: &str, message: &str, imei: &str) -> Value {
+    build_send_friend_request_payload_from(to_uid, message, 30, imei)
+}
+
+/// [`build_send_friend_request_payload`] with the official request source (`reqsrc`), e.g. 90 for "Gợi ý kết bạn".
+#[must_use]
+pub fn build_send_friend_request_payload_from(
+    to_uid: &str,
+    message: &str,
+    reqsrc: i64,
+    imei: &str,
+) -> Value {
     json!({
         "toid": normalize_contact_uid(to_uid),
         "msg": message,
-        "reqsrc": 30,
+        "reqsrc": reqsrc,
         "imei": imei,
         "language": "vi",
     })

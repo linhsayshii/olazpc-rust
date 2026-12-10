@@ -115,6 +115,8 @@ final class ZaloEngine {
     var privacy: [PrivacyKey: Bool]?
     /// "Tin nhắn nhanh"; nil until loaded.
     var quickMessages: [QuickMessage]?
+    /// "Gợi ý kết bạn" (Danh bạ ▸ Lời mời kết bạn); nil until loaded.
+    var friendSuggestions: [FriendSuggestion]?
     var hasMoreHistory: [String: Bool] = [:] {
         didSet { hasMoreSignal.changed(from: oldValue, to: hasMoreHistory) }
     }

@@ -59,6 +59,7 @@ mod runtime;
 mod session;
 mod signal;
 mod store;
+mod suggestions;
 mod wire;
 mod ws;
 

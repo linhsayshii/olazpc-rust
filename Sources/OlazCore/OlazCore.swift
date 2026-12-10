@@ -2394,6 +2394,26 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      */
     func setPrivacy(current: [PrivacyEntryRecord]?, key: String, on: Bool) async throws  -> PrivacyUpdateRecord
     
+    /**
+     * Loads "Gợi ý kết bạn" with the groups shared with each person; `my_name` fills the greeting.
+     */
+    func loadFriendSuggestions(myName: String) async throws  -> FriendSuggestionsRecord
+    
+    /**
+     * Raw ids of the groups shared with `uid` ("Nhóm chung"); `None` when they could not be read.
+     */
+    func mutualGroupIds(uid: String) async throws  -> [String]?
+    
+    /**
+     * "Bỏ qua" a suggestion.
+     */
+    func removeFriendSuggestion(uid: String, recommSrc: Int64, recommType: Int64) async throws  -> FeatureActionRecord
+    
+    /**
+     * "Kết bạn" from a suggestion (the request carries the suggestion's source). Refresh contacts after `ok`.
+     */
+    func sendSuggestedFriendRequest(uid: String, message: String, source: Int64) async throws  -> FeatureActionRecord
+    
 }
 /**
  * The `olaz-core` actor handle exported to Swift.
@@ -6319,6 +6339,82 @@ open func setPrivacy(current: [PrivacyEntryRecord]?, key: String, on: Bool)async
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypePrivacyUpdateRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Loads "Gợi ý kết bạn" with the groups shared with each person; `my_name` fills the greeting.
+     */
+open func loadFriendSuggestions(myName: String)async throws  -> FriendSuggestionsRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_load_friend_suggestions(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(myName)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFriendSuggestionsRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Raw ids of the groups shared with `uid` ("Nhóm chung"); `None` when they could not be read.
+     */
+open func mutualGroupIds(uid: String)async throws  -> [String]?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_mutual_group_ids(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(uid)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionSequenceString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Bỏ qua" a suggestion.
+     */
+open func removeFriendSuggestion(uid: String, recommSrc: Int64, recommType: Int64)async throws  -> FeatureActionRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_remove_friend_suggestion(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(uid),FfiConverterInt64.lower(recommSrc),FfiConverterInt64.lower(recommType)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFeatureActionRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Kết bạn" from a suggestion (the request carries the suggestion's source). Refresh contacts after `ok`.
+     */
+open func sendSuggestedFriendRequest(uid: String, message: String, source: Int64)async throws  -> FeatureActionRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_send_suggested_friend_request(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(uid),FfiConverterString.lower(message),FfiConverterInt64.lower(source)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFeatureActionRecord_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -20827,6 +20923,182 @@ public func FfiConverterTypeFriendRequestPrepRecord_lift(_ buf: RustBuffer) thro
 #endif
 public func FfiConverterTypeFriendRequestPrepRecord_lower(_ value: FriendRequestPrepRecord) -> RustBuffer {
     return FfiConverterTypeFriendRequestPrepRecord.lower(value)
+}
+
+
+/**
+ * One "Gợi ý kết bạn" card.
+ */
+public struct FriendSuggestionRecord: Equatable, Hashable {
+    public var uid: String
+    public var name: String
+    public var zaloName: String
+    public var avatar: String
+    /**
+     * How the server found this person; the `reqsrc` of a request sent from the card.
+     */
+    public var source: Int64
+    /**
+     * Sent back by "Bỏ qua".
+     */
+    public var recommSrc: Int64
+    public var recommType: Int64
+    /**
+     * Raw ids of the groups you share.
+     */
+    public var groupIds: [String]
+    /**
+     * Second line when no group is shared ("Có thể bạn quen"…), may be empty.
+     */
+    public var sourceText: String
+    /**
+     * Official greeting for the request form.
+     */
+    public var defaultMessage: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(uid: String, name: String, zaloName: String, avatar: String, 
+        /**
+         * How the server found this person; the `reqsrc` of a request sent from the card.
+         */source: Int64, 
+        /**
+         * Sent back by "Bỏ qua".
+         */recommSrc: Int64, recommType: Int64, 
+        /**
+         * Raw ids of the groups you share.
+         */groupIds: [String], 
+        /**
+         * Second line when no group is shared ("Có thể bạn quen"…), may be empty.
+         */sourceText: String, 
+        /**
+         * Official greeting for the request form.
+         */defaultMessage: String) {
+        self.uid = uid
+        self.name = name
+        self.zaloName = zaloName
+        self.avatar = avatar
+        self.source = source
+        self.recommSrc = recommSrc
+        self.recommType = recommType
+        self.groupIds = groupIds
+        self.sourceText = sourceText
+        self.defaultMessage = defaultMessage
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FriendSuggestionRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFriendSuggestionRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FriendSuggestionRecord {
+        return
+            try FriendSuggestionRecord(
+                uid: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                zaloName: FfiConverterString.read(from: &buf), 
+                avatar: FfiConverterString.read(from: &buf), 
+                source: FfiConverterInt64.read(from: &buf), 
+                recommSrc: FfiConverterInt64.read(from: &buf), 
+                recommType: FfiConverterInt64.read(from: &buf), 
+                groupIds: FfiConverterSequenceString.read(from: &buf), 
+                sourceText: FfiConverterString.read(from: &buf), 
+                defaultMessage: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FriendSuggestionRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.uid, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.zaloName, into: &buf)
+        FfiConverterString.write(value.avatar, into: &buf)
+        FfiConverterInt64.write(value.source, into: &buf)
+        FfiConverterInt64.write(value.recommSrc, into: &buf)
+        FfiConverterInt64.write(value.recommType, into: &buf)
+        FfiConverterSequenceString.write(value.groupIds, into: &buf)
+        FfiConverterString.write(value.sourceText, into: &buf)
+        FfiConverterString.write(value.defaultMessage, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFriendSuggestionRecord_lift(_ buf: RustBuffer) throws -> FriendSuggestionRecord {
+    return try FfiConverterTypeFriendSuggestionRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFriendSuggestionRecord_lower(_ value: FriendSuggestionRecord) -> RustBuffer {
+    return FfiConverterTypeFriendSuggestionRecord.lower(value)
+}
+
+
+/**
+ * "Gợi ý kết bạn" after a load: `items` is `None` when the list could not be read.
+ */
+public struct FriendSuggestionsRecord: Equatable, Hashable {
+    public var items: [FriendSuggestionRecord]?
+    public var log: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(items: [FriendSuggestionRecord]?, log: String?) {
+        self.items = items
+        self.log = log
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FriendSuggestionsRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFriendSuggestionsRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FriendSuggestionsRecord {
+        return
+            try FriendSuggestionsRecord(
+                items: FfiConverterOptionSequenceTypeFriendSuggestionRecord.read(from: &buf), 
+                log: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FriendSuggestionsRecord, into buf: inout [UInt8]) {
+        FfiConverterOptionSequenceTypeFriendSuggestionRecord.write(value.items, into: &buf)
+        FfiConverterOptionString.write(value.log, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFriendSuggestionsRecord_lift(_ buf: RustBuffer) throws -> FriendSuggestionsRecord {
+    return try FfiConverterTypeFriendSuggestionsRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFriendSuggestionsRecord_lower(_ value: FriendSuggestionsRecord) -> RustBuffer {
+    return FfiConverterTypeFriendSuggestionsRecord.lower(value)
 }
 
 
@@ -37963,6 +38235,30 @@ fileprivate struct FfiConverterOptionSequenceTypeDownloadedFilePathEntryRecord: 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionSequenceTypeFriendSuggestionRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [FriendSuggestionRecord]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeFriendSuggestionRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeFriendSuggestionRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionSequenceTypeGroupPendingMemberRecord: FfiConverterRustBuffer {
     typealias SwiftType = [GroupPendingMemberRecord]?
 
@@ -38747,6 +39043,31 @@ fileprivate struct FfiConverterSequenceTypeFriendRequestEntryRecord: FfiConverte
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFriendRequestEntryRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFriendSuggestionRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [FriendSuggestionRecord]
+
+    public static func write(_ value: [FriendSuggestionRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFriendSuggestionRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FriendSuggestionRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FriendSuggestionRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFriendSuggestionRecord.read(from: &buf))
         }
         return seq
     }
@@ -42133,6 +42454,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_set_privacy() != 42464) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_load_friend_suggestions() != 48345) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_mutual_group_ids() != 13754) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_remove_friend_suggestion() != 21226) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_send_suggested_friend_request() != 47720) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corehost_load_saved_session() != 53717) {
