@@ -245,6 +245,12 @@ struct MessageRow: View {
 
     private var showsName: Bool { isGroup && !mine && firstInGroup }
 
+    /// Zalo PC opens the sender's profile from their avatar or name in a group chat.
+    private func showSenderProfile() {
+        CardActionCenter.shared.showProfile(uid: message.senderId, conversationId: message.conversationId,
+                                            name: message.senderName, avatar: message.senderAvatar)
+    }
+
     private var bubbleRow: some View {
         HStack(alignment: .bottom, spacing: 10) {
             if mine {
@@ -252,18 +258,25 @@ struct MessageRow: View {
             } else if isGroup {
                 // Messages puts the avatar at the bottom of a run, level with the last bubble.
                 if lastInGroup {
-                    RemoteAvatar(url: message.senderAvatar, name: message.senderName, size: 28)
+                    Button(action: showSenderProfile) {
+                        RemoteAvatar(url: message.senderAvatar, name: message.senderName, size: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(message.senderName)
                 } else {
                     Color.clear.frame(width: 28, height: 1)
                 }
             }
             VStack(alignment: mine ? .trailing : .leading, spacing: 2) {
                 if showsName {
-                    Text(message.senderName)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .legibleOnWallpaper(hasWallpaper)
-                        .padding(.leading, hasWallpaper ? 4 : 12)
+                    Button(action: showSenderProfile) {
+                        Text(message.senderName)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .legibleOnWallpaper(hasWallpaper)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, hasWallpaper ? 4 : 12)
                 }
                 if message.urgency > 0 { urgencyTag }
                 bubbleStack
@@ -686,10 +699,9 @@ struct MessageRow: View {
             .font(.system(size: size))
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.openURL, OpenURLAction { url in
-                // Links opened through the Text itself (accessibility): a @mention opens that member's 1-1 chat.
+                // Links opened through the Text itself (accessibility): a @mention opens that member's profile.
                 guard url.scheme == ChatFormat.mentionScheme else { return .systemAction }
-                let uid = String(url.absoluteString.dropFirst(ChatFormat.mentionScheme.count + 1))
-                if !uid.isEmpty { engine.navigationRequest = uid }
+                showMentionProfile(String(url.absoluteString.dropFirst(ChatFormat.mentionScheme.count + 1)))
                 return .handled
             })
             // Selectable (drag / double / triple click, ⌘C, "Copy" on the selection) and clickable links / @mentions;
@@ -701,10 +713,15 @@ struct MessageRow: View {
                     selectionColor: mine ? NSColor.white.withAlphaComponent(0.35) : NSColor.selectedTextBackgroundColor.withAlphaComponent(0.45),
                     allowsSelection: !message.menu.isProtected,
                     mentionScheme: ChatFormat.mentionScheme,
-                    // A clicked @mention opens that member's 1-1 chat.
-                    onMention: { uid in engine.navigationRequest = uid },
+                    // A clicked @mention opens that member's profile, as on Zalo PC.
+                    onMention: { uid in showMentionProfile(uid) },
                     identity: message.id + "|" + text + "|" + styleKey)
             }
+    }
+
+    private func showMentionProfile(_ uid: String) {
+        CardActionCenter.shared.showProfile(uid: uid, conversationId: message.conversationId,
+                                            name: engine.mentionDisplayName(uid) ?? "")
     }
 
     private var stickerPlaceholder: some View {

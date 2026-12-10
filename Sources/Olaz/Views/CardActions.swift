@@ -79,6 +79,12 @@ final class CardActionCenter {
 
     private(set) var busy: Set<String> = []
     var profile: ProfileRequest?
+
+    /// A person's profile opened from the chat (sender avatar / name, @mention, 1-1 header), as Zalo PC's `_showUserInfo`.
+    func showProfile(uid: String, conversationId: String, name: String = "", avatar: URL? = nil) {
+        guard !uid.isEmpty else { return }
+        profile = ProfileRequest(uid: uid, conversationId: conversationId, name: name, avatar: avatar)
+    }
     var reminder: ReminderRequest?
     var alias: AliasRequest?
     var groupInvite: GroupInviteRequest?
