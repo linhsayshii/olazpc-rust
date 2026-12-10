@@ -1996,7 +1996,12 @@ pub fn apply_batch_pass1(
         let info =
             conversations.lookup_conversation_identity(contacts, groups, &conv_id, self_conv_id);
         let prev = ConversationPreview {
-            text: message_preview_label(&latest),
+            text: conversations.message_preview_text(
+                contacts,
+                &latest,
+                &snap.my_uid,
+                snap.my_avatar.as_deref(),
+            ),
             date_ms: Some(latest.date_ms),
             from_me: latest.is_mine,
         };

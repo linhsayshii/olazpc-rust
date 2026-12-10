@@ -2468,6 +2468,8 @@ extension ZaloEngine {
             }
             if cachedAliases != next {
                 cachedAliases = next
+                // List previews name @mentions by alias, as the chat does: rename them with the new aliases.
+                Task { await refreshMentionPreviews() }
             }
         }
 

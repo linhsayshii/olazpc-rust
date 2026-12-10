@@ -989,6 +989,20 @@ impl ConversationsState {
         Some(name.to_owned())
     }
 
+    /// List preview of `msg` with each @mention showing the member's current name (alias first), as in the chat.
+    #[must_use]
+    pub fn message_preview_text(
+        &self,
+        contacts: &ContactsState,
+        msg: &ChatMessage,
+        my_uid: &str,
+        my_avatar: Option<&str>,
+    ) -> String {
+        conversation_preview_text_for_input(&MessagePreviewInput::from_chat_message(msg), |uid| {
+            self.mention_display_name(contacts, uid, my_uid, my_avatar)
+        })
+    }
+
     /// Resolves `(name, avatar, members)` for a conversation (`ZaloEngine.lookupConversationIdentity`).
     #[must_use]
     pub fn lookup_conversation_identity(
@@ -1327,7 +1341,8 @@ impl ConversationsState {
             if latest.mentions.is_empty() {
                 continue;
             }
-            if preview.text != latest.preview_label {
+            // Still the newest message: as sent, or already renamed (then an alias change renames it again).
+            if preview.text != latest.preview_label && preview.date_ms != Some(latest.date_ms) {
                 continue;
             }
             let renamed = conversation_preview_text_for_input(latest, |uid| {
@@ -3176,6 +3191,60 @@ mod tests {
         assert_eq!(
             message_preview_label(&base(Kind::Text, "   ")),
             "[Tin nhắn]"
+        );
+    }
+
+    #[test]
+    fn mention_previews_use_alias_and_follow_alias_changes() {
+        let mut obj = Map::new();
+        obj.insert("id".to_owned(), Value::String("1".to_owned()));
+        obj.insert("conversationId".to_owned(), Value::String("g1".to_owned()));
+        let Some(mut msg) = ChatMessage::from_json(&obj, "g1") else {
+            unreachable!("valid minimal message JSON");
+        };
+        msg.text = "@Chii Hoang cháu bàn với em ánh đi".to_owned();
+        msg.date_ms = 1000;
+        msg.mentions = vec![Mention {
+            uid: "200".to_owned(),
+            pos: 0,
+            len: 11,
+            is_all: false,
+        }];
+        let mut contacts = ContactsState::default();
+        contacts.aliases.insert("200".to_owned(), "Nấm".to_owned());
+        let mut state = ConversationsState::default();
+        let text = state.message_preview_text(&contacts, &msg, "1", None);
+        assert_eq!(text, "@Nấm cháu bàn với em ánh đi");
+
+        // A renamed preview is renamed again when the alias changes.
+        state.conversations.push(ConversationSummary {
+            id: "g1".to_owned(),
+            is_group: true,
+            name: "Nhóm".to_owned(),
+            avatar: None,
+            pinned: false,
+            members: 7,
+            unread: 0,
+            preview: Some(ConversationPreview {
+                text,
+                date_ms: Some(1000),
+                from_me: false,
+            }),
+        });
+        contacts
+            .aliases
+            .insert("200".to_owned(), "Nấm con".to_owned());
+        let latest = BTreeMap::from([(
+            "g1".to_owned(),
+            MessagePreviewInput::from_chat_message(&msg),
+        )]);
+        assert!(state.apply_mention_preview_messages(&contacts, &latest, "1", None));
+        assert_eq!(
+            state.conversations[0]
+                .preview
+                .as_ref()
+                .map(|p| p.text.as_str()),
+            Some("@Nấm con cháu bàn với em ánh đi")
         );
     }
 
