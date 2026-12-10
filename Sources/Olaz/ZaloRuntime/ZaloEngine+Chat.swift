@@ -509,12 +509,12 @@ private enum OutgoingTypingStore {
 extension ZaloEngine {
     /// Quote fields of one device's E2EE `/api/e2ee/pc/message/quote` entry, as the official `sendMsgQuote` builds them
     /// from the ciphers of [text, quote text, attach JSON, text styles, owner name, owner global id]. The attach cipher
-    /// is not sent for a text quote (official `transformQuoteMessage`). Nil when a cipher is missing.
+    /// is not sent for a text quote (official `transformQuoteMessage`), and `textProperties` only when there are
+    /// text styles (official `_&&{textProperties:_}`: empty values are never encrypted). Nil when a cipher is missing.
     nonisolated static func e2eeQuoteFields(ciphers: [String], msgId: Int64, cliMsgId: Int64, ts: Int64) -> [String: Any]? {
         guard ciphers.count >= 6 else { return nil }
-        return [
+        var fields: [String: Any] = [
             "qmsg": ciphers[1],
-            "textProperties": ciphers[3],
             "qmsgOwnerDName": ciphers[4],
             "qmsgOwner": ciphers[5],
             "qmsgId": msgId,
@@ -522,6 +522,8 @@ extension ZaloEngine {
             "qmsgType": 1,
             "qmsgTs": ts,
         ]
+        if !ciphers[3].isEmpty { fields["textProperties"] = ciphers[3] }
+        return fields
     }
 }
 

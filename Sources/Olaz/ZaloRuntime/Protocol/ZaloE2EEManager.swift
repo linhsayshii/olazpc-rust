@@ -1068,6 +1068,13 @@ actor ZaloE2EEManager {
             }
         }
 
+        // Official `encrypt` (compact-app-pc: `if(null!=l&&""!==l)`) encrypts only non-empty values and
+        // leaves an empty one as the empty string. A Signal cipher of an empty plaintext is not what
+        // the other clients expect: the receiving phone shows "Đã xảy ra lỗi. Nhờ ... gửi lại tin nhắn."
+        let live = values.indices.filter { values[$0].stringValue != "" }
+        let liveValues = live.map { values[$0] }
+        let liveFormats = live.map { $0 < formats.count ? formats[$0] : "string" }
+
         var output: [(toId: String, platform: Int, registrationId: Int, ciphers: [String])] = []
         let exported: String
         if let rust {
@@ -1077,8 +1084,7 @@ actor ZaloE2EEManager {
                 var ciphers: [String] = []
                 var regId = 0
                 do {
-                    for (i, value) in values.enumerated() {
-                        let fmt = i < formats.count ? formats[i] : "string"
+                    for (value, fmt) in zip(liveValues, liveFormats) {
                         let enc = try await rust.encryptCipher(
                             remoteUid: uid, device: UInt32(devId), plaintext: Self.plainBytes(value, format: fmt))
                         ciphers.append(enc.cipher)
@@ -1091,11 +1097,11 @@ actor ZaloE2EEManager {
         } else {
             guard let rt = runtime else { return [] }
             jsSnapshotCache = nil
-            let fmtArgs = formats.map { JSBridgeValue.string($0) }
+            let fmtArgs = liveFormats.map { JSBridgeValue.string($0) }
             guard let res = try? await rt.callAsync("ZaloE2EE.pc.encryptBatch", [
                 .string(cleanMe),
                 .array(targets),
-                .array(values),
+                .array(liveValues),
                 .array(fmtArgs),
             ]),
             res["ok"]?.boolValue == true,
@@ -1122,10 +1128,16 @@ actor ZaloE2EEManager {
             await persistStoreIfNeeded(store: store)
         }
 
-        output = output.filter { $0.ciphers.count == values.count }
-        logSink("e2ee send: encrypt values=\(values.count) targets=\(targets.count) out=["
+        // Put each cipher back at its value's position; the empty values keep an empty string there.
+        output = output.compactMap { target in
+            guard target.ciphers.count == live.count else { return nil }
+            var ciphers = [String](repeating: "", count: values.count)
+            for (cipher, index) in zip(target.ciphers, live) { ciphers[index] = cipher }
+            return (toId: target.toId, platform: target.platform, registrationId: target.registrationId, ciphers: ciphers)
+        }
+        logSink("e2ee send: encrypt values=\(values.count) empty=\(values.count - live.count) targets=\(targets.count) out=["
                 + output.map { "\($0.toId == cleanPeer ? "peer" : "own"):\($0.platform):"
-                    + $0.ciphers.map(E2EEShadow.cipherType).joined(separator: "+") }.joined(separator: ",") + "]")
+                    + $0.ciphers.map { $0.isEmpty ? "empty" : E2EEShadow.cipherType($0) }.joined(separator: "+") }.joined(separator: ",") + "]")
         guard output.contains(where: { $0.toId == cleanPeer }) else {
             return []
         }
