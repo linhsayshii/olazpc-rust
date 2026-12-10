@@ -685,6 +685,7 @@ pub trait Host: Send + Sync {
         _width: i64,
         _height: i64,
         _is_e2ee: bool,
+        _desc: String,
     ) -> Result<UploadedPhotoResult, UploadFileError> {
         Err(UploadFileError::Other(
             "media_upload_photo not implemented by host".to_owned(),
@@ -3232,6 +3233,7 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     width,
                     height,
                     is_e2ee,
+                    desc,
                 } => {
                     let host = Arc::clone(&self.host);
                     let sink = sink.clone();
@@ -3239,7 +3241,7 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     self.runtime.spawn(async move {
                         let result = host
                             .media_upload_photo(
-                                op_id, conv_id, file_name, size, width, height, is_e2ee,
+                                op_id, conv_id, file_name, size, width, height, is_e2ee, desc,
                             )
                             .await;
                         let now_ms = host.media_now_ms().await;

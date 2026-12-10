@@ -224,12 +224,14 @@ extension ZaloEngine {
         )
     }
 
-    func sendMedia(_ urls: [URL], to id: String) async -> ComposerOutcome {
+    /// `caption`: the description ("Mô tả", official `desc`) each photo of the send carries.
+    func sendMedia(_ urls: [URL], to id: String, caption: String = "") async -> ComposerOutcome {
         if let sendMediaHostHandler {
-            let args: [String: Any] = [
+            var args: [String: Any] = [
                 "conv_id": id,
                 "paths": urls.map(\.path),
             ]
+            if !caption.isEmpty { args["caption"] = caption }
             _ = traceHost("send_media", args: args)
             return await sendMediaHostHandler(args)
         }
@@ -246,6 +248,7 @@ extension ZaloEngine {
         let outcome = await core.sendMediaCore(
             convId: id,
             paths: urls.map(\.path),
+            caption: caption,
             nowMs: nowMs()
         )
         await waitForCoreMirrorDrain()

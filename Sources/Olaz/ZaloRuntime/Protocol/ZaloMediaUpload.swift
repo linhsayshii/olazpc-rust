@@ -326,6 +326,7 @@ extension ZaloSessionClient {
         plaintextData: Data,
         width: Int,
         height: Int,
+        desc: String = "",
         e2eeManager: ZaloE2EEManager,
         store: ZaloSQLiteStore?,
         webSocket: ZaloWebSocket
@@ -494,7 +495,7 @@ extension ZaloSessionClient {
         let targets = await e2eeManager.encryptPhotoMessage(
             peerUid: cleanId,
             myUid: myUid,
-            desc: "",
+            desc: desc,
             photoParamsJSON: photoParamsJSON,
             thumbSessionB64: thumbSessionB64,
             normalSessionB64: photoSessionB64,
@@ -571,7 +572,8 @@ extension ZaloSessionClient {
         fileName: String,
         data: Data,
         width: Int,
-        height: Int
+        height: Int,
+        desc: String = ""
     ) async throws -> UploadedMediaResult {
         let isGroup = ZaloWireParser.isGroupId(convId)
         let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
@@ -615,7 +617,7 @@ extension ZaloSessionClient {
             var sendPayload: [String: Any] = [
                 "photoId": pidVal,
                 "clientId": cliInt,
-                "desc": "",
+                "desc": desc,
                 "width": w,
                 "height": h,
                 "rawUrl": normalUrl,
@@ -642,7 +644,7 @@ extension ZaloSessionClient {
         if sendResp == nil {
             var singleBody: [String: Any] = [
                 "clientId": cliInt,
-                "desc": "",
+                "desc": desc,
                 "width": w,
                 "height": h,
                 "imei": imei

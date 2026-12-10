@@ -18,6 +18,7 @@ struct ChatView: View {
     @State private var draftStyles: [TextStyle] = []
     @State private var draftUrgency = 0
     @State private var replyTo: ChatMessage?
+    @State private var attachments: [ComposerAttachment] = []
     @State private var focusTick = 0
     @State private var sendTick = 0
     @State private var notice: SendNotice?
@@ -106,6 +107,7 @@ struct ChatView: View {
                 styles: $draftStyles,
                 urgency: $draftUrgency,
                 replyTo: $replyTo,
+                attachments: $attachments,
                 focusTick: focusTick,
                 send: send,
                 sendLike: {
@@ -193,29 +195,12 @@ struct ChatView: View {
         let accepted = providers.filter { ChatDropLoader.canAccept($0) }
         guard !accepted.isEmpty else { return false }
 
+        // Official Zalo PC puts dropped items in the input preview area; they leave with the next send.
         Task {
             let staged = await ChatDropLoader.stage(accepted)
-            guard !staged.isEmpty else { return }
-            let media = staged.filter(\.isMedia)
-            let files = staged.filter { !$0.isMedia }
-            if !media.isEmpty {
-                let outcome = await engine.sendMedia(media.map(\.url), to: targetId)
-                if case .pending = outcome {
-                    // Keep staged copies until the pending upload finishes.
-                } else {
-                    ChatDropLoader.cleanup(media)
-                }
-                engine.report(outcome, in: targetId)
-            }
-            if !files.isEmpty {
-                let outcome = await engine.sendFiles(files.map(\.url), to: targetId)
-                if case .pending = outcome {
-                    // Keep staged copies until the pending upload finishes.
-                } else {
-                    ChatDropLoader.cleanup(files)
-                }
-                engine.report(outcome, in: targetId)
-            }
+            guard engine.openConversationId == targetId else { ChatDropLoader.cleanup(staged); return }
+            attachments += staged.map { ComposerAttachment(file: $0, isMedia: $0.isMedia) }
+            focusTick += 1
         }
         return true
     }
@@ -236,6 +221,8 @@ struct ChatView: View {
         draftStyles = []
         draftUrgency = 0
         replyTo = nil
+        ChatDropLoader.cleanup(attachments.map(\.file))
+        attachments = []
         notice = nil
         jumpTarget = nil
         searchOpen = false
@@ -286,6 +273,7 @@ struct ChatView: View {
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard attachments.isEmpty else { return sendWithAttachments(text) }
         guard !text.isEmpty else { return }
         // Untrimmed draft: the engine re-bases mention offsets when it trims.
         let (sentDraft, sentMentions, sentReply, sentStyles, sentUrgency) = (draft, draftMentions, replyTo, draftStyles, draftUrgency)
@@ -302,6 +290,39 @@ struct ChatView: View {
             // Nothing was sent. The view may be gone by now (conversation switched): the engine keeps the text and the
             // composer shown for this conversation takes it back (`restoreFailedDraft`).
             engine.failedDrafts.stash(ComposerDraft(text: sentDraft, mentions: sentMentions, replyTo: sentReply), for: id)
+        }
+    }
+
+    /// Official `_processMessageAttachement`: the text goes first as its own message (unless a lone photo takes it as
+    /// its description), then each item in order; a photo carries its own description.
+    private func sendWithAttachments(_ text: String) {
+        let items = attachments
+        let (sentDraft, sentMentions, sentReply, sentStyles, sentUrgency) = (draft, draftMentions, replyTo, draftStyles, draftUrgency)
+        let textCaption = ComposerAttachment.textBecomesCaption(
+            items, text: text,
+            plainText: sentReply == nil && sentMentions.isEmpty && sentStyles.isEmpty && sentUrgency == 0) ? text : nil
+        attachments = []
+        draft = ""
+        draftMentions = []
+        draftStyles = []
+        draftUrgency = 0
+        replyTo = nil
+        sendTick += 1
+        let (engine, id) = (engine, id)
+        Task {
+            if textCaption == nil, !text.isEmpty,
+               await !engine.sendText(sentDraft, to: id, quoting: sentReply?.id, mentions: sentMentions, styles: sentStyles,
+                                      urgency: sentUrgency) {
+                engine.failedDrafts.stash(ComposerDraft(text: sentDraft, mentions: sentMentions, replyTo: sentReply), for: id)
+            }
+            for item in items {
+                let outcome = item.isMedia
+                    ? await engine.sendMedia([item.url], to: id, caption: textCaption ?? item.caption)
+                    : await engine.sendFiles([item.url], to: id)
+                // A pending upload still reads its staged copy.
+                if case .pending = outcome {} else { ChatDropLoader.cleanup([item.file]) }
+                engine.report(outcome, in: id)
+            }
         }
     }
 

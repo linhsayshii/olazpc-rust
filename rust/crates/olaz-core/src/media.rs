@@ -470,6 +470,8 @@ pub(crate) struct PendingSendMedia {
     pub last_failure: Option<String>,
     pub current_file_name: String,
     pub current_size: i64,
+    /// Photo description sent with each photo (official `desc`), empty for none.
+    pub caption: String,
 }
 
 /// In-flight sequential `send_files` operation.

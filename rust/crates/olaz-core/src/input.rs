@@ -806,6 +806,8 @@ pub enum Command {
     SendMedia {
         conv_id: String,
         paths: Vec<String>,
+        /// The photo description ("Mô tả", official `desc`) every photo of this send carries; empty for none.
+        caption: String,
         now_ms: i64,
     },
     /// Send one or more file attachments via `ZaloEngine.sendFiles`.

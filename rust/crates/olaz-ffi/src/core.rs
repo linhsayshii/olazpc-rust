@@ -2746,6 +2746,7 @@ pub trait CoreHost: Send + Sync {
         width: i64,
         height: i64,
         is_e2ee: bool,
+        desc: String,
     ) -> UploadPhotoOutcomeRecord;
     #[expect(
         clippy::too_many_arguments,
@@ -3399,9 +3400,12 @@ impl Host for FfiHostBridge {
         width: i64,
         height: i64,
         is_e2ee: bool,
+        desc: String,
     ) -> Result<olaz_core::UploadedPhotoResult, olaz_core::UploadFileError> {
         self.0
-            .media_upload_photo(op_id, conv_id, file_name, size, width, height, is_e2ee)
+            .media_upload_photo(
+                op_id, conv_id, file_name, size, width, height, is_e2ee, desc,
+            )
             .await
             .into()
     }
@@ -6167,10 +6171,12 @@ impl CoreEngine {
     }
 
     // --- U15 media methods ---
+    /// `caption`: the photo description (official `desc`) each photo of the send carries, `""` for none.
     pub async fn send_media_core(
         &self,
         conv_id: String,
         paths: Vec<String>,
+        caption: String,
         now_ms: i64,
     ) -> ComposerOutcomeRecord {
         let handle = Arc::clone(&self.handle);
@@ -6179,6 +6185,7 @@ impl CoreEngine {
                 .request_composer_outcome(Command::SendMedia {
                     conv_id,
                     paths,
+                    caption,
                     now_ms,
                 })
                 .await
@@ -7289,6 +7296,7 @@ mod tests {
             _width: i64,
             _height: i64,
             _is_e2ee: bool,
+            _desc: String,
         ) -> UploadPhotoOutcomeRecord {
             UploadPhotoOutcomeRecord::OtherError
         }
