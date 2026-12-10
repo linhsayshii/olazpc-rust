@@ -353,10 +353,11 @@ extension ZaloEngine {
         return res.ok
     }
 
-    func leaveGroup(_ groupId: String, silent: Bool = false) async -> Bool {
+    /// Leaves the group, or with `disperse` ("Giải tán nhóm", owner only) dissolves it for everyone.
+    func leaveGroup(_ groupId: String, silent: Bool = false, disperse: Bool = false) async -> Bool {
         let gid = ZaloWireParser.groupConvId(groupId)
         guard let core = await ensureCoreEngine(),
-              let res = try? await core.leaveGroup(groupId: groupId, silent: silent) else {
+              let res = try? await core.leaveGroup(groupId: groupId, silent: silent, disperse: disperse) else {
             return false
         }
         await waitForMirrorVersion(res.version)

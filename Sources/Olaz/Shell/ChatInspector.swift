@@ -28,6 +28,7 @@ struct ChatInspector: View {
     @State private var showNote = false
     @State private var confirmLeaveGroup = false
     @State private var leavingGroup = false
+    @State private var confirmDisperse = false
     @State private var confirmBlock = false
     @State private var blockBusy = false
     /// Width of the overview's scroll view itself (not of its content, see `SharedMediaGrid`).
@@ -154,6 +155,21 @@ struct ChatInspector: View {
             Button("Hủy", role: .cancel) {}
         } message: {
             Text("Bạn sẽ không còn nhận được tin nhắn từ nhóm \"\(conversation.displayName)\" nữa.")
+        }
+        .alert("Giải tán nhóm", isPresented: $confirmDisperse) {
+            Button("Giải tán nhóm", role: .destructive) {
+                Task {
+                    leavingGroup = true
+                    let ok = await engine.leaveGroup(id, disperse: true)
+                    leavingGroup = false
+                    if ok {
+                        shell.hideInspector()
+                    }
+                }
+            }
+            Button("Không", role: .cancel) {}
+        } message: {
+            Text("Mời tất cả mọi người rời nhóm và xóa tin nhắn? Nhóm đã giải tán sẽ KHÔNG THỂ khôi phục.")
         }
     }
 
@@ -414,29 +430,36 @@ struct ChatInspector: View {
 
     private var leaveGroupSection: some View {
         list {
-            Button(role: .destructive) {
-                confirmLeaveGroup = true
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.system(size: 14))
-                        .frame(width: 18)
-                    if leavingGroup {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text("Rời nhóm").font(.system(size: 13, weight: .medium))
-                    }
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(.red)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .frame(minHeight: 38)
-                .contentShape(Rectangle())
+            destructiveRow(symbol: "rectangle.portrait.and.arrow.right", title: "Rời nhóm") { confirmLeaveGroup = true }
+            // Official chat-info panel: only the owner sees "Giải tán nhóm".
+            if roles.isOwner(myUid) {
+                Divider().padding(.leading, 40)
+                destructiveRow(symbol: "trash", title: "Giải tán nhóm") { confirmDisperse = true }
             }
-            .buttonStyle(.plain)
-            .disabled(leavingGroup)
         }
+    }
+
+    private func destructiveRow(symbol: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(role: .destructive, action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14))
+                    .frame(width: 18)
+                if leavingGroup {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(title).font(.system(size: 13, weight: .medium))
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.red)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(minHeight: 38)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(leavingGroup)
     }
 
     @ViewBuilder

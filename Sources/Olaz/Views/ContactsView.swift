@@ -65,14 +65,17 @@ private struct ContactsToast: ViewModifier {
                     .accessibilityElement(children: .combine)
                 }
             }
-            .onChange(of: engine.contacts.notice) { _, notice in
-                guard let notice else { return }
-                withAnimation(.snappy) { toast = notice }
-                Task {
-                    try? await Task.sleep(for: .seconds(3.5))
-                    if toast == notice { withAnimation(.snappy) { toast = nil } }
-                }
-            }
+            .onChange(of: engine.contacts.notice) { _, notice in show(notice) }
+            .onChange(of: engine.groupInvitationNotice) { _, notice in show(notice) }
+    }
+
+    private func show(_ notice: ContactsState.Notice?) {
+        guard let notice else { return }
+        withAnimation(.snappy) { toast = notice }
+        Task {
+            try? await Task.sleep(for: .seconds(3.5))
+            if toast == notice { withAnimation(.snappy) { toast = nil } }
+        }
     }
 }
 

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use olaz_api::{GifRow, QuickMessageRow};
+use olaz_api::{GifRow, GroupInvitation, QuickMessageRow};
 use olaz_core::features;
 
 use crate::core::CoreEngine;
@@ -118,6 +118,57 @@ pub struct QuickMessageSaveRecord {
     pub log: Option<String>,
 }
 
+/// One "Lời mời vào nhóm".
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GroupInvitationRecord {
+    /// Raw group id (no `g` prefix).
+    pub group_id: String,
+    pub name: String,
+    pub avatar: String,
+    pub total_member: i64,
+    pub inviter_id: String,
+    pub inviter_name: String,
+    pub inviter_avatar: String,
+    /// Expiry in ms.
+    pub expired_ts: i64,
+    /// Already asked to join; waits for the owner / deputies.
+    pub pending_review: bool,
+}
+
+impl From<GroupInvitation> for GroupInvitationRecord {
+    fn from(g: GroupInvitation) -> Self {
+        Self {
+            group_id: g.group_id,
+            name: g.name,
+            avatar: g.avatar,
+            total_member: g.total_member,
+            inviter_id: g.inviter_id,
+            inviter_name: g.inviter_name,
+            inviter_avatar: g.inviter_avatar,
+            expired_ts: g.expired_ts,
+            pending_review: g.pending_review,
+        }
+    }
+}
+
+/// Outcome of "Tham gia" on a group invitation.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GroupInvitationJoinRecord {
+    /// Joined: open the group chat.
+    pub ok: bool,
+    pub text: Option<String>,
+    /// Drop the invitation from the list.
+    pub remove: bool,
+    /// Now waits for approval.
+    pub pending_review: bool,
+}
+
+/// "Hết hạn sau N ngày / giờ / phút" for an invitation.
+#[uniffi::export]
+pub fn group_invitation_expiry_text(expired_ts: i64, now_ms: i64) -> String {
+    features::group_invitation_expiry_text(expired_ts, now_ms)
+}
+
 fn privacy_map(entries: Option<Vec<PrivacyEntryRecord>>) -> Option<BTreeMap<String, bool>> {
     entries.map(|e| e.into_iter().map(|p| (p.key, p.on)).collect())
 }
@@ -183,6 +234,54 @@ impl CoreEngine {
                 text: o.text,
                 refresh_pins: o.refresh_pins,
             }
+        })
+        .await
+    }
+
+    /// Received group invitations; `None` when the call failed (keep what is shown).
+    pub async fn load_group_invitations(
+        &self,
+        now_ms: i64,
+    ) -> Result<Option<Vec<GroupInvitationRecord>>, CoreError> {
+        let api = self.shared_api_client();
+        run(async move {
+            features::load_group_invitations(&api, now_ms)
+                .await
+                .map(|rows| rows.into_iter().map(Into::into).collect())
+        })
+        .await
+    }
+
+    /// "Tham gia" on a group invitation (`groupId` raw or `g`-prefixed).
+    pub async fn join_group_invitation(
+        &self,
+        group_id: String,
+        pending_review: bool,
+    ) -> Result<GroupInvitationJoinRecord, CoreError> {
+        let api = self.shared_api_client();
+        run(async move {
+            let o = features::join_group_invitation(&api, &group_id, pending_review).await;
+            GroupInvitationJoinRecord {
+                ok: o.ok,
+                text: o.text,
+                remove: o.remove,
+                pending_review: o.pending_review,
+            }
+        })
+        .await
+    }
+
+    /// "Từ chối" a group invitation; `blockGroup` also blocks further invitations to it.
+    pub async fn decline_group_invitation(
+        &self,
+        group_id: String,
+        block_group: bool,
+    ) -> Result<FeatureActionRecord, CoreError> {
+        let api = self.shared_api_client();
+        run(async move {
+            features::decline_group_invitation(&api, &group_id, block_group)
+                .await
+                .into()
         })
         .await
     }

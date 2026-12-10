@@ -21,11 +21,18 @@ struct ContactsListColumn: View {
                 .opacity(destination == .requests ? 1 : 0)
                 .allowsHitTesting(destination == .requests)
                 .accessibilityHidden(destination != .requests)
+            GroupInvitationsList()
+                .opacity(destination == .groupInvitations ? 1 : 0)
+                .allowsHitTesting(destination == .groupInvitations)
+                .accessibilityHidden(destination != .groupInvitations)
             if destination == .addFriend {
                 AddFriendForm()
             }
         }
-        .task { engine.refreshContacts() }
+        .task {
+            engine.refreshContacts()
+            await engine.loadGroupInvitations()
+        }
         .onChange(of: destination) { _, _ in shell.contactSelection = nil }
     }
 }
@@ -41,6 +48,7 @@ struct ContactsDetailColumn: View {
             switch destination {
             case .groups: groupDetail
             case .requests: RequestsDetail()
+            case .groupInvitations: GroupInvitationDetail()
             case .addFriend: AddFriendDetail()
             default: friendDetail
             }

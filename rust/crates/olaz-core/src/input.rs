@@ -897,6 +897,8 @@ pub enum Command {
     LeaveGroup {
         group_id: String,
         silent: bool,
+        /// "Giải tán nhóm" (owner): `/api/group/disperse` instead of leaving.
+        disperse: bool,
     },
     RefreshGroupMetadata {
         group_id: String,
@@ -1620,9 +1622,12 @@ impl fmt::Debug for Command {
                 .field("members_count", &member_ids.len())
                 .finish(),
             Self::KickGroupMember { .. } => f.write_str("KickGroupMember"),
-            Self::LeaveGroup { silent, .. } => f
+            Self::LeaveGroup {
+                silent, disperse, ..
+            } => f
                 .debug_struct("LeaveGroup")
                 .field("silent", silent)
+                .field("disperse", disperse)
                 .finish(),
             Self::RefreshGroupMetadata { .. } => f.write_str("RefreshGroupMetadata"),
             Self::MentionCandidates { excluding, .. } => f
@@ -2621,6 +2626,7 @@ pub enum Input {
     GroupLeftApi {
         op_id: Option<u64>,
         gid: String,
+        disperse: bool,
         result: Result<(), SessionFailure>,
     },
     GroupDetailFetched {
