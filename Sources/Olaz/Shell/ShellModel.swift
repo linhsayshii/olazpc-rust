@@ -108,6 +108,8 @@ final class ShellModel {
     var tour: TourStep?
     /// The "Tạo nhóm" sheet, nil when it is not shown.
     var groupCompose: GroupComposeRequest?
+    /// The "Gửi tin đồng thời" sheet is shown.
+    var broadcastCompose = false
     /// The "Đặt tên gợi nhớ" sheet opened from menus or contact info, nil when not shown.
     var aliasEdit: AliasRequest?
 
@@ -150,6 +152,7 @@ final class ShellModel {
         showQuickSwitcher = false
         hideInspector()
         groupCompose = nil
+        broadcastCompose = false
     }
 
     func toggleSidebar() {

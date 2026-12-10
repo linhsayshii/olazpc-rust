@@ -49,6 +49,7 @@ pub fn default_service_hosts(service: &str) -> Option<&'static [&'static str]> {
         "friend_lan" => &["https://friend-lan-wpa.zaloapp.com"],
         "auto_reply" => &["https://autoreply-wpa.api.zaloapp.com"],
         "quick_message" => &["https://quickmsg-wpa.api.zaloapp.com"],
+        "zimsg" => &["https://zimsg.chat.zalo.me"],
         _ => return None,
     })
 }

@@ -1394,6 +1394,31 @@ public func FfiConverterTypeCoreApi_lower(_ value: CoreApi) -> UInt64 {
  */
 public protocol CoreEngineProtocol: AnyObject, Sendable {
     
+    /**
+     * "Xoá số tài khoản".
+     */
+    func deleteBankCard(card: BankCardRecord) async throws  -> BankCardChangeRecord
+    
+    /**
+     * One page (from 0) of the account's saved bank accounts.
+     */
+    func loadBankCards(page: Int64) async throws  -> BankCardPageRecord
+    
+    /**
+     * The official bank list ("Danh sách ngân hàng").
+     */
+    func loadBanks() async throws  -> BankListRecord
+    
+    /**
+     * "Thêm số tài khoản" (`account_id` empty) or "Lưu chỉnh sửa".
+     */
+    func saveBankCard(accountId: String, bin: Int64, number: String, holder: String) async throws  -> BankCardChangeRecord
+    
+    /**
+     * Sends a saved account to a conversation; the card message comes back over the socket.
+     */
+    func sendBankCard(convId: String, card: BankCardRecord) async throws  -> BankCardChangeRecord
+    
     func acceptFriendRequest(uid: String) 
     
     func acceptFriendRequestAndWait(uid: String) async throws  -> UInt64
@@ -2468,6 +2493,101 @@ public convenience init(session: CoreSession, host: CoreHost)throws  {
 
     
 
+    
+    /**
+     * "Xoá số tài khoản".
+     */
+open func deleteBankCard(card: BankCardRecord)async throws  -> BankCardChangeRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_delete_bank_card(
+                        self.uniffiCloneHandle(),FfiConverterTypeBankCardRecord_lower(card)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeBankCardChangeRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * One page (from 0) of the account's saved bank accounts.
+     */
+open func loadBankCards(page: Int64)async throws  -> BankCardPageRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_load_bank_cards(
+                        self.uniffiCloneHandle(),FfiConverterInt64.lower(page)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeBankCardPageRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The official bank list ("Danh sách ngân hàng").
+     */
+open func loadBanks()async throws  -> BankListRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_load_banks(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeBankListRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Thêm số tài khoản" (`account_id` empty) or "Lưu chỉnh sửa".
+     */
+open func saveBankCard(accountId: String, bin: Int64, number: String, holder: String)async throws  -> BankCardChangeRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_save_bank_card(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(accountId),FfiConverterInt64.lower(bin),FfiConverterString.lower(number),FfiConverterString.lower(holder)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeBankCardChangeRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sends a saved account to a conversation; the card message comes back over the socket.
+     */
+open func sendBankCard(convId: String, card: BankCardRecord)async throws  -> BankCardChangeRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_send_bank_card(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterTypeBankCardRecord_lower(card)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeBankCardChangeRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
     
 open func acceptFriendRequest(uid: String)  {try! rustCall() {
         uniffiCallStatus in
@@ -16764,6 +16884,319 @@ public func FfiConverterTypeAutoDeleteUpdateRecord_lower(_ value: AutoDeleteUpda
 }
 
 
+/**
+ * Outcome of an add, edit, delete or send: the toast to show (empty for a sent card).
+ */
+public struct BankCardChangeRecord: Equatable, Hashable {
+    public var ok: Bool
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ok: Bool, text: String) {
+        self.ok = ok
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BankCardChangeRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBankCardChangeRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BankCardChangeRecord {
+        return
+            try BankCardChangeRecord(
+                ok: FfiConverterBool.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BankCardChangeRecord, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.ok, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankCardChangeRecord_lift(_ buf: RustBuffer) throws -> BankCardChangeRecord {
+    return try FfiConverterTypeBankCardChangeRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankCardChangeRecord_lower(_ value: BankCardChangeRecord) -> RustBuffer {
+    return FfiConverterTypeBankCardChangeRecord.lower(value)
+}
+
+
+/**
+ * One page of saved accounts; `cards` is nil when it could not be read.
+ */
+public struct BankCardPageRecord: Equatable, Hashable {
+    public var cards: [BankCardRecord]?
+    public var hasMore: Bool
+    public var log: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(cards: [BankCardRecord]?, hasMore: Bool, log: String?) {
+        self.cards = cards
+        self.hasMore = hasMore
+        self.log = log
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BankCardPageRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBankCardPageRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BankCardPageRecord {
+        return
+            try BankCardPageRecord(
+                cards: FfiConverterOptionSequenceTypeBankCardRecord.read(from: &buf), 
+                hasMore: FfiConverterBool.read(from: &buf), 
+                log: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BankCardPageRecord, into buf: inout [UInt8]) {
+        FfiConverterOptionSequenceTypeBankCardRecord.write(value.cards, into: &buf)
+        FfiConverterBool.write(value.hasMore, into: &buf)
+        FfiConverterOptionString.write(value.log, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankCardPageRecord_lift(_ buf: RustBuffer) throws -> BankCardPageRecord {
+    return try FfiConverterTypeBankCardPageRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankCardPageRecord_lower(_ value: BankCardPageRecord) -> RustBuffer {
+    return FfiConverterTypeBankCardPageRecord.lower(value)
+}
+
+
+/**
+ * One saved account.
+ */
+public struct BankCardRecord: Equatable, Hashable {
+    public var accountId: String
+    public var bin: Int64
+    public var bankNumber: String
+    public var holderName: String
+    public var isDefault: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(accountId: String, bin: Int64, bankNumber: String, holderName: String, isDefault: Bool) {
+        self.accountId = accountId
+        self.bin = bin
+        self.bankNumber = bankNumber
+        self.holderName = holderName
+        self.isDefault = isDefault
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BankCardRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBankCardRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BankCardRecord {
+        return
+            try BankCardRecord(
+                accountId: FfiConverterString.read(from: &buf), 
+                bin: FfiConverterInt64.read(from: &buf), 
+                bankNumber: FfiConverterString.read(from: &buf), 
+                holderName: FfiConverterString.read(from: &buf), 
+                isDefault: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BankCardRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.accountId, into: &buf)
+        FfiConverterInt64.write(value.bin, into: &buf)
+        FfiConverterString.write(value.bankNumber, into: &buf)
+        FfiConverterString.write(value.holderName, into: &buf)
+        FfiConverterBool.write(value.isDefault, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankCardRecord_lift(_ buf: RustBuffer) throws -> BankCardRecord {
+    return try FfiConverterTypeBankCardRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankCardRecord_lower(_ value: BankCardRecord) -> RustBuffer {
+    return FfiConverterTypeBankCardRecord.lower(value)
+}
+
+
+/**
+ * The bank list; `banks` is nil when it could not be read.
+ */
+public struct BankListRecord: Equatable, Hashable {
+    public var banks: [BankRecord]?
+    public var log: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(banks: [BankRecord]?, log: String?) {
+        self.banks = banks
+        self.log = log
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BankListRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBankListRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BankListRecord {
+        return
+            try BankListRecord(
+                banks: FfiConverterOptionSequenceTypeBankRecord.read(from: &buf), 
+                log: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BankListRecord, into buf: inout [UInt8]) {
+        FfiConverterOptionSequenceTypeBankRecord.write(value.banks, into: &buf)
+        FfiConverterOptionString.write(value.log, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankListRecord_lift(_ buf: RustBuffer) throws -> BankListRecord {
+    return try FfiConverterTypeBankListRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankListRecord_lower(_ value: BankListRecord) -> RustBuffer {
+    return FfiConverterTypeBankListRecord.lower(value)
+}
+
+
+/**
+ * One bank of the official list.
+ */
+public struct BankRecord: Equatable, Hashable {
+    public var bin: Int64
+    public var name: String
+    public var shortName: String
+    public var logo: String
+    public var searchKeyword: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(bin: Int64, name: String, shortName: String, logo: String, searchKeyword: String) {
+        self.bin = bin
+        self.name = name
+        self.shortName = shortName
+        self.logo = logo
+        self.searchKeyword = searchKeyword
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BankRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBankRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BankRecord {
+        return
+            try BankRecord(
+                bin: FfiConverterInt64.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                shortName: FfiConverterString.read(from: &buf), 
+                logo: FfiConverterString.read(from: &buf), 
+                searchKeyword: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BankRecord, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.bin, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.shortName, into: &buf)
+        FfiConverterString.write(value.logo, into: &buf)
+        FfiConverterString.write(value.searchKeyword, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankRecord_lift(_ buf: RustBuffer) throws -> BankRecord {
+    return try FfiConverterTypeBankRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankRecord_lower(_ value: BankRecord) -> RustBuffer {
+    return FfiConverterTypeBankRecord.lower(value)
+}
+
+
 public struct BlockedUserRecord: Equatable, Hashable {
     public var id: String
     public var name: String
@@ -16935,6 +17368,79 @@ public func FfiConverterTypeBoolMapEntry_lift(_ buf: RustBuffer) throws -> BoolM
 #endif
 public func FfiConverterTypeBoolMapEntry_lower(_ value: BoolMapEntry) -> RustBuffer {
     return FfiConverterTypeBoolMapEntry.lower(value)
+}
+
+
+/**
+ * The device-side broadcast counters (official `broadcastTime`).
+ */
+public struct BroadcastQuotaRecord: Equatable, Hashable {
+    public var day: Int64
+    public var week: Int64
+    public var month: Int64
+    public var dayCount: Int64
+    public var weekCount: Int64
+    public var monthCount: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(day: Int64, week: Int64, month: Int64, dayCount: Int64, weekCount: Int64, monthCount: Int64) {
+        self.day = day
+        self.week = week
+        self.month = month
+        self.dayCount = dayCount
+        self.weekCount = weekCount
+        self.monthCount = monthCount
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BroadcastQuotaRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBroadcastQuotaRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BroadcastQuotaRecord {
+        return
+            try BroadcastQuotaRecord(
+                day: FfiConverterInt64.read(from: &buf), 
+                week: FfiConverterInt64.read(from: &buf), 
+                month: FfiConverterInt64.read(from: &buf), 
+                dayCount: FfiConverterInt64.read(from: &buf), 
+                weekCount: FfiConverterInt64.read(from: &buf), 
+                monthCount: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BroadcastQuotaRecord, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.day, into: &buf)
+        FfiConverterInt64.write(value.week, into: &buf)
+        FfiConverterInt64.write(value.month, into: &buf)
+        FfiConverterInt64.write(value.dayCount, into: &buf)
+        FfiConverterInt64.write(value.weekCount, into: &buf)
+        FfiConverterInt64.write(value.monthCount, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBroadcastQuotaRecord_lift(_ buf: RustBuffer) throws -> BroadcastQuotaRecord {
+    return try FfiConverterTypeBroadcastQuotaRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBroadcastQuotaRecord_lower(_ value: BroadcastQuotaRecord) -> RustBuffer {
+    return FfiConverterTypeBroadcastQuotaRecord.lower(value)
 }
 
 
@@ -37819,6 +38325,54 @@ fileprivate struct FfiConverterOptionSequenceTypeAutoDeleteEntryRecord: FfiConve
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionSequenceTypeBankCardRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [BankCardRecord]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeBankCardRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeBankCardRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceTypeBankRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [BankRecord]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeBankRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeBankRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionSequenceTypeBlockedUserRecord: FfiConverterRustBuffer {
     typealias SwiftType = [BlockedUserRecord]?
 
@@ -38247,6 +38801,56 @@ fileprivate struct FfiConverterSequenceTypeAutoDeleteEntryRecord: FfiConverterRu
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeAutoDeleteEntryRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeBankCardRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [BankCardRecord]
+
+    public static func write(_ value: [BankCardRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeBankCardRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [BankCardRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [BankCardRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeBankCardRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeBankRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [BankRecord]
+
+    public static func write(_ value: [BankRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeBankRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [BankRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [BankRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeBankRecord.read(from: &buf))
         }
         return seq
     }
@@ -40284,6 +40888,123 @@ public func pollStateInitial() -> PollStateRecord  {
 })
 }
 /**
+ * `STR_MENU_LIST_BANK_CARD_ERROR`.
+ */
+public func bankCardListErrorText() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_bank_card_list_error_text(uniffiCallStatus
+    )
+})
+}
+/**
+ * Whether the add / edit button is on.
+ */
+public func bankFormIsValid(bin: Int64?, number: String, holder: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_bank_form_is_valid(
+        FfiConverterOptionInt64.lower(bin),
+        FfiConverterString.lower(number),
+        FfiConverterString.lower(holder),uniffiCallStatus
+    )
+})
+}
+/**
+ * Error text under "Chủ tài khoản", nil when there is none.
+ */
+public func bankHolderError(holder: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_bank_holder_error(
+        FfiConverterString.lower(holder),uniffiCallStatus
+    )
+})
+}
+/**
+ * Error text under "Số tài khoản", nil when there is none.
+ */
+public func bankNumberError(number: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_bank_number_error(
+        FfiConverterString.lower(number),uniffiCallStatus
+    )
+})
+}
+/**
+ * How many friends one broadcast can go to.
+ */
+public func broadcastMaxRecipients() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_broadcast_max_recipients(uniffiCallStatus
+    )
+})
+}
+/**
+ * Shown when one more friend is picked than allowed.
+ */
+public func broadcastOverLimitText() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_broadcast_over_limit_text(uniffiCallStatus
+    )
+})
+}
+/**
+ * The counters after one more broadcast now.
+ */
+public func broadcastRecorded(quota: BroadcastQuotaRecord, day: Int64, week: Int64, month: Int64) -> BroadcastQuotaRecord  {
+    return try!  FfiConverterTypeBroadcastQuotaRecord_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_broadcast_recorded(
+        FfiConverterTypeBroadcastQuotaRecord_lower(quota),
+        FfiConverterInt64.lower(day),
+        FfiConverterInt64.lower(week),
+        FfiConverterInt64.lower(month),uniffiCallStatus
+    )
+})
+}
+/**
+ * Why "Gửi" of "Gửi tin đồng thời" is refused (nil = send). `day` / `week` / `month` are the calendar keys of now.
+ */
+public func broadcastRefusal(quota: BroadcastQuotaRecord, day: Int64, week: Int64, month: Int64, recipients: UInt32, text: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_broadcast_refusal(
+        FfiConverterTypeBroadcastQuotaRecord_lower(quota),
+        FfiConverterInt64.lower(day),
+        FfiConverterInt64.lower(week),
+        FfiConverterInt64.lower(month),
+        FfiConverterUInt32.lower(recipients),
+        FfiConverterString.lower(text),uniffiCallStatus
+    )
+})
+}
+/**
+ * Pause between two sends, in milliseconds.
+ */
+public func broadcastSendDelayMs() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_broadcast_send_delay_ms(uniffiCallStatus
+    )
+})
+}
+/**
+ * The official bank search of the "Ngân hàng" picker.
+ */
+public func searchBanks(banks: [BankRecord], query: String) -> [BankRecord]  {
+    return try!  FfiConverterSequenceTypeBankRecord.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_search_banks(
+        FfiConverterSequenceTypeBankRecord.lower(banks),
+        FfiConverterString.lower(query),uniffiCallStatus
+    )
+})
+}
+/**
  * Pure control-envelope classifier backed by `olaz_core::reduce::classify::classify`.
  * Used by `ZaloEngine.processControlEnvelope` so Swift holds zero duplicate control parsing logic.
  */
@@ -41049,6 +41770,36 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_poll_state_initial() != 13566) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_func_bank_card_list_error_text() != 33319) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_bank_form_is_valid() != 35702) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_bank_holder_error() != 56287) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_bank_number_error() != 57240) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_broadcast_max_recipients() != 32781) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_broadcast_over_limit_text() != 27300) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_broadcast_recorded() != 33908) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_broadcast_refusal() != 33293) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_broadcast_send_delay_ms() != 60472) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_search_banks() != 51276) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_func_classify_control_envelope() != 37537) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -41344,6 +42095,21 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_historybatch_raw_json() != 50277) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_delete_bank_card() != 7518) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_load_bank_cards() != 61490) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_load_banks() != 46900) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_save_bank_card() != 58801) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_send_bank_card() != 2262) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_accept_friend_request() != 36286) {

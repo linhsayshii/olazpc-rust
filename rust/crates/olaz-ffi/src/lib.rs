@@ -39,6 +39,7 @@
 //!   event channel fills up), it cannot stall the runtime.
 
 mod api;
+mod bank_card;
 mod chat;
 mod conversations;
 mod core;

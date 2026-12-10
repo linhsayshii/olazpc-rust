@@ -39,6 +39,7 @@ struct ChatComposer: View {
     @State private var importing = false
     @State private var importKind = AttachmentKind.files
     @State private var showMyCard = false
+    @State private var showBankCards = false
     @State private var reminderInfo: ReminderComposeInfo?
     @State private var pastedAttachment: PastedAttachment?
 
@@ -139,6 +140,7 @@ struct ChatComposer: View {
         }
         .sheet(isPresented: $showPollCreate) { PollCreateSheet(conversationId: conversationId) }
         .sheet(isPresented: $showMyCard) { MyCardSheet(conversationId: conversationId, conversationName: name) }
+        .sheet(isPresented: $showBankCards) { BankCardSheet(conversationId: conversationId) }
         .sheet(isPresented: Binding(get: { reminderInfo != nil }, set: { if !$0 { reminderInfo = nil } })) {
             if let reminderInfo { ReminderComposeSheet(conversationId: conversationId, info: reminderInfo) }
         }
@@ -177,6 +179,7 @@ struct ChatComposer: View {
                 Button("Ảnh hoặc Video", systemImage: "photo.on.rectangle") { importKind = .media; importing = true }
                 Button("Tệp", systemImage: "paperclip") { importKind = .files; importing = true }
                 Button("Danh thiếp của tôi", systemImage: "person.crop.rectangle") { showMyCard = true }
+                Button("Gửi nhanh số tài khoản", systemImage: "creditcard") { showBankCards = true }
                 Divider()
                 Button("Nhắc hẹn", systemImage: "alarm") { openReminder() }
             }

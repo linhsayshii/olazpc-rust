@@ -22,6 +22,8 @@ struct OlazCommands: Commands {
             Button("Tạo nhóm…") { shell.composeGroup() }
                 .keyboardShortcut("n", modifiers: [.shift, .command])
                 .disabled(!isReady || shell.groupCompose != nil)
+            Button("Gửi tin đồng thời…") { shell.broadcastCompose = true }
+                .disabled(!isReady || shell.broadcastCompose)
         }
         // The app prints nothing; this frees ⇧⌘P (Page Setup) for "Ghim hội thoại".
         CommandGroup(replacing: .printItem) {}
