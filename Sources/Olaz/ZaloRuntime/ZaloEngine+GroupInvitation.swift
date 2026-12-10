@@ -8,8 +8,9 @@ extension ZaloEngine {
     func loadGroupInvitations() async {
         guard let core = await ensureCoreEngine(),
               let rows = try? await core.loadGroupInvitations(nowMs: nowMs()) else { return }
-        // A failed call keeps what is shown (official `getReceivedInvitations` error path).
-        if let rows { groupInvitations = rows }
+        // `try?` flattens: a throw or a nil (failed call) both return above and keep what is shown
+        // (official `getReceivedInvitations` error path).
+        groupInvitations = rows
     }
 
     /// "Tham gia": on success opens the group chat (official `openConversation(…fromGroupInvitation)`).
