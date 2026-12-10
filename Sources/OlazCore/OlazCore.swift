@@ -1394,6 +1394,26 @@ public func FfiConverterTypeCoreApi_lower(_ value: CoreApi) -> UInt64 {
  */
 public protocol CoreEngineProtocol: AnyObject, Sendable {
     
+    /**
+     * Before "Tạo cộng đồng": the account must be verified.
+     */
+    func checkCommunityCreate() async throws  -> CommunityGateRecord
+    
+    /**
+     * Before "Nâng cấp lên cộng đồng": quota, then verification.
+     */
+    func checkCommunityUpgrade(groupId: String) async throws  -> CommunityGateRecord
+    
+    /**
+     * "Chặn khỏi nhóm" list of the group; `None` when it could not be read.
+     */
+    func fetchGroupBlocked(groupId: String) async throws  -> [GroupPendingMemberRecord]?
+    
+    /**
+     * "Gửi tin nhắn định danh" (`upgrade`: about upgrading `group_name`, else creating).
+     */
+    func sendCommunityVerification(uid: String, groupName: String?, upgrade: Bool) async throws  -> CommunityVerifySendRecord
+    
     func acceptFriendRequest(uid: String) 
     
     func acceptFriendRequestAndWait(uid: String) async throws  -> UInt64
@@ -1524,7 +1544,7 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      */
     func createConversationLabel(name: String, colorHex: String, conversationIds: [String], nowMs: Int64, rand4: String) 
     
-    func createGroup(name: String, members: [String], avatar: GroupAvatarUploadRecord?, nowMs: Int64) async throws  -> GroupCreateResultRecord
+    func createGroup(name: String, members: [String], avatar: GroupAvatarUploadRecord?, community: Bool, nowMs: Int64) async throws  -> GroupCreateResultRecord
     
     func createPoll(convId: String, draft: PollCreateDraftRecord, config: PollConfigRecord, canPin: Bool) async throws  -> PollActionOutcomeRecord
     
@@ -1572,6 +1592,11 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * Dismisses the active 5 s delete-undo bar and commits the pending delete immediately.
      */
     func dismissDeleteUndo() 
+    
+    /**
+     * "Giải tán nhóm" (owner only).
+     */
+    func disperseGroup(groupId: String) async throws  -> GroupBoolResultRecord
     
     /**
      * Runs up to `max_batches` HTTP long-poll fetches serially (ADR-018) and returns the total
@@ -2138,6 +2163,11 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func setGroupLink(groupId: String, renew: Bool) async throws  -> GroupLinkResultRecord
     
     /**
+     * One "Quản lý nhóm" switch: `key` is the group `setting` flag (`blockName`, `lockSendMsg`, …).
+     */
+    func setGroupSetting(groupId: String, key: String, on: Bool, nowMs: Int64) async throws  -> GroupBoolResultRecord
+    
+    /**
      * Sets or changes the hidden-chat PIN.
      */
     func setHiddenPin(pin: String, changed: Bool) async throws  -> ConversationActionResultRecord
@@ -2243,6 +2273,8 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      */
     func typingStickerSuggestions(convId: String, text: String, isE2ee: Bool?) async throws  -> [StickerEntryRecord]?
     
+    func unblockGroupMember(groupId: String, uid: String, nowMs: Int64) async throws  -> GroupBoolResultRecord
+    
     /**
      * Cancels the active 5 s delete-undo bar, restores messages, and shows the restore card.
      */
@@ -2293,6 +2325,11 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * Synchronously enqueues an updated identity table (FIFO-ordered before any later command).
      */
     func updateIdentities(table: IdentityTableRecord) 
+    
+    /**
+     * "Nâng cấp lên cộng đồng" (after `check_community_upgrade` answered ready).
+     */
+    func upgradeGroupToCommunity(groupId: String, nowMs: Int64) async throws  -> GroupBoolResultRecord
     
     func votePoll(id: String, convId: String, draft: PollVoteDraftRecord, detail: PollDetailRecord?, nowMs: Int64) async throws  -> PollActionOutcomeRecord
     
@@ -2468,6 +2505,82 @@ public convenience init(session: CoreSession, host: CoreHost)throws  {
 
     
 
+    
+    /**
+     * Before "Tạo cộng đồng": the account must be verified.
+     */
+open func checkCommunityCreate()async throws  -> CommunityGateRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_check_community_create(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeCommunityGateRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Before "Nâng cấp lên cộng đồng": quota, then verification.
+     */
+open func checkCommunityUpgrade(groupId: String)async throws  -> CommunityGateRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_check_community_upgrade(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeCommunityGateRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Chặn khỏi nhóm" list of the group; `None` when it could not be read.
+     */
+open func fetchGroupBlocked(groupId: String)async throws  -> [GroupPendingMemberRecord]?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_fetch_group_blocked(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionSequenceTypeGroupPendingMemberRecord.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Gửi tin nhắn định danh" (`upgrade`: about upgrading `group_name`, else creating).
+     */
+open func sendCommunityVerification(uid: String, groupName: String?, upgrade: Bool)async throws  -> CommunityVerifySendRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_send_community_verification(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(uid),FfiConverterOptionString.lower(groupName),FfiConverterBool.lower(upgrade)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeCommunityVerifySendRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
     
 open func acceptFriendRequest(uid: String)  {try! rustCall() {
         uniffiCallStatus in
@@ -2975,12 +3088,12 @@ open func createConversationLabel(name: String, colorHex: String, conversationId
 }
 }
     
-open func createGroup(name: String, members: [String], avatar: GroupAvatarUploadRecord?, nowMs: Int64)async throws  -> GroupCreateResultRecord  {
+open func createGroup(name: String, members: [String], avatar: GroupAvatarUploadRecord?, community: Bool, nowMs: Int64)async throws  -> GroupCreateResultRecord  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_coreengine_create_group(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(name),FfiConverterSequenceString.lower(members),FfiConverterOptionTypeGroupAvatarUploadRecord.lower(avatar),FfiConverterInt64.lower(nowMs)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name),FfiConverterSequenceString.lower(members),FfiConverterOptionTypeGroupAvatarUploadRecord.lower(avatar),FfiConverterBool.lower(community),FfiConverterInt64.lower(nowMs)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -3137,6 +3250,25 @@ open func dismissDeleteUndo()  {try! rustCall() {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
+}
+    
+    /**
+     * "Giải tán nhóm" (owner only).
+     */
+open func disperseGroup(groupId: String)async throws  -> GroupBoolResultRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_disperse_group(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeGroupBoolResultRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
     /**
@@ -5353,6 +5485,25 @@ open func setGroupLink(groupId: String, renew: Bool)async throws  -> GroupLinkRe
 }
     
     /**
+     * One "Quản lý nhóm" switch: `key` is the group `setting` flag (`blockName`, `lockSendMsg`, …).
+     */
+open func setGroupSetting(groupId: String, key: String, on: Bool, nowMs: Int64)async throws  -> GroupBoolResultRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_set_group_setting(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId),FfiConverterString.lower(key),FfiConverterBool.lower(on),FfiConverterInt64.lower(nowMs)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeGroupBoolResultRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Sets or changes the hidden-chat PIN.
      */
 open func setHiddenPin(pin: String, changed: Bool)async throws  -> ConversationActionResultRecord  {
@@ -5763,6 +5914,22 @@ open func typingStickerSuggestions(convId: String, text: String, isE2ee: Bool?)a
         )
 }
     
+open func unblockGroupMember(groupId: String, uid: String, nowMs: Int64)async throws  -> GroupBoolResultRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_unblock_group_member(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId),FfiConverterString.lower(uid),FfiConverterInt64.lower(nowMs)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeGroupBoolResultRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
     /**
      * Cancels the active 5 s delete-undo bar, restores messages, and shows the restore card.
      */
@@ -5927,6 +6094,25 @@ open func updateIdentities(table: IdentityTableRecord)  {try! rustCall() {
         FfiConverterTypeIdentityTableRecord_lower(table),uniffiCallStatus
     )
 }
+}
+    
+    /**
+     * "Nâng cấp lên cộng đồng" (after `check_community_upgrade` answered ready).
+     */
+open func upgradeGroupToCommunity(groupId: String, nowMs: Int64)async throws  -> GroupBoolResultRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_upgrade_group_to_community(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId),FfiConverterInt64.lower(nowMs)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeGroupBoolResultRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
 open func votePoll(id: String, convId: String, draft: PollVoteDraftRecord, detail: PollDetailRecord?, nowMs: Int64)async throws  -> PollActionOutcomeRecord  {
@@ -18132,6 +18318,63 @@ public func FfiConverterTypeCloudStateRecord_lower(_ value: CloudStateRecord) ->
 }
 
 
+/**
+ * Answer of "Gửi tin nhắn định danh".
+ */
+public struct CommunityVerifySendRecord: Equatable, Hashable {
+    public var ok: Bool
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ok: Bool, text: String) {
+        self.ok = ok
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CommunityVerifySendRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCommunityVerifySendRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CommunityVerifySendRecord {
+        return
+            try CommunityVerifySendRecord(
+                ok: FfiConverterBool.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CommunityVerifySendRecord, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.ok, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCommunityVerifySendRecord_lift(_ buf: RustBuffer) throws -> CommunityVerifySendRecord {
+    return try FfiConverterTypeCommunityVerifySendRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCommunityVerifySendRecord_lower(_ value: CommunityVerifySendRecord) -> RustBuffer {
+    return FfiConverterTypeCommunityVerifySendRecord.lower(value)
+}
+
+
 public struct ComposerConfirmRecord: Equatable, Hashable {
     public var id: String
     public var convId: String
@@ -21881,13 +22124,31 @@ public struct GroupRolesRecord: Equatable, Hashable {
     public var owner: String
     public var admins: [String]
     public var joinApproval: Bool
+    /**
+     * Official `isCommunityFromInfo`.
+     */
+    public var community: Bool
+    public var totalMember: Int64
+    /**
+     * The group's `setting` flags as sent (`blockName`, `lockSendMsg`, …).
+     */
+    public var settings: [String: Int64]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(owner: String, admins: [String], joinApproval: Bool) {
+    public init(owner: String, admins: [String], joinApproval: Bool, 
+        /**
+         * Official `isCommunityFromInfo`.
+         */community: Bool, totalMember: Int64, 
+        /**
+         * The group's `setting` flags as sent (`blockName`, `lockSendMsg`, …).
+         */settings: [String: Int64]) {
         self.owner = owner
         self.admins = admins
         self.joinApproval = joinApproval
+        self.community = community
+        self.totalMember = totalMember
+        self.settings = settings
     }
 
     
@@ -21908,7 +22169,10 @@ public struct FfiConverterTypeGroupRolesRecord: FfiConverterRustBuffer {
             try GroupRolesRecord(
                 owner: FfiConverterString.read(from: &buf), 
                 admins: FfiConverterSequenceString.read(from: &buf), 
-                joinApproval: FfiConverterBool.read(from: &buf)
+                joinApproval: FfiConverterBool.read(from: &buf), 
+                community: FfiConverterBool.read(from: &buf), 
+                totalMember: FfiConverterInt64.read(from: &buf), 
+                settings: FfiConverterDictionaryStringInt64.read(from: &buf)
         )
     }
 
@@ -21916,6 +22180,9 @@ public struct FfiConverterTypeGroupRolesRecord: FfiConverterRustBuffer {
         FfiConverterString.write(value.owner, into: &buf)
         FfiConverterSequenceString.write(value.admins, into: &buf)
         FfiConverterBool.write(value.joinApproval, into: &buf)
+        FfiConverterBool.write(value.community, into: &buf)
+        FfiConverterInt64.write(value.totalMember, into: &buf)
+        FfiConverterDictionaryStringInt64.write(value.settings, into: &buf)
     }
 }
 
@@ -31386,6 +31653,92 @@ public func FfiConverterTypeCloudPlanKindRecord_lower(_ value: CloudPlanKindReco
 
 
 
+/**
+ * What the account still needs before creating a community or upgrading a group.
+ */
+
+public enum CommunityGateRecord: Equatable, Hashable {
+    
+    case ready
+    /**
+     * Show the "Định danh tài khoản" popup with `text`; `status` is the verification status.
+     */
+    case verify(status: Int64, text: String
+    )
+    case refused(text: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CommunityGateRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCommunityGateRecord: FfiConverterRustBuffer {
+    typealias SwiftType = CommunityGateRecord
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CommunityGateRecord {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .ready
+        
+        case 2: return .verify(status: try FfiConverterInt64.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 3: return .refused(text: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CommunityGateRecord, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .ready:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .verify(status,text):
+            writeInt(&buf, Int32(2))
+            FfiConverterInt64.write(status, into: &buf)
+            FfiConverterString.write(text, into: &buf)
+            
+        
+        case let .refused(text):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(text, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCommunityGateRecord_lift(_ buf: RustBuffer) throws -> CommunityGateRecord {
+    return try FfiConverterTypeCommunityGateRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCommunityGateRecord_lower(_ value: CommunityGateRecord) -> RustBuffer {
+    return FfiConverterTypeCommunityGateRecord.lower(value)
+}
+
+
+
 
 public enum ComposerOutcomeRecord: Equatable, Hashable {
     
@@ -40080,6 +40433,32 @@ fileprivate struct FfiConverterSequenceTypeWireEvent: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterDictionaryStringInt64: FfiConverterRustBuffer {
+    public static func write(_ value: [String: Int64], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterInt64.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: Int64] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: Int64]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterInt64.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
     public static func write(_ value: [String: String], into buf: inout [UInt8]) {
         let len = Int32(value.count)
@@ -41346,6 +41725,18 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_historybatch_raw_json() != 50277) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_check_community_create() != 9642) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_check_community_upgrade() != 61917) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_fetch_group_blocked() != 57064) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_send_community_verification() != 38790) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_accept_friend_request() != 36286) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -41445,7 +41836,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_create_conversation_label() != 13560) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_create_group() != 29573) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_create_group() != 3742) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_create_poll() != 685) {
@@ -41479,6 +41870,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_dismiss_delete_undo() != 25334) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_disperse_group() != 29627) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_drain_chat_polling() != 3593) {
@@ -41943,6 +42337,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_set_group_link() != 39805) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_set_group_setting() != 62488) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_set_hidden_pin() != 49719) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -42027,6 +42424,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_typing_sticker_suggestions() != 36231) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_unblock_group_member() != 23704) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_undo_delete() != 62417) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -42061,6 +42461,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_update_identities() != 18128) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_upgrade_group_to_community() != 7383) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_vote_poll() != 42955) {
