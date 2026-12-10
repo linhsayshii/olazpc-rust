@@ -42,3 +42,15 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 ### 3.5 On-Demand Native Call Helper (`CallBridge.swift`, `ZaloEngine+CallHook.swift`)
 - VNG's signed `ZaloCall` (`ZaloHelper.app`) communicates over encrypted UNIX domain sockets (`AES-128-CBC` `$`-framed chunks).
 - Olaz launches `ZaloCall` **only** when placing or receiving a call and calls `reset()` to terminate it as soon as `callState` returns to `"free"`.
+
+## 4. Sao lưu tin nhắn từ máy tính (PC → mobile backup), not implemented yet
+
+Read from Zalo PC 26.11.10 (`pc-dist/lazy/main-startup.*.js`, `BackupMsgController` and friends, module `OYc/` in `compact-app-pc.*.js`). Olaz does not do this yet.
+
+- Entry points: Cài đặt ▸ Đồng bộ và sao lưu ▸ "Sao lưu tin nhắn từ máy tính" (`STR_SETTING_MSG_BACKUP`), profile menu "Sao lưu tin nhắn từ Zalo PC". Text messages only; the backup lives `backup_ttl_ms` on the server and the phone restores it ("Khôi phục trên điện thoại"). A new backup replaces the existing one (`STR_BACKUP_MSG_EXISTING_POPUP_DESC_LINE1`).
+- Status: `GET file/api/message/get_backupmsginfo` (cmd 12096) → `{bkid, size, created_time, expired_time, pc_device_name}`.
+- Session: `createBackupSession()` → `{bkid, server_nonce}`; `initBackupSession({..., bkid, client_salt})` → `{bkid}`; both go through the sync-v2 (zproto) socket API (`op.a.instance()`, `backup-msg-socket-dispatcher`), not plain HTTP. Three tries, 10 s apart, on timeouts and network errors only.
+- File: built by `BackupWorker` in `shared-worker.*.js` (`backup-proto`, `BackupEncryptionError`), encrypted with a key derived from `server_nonce` + `client_salt`; SHA-256 checksum of the whole file.
+- Upload: `POST https://bkpc2mb.zaloapp.com/api/backuppc2mb/upload` (`BACKUP_PC_MOBILE` service-map domain, cmd 13538), one chunk per request, 60 s timeout, retries on server errors 112/220 and on timeouts (escalating), waits up to 50 s for the network.
+- Finish: `signalRestoreOnMobile()`; progress and the phone's answer arrive as `backup_pc2mb` control events on the websocket.
+- Guards: spam lock (`STR_BACKUP_MSG_SPAM_LOCKED_DESC`), cooldown `create_backup_waiting_time`, blocked while exporting/importing or syncing.
