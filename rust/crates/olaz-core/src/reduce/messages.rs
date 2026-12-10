@@ -1278,7 +1278,7 @@ fn ingest_wire_batch_with_now(
         is_group_hint,
         &snap,
     );
-    ingest_parsed_events_with_now(
+    let applied = ingest_parsed_events_with_now(
         state,
         &events,
         increment_unread,
@@ -1287,7 +1287,9 @@ fn ingest_wire_batch_with_now(
         probe_freshness,
         now_ms,
         out,
-    )
+    );
+    crate::read_receipts::apply_batch_receipts(state, root, out);
+    applied
 }
 
 /// Ingests parsed `[ParsedWireEvent]` inside `olaz-core` (Pass 1 + Pass 2 + conversation delta + notifications).

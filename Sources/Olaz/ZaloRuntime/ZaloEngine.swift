@@ -122,6 +122,12 @@ final class ZaloEngine {
     var typing: [String: TypingStatus] = [:] {
         didSet { typingSignal.changed(from: oldValue, to: typing) }
     }
+    /// "Đã nhận" / "Đã xem" marks per conversation member (mirror of core); read through `readReceipts(in:)`.
+    var readReceipts: [String: [String: ReadReceipt]] = [:] {
+        didSet { readReceiptSignal.changed(from: oldValue, to: readReceipts) }
+    }
+    @ObservationIgnored let readReceiptSignal = KeyedSignal()
+    @ObservationIgnored internal var readReceiptFetches: [String: (msgId: String, at: Date)] = [:]
     // Per-conversation observation of the three dictionaries above (see `KeyedSignal`). Views read them through
     // `messages(in:)`, `hasMoreHistory(in:)` and `typingName(in:)` so a change in one chat does not re-render another.
     @ObservationIgnored let messageSignal = KeyedSignal()

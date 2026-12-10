@@ -441,6 +441,25 @@ impl CoreApi {
         })
     }
 
+    /// Who has received / seen messages in `conv_id` (`getStatusMsg`); `member_ids` for groups.
+    pub async fn fetch_message_status(
+        &self,
+        conv_id: String,
+        member_ids: Vec<String>,
+    ) -> Result<Vec<crate::core::ReadReceiptRecord>, CoreError> {
+        let api = Arc::clone(&self.api);
+        let rows = run(async move { api.fetch_message_status(&conv_id, &member_ids).await }).await??;
+        Ok(rows
+            .into_iter()
+            .map(|e| crate::core::ReadReceiptRecord {
+                conv_id: String::new(),
+                uid: e.uid,
+                seen: e.seen,
+                deliver: e.deliver,
+            })
+            .collect())
+    }
+
     /// Fire-and-forget typing indicator (errors are ignored, like Swift).
     pub async fn send_typing(&self, conv_id: String) -> Result<(), CoreError> {
         let api = Arc::clone(&self.api);

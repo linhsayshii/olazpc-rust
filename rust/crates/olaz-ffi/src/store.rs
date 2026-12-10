@@ -344,6 +344,21 @@ impl CoreStore {
         .await??)
     }
 
+    /// "Nhắc bạn": newest incoming messages mentioning `my_uid` or "@All", or sent as important / urgent.
+    pub async fn mentioned_messages_chat(
+        &self,
+        my_uid: String,
+        limit: i64,
+    ) -> Result<Vec<StoredChat>, CoreError> {
+        let db = Arc::clone(&self.inner);
+        Ok(blocking(move || {
+            Ok::<_, olaz_store::StoreError>(decode_rows(
+                lock(&db).mentioned_messages(&my_uid, limit)?,
+            ))
+        })
+        .await??)
+    }
+
     /// [`CoreStore::messages_around`] decoded to typed messages.
     pub async fn messages_around_chat(
         &self,

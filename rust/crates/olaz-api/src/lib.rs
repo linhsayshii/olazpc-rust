@@ -74,9 +74,9 @@ pub use file_upload::{
     replay_delay, upload_file_chunked,
 };
 pub use messaging::{
-    CallSpec, ReactionParams, ReactionRequestSpec, RecallParams, SendContactCardParams,
+    CallSpec, MessageStatusEntry, ReactionParams, ReactionRequestSpec, RecallParams, SendContactCardParams,
     SendTextArgs, SendTextParams, build_reaction_request, build_recall_message_request,
-    build_send_contact_card_request,
+    build_send_contact_card_request, parse_message_status,
 };
 pub use notify::{build_set_mute_payload, extract_suggested_sticker_rows};
 pub use pins::{

@@ -2288,6 +2288,10 @@ extension ZaloEngine {
             applyPollsMirror(pRec, fromLocalPlan: false)
         }
 
+        if let receipts = batch.readReceipts {
+            applyReadReceiptsMirror(receipts)
+        }
+
         if let typingEntries = batch.typing {
             var nextTyping: [String: TypingStatus] = [:]
             nextTyping.reserveCapacity(typingEntries.count)

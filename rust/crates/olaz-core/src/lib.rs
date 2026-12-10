@@ -24,6 +24,7 @@ pub mod notify;
 pub mod pins;
 // U12
 pub mod polls;
+pub mod read_receipts;
 pub mod reduce;
 pub mod runner;
 pub mod search;
