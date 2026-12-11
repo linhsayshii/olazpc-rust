@@ -109,9 +109,9 @@ pub fn gif_send_outcome(result: &Result<(), ApiError>) -> ActionOutcome {
 /// or empty (Swift `(try? fetch) ?? privacy ?? [:]`).
 #[must_use]
 pub fn privacy_after_load(
-    result: Result<BTreeMap<String, bool>, ApiError>,
-    current: Option<BTreeMap<String, bool>>,
-) -> BTreeMap<String, bool> {
+    result: Result<BTreeMap<String, i64>, ApiError>,
+    current: Option<BTreeMap<String, i64>>,
+) -> BTreeMap<String, i64> {
     result.unwrap_or_else(|_| current.unwrap_or_default())
 }
 
@@ -120,15 +120,15 @@ pub fn privacy_after_load(
 #[must_use]
 pub fn privacy_after_set(
     ok: bool,
-    current: Option<BTreeMap<String, bool>>,
+    current: Option<BTreeMap<String, i64>>,
     key: &str,
-    on: bool,
-) -> (Option<BTreeMap<String, bool>>, Option<String>) {
+    value: i64,
+) -> (Option<BTreeMap<String, i64>>, Option<String>) {
     if !ok {
         return (current, Some(format!("privacy: update failed {key}")));
     }
     let mut map = current.unwrap_or_default();
-    map.insert(key.to_owned(), on);
+    map.insert(key.to_owned(), value);
     (Some(map), None)
 }
 
@@ -227,20 +227,170 @@ pub async fn send_gif<T: Transport>(
 /// Loads the account privacy settings.
 pub async fn load_privacy<T: Transport>(
     api: &ZaloApi<T>,
-    current: Option<BTreeMap<String, bool>>,
-) -> BTreeMap<String, bool> {
+    current: Option<BTreeMap<String, i64>>,
+) -> BTreeMap<String, i64> {
     privacy_after_load(api.fetch_privacy_settings().await, current)
 }
 
 /// Changes one privacy setting.
 pub async fn set_privacy<T: Transport>(
     api: &ZaloApi<T>,
-    current: Option<BTreeMap<String, bool>>,
+    current: Option<BTreeMap<String, i64>>,
     key: &str,
-    on: bool,
-) -> (Option<BTreeMap<String, bool>>, Option<String>) {
-    let ok = api.update_privacy_setting(key, on).await.is_ok();
-    privacy_after_set(ok, current, key, on)
+    value: i64,
+) -> (Option<BTreeMap<String, i64>>, Option<String>) {
+    let ok = api.update_privacy_setting(key, value).await.is_ok();
+    privacy_after_set(ok, current, key, value)
+}
+
+/// "Cập nhật thông tin" succeeded (official `STR_UPDATE_INFO_SUCCESS`).
+pub const PROFILE_OK_TEXT: &str = "Cập nhật thông tin thành công";
+/// The name is empty (`STR_IMPORT_NAME`).
+pub const PROFILE_NAME_EMPTY_TEXT: &str = "Bạn chưa nhập tên";
+/// The birthday is not a date (`STR_INVALID_BIRTHDAY`).
+pub const PROFILE_BAD_DOB_TEXT: &str = "Ngày sinh không hợp lệ.";
+/// No gender picked (`STR_TOAST_ERROR_INVALID_GENDER_VALUE`).
+pub const PROFILE_BAD_GENDER_TEXT: &str = "Vui lòng chọn giới tính";
+/// Any other failure without a server text (`STR_ERROR_UNKNOWN`).
+pub const PROFILE_FAILED_TEXT: &str = "Có lỗi xảy ra, vui lòng thử lại sau";
+/// A new avatar was saved (`STR_CHANGE_AVATAR_SUCCESSFULLY`).
+pub const AVATAR_OK_TEXT: &str = "Đổi ảnh đại diện thành công";
+/// The avatar upload failed (`STR_TOAST_UPLOAD_FAILED`).
+pub const AVATAR_FAILED_TEXT: &str = "Đã có lỗi xảy ra. Vui lòng sử dụng ảnh khác hoặc thử lại sau";
+/// "Mã QR của tôi" could not be loaded (`STR_QR_ERROR_UNKNOWN`).
+pub const QR_FAILED_TEXT: &str = "Không lấy được mã QR";
+
+/// Outcome of a profile change: the card text and, after a success, my refreshed account for the session
+/// mirror (`None` when `me-v2` did not answer; the change still went through).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProfileOutcome {
+    pub ok: bool,
+    pub text: String,
+    pub account: Option<olaz_net::LoginAccount>,
+    pub log: Option<String>,
+}
+
+/// The official form's checks before `updateProfileMe`: a name, gender 0/1, a `YYYY-MM-DD` birthday from
+/// 1900 on. Returns the trimmed name, or the text to show.
+pub fn validate_profile(name: &str, gender: i64, dob: &str) -> Result<String, &'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(PROFILE_NAME_EMPTY_TEXT);
+    }
+    if !(0..=1).contains(&gender) {
+        return Err(PROFILE_BAD_GENDER_TEXT);
+    }
+    let parts: Vec<&str> = dob.split('-').collect();
+    let num = |s: &str, len: usize| {
+        (s.len() == len && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u32>().ok())
+            .flatten()
+    };
+    let valid = match parts.as_slice() {
+        [y, m, d] => match (num(y, 4), num(m, 2), num(d, 2)) {
+            (Some(y), Some(m), Some(d)) => {
+                let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+                let days = [
+                    31,
+                    if leap { 29 } else { 28 },
+                    31,
+                    30,
+                    31,
+                    30,
+                    31,
+                    31,
+                    30,
+                    31,
+                    30,
+                    31,
+                ];
+                y >= 1900 && (1..=12).contains(&m) && d >= 1 && d <= days[(m - 1) as usize]
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    if valid {
+        Ok(name.to_owned())
+    } else {
+        Err(PROFILE_BAD_DOB_TEXT)
+    }
+}
+
+/// The server's own (localized) message when it sent one, as the official modal shows it.
+fn server_text(e: &ApiError, fallback: &str) -> String {
+    e.session_error()
+        .map(|s| s.message.trim().to_owned())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
+/// Loads the name / gender / birthday to edit.
+pub async fn load_my_profile<T: Transport>(api: &ZaloApi<T>) -> Option<olaz_api::MyProfileDetail> {
+    api.fetch_my_profile_detail().await.ok().flatten()
+}
+
+/// "Cập nhật thông tin": checks, sends, then refreshes my account from `me-v2`.
+pub async fn update_my_profile<T: Transport>(
+    api: &ZaloApi<T>,
+    name: &str,
+    gender: i64,
+    dob: &str,
+) -> ProfileOutcome {
+    let name = match validate_profile(name, gender, dob) {
+        Ok(n) => n,
+        Err(text) => {
+            return ProfileOutcome {
+                text: text.to_owned(),
+                ..ProfileOutcome::default()
+            };
+        }
+    };
+    match api.update_my_profile(&name, gender, dob).await {
+        Ok(()) => ProfileOutcome {
+            ok: true,
+            text: PROFILE_OK_TEXT.to_owned(),
+            account: api.client().sync_profile_me().await,
+            log: None,
+        },
+        Err(e) => ProfileOutcome {
+            text: server_text(&e, PROFILE_FAILED_TEXT),
+            log: Some(format!("profile: update failed code={:?}", error_code(&e))),
+            ..ProfileOutcome::default()
+        },
+    }
+}
+
+/// "Cập nhật ảnh đại diện": uploads the JPEG square, then refreshes my account.
+pub async fn upload_my_avatar<T: Transport>(
+    api: &ZaloApi<T>,
+    jpeg: &[u8],
+    side: i64,
+) -> ProfileOutcome {
+    match api.upload_my_avatar(jpeg, side).await {
+        Ok(()) => ProfileOutcome {
+            ok: true,
+            text: AVATAR_OK_TEXT.to_owned(),
+            account: api.client().sync_profile_me().await,
+            log: None,
+        },
+        Err(e) => ProfileOutcome {
+            text: AVATAR_FAILED_TEXT.to_owned(),
+            log: Some(format!(
+                "profile: avatar upload failed code={:?}",
+                error_code(&e)
+            )),
+            ..ProfileOutcome::default()
+        },
+    }
+}
+
+/// "Mã QR của tôi": the QR image URL of `uid`, or the text to show.
+pub async fn my_qr_code<T: Transport>(api: &ZaloApi<T>, uid: &str) -> Result<String, String> {
+    match api.fetch_qr_code(uid).await {
+        Ok(Some(url)) => Ok(url),
+        _ => Err(QR_FAILED_TEXT.to_owned()),
+    }
 }
 
 /// Loads the quick messages.
@@ -385,8 +535,8 @@ mod tests {
 
     #[test]
     fn privacy_load_and_set_rules() {
-        let shown = BTreeMap::from([("show_online_status".to_owned(), false)]);
-        let fresh = BTreeMap::from([("show_online_status".to_owned(), true)]);
+        let shown = BTreeMap::from([("show_online_status".to_owned(), 0)]);
+        let fresh = BTreeMap::from([("show_online_status".to_owned(), 1)]);
         assert_eq!(
             privacy_after_load(Ok(fresh.clone()), Some(shown.clone())),
             fresh
@@ -397,21 +547,52 @@ mod tests {
         );
         assert!(privacy_after_load(Err(session_err(1)), None).is_empty());
 
-        let (kept, log) =
-            privacy_after_set(false, Some(shown.clone()), "display_seen_status", true);
+        let (kept, log) = privacy_after_set(false, Some(shown.clone()), "display_seen_status", 1);
         assert_eq!(kept, Some(shown.clone()));
         assert_eq!(
             log.as_deref(),
             Some("privacy: update failed display_seen_status")
         );
-        let (none, _) = privacy_after_set(false, None, "display_seen_status", true);
+        let (none, _) = privacy_after_set(false, None, "display_seen_status", 1);
         assert_eq!(none, None);
-        let (set, log) = privacy_after_set(true, None, "display_seen_status", false);
+        let (set, log) = privacy_after_set(true, None, "accept_stranger_call", 4);
         assert_eq!(
             set,
-            Some(BTreeMap::from([("display_seen_status".to_owned(), false)]))
+            Some(BTreeMap::from([("accept_stranger_call".to_owned(), 4)]))
         );
         assert_eq!(log, None);
+    }
+
+    #[test]
+    fn profile_validation_matches_form() {
+        assert_eq!(
+            validate_profile("  Linh ", 0, "1999-09-05"),
+            Ok("Linh".to_owned())
+        );
+        assert_eq!(
+            validate_profile("   ", 0, "1999-09-05"),
+            Err(PROFILE_NAME_EMPTY_TEXT)
+        );
+        assert_eq!(
+            validate_profile("L", 2, "1999-09-05"),
+            Err(PROFILE_BAD_GENDER_TEXT)
+        );
+        for bad in [
+            "",
+            "1999-9-5",
+            "1899-01-01",
+            "2001-02-29",
+            "2000-13-01",
+            "2000-04-31",
+            "abcd-01-01",
+        ] {
+            assert_eq!(
+                validate_profile("L", 1, bad),
+                Err(PROFILE_BAD_DOB_TEXT),
+                "{bad}"
+            );
+        }
+        assert!(validate_profile("L", 1, "2000-02-29").is_ok());
     }
 
     #[test]

@@ -2363,6 +2363,11 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func deleteQuickMessage(current: [QuickMessageRecord]?, id: String) async throws  -> [QuickMessageRecord]?
     
     /**
+     * Loads my name / gender / birthday for "Cập nhật thông tin" (`None` when `me-v2` failed).
+     */
+    func loadMyProfile() async throws  -> MyProfileDetailRecord?
+    
+    /**
      * Loads the account privacy settings; `current` is what Swift shows (kept on failure).
      */
     func loadPrivacy(current: [PrivacyEntryRecord]?) async throws  -> [PrivacyEntryRecord]
@@ -2371,6 +2376,11 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * Loads the quick messages; `current` is what Swift shows (kept on failure).
      */
     func loadQuickMessages(current: [QuickMessageRecord]?) async throws  -> QuickMessagesRecord
+    
+    /**
+     * "Mã QR của tôi" of `uid`.
+     */
+    func myQrCode(uid: String) async throws  -> QrCodeRecord
     
     /**
      * "Báo xấu" a person (`convId` a uid) or a group; `reason` is the official reason code.
@@ -2395,7 +2405,17 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     /**
      * Changes one privacy setting; the returned settings change only when the server accepted.
      */
-    func setPrivacy(current: [PrivacyEntryRecord]?, key: String, on: Bool) async throws  -> PrivacyUpdateRecord
+    func setPrivacy(current: [PrivacyEntryRecord]?, key: String, value: Int64) async throws  -> PrivacyUpdateRecord
+    
+    /**
+     * "Cập nhật thông tin": name, gender (0 Nam, 1 Nữ), birthday `YYYY-MM-DD`.
+     */
+    func updateMyProfile(name: String, gender: Int64, dob: String) async throws  -> ProfileChangeRecord
+    
+    /**
+     * "Cập nhật ảnh đại diện": a square JPEG of `side` pixels.
+     */
+    func uploadMyAvatar(jpeg: Data, side: UInt32) async throws  -> ProfileChangeRecord
     
 }
 /**
@@ -6197,6 +6217,25 @@ open func deleteQuickMessage(current: [QuickMessageRecord]?, id: String)async th
 }
     
     /**
+     * Loads my name / gender / birthday for "Cập nhật thông tin" (`None` when `me-v2` failed).
+     */
+open func loadMyProfile()async throws  -> MyProfileDetailRecord?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_load_my_profile(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeMyProfileDetailRecord.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Loads the account privacy settings; `current` is what Swift shows (kept on failure).
      */
 open func loadPrivacy(current: [PrivacyEntryRecord]?)async throws  -> [PrivacyEntryRecord]  {
@@ -6230,6 +6269,25 @@ open func loadQuickMessages(current: [QuickMessageRecord]?)async throws  -> Quic
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeQuickMessagesRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Mã QR của tôi" of `uid`.
+     */
+open func myQrCode(uid: String)async throws  -> QrCodeRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_my_qr_code(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(uid)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeQrCodeRecord_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -6313,18 +6371,56 @@ open func sendGif(convId: String, gif: GifRecord)async throws  -> FeatureActionR
     /**
      * Changes one privacy setting; the returned settings change only when the server accepted.
      */
-open func setPrivacy(current: [PrivacyEntryRecord]?, key: String, on: Bool)async throws  -> PrivacyUpdateRecord  {
+open func setPrivacy(current: [PrivacyEntryRecord]?, key: String, value: Int64)async throws  -> PrivacyUpdateRecord  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_coreengine_set_privacy(
-                        self.uniffiCloneHandle(),FfiConverterOptionSequenceTypePrivacyEntryRecord.lower(current),FfiConverterString.lower(key),FfiConverterBool.lower(on)
+                        self.uniffiCloneHandle(),FfiConverterOptionSequenceTypePrivacyEntryRecord.lower(current),FfiConverterString.lower(key),FfiConverterInt64.lower(value)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypePrivacyUpdateRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Cập nhật thông tin": name, gender (0 Nam, 1 Nữ), birthday `YYYY-MM-DD`.
+     */
+open func updateMyProfile(name: String, gender: Int64, dob: String)async throws  -> ProfileChangeRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_update_my_profile(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name),FfiConverterInt64.lower(gender),FfiConverterString.lower(dob)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeProfileChangeRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Cập nhật ảnh đại diện": a square JPEG of `side` pixels.
+     */
+open func uploadMyAvatar(jpeg: Data, side: UInt32)async throws  -> ProfileChangeRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_upload_my_avatar(
+                        self.uniffiCloneHandle(),FfiConverterData.lower(jpeg),FfiConverterUInt32.lower(side)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeProfileChangeRecord_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -24469,6 +24565,67 @@ public func FfiConverterTypeMyCardInfoRecord_lower(_ value: MyCardInfoRecord) ->
 
 
 /**
+ * My name / gender (0 Nam, 1 Nữ) / birthday (`YYYY-MM-DD`, empty = none) for "Cập nhật thông tin".
+ */
+public struct MyProfileDetailRecord: Equatable, Hashable {
+    public var name: String
+    public var gender: Int64
+    public var dob: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, gender: Int64, dob: String) {
+        self.name = name
+        self.gender = gender
+        self.dob = dob
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MyProfileDetailRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMyProfileDetailRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MyProfileDetailRecord {
+        return
+            try MyProfileDetailRecord(
+                name: FfiConverterString.read(from: &buf), 
+                gender: FfiConverterInt64.read(from: &buf), 
+                dob: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MyProfileDetailRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterInt64.write(value.gender, into: &buf)
+        FfiConverterString.write(value.dob, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMyProfileDetailRecord_lift(_ buf: RustBuffer) throws -> MyProfileDetailRecord {
+    return try FfiConverterTypeMyProfileDetailRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMyProfileDetailRecord_lower(_ value: MyProfileDetailRecord) -> RustBuffer {
+    return FfiConverterTypeMyProfileDetailRecord.lower(value)
+}
+
+
+/**
  * One cached contact (`nameLookup` result for `uid`).
  */
 public struct NameEntry: Equatable, Hashable {
@@ -27372,17 +27529,17 @@ public func FfiConverterTypePollsMirrorRecord_lower(_ value: PollsMirrorRecord) 
 
 
 /**
- * One privacy setting (`show_online_status`, `display_seen_status`).
+ * One privacy setting (`olaz_api::PRIVACY_KEYS`): a toggle is 0/1, a picker its official option value.
  */
 public struct PrivacyEntryRecord: Equatable, Hashable {
     public var key: String
-    public var on: Bool
+    public var value: Int64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(key: String, on: Bool) {
+    public init(key: String, value: Int64) {
         self.key = key
-        self.on = on
+        self.value = value
     }
 
     
@@ -27402,13 +27559,13 @@ public struct FfiConverterTypePrivacyEntryRecord: FfiConverterRustBuffer {
         return
             try PrivacyEntryRecord(
                 key: FfiConverterString.read(from: &buf), 
-                on: FfiConverterBool.read(from: &buf)
+                value: FfiConverterInt64.read(from: &buf)
         )
     }
 
     public static func write(_ value: PrivacyEntryRecord, into buf: inout [UInt8]) {
         FfiConverterString.write(value.key, into: &buf)
-        FfiConverterBool.write(value.on, into: &buf)
+        FfiConverterInt64.write(value.value, into: &buf)
     }
 }
 
@@ -27482,6 +27639,72 @@ public func FfiConverterTypePrivacyUpdateRecord_lift(_ buf: RustBuffer) throws -
 #endif
 public func FfiConverterTypePrivacyUpdateRecord_lower(_ value: PrivacyUpdateRecord) -> RustBuffer {
     return FfiConverterTypePrivacyUpdateRecord.lower(value)
+}
+
+
+/**
+ * Outcome of a profile change: the card text; after a success `mirror_version` is the session-mirror revision
+ * that carries my refreshed name / avatar (0 = nothing to wait for).
+ */
+public struct ProfileChangeRecord: Equatable, Hashable {
+    public var ok: Bool
+    public var text: String
+    public var mirrorVersion: UInt64
+    public var log: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ok: Bool, text: String, mirrorVersion: UInt64, log: String?) {
+        self.ok = ok
+        self.text = text
+        self.mirrorVersion = mirrorVersion
+        self.log = log
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProfileChangeRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProfileChangeRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProfileChangeRecord {
+        return
+            try ProfileChangeRecord(
+                ok: FfiConverterBool.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                mirrorVersion: FfiConverterUInt64.read(from: &buf), 
+                log: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProfileChangeRecord, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.ok, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterUInt64.write(value.mirrorVersion, into: &buf)
+        FfiConverterOptionString.write(value.log, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProfileChangeRecord_lift(_ buf: RustBuffer) throws -> ProfileChangeRecord {
+    return try FfiConverterTypeProfileChangeRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProfileChangeRecord_lower(_ value: ProfileChangeRecord) -> RustBuffer {
+    return FfiConverterTypeProfileChangeRecord.lower(value)
 }
 
 
@@ -27600,6 +27823,63 @@ public func FfiConverterTypePromptUpdateRecord_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypePromptUpdateRecord_lower(_ value: PromptUpdateRecord) -> RustBuffer {
     return FfiConverterTypePromptUpdateRecord.lower(value)
+}
+
+
+/**
+ * "Mã QR của tôi": the QR image URL, or the text to show.
+ */
+public struct QrCodeRecord: Equatable, Hashable {
+    public var url: String?
+    public var error: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(url: String?, error: String?) {
+        self.url = url
+        self.error = error
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension QrCodeRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQrCodeRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QrCodeRecord {
+        return
+            try QrCodeRecord(
+                url: FfiConverterOptionString.read(from: &buf), 
+                error: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: QrCodeRecord, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.url, into: &buf)
+        FfiConverterOptionString.write(value.error, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrCodeRecord_lift(_ buf: RustBuffer) throws -> QrCodeRecord {
+    return try FfiConverterTypeQrCodeRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrCodeRecord_lower(_ value: QrCodeRecord) -> RustBuffer {
+    return FfiConverterTypeQrCodeRecord.lower(value)
 }
 
 
@@ -37035,6 +37315,30 @@ fileprivate struct FfiConverterOptionTypeMyCardInfoRecord: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeMyProfileDetailRecord: FfiConverterRustBuffer {
+    typealias SwiftType = MyProfileDetailRecord?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeMyProfileDetailRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeMyProfileDetailRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeNotificationSettingsRecord: FfiConverterRustBuffer {
     typealias SwiftType = NotificationSettingsRecord?
 
@@ -42122,10 +42426,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_delete_quick_message() != 42739) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_load_my_profile() != 56697) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_load_privacy() != 43956) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_load_quick_messages() != 65059) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_my_qr_code() != 9823) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_report_abuse() != 5041) {
@@ -42140,7 +42450,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_send_gif() != 50871) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_set_privacy() != 42464) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_set_privacy() != 60644) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_update_my_profile() != 50912) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_upload_my_avatar() != 50046) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corehost_load_saved_session() != 53717) {

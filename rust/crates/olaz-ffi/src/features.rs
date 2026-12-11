@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use olaz_api::{GifRow, QuickMessageRow};
+use olaz_core::CoreHandle;
 use olaz_core::features;
 
 use crate::core::CoreEngine;
@@ -81,11 +82,36 @@ pub struct GifSearchRecord {
     pub log: Option<String>,
 }
 
-/// One privacy setting (`show_online_status`, `display_seen_status`).
+/// One privacy setting (`olaz_api::PRIVACY_KEYS`): a toggle is 0/1, a picker its official option value.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct PrivacyEntryRecord {
     pub key: String,
-    pub on: bool,
+    pub value: i64,
+}
+
+/// My name / gender (0 Nam, 1 Nữ) / birthday (`YYYY-MM-DD`, empty = none) for "Cập nhật thông tin".
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MyProfileDetailRecord {
+    pub name: String,
+    pub gender: i64,
+    pub dob: String,
+}
+
+/// Outcome of a profile change: the card text; after a success `mirror_version` is the session-mirror revision
+/// that carries my refreshed name / avatar (0 = nothing to wait for).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProfileChangeRecord {
+    pub ok: bool,
+    pub text: String,
+    pub mirror_version: u64,
+    pub log: Option<String>,
+}
+
+/// "Mã QR của tôi": the QR image URL, or the text to show.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct QrCodeRecord {
+    pub url: Option<String>,
+    pub error: Option<String>,
 }
 
 /// Privacy after a change: `settings` is what to show (`None` = nothing loaded yet).
@@ -118,14 +144,31 @@ pub struct QuickMessageSaveRecord {
     pub log: Option<String>,
 }
 
-fn privacy_map(entries: Option<Vec<PrivacyEntryRecord>>) -> Option<BTreeMap<String, bool>> {
-    entries.map(|e| e.into_iter().map(|p| (p.key, p.on)).collect())
+fn privacy_map(entries: Option<Vec<PrivacyEntryRecord>>) -> Option<BTreeMap<String, i64>> {
+    entries.map(|e| e.into_iter().map(|p| (p.key, p.value)).collect())
 }
 
-fn privacy_entries(map: BTreeMap<String, bool>) -> Vec<PrivacyEntryRecord> {
+fn privacy_entries(map: BTreeMap<String, i64>) -> Vec<PrivacyEntryRecord> {
     map.into_iter()
-        .map(|(key, on)| PrivacyEntryRecord { key, on })
+        .map(|(key, value)| PrivacyEntryRecord { key, value })
         .collect()
+}
+
+/// Hands my refreshed account to the session mirror and reports which revision carries it.
+async fn profile_change(handle: &CoreHandle, o: features::ProfileOutcome) -> ProfileChangeRecord {
+    let mirror_version = match o.account {
+        Some(acc) => handle
+            .send_and_ack(olaz_core::Command::ApplyAccountProfile(acc))
+            .await
+            .unwrap_or(0),
+        None => 0,
+    };
+    ProfileChangeRecord {
+        ok: o.ok,
+        text: o.text,
+        mirror_version,
+        log: o.log,
+    }
 }
 
 fn quick_rows(items: Option<Vec<QuickMessageRecord>>) -> Option<Vec<QuickMessageRow>> {
@@ -226,15 +269,85 @@ impl CoreEngine {
         &self,
         current: Option<Vec<PrivacyEntryRecord>>,
         key: String,
-        on: bool,
+        value: i64,
     ) -> Result<PrivacyUpdateRecord, CoreError> {
         let api = self.shared_api_client();
         let current = privacy_map(current);
         run(async move {
-            let (settings, log) = features::set_privacy(&api, current, &key, on).await;
+            let (settings, log) = features::set_privacy(&api, current, &key, value).await;
             PrivacyUpdateRecord {
                 settings: settings.map(privacy_entries),
                 log,
+            }
+        })
+        .await
+    }
+
+    /// Loads my name / gender / birthday for "Cập nhật thông tin" (`None` when `me-v2` failed).
+    pub async fn load_my_profile(&self) -> Result<Option<MyProfileDetailRecord>, CoreError> {
+        let api = self.shared_api_client();
+        run(async move {
+            features::load_my_profile(&api)
+                .await
+                .map(|d| MyProfileDetailRecord {
+                    name: d.name,
+                    gender: d.gender,
+                    dob: d.dob,
+                })
+        })
+        .await
+    }
+
+    /// "Cập nhật thông tin": name, gender (0 Nam, 1 Nữ), birthday `YYYY-MM-DD`.
+    pub async fn update_my_profile(
+        &self,
+        name: String,
+        gender: i64,
+        dob: String,
+    ) -> Result<ProfileChangeRecord, CoreError> {
+        let api = self.shared_api_client();
+        let handle = self.shared_handle();
+        run(async move {
+            profile_change(
+                &handle,
+                features::update_my_profile(&api, &name, gender, &dob).await,
+            )
+            .await
+        })
+        .await
+    }
+
+    /// "Cập nhật ảnh đại diện": a square JPEG of `side` pixels.
+    pub async fn upload_my_avatar(
+        &self,
+        jpeg: Vec<u8>,
+        side: u32,
+    ) -> Result<ProfileChangeRecord, CoreError> {
+        let api = self.shared_api_client();
+        let handle = self.shared_handle();
+        run(async move {
+            profile_change(
+                &handle,
+                features::upload_my_avatar(&api, &jpeg, i64::from(side)).await,
+            )
+            .await
+        })
+        .await
+    }
+
+    /// "Mã QR của tôi" of `uid`.
+    pub async fn my_qr_code(&self, uid: String) -> Result<QrCodeRecord, CoreError> {
+        let api = self.shared_api_client();
+        run(async move {
+            match features::my_qr_code(&api, &uid).await {
+                Ok(url) => QrCodeRecord {
+                    url: Some(url),
+                    error: None,
+                },
+                Err(text) => QrCodeRecord {
+                    url: None,
+                    error: Some(text),
+                },
             }
         })
         .await
