@@ -119,6 +119,8 @@ final class ZaloEngine {
     var groupInvitations: [GroupInvitationRecord]?
     /// Result text of the latest group-invitation answer (shown by the contacts toast).
     var groupInvitationNotice: ContactsState.Notice?
+    /// "Gợi ý kết bạn" (Danh bạ ▸ Lời mời kết bạn); nil until loaded.
+    var friendSuggestions: [FriendSuggestion]?
     var hasMoreHistory: [String: Bool] = [:] {
         didSet { hasMoreSignal.changed(from: oldValue, to: hasMoreHistory) }
     }

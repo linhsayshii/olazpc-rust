@@ -40,6 +40,7 @@ mod poll;
 mod profiles;
 mod reminders;
 mod stickers;
+mod suggestions;
 mod util;
 
 #[cfg(test)]
@@ -93,6 +94,10 @@ pub use reminders::{
 pub use stickers::{
     FetchedStickerCategories, SendStickerParams, StickerCategoryRow, build_send_sticker_request,
     builtin_sticker_pack, parse_sticker_catalog_bytes,
+};
+pub use suggestions::{
+    FriendSuggestionRow, parse_friend_suggestions, parse_profile_extra_group_ids,
+    parse_related_groups,
 };
 
 // U12 (polls + shared group metadata helper for U10)

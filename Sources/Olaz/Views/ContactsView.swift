@@ -361,6 +361,8 @@ struct FriendCard: View {
             }
             if profile?.isOfficialAccount == true {
                 Section { LabeledContent("Loại tài khoản", value: "Tài khoản chính thức") }
+            } else {
+                MutualGroupsSection(uid: friend.id)
             }
         }
         .formStyle(.grouped)

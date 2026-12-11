@@ -5,7 +5,7 @@ import SwiftUI
 
 // MARK: - Friend requests
 
-/// Content column: received requests, then the ones the user sent.
+/// Content column: received requests, the ones the user sent, then "Gợi ý kết bạn" (official contact tab order).
 struct RequestsList: View {
     @Environment(ZaloEngine.self) private var engine
     @Environment(ShellModel.self) private var shell
@@ -16,11 +16,12 @@ struct RequestsList: View {
         let receivedIds = Set(received.map(\.id))
         return engine.contacts.sent.filter { !receivedIds.contains($0.id) }
     }
+    private var suggestions: [FriendSuggestion] { visibleSuggestions(engine) }
 
     var body: some View {
         @Bindable var shell = shell
         Group {
-            if received.isEmpty && sent.isEmpty {
+            if received.isEmpty && sent.isEmpty && suggestions.isEmpty {
                 if engine.contacts.loadingRequests {
                     ContactsLoading(text: "Đang tải lời mời…")
                 } else {
@@ -39,11 +40,24 @@ struct RequestsList: View {
                             ForEach(sent) { RequestRow(request: $0).tag($0.id) }
                         }
                     }
+                    if !suggestions.isEmpty {
+                        Section("Gợi ý kết bạn (\(suggestions.count))") {
+                            ForEach(suggestions) { SuggestionRow(suggestion: $0).tag($0.id) }
+                        }
+                    }
                 }
                 .scrollEdgeEffectStyle(.soft, for: .top)
             }
         }
+        .task { await engine.loadFriendSuggestions() }
     }
+}
+
+/// Suggestions not already in a request section (selection ids must be unique across the list).
+@MainActor
+private func visibleSuggestions(_ engine: ZaloEngine) -> [FriendSuggestion] {
+    let taken = Set(engine.contacts.received.map(\.id)).union(engine.contacts.sent.map(\.id))
+    return (engine.friendSuggestions ?? []).filter { !taken.contains($0.id) }
 }
 
 private struct RequestRow: View {
@@ -99,7 +113,9 @@ struct RequestsDetail: View {
                     }
                 }
                 .id(selected.request.id)
-            } else if engine.contacts.received.isEmpty && engine.contacts.sent.isEmpty {
+            } else if let id = shell.contactSelection, let suggestion = visibleSuggestions(engine).first(where: { $0.id == id }) {
+                SuggestionCard(suggestion: suggestion).id(suggestion.id)
+            } else if engine.contacts.received.isEmpty && engine.contacts.sent.isEmpty && visibleSuggestions(engine).isEmpty {
                 ContentUnavailableView("Không có lời mời mới", systemImage: "person.crop.circle.badge.checkmark",
                                        description: Text("Lời mời kết bạn sẽ hiện ở đây."))
             } else {

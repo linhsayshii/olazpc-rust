@@ -482,6 +482,9 @@ struct ContactProfileSheet: View {
                 if !request.phone.isEmpty {
                     Text(request.phone).font(.system(size: 12.5)).foregroundStyle(.secondary).textSelection(.enabled)
                 }
+                if let profile, !profile.isSelf, !isOfficialAccount {
+                    MutualGroupsLine(uid: request.uid) { dismiss() }
+                }
             }
             if profile?.isSelf != true { actionRow }
             requestSection

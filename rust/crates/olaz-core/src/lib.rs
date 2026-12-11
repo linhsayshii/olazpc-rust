@@ -33,6 +33,7 @@ pub mod runner;
 pub mod search;
 pub mod state;
 pub mod stickers;
+pub mod suggestions;
 pub mod typed_chat;
 pub mod typing;
 pub mod upload_settings;
