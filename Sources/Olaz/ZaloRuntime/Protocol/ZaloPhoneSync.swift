@@ -48,6 +48,21 @@ enum AsarWasmReader {
         return nil
     }
 
+    /// `pc-dist/libs/libzproto_backup_wasm_bg.*.wasm` ("Sao lưu tin nhắn từ máy tính"), read from the installed
+    /// official app each time a backup starts.
+    static func loadBackupWasm() -> Data? {
+        let fm = FileManager.default
+        let candidates = [
+            URL(fileURLWithPath: "/Applications/Zalo.app/Contents/Resources/app.asar"),
+            fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Zalo.app/Contents/Resources/app.asar"),
+            ZaloRuntime.current.appendingPathComponent("Contents/Resources/app.asar"),
+        ]
+        for asarURL in candidates where fm.fileExists(atPath: asarURL.path) {
+            if let data = readWasmFromAsar(at: asarURL, prefix: "libzproto_backup_wasm_bg.") { return data }
+        }
+        return nil
+    }
+
     @discardableResult
     static func cacheWasmIfPresent(inZaloApp appURL: URL) -> Bool {
         let asarURL = appURL.appendingPathComponent("Contents/Resources/app.asar")
@@ -71,7 +86,7 @@ enum AsarWasmReader {
     }
 
     /// Reads `pc-dist/libs/libzproto_wasm_bg.*.wasm` directly from an Electron ASAR archive without extraction.
-    static func readWasmFromAsar(at asarURL: URL) -> Data? {
+    static func readWasmFromAsar(at asarURL: URL, prefix: String = "libzproto_wasm_bg.") -> Data? {
         guard let handle = try? FileHandle(forReadingFrom: asarURL) else { return nil }
         defer { try? handle.close() }
 
@@ -91,7 +106,7 @@ enum AsarWasmReader {
         }
 
         guard let matchName = libFiles.keys.sorted().first(where: {
-            $0.hasPrefix("libzproto_wasm_bg.") && $0.hasSuffix(".wasm")
+            $0.hasPrefix(prefix) && $0.hasSuffix(".wasm")
         }),
               let entry = libFiles[matchName] as? [String: Any] else {
             return nil
