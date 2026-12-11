@@ -101,10 +101,10 @@ pub use group_polls::{
     extract_created_poll_id,
 };
 pub use groups::{
-    GroupAvatarUploadSpec, GroupLink, GroupPendingMember, build_create_group_request,
-    build_fetch_group_detail_request, build_group_members_payload,
-    build_invite_group_members_request, build_kick_group_members_request,
-    build_leave_group_request, build_rename_group_request, build_upload_group_avatar_request,
-    clean_group_member_ids, parse_fetch_group_detail_response, parse_group_link,
-    parse_group_pending_members,
+    GroupAvatarUploadSpec, GroupInvitation, GroupLink, GroupPendingMember,
+    build_create_group_request, build_disperse_group_request, build_fetch_group_detail_request,
+    build_group_members_payload, build_invite_group_members_request,
+    build_kick_group_members_request, build_leave_group_request, build_rename_group_request,
+    build_upload_group_avatar_request, clean_group_member_ids, parse_fetch_group_detail_response,
+    parse_group_invitations, parse_group_link, parse_group_pending_members,
 };

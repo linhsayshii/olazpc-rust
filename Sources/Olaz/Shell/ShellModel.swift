@@ -19,13 +19,13 @@ enum SidebarDestination: Hashable {
     /// "Cloud của tôi": the self conversation, opened in the inbox list.
     case myCloud
     case zcloud
-    case friends, groups, requests, addFriend
+    case friends, groups, requests, groupInvitations, addFriend
 
     /// Destinations whose content column is a conversation list and whose detail is a chat.
     var isConversationList: Bool {
         switch self {
         case .inbox, .other, .unread, .strangers, .hidden, .label, .myCloud: true
-        case .zcloud, .friends, .groups, .requests, .addFriend: false
+        case .zcloud, .friends, .groups, .requests, .groupInvitations, .addFriend: false
         }
     }
 
@@ -44,7 +44,7 @@ enum SidebarDestination: Hashable {
 
     var isContacts: Bool {
         switch self {
-        case .friends, .groups, .requests, .addFriend: true
+        case .friends, .groups, .requests, .groupInvitations, .addFriend: true
         default: false
         }
     }
@@ -57,7 +57,7 @@ enum SidebarDestination: Hashable {
         case .other: (.other, [])
         case .unread: (.unread, [])
         case .label(let id): (defaultTab, [id])
-        case .strangers, .hidden, .zcloud, .friends, .groups, .requests, .addFriend: nil
+        case .strangers, .hidden, .zcloud, .friends, .groups, .requests, .groupInvitations, .addFriend: nil
         }
     }
 }

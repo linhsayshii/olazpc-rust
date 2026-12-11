@@ -11096,8 +11096,16 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                 "leave_group" => {
                     let group_id = str_arg(args, "id");
                     let silent = args.get("silent").and_then(Value::as_bool).unwrap_or(false);
+                    let disperse = args
+                        .get("disperse")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     let _ = core
-                        .request_bool(Command::LeaveGroup { group_id, silent })
+                        .request_bool(Command::LeaveGroup {
+                            group_id,
+                            silent,
+                            disperse,
+                        })
                         .await;
                     let _ = tokio::time::timeout(Duration::from_secs(5), core.wait_idle()).await;
                 }

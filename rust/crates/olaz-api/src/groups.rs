@@ -43,6 +43,33 @@ impl fmt::Debug for GroupPendingMember {
     }
 }
 
+/// One "Lời mời vào nhóm" (`/api/group/inv-box/list` `invitations[]`).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct GroupInvitation {
+    /// Raw group id (no `g` prefix).
+    pub group_id: String,
+    pub name: String,
+    pub avatar: String,
+    pub total_member: i64,
+    pub inviter_id: String,
+    pub inviter_name: String,
+    pub inviter_avatar: String,
+    /// Expiry in ms.
+    pub expired_ts: i64,
+    /// `type == 1` (PENDING_REVIEW): the user already asked to join and waits for the owner / deputies.
+    pub pending_review: bool,
+}
+
+impl fmt::Debug for GroupInvitation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GroupInvitation")
+            .field("has_group_id", &!self.group_id.is_empty())
+            .field("total_member", &self.total_member)
+            .field("pending_review", &self.pending_review)
+            .finish()
+    }
+}
+
 /// Group join link returned by `/api/group/link/detail` and `/api/group/link/new` (`GroupLink`).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct GroupLink {
@@ -320,6 +347,65 @@ pub fn parse_group_pending_members(data: &JsonObject) -> Vec<GroupPendingMember>
     out
 }
 
+/// Official `loadServerReceivedInvitations` + `isValidInvitation`: rows with a group, an inviter and an expiry
+/// still ahead of `now_ms`. Returns the rows and `hasMore`.
+#[must_use]
+pub fn parse_group_invitations(data: &JsonObject, now_ms: i64) -> (Vec<GroupInvitation>, bool) {
+    let has_more = data
+        .get("hasMore")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || lossless::int64(data.get("hasMore")) == Some(1);
+    let Some(rows) = data.get("invitations").and_then(Value::as_array) else {
+        return (Vec::new(), has_more);
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows.iter().filter_map(Value::as_object) {
+        let (Some(group), Some(inviter)) = (
+            row.get("groupInfo").and_then(Value::as_object),
+            row.get("inviterInfo").and_then(Value::as_object),
+        ) else {
+            continue;
+        };
+        let group_id = clean_group_id(&lossless::string(group.get("groupId")));
+        let expired_ts = lossless::int64(row.get("expiredTs")).unwrap_or(0);
+        if group_id.is_empty() || group_id == "0" || expired_ts <= now_ms {
+            continue;
+        }
+        let inviter_name = ["dName", "zaloName"]
+            .into_iter()
+            .map(|k| lossless::string(inviter.get(k)))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default();
+        out.push(GroupInvitation {
+            group_id,
+            name: lossless::string(group.get("name")),
+            avatar: lossless::string(group.get("avt")),
+            total_member: lossless::int64(group.get("totalMember")).unwrap_or(0),
+            inviter_id: lossless::string(inviter.get("id")),
+            inviter_name,
+            inviter_avatar: lossless::string(inviter.get("avatar")),
+            expired_ts,
+            pending_review: lossless::int64(row.get("type")) == Some(1),
+        });
+    }
+    (out, has_more)
+}
+
+/// `disperseGroup`: `POST group /api/group/disperse` with `{imei, grid}`.
+#[must_use]
+pub fn build_disperse_group_request(group_id: &str, imei: &str) -> Option<CallSpec> {
+    let clean_grid = clean_group_id(group_id);
+    if clean_grid.is_empty() || clean_grid == "0" {
+        return None;
+    }
+    Some(CallSpec {
+        service: "group".to_owned(),
+        path: "/api/group/disperse".to_owned(),
+        payload: json!({ "imei": imei, "grid": clean_grid }),
+    })
+}
+
 /// Port of `GroupLink.from(_:)`: `{link, expiration_date, enabled}`.
 #[must_use]
 pub fn parse_group_link(data: &JsonObject) -> GroupLink {
@@ -442,6 +528,63 @@ impl<T: Transport> ZaloApi<T> {
             return Err(ApiError::Net(NetError::InvalidUrl("leave".to_owned())));
         };
         self.post(ApiRequest::new(spec.service, spec.path).payload(spec.payload))
+            .await
+    }
+
+    /// "Giải tán nhóm" (`disperseGroup`: `POST /api/group/disperse`); owner only.
+    pub async fn disperse_group(&self, group_id: &str) -> Result<JsonObject, ApiError> {
+        let Some(spec) = build_disperse_group_request(group_id, &self.imei()) else {
+            return Err(ApiError::Net(NetError::InvalidUrl("disperse".to_owned())));
+        };
+        self.post(ApiRequest::new(spec.service, spec.path).payload(spec.payload))
+            .await
+    }
+
+    /// "Lời mời vào nhóm" (`getGroupInvitationList`: `GET /api/group/inv-box/list`), one page.
+    pub async fn fetch_group_invitations(
+        &self,
+        page: i64,
+        per_page: i64,
+        now_ms: i64,
+    ) -> Result<(Vec<GroupInvitation>, bool), ApiError> {
+        let payload = json!({
+            "mpage": 1,
+            "page": page,
+            "invPerPage": per_page,
+            "mcount": 10,
+            "lastGroupId": Value::Null,
+            "avatar_size": 160,
+            "member_avatar_size": 160,
+        });
+        let data = self
+            .group_admin_call("/api/group/inv-box/list", payload, false)
+            .await?;
+        Ok(parse_group_invitations(&data, now_ms))
+    }
+
+    /// "Tham gia" on an invitation (`joinGroupByInvitationBox`: `GET /api/group/inv-box/join`).
+    pub async fn join_group_invitation(&self, group_id: &str) -> Result<JsonObject, ApiError> {
+        let payload = json!({ "grid": clean_group_id(group_id), "lang": "vi" });
+        self.group_admin_call("/api/group/inv-box/join", payload, false)
+            .await
+    }
+
+    /// Deletes invitations (`deleteGroupInvitation`: `GET /api/group/inv-box/mdel-inv`); `block` also blocks
+    /// further invitations to those groups.
+    pub async fn delete_group_invitations(
+        &self,
+        group_ids: &[String],
+        block: bool,
+    ) -> Result<JsonObject, ApiError> {
+        let rows: Vec<Value> = group_ids
+            .iter()
+            .map(|g| json!({ "grid": clean_group_id(g) }))
+            .collect();
+        let payload = json!({
+            "invitations": swift_json(&Value::Array(rows)),
+            "block": i64::from(block),
+        });
+        self.group_admin_call("/api/group/inv-box/mdel-inv", payload, false)
             .await
     }
 
@@ -742,6 +885,42 @@ mod tests {
                 "language": "vi",
             })
         );
+    }
+
+    #[test]
+    fn group_invitations_parse_and_disperse_request() {
+        let data = json!({
+            "hasMore": false,
+            "invitations": [
+                {
+                    "groupInfo": { "groupId": "g700", "name": "Lớp A", "avt": "https://a.test/g.jpg", "totalMember": 12 },
+                    "inviterInfo": { "id": "3001", "dName": "An", "zaloName": "an.z", "avatar": "https://a.test/u.jpg" },
+                    "expiredTs": 5000,
+                    "type": 1
+                },
+                {
+                    "groupInfo": { "groupId": "701", "name": "Cũ" },
+                    "inviterInfo": { "id": "3002", "zaloName": "Binh" },
+                    "expiredTs": 900
+                },
+                { "groupInfo": { "groupId": "702" }, "expiredTs": 5000 }
+            ]
+        });
+        let (rows, has_more) = parse_group_invitations(data.as_object().unwrap(), 1000);
+        assert!(!has_more);
+        assert_eq!(rows.len(), 1);
+        let r = &rows[0];
+        assert_eq!(r.group_id, "700");
+        assert_eq!(r.name, "Lớp A");
+        assert_eq!(r.total_member, 12);
+        assert_eq!(r.inviter_id, "3001");
+        assert_eq!(r.inviter_name, "An");
+        assert!(r.pending_review);
+
+        let spec = build_disperse_group_request("g500", "imei-1").unwrap();
+        assert_eq!(spec.path, "/api/group/disperse");
+        assert_eq!(spec.payload, json!({ "imei": "imei-1", "grid": "500" }));
+        assert!(build_disperse_group_request("g0", "imei-1").is_none());
     }
 
     #[test]

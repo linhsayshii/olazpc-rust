@@ -115,6 +115,10 @@ final class ZaloEngine {
     var privacy: [PrivacyKey: Int]?
     /// "Tin nhắn nhanh"; nil until loaded.
     var quickMessages: [QuickMessage]?
+    /// "Lời mời vào nhóm" (Danh bạ); nil until loaded.
+    var groupInvitations: [GroupInvitationRecord]?
+    /// Result text of the latest group-invitation answer (shown by the contacts toast).
+    var groupInvitationNotice: ContactsState.Notice?
     var hasMoreHistory: [String: Bool] = [:] {
         didSet { hasMoreSignal.changed(from: oldValue, to: hasMoreHistory) }
     }

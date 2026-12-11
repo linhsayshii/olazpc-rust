@@ -1,5 +1,5 @@
 //! Small account and chat features ported in beta.9 (ADR-033): "Báo xấu", group notes, GIF, account privacy
-//! and quick messages.
+//! quick messages and "Lời mời vào nhóm" (group invitations, contacts tab).
 //!
 //! They hold no core state. Report, group note and GIF are one request plus an outcome. Privacy and quick
 //! messages keep their list in the Swift view cache, but every new value comes from here: Swift passes the
@@ -11,7 +11,9 @@
 
 use std::collections::BTreeMap;
 
-use olaz_api::{ApiError, GifRow, QuickMessageRow, ZaloApi, gif_data_shape, parse_gif_rows};
+use olaz_api::{
+    ApiError, GifRow, GroupInvitation, QuickMessageRow, ZaloApi, gif_data_shape, parse_gif_rows,
+};
 use olaz_net::Transport;
 
 /// "Báo xấu" succeeded.
@@ -438,6 +440,134 @@ pub async fn delete_quick_message<T: Transport>(
     quick_messages_after_delete(ok, current, id)
 }
 
+/// Official `STR_ERROR_OCCUR`.
+pub const ERROR_OCCUR_TEXT: &str = "Đã có lỗi xảy ra. Vui lòng thử lại";
+/// An invitation was declined (`STR_GROUP_INVITATION_DELETED`).
+pub const GROUP_INVITATION_DELETED_TEXT: &str = "Đã xoá lời mời vào nhóm";
+/// Invitations per page (official `invitation_box.paging_limit`).
+pub const GROUP_INVITATION_PAGE_SIZE: i64 = 12;
+
+/// "Tham gia" outcome (official `acceptInvitation` / `handleJoinInvitationError`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InvitationJoinOutcome {
+    /// Joined: open the group chat.
+    pub ok: bool,
+    /// Card text to show.
+    pub text: Option<String>,
+    /// Drop the invitation from the list.
+    pub remove: bool,
+    /// The request now waits for approval (show "Đã yêu cầu tham gia").
+    pub pending_review: bool,
+}
+
+/// Official `STR_GROUP_INVITATION_JOIN_ERR_<code>`.
+fn join_error_text(code: i64) -> Option<&'static str> {
+    Some(match code {
+        166 => "Bạn đã bị trưởng nhóm chặn tham gia nhóm này",
+        177 => "Bạn đã vượt quá số nhóm cho phép",
+        178 => "Đã là thành viên của nhóm",
+        212 => "Lời mời tham gia nhóm không tồn tại",
+        228 => "Lời mời tham gia nhóm đã hết hạn",
+        240 => "Yêu cầu của bạn đã được gửi đến trưởng/phó nhóm chờ phê duyệt",
+        257 => "Bạn không có quyền tham gia nhóm vào lúc này",
+        259 => "Bạn không có quyền thực hiện thay đổi trong nhóm vào lúc này",
+        _ => return None,
+    })
+}
+
+/// Official `handleJoinInvitationError`: 240 marks the invitation pending, 212 / 178 / 228 drop it, other
+/// known codes only show their text, the rest "Đã có lỗi xảy ra".
+#[must_use]
+pub fn invitation_join_outcome(result: &Result<(), ApiError>) -> InvitationJoinOutcome {
+    let code = match result {
+        Ok(()) => {
+            return InvitationJoinOutcome {
+                ok: true,
+                remove: true,
+                ..Default::default()
+            };
+        }
+        Err(e) => error_code(e),
+    };
+    let text = code
+        .and_then(join_error_text)
+        .unwrap_or(ERROR_OCCUR_TEXT)
+        .to_owned();
+    InvitationJoinOutcome {
+        ok: false,
+        text: Some(text),
+        remove: matches!(code, Some(212 | 178 | 228)),
+        pending_review: code == Some(240),
+    }
+}
+
+/// Official `STR_GROUP_INVITATION_EXPIRED_IN_{D,H,M}`: whole days, else hours, else minutes (at least 1).
+#[must_use]
+pub fn group_invitation_expiry_text(expired_ts: i64, now_ms: i64) -> String {
+    let left = (expired_ts - now_ms).max(0);
+    let (day, hour, minute) = (86_400_000, 3_600_000, 60_000);
+    if left >= day {
+        format!("Hết hạn sau {} ngày", left / day)
+    } else if left >= hour {
+        format!("Hết hạn sau {} giờ", left / hour)
+    } else {
+        format!("Hết hạn sau {} phút", (left / minute).max(1))
+    }
+}
+
+/// Loads the received group invitations; `None` when the call failed (keep what is shown).
+// shortcut: reads only the first page (12, the official page size); add "load more" if users hit that.
+pub async fn load_group_invitations<T: Transport>(
+    api: &ZaloApi<T>,
+    now_ms: i64,
+) -> Option<Vec<GroupInvitation>> {
+    api.fetch_group_invitations(0, GROUP_INVITATION_PAGE_SIZE, now_ms)
+        .await
+        .ok()
+        .map(|(rows, _)| rows)
+}
+
+/// "Tham gia". A `pending_review` invitation is refused locally like the official client (code 240).
+pub async fn join_group_invitation<T: Transport>(
+    api: &ZaloApi<T>,
+    group_id: &str,
+    pending_review: bool,
+) -> InvitationJoinOutcome {
+    if pending_review {
+        return InvitationJoinOutcome {
+            text: join_error_text(240).map(str::to_owned),
+            pending_review: true,
+            ..Default::default()
+        };
+    }
+    let result = api.join_group_invitation(group_id).await.map(|_| ());
+    invitation_join_outcome(&result)
+}
+
+/// "Từ chối"; `block_group` also blocks further invitations to the group.
+pub async fn decline_group_invitation<T: Transport>(
+    api: &ZaloApi<T>,
+    group_id: &str,
+    block_group: bool,
+) -> ActionOutcome {
+    let ok = api
+        .delete_group_invitations(&[group_id.to_owned()], block_group)
+        .await
+        .is_ok();
+    ActionOutcome {
+        ok,
+        text: Some(
+            if ok {
+                GROUP_INVITATION_DELETED_TEXT
+            } else {
+                ERROR_OCCUR_TEXT
+            }
+            .to_owned(),
+        ),
+        log: (!ok).then(|| "group invitation: decline failed".to_owned()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use olaz_net::http::RawResponse;
@@ -453,6 +583,50 @@ mod tests {
             message: "x".to_owned(),
             url: "/x".to_owned(),
         }))
+    }
+
+    #[test]
+    fn group_invitation_join_outcomes_match_official() {
+        let ok = invitation_join_outcome(&Ok(()));
+        assert!(ok.ok && ok.remove && ok.text.is_none());
+
+        let pending = invitation_join_outcome(&Err(session_err(240)));
+        assert!(!pending.ok && pending.pending_review && !pending.remove);
+
+        for code in [212, 178, 228] {
+            let o = invitation_join_outcome(&Err(session_err(code)));
+            assert!(o.remove, "{code}");
+            assert_eq!(o.text.as_deref(), join_error_text(code));
+        }
+        let banned = invitation_join_outcome(&Err(session_err(166)));
+        assert!(!banned.remove);
+        assert_eq!(
+            banned.text.as_deref(),
+            Some("Bạn đã bị trưởng nhóm chặn tham gia nhóm này")
+        );
+        let other = invitation_join_outcome(&Err(session_err(999)));
+        assert_eq!(other.text.as_deref(), Some(ERROR_OCCUR_TEXT));
+    }
+
+    #[test]
+    fn group_invitation_expiry_text_picks_unit() {
+        let now = 1_000_000_000;
+        assert_eq!(
+            group_invitation_expiry_text(now + 3 * 86_400_000 + 5, now),
+            "Hết hạn sau 3 ngày"
+        );
+        assert_eq!(
+            group_invitation_expiry_text(now + 5 * 3_600_000, now),
+            "Hết hạn sau 5 giờ"
+        );
+        assert_eq!(
+            group_invitation_expiry_text(now + 90_000, now),
+            "Hết hạn sau 1 phút"
+        );
+        assert_eq!(
+            group_invitation_expiry_text(now + 10, now),
+            "Hết hạn sau 1 phút"
+        );
     }
 
     fn row(id: &str) -> QuickMessageRow {

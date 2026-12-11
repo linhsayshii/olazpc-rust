@@ -4516,17 +4516,29 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                         drop(guard);
                     });
                 }
-                Effect::LeaveGroupApi { op_id, gid, silent } => {
+                Effect::LeaveGroupApi {
+                    op_id,
+                    gid,
+                    silent,
+                    disperse,
+                } => {
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
-                        let result = api
-                            .leave_group(&gid, silent)
-                            .await
-                            .map(|_| ())
-                            .map_err(|olaz_api::ApiError::Net(n)| SessionFailure::from(n));
-                        sink.send(Input::GroupLeftApi { op_id, gid, result });
+                        let result = if disperse {
+                            api.disperse_group(&gid).await
+                        } else {
+                            api.leave_group(&gid, silent).await
+                        }
+                        .map(|_| ())
+                        .map_err(|olaz_api::ApiError::Net(n)| SessionFailure::from(n));
+                        sink.send(Input::GroupLeftApi {
+                            op_id,
+                            gid,
+                            disperse,
+                            result,
+                        });
                         drop(guard);
                     });
                 }

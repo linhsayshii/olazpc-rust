@@ -1692,7 +1692,10 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     
     func kickGroupMember(groupId: String, memberId: String, nowMs: Int64) async throws  -> GroupBoolResultRecord
     
-    func leaveGroup(groupId: String, silent: Bool) async throws  -> GroupBoolResultRecord
+    /**
+     * Leaves the group, or with `disperse` ("Giải tán nhóm", owner only) dissolves it; either way it is removed here.
+     */
+    func leaveGroup(groupId: String, silent: Bool, disperse: Bool) async throws  -> GroupBoolResultRecord
     
     /**
      * Fetches per-conversation auto-delete TTLs from Zalo and awaits the mirror update.
@@ -2358,9 +2361,24 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func createGroupNote(groupId: String, text: String, pin: Bool) async throws  -> GroupNoteOutcomeRecord
     
     /**
+     * "Từ chối" a group invitation; `blockGroup` also blocks further invitations to it.
+     */
+    func declineGroupInvitation(groupId: String, blockGroup: Bool) async throws  -> FeatureActionRecord
+    
+    /**
      * Deletes a quick message; the item drops out of the returned list only when the server accepted.
      */
     func deleteQuickMessage(current: [QuickMessageRecord]?, id: String) async throws  -> [QuickMessageRecord]?
+    
+    /**
+     * "Tham gia" on a group invitation (`groupId` raw or `g`-prefixed).
+     */
+    func joinGroupInvitation(groupId: String, pendingReview: Bool) async throws  -> GroupInvitationJoinRecord
+    
+    /**
+     * Received group invitations; `None` when the call failed (keep what is shown).
+     */
+    func loadGroupInvitations(nowMs: Int64) async throws  -> [GroupInvitationRecord]?
     
     /**
      * Loads my name / gender / birthday for "Cập nhật thông tin" (`None` when `me-v2` failed).
@@ -3630,12 +3648,15 @@ open func kickGroupMember(groupId: String, memberId: String, nowMs: Int64)async 
         )
 }
     
-open func leaveGroup(groupId: String, silent: Bool)async throws  -> GroupBoolResultRecord  {
+    /**
+     * Leaves the group, or with `disperse` ("Giải tán nhóm", owner only) dissolves it; either way it is removed here.
+     */
+open func leaveGroup(groupId: String, silent: Bool, disperse: Bool)async throws  -> GroupBoolResultRecord  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_coreengine_leave_group(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId),FfiConverterBool.lower(silent)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId),FfiConverterBool.lower(silent),FfiConverterBool.lower(disperse)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -6198,6 +6219,25 @@ open func createGroupNote(groupId: String, text: String, pin: Bool)async throws 
 }
     
     /**
+     * "Từ chối" a group invitation; `blockGroup` also blocks further invitations to it.
+     */
+open func declineGroupInvitation(groupId: String, blockGroup: Bool)async throws  -> FeatureActionRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_decline_group_invitation(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId),FfiConverterBool.lower(blockGroup)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFeatureActionRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Deletes a quick message; the item drops out of the returned list only when the server accepted.
      */
 open func deleteQuickMessage(current: [QuickMessageRecord]?, id: String)async throws  -> [QuickMessageRecord]?  {
@@ -6212,6 +6252,44 @@ open func deleteQuickMessage(current: [QuickMessageRecord]?, id: String)async th
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterOptionSequenceTypeQuickMessageRecord.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Tham gia" on a group invitation (`groupId` raw or `g`-prefixed).
+     */
+open func joinGroupInvitation(groupId: String, pendingReview: Bool)async throws  -> GroupInvitationJoinRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_join_group_invitation(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(groupId),FfiConverterBool.lower(pendingReview)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeGroupInvitationJoinRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Received group invitations; `None` when the call failed (keep what is shown).
+     */
+open func loadGroupInvitations(nowMs: Int64)async throws  -> [GroupInvitationRecord]?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_load_group_invitations(
+                        self.uniffiCloneHandle(),FfiConverterInt64.lower(nowMs)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionSequenceTypeGroupInvitationRecord.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -21356,6 +21434,192 @@ public func FfiConverterTypeGroupIdentityRecord_lift(_ buf: RustBuffer) throws -
 #endif
 public func FfiConverterTypeGroupIdentityRecord_lower(_ value: GroupIdentityRecord) -> RustBuffer {
     return FfiConverterTypeGroupIdentityRecord.lower(value)
+}
+
+
+/**
+ * Outcome of "Tham gia" on a group invitation.
+ */
+public struct GroupInvitationJoinRecord: Equatable, Hashable {
+    /**
+     * Joined: open the group chat.
+     */
+    public var ok: Bool
+    public var text: String?
+    /**
+     * Drop the invitation from the list.
+     */
+    public var remove: Bool
+    /**
+     * Now waits for approval.
+     */
+    public var pendingReview: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Joined: open the group chat.
+         */ok: Bool, text: String?, 
+        /**
+         * Drop the invitation from the list.
+         */remove: Bool, 
+        /**
+         * Now waits for approval.
+         */pendingReview: Bool) {
+        self.ok = ok
+        self.text = text
+        self.remove = remove
+        self.pendingReview = pendingReview
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GroupInvitationJoinRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGroupInvitationJoinRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GroupInvitationJoinRecord {
+        return
+            try GroupInvitationJoinRecord(
+                ok: FfiConverterBool.read(from: &buf), 
+                text: FfiConverterOptionString.read(from: &buf), 
+                remove: FfiConverterBool.read(from: &buf), 
+                pendingReview: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GroupInvitationJoinRecord, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.ok, into: &buf)
+        FfiConverterOptionString.write(value.text, into: &buf)
+        FfiConverterBool.write(value.remove, into: &buf)
+        FfiConverterBool.write(value.pendingReview, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupInvitationJoinRecord_lift(_ buf: RustBuffer) throws -> GroupInvitationJoinRecord {
+    return try FfiConverterTypeGroupInvitationJoinRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupInvitationJoinRecord_lower(_ value: GroupInvitationJoinRecord) -> RustBuffer {
+    return FfiConverterTypeGroupInvitationJoinRecord.lower(value)
+}
+
+
+/**
+ * One "Lời mời vào nhóm".
+ */
+public struct GroupInvitationRecord: Equatable, Hashable {
+    /**
+     * Raw group id (no `g` prefix).
+     */
+    public var groupId: String
+    public var name: String
+    public var avatar: String
+    public var totalMember: Int64
+    public var inviterId: String
+    public var inviterName: String
+    public var inviterAvatar: String
+    /**
+     * Expiry in ms.
+     */
+    public var expiredTs: Int64
+    /**
+     * Already asked to join; waits for the owner / deputies.
+     */
+    public var pendingReview: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Raw group id (no `g` prefix).
+         */groupId: String, name: String, avatar: String, totalMember: Int64, inviterId: String, inviterName: String, inviterAvatar: String, 
+        /**
+         * Expiry in ms.
+         */expiredTs: Int64, 
+        /**
+         * Already asked to join; waits for the owner / deputies.
+         */pendingReview: Bool) {
+        self.groupId = groupId
+        self.name = name
+        self.avatar = avatar
+        self.totalMember = totalMember
+        self.inviterId = inviterId
+        self.inviterName = inviterName
+        self.inviterAvatar = inviterAvatar
+        self.expiredTs = expiredTs
+        self.pendingReview = pendingReview
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GroupInvitationRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGroupInvitationRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GroupInvitationRecord {
+        return
+            try GroupInvitationRecord(
+                groupId: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                avatar: FfiConverterString.read(from: &buf), 
+                totalMember: FfiConverterInt64.read(from: &buf), 
+                inviterId: FfiConverterString.read(from: &buf), 
+                inviterName: FfiConverterString.read(from: &buf), 
+                inviterAvatar: FfiConverterString.read(from: &buf), 
+                expiredTs: FfiConverterInt64.read(from: &buf), 
+                pendingReview: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GroupInvitationRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.groupId, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.avatar, into: &buf)
+        FfiConverterInt64.write(value.totalMember, into: &buf)
+        FfiConverterString.write(value.inviterId, into: &buf)
+        FfiConverterString.write(value.inviterName, into: &buf)
+        FfiConverterString.write(value.inviterAvatar, into: &buf)
+        FfiConverterInt64.write(value.expiredTs, into: &buf)
+        FfiConverterBool.write(value.pendingReview, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupInvitationRecord_lift(_ buf: RustBuffer) throws -> GroupInvitationRecord {
+    return try FfiConverterTypeGroupInvitationRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupInvitationRecord_lower(_ value: GroupInvitationRecord) -> RustBuffer {
+    return FfiConverterTypeGroupInvitationRecord.lower(value)
 }
 
 
@@ -38275,6 +38539,30 @@ fileprivate struct FfiConverterOptionSequenceTypeDownloadedFilePathEntryRecord: 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionSequenceTypeGroupInvitationRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [GroupInvitationRecord]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeGroupInvitationRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeGroupInvitationRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionSequenceTypeGroupPendingMemberRecord: FfiConverterRustBuffer {
     typealias SwiftType = [GroupPendingMemberRecord]?
 
@@ -39134,6 +39422,31 @@ fileprivate struct FfiConverterSequenceTypeGroupIdentityRecord: FfiConverterRust
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeGroupIdentityRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeGroupInvitationRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [GroupInvitationRecord]
+
+    public static func write(_ value: [GroupInvitationRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeGroupInvitationRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [GroupInvitationRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [GroupInvitationRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeGroupInvitationRecord.read(from: &buf))
         }
         return seq
     }
@@ -40661,6 +40974,18 @@ public func inflate(data: Data)throws  -> Data  {
 })
 }
 /**
+ * "Hết hạn sau N ngày / giờ / phút" for an invitation.
+ */
+public func groupInvitationExpiryText(expiredTs: Int64, nowMs: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_group_invitation_expiry_text(
+        FfiConverterInt64.lower(expiredTs),
+        FfiConverterInt64.lower(nowMs),uniffiCallStatus
+    )
+})
+}
+/**
  * Pure helper: formats a group control event into its official Vietnamese system line.
  */
 public func groupEventNoticeFfi(act: String, dataJson: String, myUid: String, resolvedNames: [StringPairEntry]) -> String?  {
@@ -41376,6 +41701,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_inflate() != 10643) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_func_group_invitation_expiry_text() != 4956) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_func_group_event_notice_ffi() != 50999) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -41892,7 +42220,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_kick_group_member() != 64412) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_leave_group() != 41556) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_leave_group() != 12981) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_load_auto_delete() != 38688) {
@@ -42423,7 +42751,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_create_group_note() != 58897) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_decline_group_invitation() != 58798) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_delete_quick_message() != 42739) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_join_group_invitation() != 12802) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_load_group_invitations() != 25348) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_load_my_profile() != 56697) {

@@ -1820,6 +1820,7 @@ pub enum Effect {
         op_id: Option<u64>,
         gid: String,
         silent: bool,
+        disperse: bool,
     },
     FetchGroupDetailApi {
         gid: String,
@@ -2690,10 +2691,16 @@ impl fmt::Debug for Effect {
                 .debug_struct("KickGroupMemberApi")
                 .field("op_id", op_id)
                 .finish(),
-            Self::LeaveGroupApi { op_id, silent, .. } => f
+            Self::LeaveGroupApi {
+                op_id,
+                silent,
+                disperse,
+                ..
+            } => f
                 .debug_struct("LeaveGroupApi")
                 .field("op_id", op_id)
                 .field("silent", silent)
+                .field("disperse", disperse)
                 .finish(),
             Self::FetchGroupDetailApi { purpose, .. } => f
                 .debug_struct("FetchGroupDetailApi")

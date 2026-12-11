@@ -214,6 +214,13 @@ private struct ContentColumn: View {
                         }
                     }
                 }
+                if destination == .groupInvitations {
+                    ToolbarItem {
+                        Button("Tải lại", systemImage: "arrow.clockwise") {
+                            Task { await engine.loadGroupInvitations() }
+                        }
+                    }
+                }
                 if destination == .groups {
                     ToolbarItem {
                         Button("Tạo nhóm", systemImage: "person.2.badge.plus") { shell.composeGroup() }
@@ -272,6 +279,9 @@ private struct ContentColumn: View {
 
         case .requests:
             return ("Lời mời kết bạn", "\(engine.contacts.pendingRequestCount) lời mời đang chờ")
+
+        case .groupInvitations:
+            return ("Lời mời vào nhóm", "\(engine.groupInvitations?.count ?? 0) lời mời")
 
         case .addFriend:
             return ("Thêm bạn", "")

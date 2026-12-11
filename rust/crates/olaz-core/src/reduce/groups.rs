@@ -756,12 +756,22 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
             }
         },
 
-        Input::GroupLeftApi { op_id, gid, result } => match result {
+        Input::GroupLeftApi {
+            op_id,
+            gid,
+            disperse,
+            result,
+        } => match result {
             Err(failure) => {
                 let desc = format_session_failure_localized(&failure);
+                let (what, text) = if disperse {
+                    ("disperse", "Không thể giải tán nhóm.")
+                } else {
+                    ("leave", "Không thể rời nhóm.")
+                };
                 out.effects
-                    .push(Effect::EngineLog(format!("leave group failed: {desc}")));
-                show_toast(state, ToastKind::Failure, "Không thể rời nhóm.", out);
+                    .push(Effect::EngineLog(format!("{what} group failed: {desc}")));
+                show_toast(state, ToastKind::Failure, text, out);
                 complete_op(out, op_id, OpResult::Bool(false), false);
             }
             Ok(()) => {
@@ -1142,15 +1152,23 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             });
         }
 
-        Command::LeaveGroup { group_id, silent } => {
+        Command::LeaveGroup {
+            group_id,
+            silent,
+            disperse,
+        } => {
             let gid = group_conv_id(&group_id);
             let clean_grid = clean_group_id(&group_id);
             if gid.is_empty() || clean_grid.is_empty() || clean_grid == "0" {
                 complete_op(out, op_id, OpResult::Bool(false), false);
                 return;
             }
-            out.effects
-                .push(Effect::LeaveGroupApi { op_id, gid, silent });
+            out.effects.push(Effect::LeaveGroupApi {
+                op_id,
+                gid,
+                silent,
+                disperse,
+            });
         }
 
         Command::RefreshGroupMetadata { group_id, now_ms } => {
@@ -1620,6 +1638,7 @@ mod tests {
             Input::GroupLeftApi {
                 op_id: Some(5),
                 gid: "g500881".to_owned(),
+                disperse: false,
                 result: Ok(()),
             },
         );
@@ -1627,6 +1646,38 @@ mod tests {
         assert!(!state.pins.raw_topics.contains_key("g500881"));
         assert!(state.pins.raw_topics.contains_key("g500882"));
         assert!(out.dirty.contains(&DirtyKey::Pins));
+    }
+
+    #[test]
+    fn disperse_group_calls_disperse_and_reports_its_own_failure() {
+        let mut state = state_with_profile("2001001");
+        let out = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 7,
+                cmd: Command::LeaveGroup {
+                    group_id: "500881".to_owned(),
+                    silent: false,
+                    disperse: true,
+                },
+            },
+        );
+        assert!(out.effects.iter().any(|e| matches!(
+            e,
+            Effect::LeaveGroupApi { gid, disperse: true, .. } if gid == "g500881"
+        )));
+        let out = reduce(
+            &mut state,
+            Input::GroupLeftApi {
+                op_id: Some(7),
+                gid: "g500881".to_owned(),
+                disperse: true,
+                result: Err(crate::input::SessionFailure::Cancelled),
+            },
+        );
+        assert!(out.effects.iter().any(
+            |e| matches!(e, Effect::EngineLog(line) if line.starts_with("disperse group failed"))
+        ));
     }
 
     fn saved_message_ids(out: &ReduceOutput) -> Vec<String> {

@@ -6675,16 +6675,22 @@ impl CoreEngine {
         .await
     }
 
+    /// Leaves the group, or with `disperse` ("Giải tán nhóm", owner only) dissolves it; either way it is removed here.
     pub async fn leave_group(
         &self,
         group_id: String,
         silent: bool,
+        disperse: bool,
     ) -> Result<GroupBoolResultRecord, CoreError> {
         let handle = Arc::clone(&self.handle);
         let runner = Arc::clone(&self.runner);
         run(async move {
             let ok = handle
-                .request_bool(Command::LeaveGroup { group_id, silent })
+                .request_bool(Command::LeaveGroup {
+                    group_id,
+                    silent,
+                    disperse,
+                })
                 .await;
             runner.flush_host().await;
             runner.flush_store().await;

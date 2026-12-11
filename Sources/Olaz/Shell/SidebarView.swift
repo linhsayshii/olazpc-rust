@@ -115,6 +115,9 @@ struct SidebarView: View {
             Label("Lời mời kết bạn", systemImage: "person.badge.plus")
                 .badge(engine.contacts.pendingRequestCount)
                 .tag(SidebarDestination.requests)
+            Label("Lời mời vào nhóm", systemImage: "envelope.open")
+                .badge(engine.groupInvitations?.count ?? 0)
+                .tag(SidebarDestination.groupInvitations)
         }
     }
 
