@@ -453,6 +453,33 @@ ORDER BY conv_id ASC, ts_ms ASC, id ASC;"
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// "Nhắc bạn" (official mention tab): newest incoming messages that @mention `my_uid` or the whole group
+    /// ("@All"), or were sent as important / urgent. `limit` is clamped to 1...500.
+    pub fn mentioned_messages(&self, my_uid: &str, limit: i64) -> Result<Vec<StoredMessage>> {
+        if my_uid.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        // The `instr` checks skip the JSON work for the many rows without mentions or urgency.
+        let mut stmt = self.db()?.prepare_cached(&format!(
+            "SELECT {MESSAGE_COLS}
+FROM messages
+WHERE is_mine = 0 AND kind_tag != 'recalled'
+  AND (instr(raw_json, '\"isAll\"') > 0 OR instr(raw_json, '\"urgency\"') > 0)
+  AND json_valid(raw_json)
+  AND (COALESCE(json_extract(raw_json, '$.urgency'), 0) > 0
+       OR EXISTS (SELECT 1 FROM json_each(raw_json, '$.mentions') j
+                  WHERE json_extract(j.value, '$.uid') = ?1
+                     OR json_extract(j.value, '$.isAll') IN (1, 'true')))
+ORDER BY ts_ms DESC, id DESC
+LIMIT ?2;"
+        ))?;
+        let rows = stmt.query_map(
+            rusqlite::params![my_uid.trim(), limit.clamp(1, 500)],
+            read_stored_message,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// Case-insensitive (via shared `fold_search_text` / `olaz_contains`) search in one
     /// conversation, newest first. Skips recalled and E2EE-locked rows; searches `raw_json`
     /// caption/title/detail/reminderTitle/etc.

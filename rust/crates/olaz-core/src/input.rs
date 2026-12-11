@@ -460,6 +460,11 @@ pub enum Command {
         keys: Vec<String>,
         persist: bool,
     },
+    /// Merges a `getStatusMsg` answer: `(uid, seen msg id, received msg id)` per member.
+    ApplyMessageStatus {
+        conv_id: String,
+        entries: Vec<(String, i64, i64)>,
+    },
     // U16
     SetNotificationsEnabled {
         enabled: bool,
@@ -1273,6 +1278,10 @@ impl fmt::Debug for Command {
             Self::PruneExpiredMessages { now_ms, .. } => f
                 .debug_struct("PruneExpiredMessages")
                 .field("now_ms", now_ms)
+                .finish(),
+            Self::ApplyMessageStatus { entries, .. } => f
+                .debug_struct("ApplyMessageStatus")
+                .field("count", &entries.len())
                 .finish(),
             Self::RecordSeenReactionKeys { keys, persist } => f
                 .debug_struct("RecordSeenReactionKeys")

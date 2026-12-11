@@ -42,9 +42,8 @@ struct ChatView: View {
 
     // The body reads nothing of `engine.messages` / `engine.typing`: those change for every conversation, and re-running this
     // body rebuilds the whole toolbar. The parts that show messages observe them in their own views below.
-    var body: some View {
-        @Bindable var shell = shell
-        let _ = ChatFrameBodyCounter.chatView += 1
+    // Its own property: one more modifier in `body` and CI's compiler gives up type-checking it.
+    private var messagesPane: some View {
         ChatMessagesPane(
             conversation: conversation,
             sendTick: sendTick,
@@ -53,6 +52,13 @@ struct ChatView: View {
             onReply: reply
         )
         .onChange(of: CardActionCenter.shared.quoteJump) { _, request in jumpToQuoted(request) }
+        .onChange(of: shell.messageJump?.id, initial: true) { _, _ in takeMessageJump() }
+    }
+
+    var body: some View {
+        @Bindable var shell = shell
+        let _ = ChatFrameBodyCounter.chatView += 1
+        messagesPane
         .background {
             ChatWallpaperBackground()
             Button("") { openSearch() }
@@ -436,6 +442,18 @@ struct ChatView: View {
             jumpTarget = target
             try? await Task.sleep(for: .seconds(1.6))
             if !searchOpen, gen == jumpGeneration, highlightedMessageId == target { highlightedMessageId = nil }
+        }
+    }
+
+    /// A message picked in "Nhắc bạn": after the switch to its chat has reset this view, scroll there and flash it.
+    private func takeMessageJump() {
+        guard let message = shell.messageJump, message.conversationId == id else { return }
+        shell.messageJump = nil
+        Task { @MainActor in
+            await Task.yield()
+            jumpToSearchMatch(message)
+            try? await Task.sleep(for: .seconds(1.6))
+            if !searchOpen, highlightedMessageId == message.id { highlightedMessageId = nil }
         }
     }
 

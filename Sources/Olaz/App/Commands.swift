@@ -11,7 +11,7 @@ struct OlazCommands: Commands {
     private var isReady: Bool { engine.phase == .ready && !setupPending && engine.transfer == nil }
 
     /// A conversation is open in a conversation-list destination (inspector, Hội thoại menu).
-    private var hasConversation: Bool { isReady && shell.destination.isConversationList && shell.selection != nil }
+    private var hasConversation: Bool { isReady && shell.destination.showsChat && shell.selection != nil }
 
     var body: some Commands {
         // No "New Window"; the File menu carries the quick switcher instead.
@@ -47,6 +47,7 @@ struct OlazCommands: Commands {
             }
             destination(ConversationTypeFilter.unread.title, .unread, key: "3")
             destination("Người lạ", .strangers, key: "4")
+            destination("Nhắc bạn", .mentions, key: "7")
             Divider()
             destination("Danh bạ", .friends, key: "5")
             destination("zCloud", .zcloud, key: "6")
@@ -89,7 +90,7 @@ private struct ConversationCommandItems: View {
 
     var body: some View {
         // A hidden chat that is still locked is not open, so nothing in this menu may act on it.
-        let id = isReady && shell.destination.isConversationList ? shell.selection.flatMap { engine.isConversationLocked($0) ? nil : $0 } : nil
+        let id = isReady && shell.destination.showsChat ? shell.selection.flatMap { engine.isConversationLocked($0) ? nil : $0 } : nil
         let plan = id.flatMap(plan(for:))
 
         Button("Trả lời tin nhắn cuối") { shell.replyToLatest() }

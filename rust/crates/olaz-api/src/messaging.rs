@@ -525,6 +525,29 @@ impl<T: Transport> ZaloApi<T> {
             .await;
     }
 
+    /// Who has received / seen messages in `conv_id` (official `getStatusMsg`): the newest message id each
+    /// member has seen and has received. Groups ask for `member_ids`; a 1-1 chat asks for the peer only.
+    pub async fn fetch_message_status(
+        &self,
+        conv_id: &str,
+        member_ids: &[String],
+    ) -> Result<Vec<MessageStatusEntry>, ApiError> {
+        let (is_group, clean_id) = conv_target(conv_id);
+        if clean_id.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (service, path, data) = if is_group {
+            ("group", "/api/group/getStatusMsg", json!([{"tId": clean_id, "ids": member_ids}]))
+        } else {
+            ("chat", "/api/message/getStatusMsg", json!([{"tId": clean_id}]))
+        };
+        let payload = json!({"param": swift_json(&json!({"data": data}))});
+        let resp = self
+            .post(ApiRequest::new(service, path).payload(payload))
+            .await?;
+        Ok(parse_message_status(&Value::Object(resp)))
+    }
+
     /// Swift `sendReactionAPI`; returns the client id used.
     #[allow(clippy::too_many_arguments)]
     pub async fn send_reaction(
@@ -649,4 +672,41 @@ impl<T: Transport> ZaloApi<T> {
             ts_ms: self.now_ms(),
         })
     }
+}
+
+/// One member's read state from `getStatusMsg`: the newest message id seen and received (0 = none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageStatusEntry {
+    pub uid: String,
+    pub seen: i64,
+    pub deliver: i64,
+}
+
+/// Finds `statusInfos: [{ids: [{id, seen, deliver}]}]` in a `getStatusMsg` response. The official client
+/// parses `data` as a JSON string; an object is accepted as well.
+pub fn parse_message_status(resp: &Value) -> Vec<MessageStatusEntry> {
+    let mut cur = resp.clone();
+    for _ in 0..4 {
+        if let Some(infos) = cur.get("statusInfos").and_then(Value::as_array) {
+            return infos
+                .iter()
+                .filter_map(|info| info.get("ids").and_then(Value::as_array))
+                .flatten()
+                .filter_map(|row| {
+                    let uid = strip_user_prefix(&string(row.get("id")));
+                    (!uid.is_empty() && uid != "0").then(|| MessageStatusEntry {
+                        uid,
+                        seen: olaz_json::int64(row.get("seen")).unwrap_or(0),
+                        deliver: olaz_json::int64(row.get("deliver")).unwrap_or(0),
+                    })
+                })
+                .collect();
+        }
+        cur = match cur.get("data") {
+            Some(Value::String(s)) => olaz_json::parse_any(s.as_bytes()).unwrap_or(Value::Null),
+            Some(v) => v.clone(),
+            None => return Vec::new(),
+        };
+    }
+    Vec::new()
 }

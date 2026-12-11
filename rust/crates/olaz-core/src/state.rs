@@ -59,6 +59,8 @@ pub struct CoreState {
     pub composer: ComposerState,
     // U15
     pub media: MediaState,
+    /// "Đã nhận" / "Đã xem" marks per conversation member.
+    pub read_receipts: crate::read_receipts::ReadReceipts,
 }
 
 impl CoreState {

@@ -50,6 +50,8 @@ pub enum DirtyKey {
     Groups,
     // U5
     Typing,
+    /// "Đã nhận" / "Đã xem" marks (`CoreState::read_receipts`).
+    ReadReceipts,
     // U8
     ForwardRequest,
     ForwardClearSelection,
@@ -123,6 +125,7 @@ pub struct CoreChanges {
     pub groups: Option<GroupsState>,
     // U5
     pub typing: Option<BTreeMap<String, TypingStatus>>,
+    pub read_receipts: Option<crate::read_receipts::ReadReceipts>,
     // U8
     /// Outer `Some(...)` means the forward request changed; inner `None` means cleared.
     pub forward_request: Option<Option<ForwardRequest>>,
@@ -210,6 +213,7 @@ struct DirtyBuffer {
     groups: Option<GroupsState>,
     // U5
     typing: Option<BTreeMap<String, TypingStatus>>,
+    read_receipts: Option<crate::read_receipts::ReadReceipts>,
     // U8
     forward_request: Option<Option<ForwardRequest>>,
     clear_selection: bool,
@@ -252,6 +256,7 @@ impl DirtyBuffer {
             || self.contacts.is_some()
             || self.groups.is_some()
             || self.typing.is_some()
+            || self.read_receipts.is_some()
             || self.forward_request.is_some()
             || self.clear_selection
             || self.delete_undo.is_some()
@@ -390,6 +395,9 @@ impl ChangeHub {
                 // U5
                 DirtyKey::Typing => {
                     buf.typing = Some(state.typing.active.clone());
+                }
+                DirtyKey::ReadReceipts => {
+                    buf.read_receipts = Some(state.read_receipts.clone());
                 }
                 // U8
                 DirtyKey::ForwardRequest => {
@@ -538,6 +546,7 @@ impl ChangeHub {
                             groups: None,
                             // U5
                             typing: None,
+                            read_receipts: None,
                             // U8
                             forward_request: None,
                             clear_selection: false,
@@ -623,6 +632,7 @@ impl ChangeHub {
                         groups: buf.groups.take(),
                         // U5
                         typing: buf.typing.take(),
+                        read_receipts: buf.read_receipts.take(),
                         // U8
                         forward_request: buf.forward_request.take(),
                         clear_selection: std::mem::take(&mut buf.clear_selection),

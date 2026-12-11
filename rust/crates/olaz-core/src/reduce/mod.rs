@@ -200,6 +200,10 @@ pub fn reduce(state: &mut CoreState, input: Input) -> ReduceOutput {
         | Input::LoginCompleted { .. }
         | Input::ServerSettingsReceived { .. } => session::reduce_session(state, input, &mut out),
 
+        Input::Command(Command::ApplyMessageStatus { conv_id, entries }) => {
+            crate::read_receipts::apply_fetched_receipts(state, &conv_id, &entries, &mut out);
+        }
+
         Input::Command(Command::DrainChatPolling { .. })
         | Input::DrainRequested { .. }
         | Input::WsEvent { .. }

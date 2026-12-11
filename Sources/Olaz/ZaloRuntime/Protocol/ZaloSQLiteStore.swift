@@ -817,6 +817,12 @@ actor ZaloSQLiteStore {
         catch { throw RustCore.mapError(error) }
     }
 
+    /// "Nhắc bạn": newest incoming messages that mention `myUid` or "@All", or were sent as important / urgent.
+    func mentionedMessages(myUid: String, limit: Int = 200) async throws -> [ChatMessage] {
+        do { return Self.decoded(try await core.mentionedMessagesChat(myUid: myUid, limit: Int64(limit))).map(\.message) }
+        catch { throw RustCore.mapError(error) }
+    }
+
     /// `message(convId:idOrClientId:)` decoded to a `ChatMessage` (nil when missing or undecodable).
     func decodedMessage(convId: String, idOrClientId: String) async throws -> DecodedMessageRow? {
         do {

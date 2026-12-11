@@ -1290,6 +1290,7 @@ fn ingest_wire_batch_with_now(
     );
     // After the messages, so a message read on the phone in this same batch does not count.
     conversations::apply_remote_clear_unreads(state, root, out);
+    crate::read_receipts::apply_batch_receipts(state, root, out);
     applied
 }
 

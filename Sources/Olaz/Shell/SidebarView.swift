@@ -62,6 +62,8 @@ struct SidebarView: View {
             Label("Người lạ", systemImage: "person.crop.circle.badge.questionmark")
                 .badge(counts.strangers)
                 .tag(SidebarDestination.strangers)
+            Label("Nhắc bạn", systemImage: "bell")
+                .tag(SidebarDestination.mentions)
             if engine.conversationActions.hiddenEnabled {
                 HStack {
                     Label("Trò chuyện ẩn", systemImage: "eye.slash")

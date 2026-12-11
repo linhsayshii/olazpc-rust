@@ -18,6 +18,8 @@ enum SidebarDestination: Hashable {
     case label(String)
     /// "Cloud của tôi": the self conversation, opened in the inbox list.
     case myCloud
+    /// Official "Nhắc bạn" tab: messages that @mention you or the group, or are important / urgent.
+    case mentions
     case zcloud
     case friends, groups, requests, groupInvitations, addFriend
 
@@ -25,9 +27,12 @@ enum SidebarDestination: Hashable {
     var isConversationList: Bool {
         switch self {
         case .inbox, .other, .unread, .strangers, .hidden, .label, .myCloud: true
-        case .zcloud, .friends, .groups, .requests, .groupInvitations, .addFriend: false
+        case .mentions, .zcloud, .friends, .groups, .requests, .groupInvitations, .addFriend: false
         }
     }
+
+    /// Destinations whose detail column is a chat (the conversation lists and "Nhắc bạn").
+    var showsChat: Bool { isConversationList || self == .mentions }
 
     /// The sidebar row this destination belongs to: a label filter is a view of the inbox.
     var sidebarRow: SidebarDestination {
@@ -57,7 +62,7 @@ enum SidebarDestination: Hashable {
         case .other: (.other, [])
         case .unread: (.unread, [])
         case .label(let id): (defaultTab, [id])
-        case .strangers, .hidden, .zcloud, .friends, .groups, .requests, .groupInvitations, .addFriend: nil
+        case .strangers, .hidden, .mentions, .zcloud, .friends, .groups, .requests, .groupInvitations, .addFriend: nil
         }
     }
 }
@@ -79,6 +84,8 @@ final class ShellModel {
     var destination: SidebarDestination = .inbox
     /// The conversation shown in the detail column (conversation-list destinations).
     var selection: String?
+    /// A message the open chat should scroll to and flash (picked in "Nhắc bạn"); the chat clears it.
+    var messageJump: ChatMessage?
     var columns: NavigationSplitViewVisibility = .all
     /// Conversation info inspector (⌥⌘I).
     var showInspector = false

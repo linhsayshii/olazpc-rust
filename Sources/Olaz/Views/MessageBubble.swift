@@ -408,21 +408,32 @@ struct MessageRow: View {
     }
 
     private var statusLine: some View {
-        HStack(spacing: 4) {
+        // Only this row reads the read receipts: a mark arriving re-renders the status line, not the chat.
+        let read = message.status == .sent || message.status == .delivered || message.status == .seen
+            ? engine.readState(of: message, isGroup: isGroup) : ReadState()
+        return HStack(spacing: 4) {
             if message.isE2EE {
                 Image(systemName: "lock.fill").font(.system(size: 8.5)).help("Mã hóa đầu cuối")
             }
-            Text(statusText).foregroundStyle(message.status == .failed && !isCancelledUpload ? Color.red : Color.secondary)
+            if read.showsMembers && !read.seenBy.isEmpty {
+                SeenByAvatars(read: read)
+            } else {
+                Text(statusText(read.status)).foregroundStyle(message.status == .failed && !isCancelledUpload ? Color.red : Color.secondary)
+            }
         }
         .font(.system(size: 10.5))
         .foregroundStyle(.tertiary)
         .legibleOnWallpaper(hasWallpaper)
         .padding(.horizontal, 4)
         .padding(.top, 1)
+        .task(id: message.id) {
+            guard Int64(message.id) != nil else { return }
+            await engine.refreshReadReceipts(convId: message.conversationId, lastMessageId: message.id)
+        }
     }
 
-    private var statusText: String {
-        switch message.status {
+    private func statusText(_ read: ChatMessage.Status?) -> String {
+        switch read ?? message.status {
         case .sending: "Đang gửi"
         case .sent: "Đã gửi"
         case .delivered: "Đã nhận"

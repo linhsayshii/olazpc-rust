@@ -48,7 +48,7 @@ struct MainShellView: View {
             EngineLog.shared.write("shell destination \(destination.logName)")
             applyOfficialFilter(destination)
             // Leaving the conversation lists hides the inspector without triggering a simultaneous live-resize teardown on `NSOutlineView`.
-            if !destination.isConversationList { shell.hideInspector() }
+            if !destination.showsChat { shell.hideInspector() }
         }
         .onChange(of: engine.conversationExtras.loaded) { _, _ in applyOfficialFilter(shell.destination) }
         // A label deleted here or on another device takes its list with it.
@@ -185,6 +185,7 @@ private struct ContentColumn: View {
         let destination = shell.destination
         let isConv = destination.isConversationList
         let isCloud = destination == .zcloud
+        let isMentions = destination == .mentions
         let isContacts = destination.isContacts
         let header = columnHeader
 
@@ -193,6 +194,10 @@ private struct ContentColumn: View {
                 .opacity(isConv ? 1 : 0)
                 .allowsHitTesting(isConv)
                 .accessibilityHidden(!isConv)
+            MentionListColumn()
+                .opacity(isMentions ? 1 : 0)
+                .allowsHitTesting(isMentions)
+                .accessibilityHidden(!isMentions)
             CloudListColumn()
                 .opacity(isCloud ? 1 : 0)
                 .allowsHitTesting(isCloud)
@@ -267,6 +272,9 @@ private struct ContentColumn: View {
             let status = unread > 0 ? "\(unread) cuộc trò chuyện chưa đọc" : "Đã đọc hết"
             return (title, activeLabel.map { "\($0.name) · \(status)" } ?? status)
 
+        case .mentions:
+            return ("Nhắc bạn", "")
+
         case .zcloud:
             let sub = engine.cloud.plan.map { "\(CloudFormat.size($0.usage + $0.family)) / \(CloudFormat.size($0.quota))" } ?? ""
             return ("zCloud", sub)
@@ -296,7 +304,7 @@ private struct DetailColumn: View {
     var body: some View {
         let destination = shell.destination
         Group {
-            if destination.isConversationList {
+            if destination.showsChat {
                 ConversationDetail(conversationId: shell.selection)
             } else if destination == .zcloud {
                 CloudDetailColumn()
@@ -313,7 +321,7 @@ private struct InspectorColumn: View {
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        if shell.destination.isConversationList, engine.conversationActions.hiddenKnown,
+        if shell.destination.showsChat, engine.conversationActions.hiddenKnown,
            let conversation = ConversationDetail.summary(for: shell.selection, engine: engine),
            !engine.isConversationLocked(conversation.id) {
             // Like the chat frame: the inspector shows nothing of the preview or the unread count.

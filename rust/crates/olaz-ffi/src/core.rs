@@ -1836,6 +1836,31 @@ pub struct CoreChangesRecord {
     /// ADR-035: client ids of cancelled file uploads ("Đã hủy" rows).
     #[uniffi(default = None)]
     pub cancelled_upload_ids: Option<Vec<String>>,
+    /// "Đã nhận" / "Đã xem" marks, the whole table when it changed.
+    #[uniffi(default = None)]
+    pub read_receipts: Option<Vec<ReadReceiptRecord>>,
+}
+
+/// One member's "Đã nhận" / "Đã xem" mark in a conversation: newest message ids received and seen (0 = none).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReadReceiptRecord {
+    pub conv_id: String,
+    pub uid: String,
+    pub seen: i64,
+    pub deliver: i64,
+}
+
+pub(crate) fn read_receipt_records(r: &olaz_core::read_receipts::ReadReceipts) -> Vec<ReadReceiptRecord> {
+    r.iter()
+        .flat_map(|(conv_id, members)| {
+            members.iter().map(move |(uid, m)| ReadReceiptRecord {
+                conv_id: conv_id.clone(),
+                uid: uid.clone(),
+                seen: m.seen,
+                deliver: m.deliver,
+            })
+        })
+        .collect()
 }
 
 impl fmt::Debug for CoreChangesRecord {
@@ -1946,6 +1971,7 @@ impl From<CoreChanges> for CoreChangesRecord {
                     .collect()
             }),
             cancelled_upload_ids: c.cancelled_upload_ids,
+            read_receipts: c.read_receipts.as_ref().map(read_receipt_records),
         }
     }
 }
@@ -2318,6 +2344,7 @@ impl CoreOfflineConversations {
             queued_composer_confirms: None,
             downloaded_file_paths: None,
             cancelled_upload_ids: None,
+            read_receipts: None,
         };
         for key in out.dirty {
             match key {
@@ -2359,6 +2386,9 @@ impl CoreOfflineConversations {
                 }
                 DirtyKey::Groups => {
                     rec.groups = Some(state.groups.clone().into());
+                }
+                DirtyKey::ReadReceipts => {
+                    rec.read_receipts = Some(read_receipt_records(&state.read_receipts));
                 }
                 DirtyKey::Typing => {
                     rec.typing = Some(
@@ -4969,6 +4999,17 @@ impl CoreEngine {
     pub fn prune_expired_messages(&self, conv_id: String, now_ms: i64) {
         self.handle
             .send(Command::PruneExpiredMessages { conv_id, now_ms });
+    }
+
+    /// Merges a `getStatusMsg` answer for `conv_id` ("Đã nhận" / "Đã xem").
+    pub fn apply_message_status(&self, conv_id: String, entries: Vec<ReadReceiptRecord>) {
+        if entries.is_empty() {
+            return;
+        }
+        self.handle.send(Command::ApplyMessageStatus {
+            conv_id,
+            entries: entries.into_iter().map(|e| (e.uid, e.seen, e.deliver)).collect(),
+        });
     }
 
     /// Seeds previously loaded seen-reaction dedup keys into core without writing back to SQLite.
