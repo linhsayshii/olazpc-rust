@@ -186,6 +186,8 @@ pub(crate) struct ActiveForward {
     pub now_ms: i64,
     pub wrote_store: bool,
     pub step: ForwardStep,
+    /// Caption for a lone forwarded photo (share-dialog text); empty otherwise.
+    pub photo_caption: String,
 }
 
 /// Core-owned U8 forward state.

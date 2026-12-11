@@ -1703,7 +1703,7 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * Forwards all messages in the active `forward_request` to `targets`, returning the outcome
      * and settled mirror revision (after `show_card`, request clear, and `clear_selection`).
      */
-    func forwardAll(targets: [String], nowMs: Int64) async throws  -> ForwardOpResultRecord
+    func forwardAll(targets: [String], caption: String, nowMs: Int64) async throws  -> ForwardOpResultRecord
     
     /**
      * Opens the forward picker for Swift's current multi-message selection (oldest first).
@@ -3691,12 +3691,12 @@ open func forward(message: ChatMessageRecord, targets: [String], nowMs: Int64)as
      * Forwards all messages in the active `forward_request` to `targets`, returning the outcome
      * and settled mirror revision (after `show_card`, request clear, and `clear_selection`).
      */
-open func forwardAll(targets: [String], nowMs: Int64)async throws  -> ForwardOpResultRecord  {
+open func forwardAll(targets: [String], caption: String, nowMs: Int64)async throws  -> ForwardOpResultRecord  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_coreengine_forward_all(
-                        self.uniffiCloneHandle(),FfiConverterSequenceString.lower(targets),FfiConverterInt64.lower(nowMs)
+                        self.uniffiCloneHandle(),FfiConverterSequenceString.lower(targets),FfiConverterString.lower(caption),FfiConverterInt64.lower(nowMs)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -7108,7 +7108,7 @@ public protocol CoreHost: AnyObject, Sendable {
     
     func fetchMediaData(url: String) async  -> String?
     
-    func sendMedia(convId: String, paths: [String], cleanupAfter: Bool) async  -> ComposerSendOutcomeRecord
+    func sendMedia(convId: String, paths: [String], cleanupAfter: Bool, caption: String) async  -> ComposerSendOutcomeRecord
     
     func sendFiles(convId: String, paths: [String]) async  -> ComposerSendOutcomeRecord
     
@@ -8062,12 +8062,12 @@ open func fetchMediaData(url: String)async  -> String?  {
         )
 }
     
-open func sendMedia(convId: String, paths: [String], cleanupAfter: Bool)async  -> ComposerSendOutcomeRecord  {
+open func sendMedia(convId: String, paths: [String], cleanupAfter: Bool, caption: String)async  -> ComposerSendOutcomeRecord  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_corehost_send_media(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterSequenceString.lower(paths),FfiConverterBool.lower(cleanupAfter)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterSequenceString.lower(paths),FfiConverterBool.lower(cleanupAfter),FfiConverterString.lower(caption)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -10680,6 +10680,7 @@ fileprivate struct UniffiCallbackInterfaceCoreHost {
             convId: RustBuffer,
             paths: RustBuffer,
             cleanupAfter: Int8,
+            caption: RustBuffer,
             uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
@@ -10692,7 +10693,8 @@ fileprivate struct UniffiCallbackInterfaceCoreHost {
                 return await uniffiObj.sendMedia(
                      convId: try FfiConverterString.lift(convId),
                      paths: try FfiConverterSequenceString.lift(paths),
-                     cleanupAfter: try FfiConverterBool.lift(cleanupAfter)
+                     cleanupAfter: try FfiConverterBool.lift(cleanupAfter),
+                     caption: try FfiConverterString.lift(caption)
                 )
             }
 
@@ -43840,7 +43842,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_forward() != 47586) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_forward_all() != 8376) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_forward_all() != 27398) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_forward_selection() != 22307) {
@@ -44638,7 +44640,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_corehost_fetch_media_data() != 41317) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_send_media() != 11786) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_send_media() != 27011) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corehost_send_files() != 24736) {

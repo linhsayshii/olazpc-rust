@@ -830,6 +830,7 @@ pub enum HostCall {
         conv_id: String,
         paths: Vec<String>,
         cleanup_after: bool,
+        caption: String,
     },
     SendFiles {
         forward_id: u64,

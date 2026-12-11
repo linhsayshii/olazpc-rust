@@ -839,9 +839,9 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
         return await engine.hostFetchMediaData(url: url)
     }
 
-    func sendMedia(convId: String, paths: [String], cleanupAfter: Bool) async -> ComposerSendOutcomeRecord {
+    func sendMedia(convId: String, paths: [String], cleanupAfter: Bool, caption: String) async -> ComposerSendOutcomeRecord {
         guard let engine else { return .cancelled }
-        return await engine.hostSendMedia(convId: convId, paths: paths, cleanupAfter: cleanupAfter)
+        return await engine.hostSendMedia(convId: convId, paths: paths, cleanupAfter: cleanupAfter, caption: caption)
     }
 
     func sendFiles(convId: String, paths: [String]) async -> ComposerSendOutcomeRecord {
@@ -2020,7 +2020,7 @@ extension ZaloEngine {
         return tmp.path
     }
 
-    internal func hostSendMedia(convId: String, paths: [String], cleanupAfter: Bool) async -> ComposerSendOutcomeRecord {
+    internal func hostSendMedia(convId: String, paths: [String], cleanupAfter: Bool, caption: String = "") async -> ComposerSendOutcomeRecord {
         let urls = paths.map(URL.init(fileURLWithPath:))
         defer {
             if cleanupAfter {
@@ -2029,7 +2029,7 @@ extension ZaloEngine {
                 }
             }
         }
-        return Self.composerSendOutcomeRecord(await sendMedia(urls, to: convId))
+        return Self.composerSendOutcomeRecord(await sendMedia(urls, to: convId, caption: caption))
     }
 
     internal func hostSendFiles(convId: String, paths: [String]) async -> ComposerSendOutcomeRecord {

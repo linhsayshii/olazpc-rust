@@ -167,12 +167,17 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                     now_ms,
                     wrote_store: false,
                     step: ForwardStep::Idle,
+                    photo_caption: String::new(),
                 },
             );
             advance_forward(state, forward_id, out);
         }
 
-        Command::ForwardAll { targets, now_ms } => {
+        Command::ForwardAll {
+            targets,
+            caption,
+            now_ms,
+        } => {
             let Some(req) = state.forward.request.clone() else {
                 complete_forward(
                     op_id,
@@ -183,7 +188,22 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 return;
             };
             let forward_id = state.forward.alloc_forward_id();
-            let messages = req.all_messages();
+            let mut messages = req.all_messages();
+            // Zalo PC share dialog: a lone photo takes the typed text as its caption; otherwise
+            // the text follows the forwarded items as its own message to each target.
+            let caption = caption.trim().to_owned();
+            let mut photo_caption = String::new();
+            if !caption.is_empty() {
+                if messages.len() == 1 && matches!(messages[0].kind, Kind::Photo { .. }) {
+                    photo_caption = caption;
+                } else {
+                    let mut text = messages[0].clone();
+                    text.id = String::new();
+                    text.kind = Kind::Text;
+                    text.text = caption;
+                    messages.push(text);
+                }
+            }
             state.forward.in_flight.insert(
                 forward_id,
                 ActiveForward {
@@ -202,6 +222,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                     now_ms,
                     wrote_store: false,
                     step: ForwardStep::Idle,
+                    photo_caption,
                 },
             );
             advance_forward(state, forward_id, out);
@@ -615,12 +636,14 @@ fn on_media_resolved(
             target: target.clone(),
             fallback_url,
         };
+        let flow_caption = flow.photo_caption.clone();
         state.forward.in_flight.insert(forward_id, flow);
         out.effects.push(Effect::Host(HostCall::SendMedia {
             forward_id,
             conv_id: target,
             paths: vec![path],
             cleanup_after: false,
+            caption: flow_caption,
         }));
         return;
     }
@@ -708,12 +731,14 @@ fn on_fetch_media_done(
 
     if let Some(path) = temp_path.filter(|p| !p.is_empty()) {
         flow.step = ForwardStep::SendingFallbackPhoto;
+        let flow_caption = flow.photo_caption.clone();
         state.forward.in_flight.insert(forward_id, flow);
         out.effects.push(Effect::Host(HostCall::SendMedia {
             forward_id,
             conv_id: target,
             paths: vec![path],
             cleanup_after: true,
+            caption: flow_caption,
         }));
     } else {
         flow.target_idx = flow.target_idx.saturating_add(1);
@@ -1197,6 +1222,7 @@ mod tests {
                 op_id: 9,
                 cmd: Command::ForwardAll {
                     targets: vec!["3000800b".to_owned()],
+                    caption: String::new(),
                     now_ms: 1_700_000_030_000,
                 },
             },
@@ -1231,7 +1257,7 @@ mod tests {
         );
         assert!(matches!(
             out.effects.as_slice(),
-            [Effect::Host(HostCall::SendMedia { forward_id: 1, conv_id, paths, cleanup_after: true })]
+            [Effect::Host(HostCall::SendMedia { forward_id: 1, conv_id, paths, cleanup_after: true, .. })]
                 if conv_id == "3000800b" && paths == &["/tmp/fwd-1.jpg"]
         ));
 
@@ -1279,5 +1305,88 @@ mod tests {
                 after_store: false,
             } if t == MSG_FORWARD_DONE
         )));
+    }
+    #[test]
+    fn share_dialog_text_captions_lone_photo_or_follows_items() {
+        // Lone photo: the typed text rides on the re-uploaded photo as its caption.
+        let mut state = ready_state();
+        let p = make_msg(
+            "20",
+            "3000800a",
+            Kind::Photo {
+                url: Some("https://cdn.example.invalid/p.jpg".to_owned()),
+                width: 100,
+                height: 100,
+            },
+            "[Hình ảnh]",
+            Availability::Available,
+        );
+        let _ = reduce(
+            &mut state,
+            Input::Command(Command::ForwardSelection {
+                messages: vec![p.clone()],
+            }),
+        );
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 1,
+                cmd: Command::ForwardAll {
+                    targets: vec!["3000800b".to_owned()],
+                    caption: "  Ảnh hôm qua ".to_owned(),
+                    now_ms: 1_700_000_030_000,
+                },
+            },
+        );
+        let out = reduce(
+            &mut state,
+            Input::ForwardMediaResolved {
+                forward_id: 1,
+                resolution: MediaResolutionOutcome::File("/tmp/p.jpg".to_owned()),
+            },
+        );
+        assert!(matches!(
+            out.effects.as_slice(),
+            [Effect::Host(HostCall::SendMedia { caption, .. })] if caption == "Ảnh hôm qua"
+        ));
+        let out = reduce(
+            &mut state,
+            Input::ForwardSendMediaDone {
+                forward_id: 1,
+                outcome: ComposerSendOutcome::Done,
+            },
+        );
+        // No separate text message after the photo.
+        assert!(
+            !out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::AllocClientId { .. }))
+        );
+
+        // Photo + text: the photo goes uncaptioned, then the typed text as its own message.
+        let mut state = ready_state();
+        let t = make_msg("21", "3000800a", Kind::Text, "ok", Availability::Available);
+        let _ = reduce(
+            &mut state,
+            Input::Command(Command::ForwardSelection {
+                messages: vec![p, t],
+            }),
+        );
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2,
+                cmd: Command::ForwardAll {
+                    targets: vec!["3000800b".to_owned()],
+                    caption: "Xem nhé".to_owned(),
+                    now_ms: 1_700_000_030_000,
+                },
+            },
+        );
+        let flow = state.forward.in_flight.get(&1).expect("flow");
+        assert_eq!(flow.messages.len(), 3);
+        assert!(matches!(flow.messages[2].kind, Kind::Text));
+        assert_eq!(flow.messages[2].text, "Xem nhé");
+        assert!(flow.photo_caption.is_empty());
     }
 }

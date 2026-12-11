@@ -20,6 +20,9 @@ struct ForwardSheet: View {
     @State private var selected: [String] = []
     @State private var busy = false
     @State private var failure: String?
+    /// The share dialog's own message (official STR_FW_PLACEHOLDER): a lone photo takes it as its caption, otherwise it is sent
+    /// after the shared items as its own message to each conversation.
+    @State private var caption = ""
 
     private var rows: [ZaloEngine.ConversationSummary] {
         let all = engine.visibleConversations.sorted { ($0.preview?.date ?? .distantPast) > ($1.preview?.date ?? .distantPast) }
@@ -44,6 +47,12 @@ struct ForwardSheet: View {
                 row(conversation)
             }
             .listStyle(.plain)
+            Divider()
+            TextField("Nhập tin nhắn...", text: $caption, axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(1...4)
+                .disabled(busy)
+                .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
             SheetFooter(message: failure, hint: selected.isEmpty ? "Chọn hội thoại để chia sẻ" : "Đã chọn \(selected.count)",
                         action: "Chia sẻ", busy: busy, disabled: selected.isEmpty, cancel: { dismiss() }) {
@@ -80,7 +89,7 @@ struct ForwardSheet: View {
     private func send() async {
         guard !selected.isEmpty, !busy else { return }
         busy = true; failure = nil
-        let outcome = await engine.forwardAll(to: selected)
+        let outcome = await engine.forwardAll(to: selected, caption: caption)
         busy = false
         switch outcome {
         case .done, .pending:

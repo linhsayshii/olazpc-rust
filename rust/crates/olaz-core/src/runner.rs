@@ -546,6 +546,7 @@ pub trait Host: Send + Sync {
         _conv_id: String,
         _paths: Vec<String>,
         _cleanup_after: bool,
+        _caption: String,
     ) -> ComposerSendOutcome {
         ComposerSendOutcome::Failed("send_media not implemented by host".to_owned())
     }
@@ -3715,12 +3716,15 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     conv_id,
                     paths,
                     cleanup_after,
+                    caption,
                 }) => {
                     let host = Arc::clone(&self.host);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let outcome = host.send_media(conv_id, paths, cleanup_after).await;
+                        let outcome = host
+                            .send_media(conv_id, paths, cleanup_after, caption)
+                            .await;
                         sink.send(Input::ForwardSendMediaDone {
                             forward_id,
                             outcome,

@@ -380,6 +380,8 @@ pub enum Command {
     /// Forwards all messages in the active `forward.request` to `targets`.
     ForwardAll {
         targets: Vec<String>,
+        /// Text typed in the share dialog ("Nhập tin nhắn..."); empty when none.
+        caption: String,
         now_ms: i64,
     },
     // U14
