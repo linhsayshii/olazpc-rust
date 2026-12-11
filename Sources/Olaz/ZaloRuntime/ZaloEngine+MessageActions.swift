@@ -310,11 +310,11 @@ extension ZaloEngine {
         }
     }
 
-    func forwardAll(to targets: [String]) async -> MessageActionOutcome {
+    func forwardAll(to targets: [String], caption: String = "") async -> MessageActionOutcome {
         guard let core = coreLifecycle.core else { return .failed("Có lỗi khi chia sẻ tin nhắn") }
         core.setE2eeThreads(threads: e2eeManager.e2eeThreadIdsSync())
         do {
-            let res = try await core.forwardAll(targets: targets, nowMs: nowMs())
+            let res = try await core.forwardAll(targets: targets, caption: caption, nowMs: nowMs())
             await waitForMirrorVersion(res.version)
             return MessageActionOutcome(forwardRecord: res.outcome)
         } catch {

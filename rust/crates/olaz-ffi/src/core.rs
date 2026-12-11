@@ -2659,6 +2659,7 @@ pub trait CoreHost: Send + Sync {
         conv_id: String,
         paths: Vec<String>,
         cleanup_after: bool,
+        caption: String,
     ) -> ComposerSendOutcomeRecord;
     async fn send_files(&self, conv_id: String, paths: Vec<String>) -> ComposerSendOutcomeRecord;
     // U14: temporary host boundary until U14's core `ensure_message_loaded` lands on main.
@@ -3214,9 +3215,10 @@ impl Host for FfiHostBridge {
         conv_id: String,
         paths: Vec<String>,
         cleanup_after: bool,
+        caption: String,
     ) -> ComposerSendOutcome {
         self.0
-            .send_media(conv_id, paths, cleanup_after)
+            .send_media(conv_id, paths, cleanup_after, caption)
             .await
             .into()
     }
@@ -4429,13 +4431,18 @@ impl CoreEngine {
     pub async fn forward_all(
         &self,
         targets: Vec<String>,
+        caption: String,
         now_ms: i64,
     ) -> Result<ForwardOpResultRecord, CoreError> {
         let handle = Arc::clone(&self.handle);
         let runner = Arc::clone(&self.runner);
         run(async move {
             let outcome = handle
-                .request_forward_outcome(Command::ForwardAll { targets, now_ms })
+                .request_forward_outcome(Command::ForwardAll {
+                    targets,
+                    caption,
+                    now_ms,
+                })
                 .await;
             runner.flush_host().await;
             let version = handle
@@ -7176,6 +7183,7 @@ mod tests {
             _conv_id: String,
             _paths: Vec<String>,
             _cleanup_after: bool,
+            _caption: String,
         ) -> ComposerSendOutcomeRecord {
             ComposerSendOutcomeRecord::Cancelled
         }

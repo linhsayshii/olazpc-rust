@@ -2949,6 +2949,7 @@ impl Host for RecordingHost {
         conv_id: String,
         paths: Vec<String>,
         _cleanup_after: bool,
+        caption: String,
     ) -> ComposerSendOutcome {
         let u15_core = if self.is_u15 {
             self.core_handle
@@ -2968,7 +2969,7 @@ impl Host for RecordingHost {
                 .request_composer_outcome(Command::SendMedia {
                     conv_id,
                     paths,
-                    caption: String::new(),
+                    caption,
                     now_ms,
                 })
                 .await;
@@ -2979,13 +2980,14 @@ impl Host for RecordingHost {
                 ComposerOutcome::Failed(t) => ComposerSendOutcome::Failed(t),
             };
         }
-        self.record(
-            "send_media",
-            json!({
-                "conv_id": conv_id,
-                "paths": paths,
-            }),
-        );
+        let mut args = json!({
+            "conv_id": conv_id,
+            "paths": paths,
+        });
+        if !caption.is_empty() {
+            args["caption"] = json!(caption);
+        }
+        self.record("send_media", args);
         self.send_media_results
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -9296,6 +9298,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                     let outcome = core
                         .request_forward_outcome(Command::ForwardAll {
                             targets,
+                            caption: str_arg(args, "caption"),
                             now_ms: ts_ms,
                         })
                         .await;
