@@ -2995,6 +2995,7 @@ impl Host for RecordingHost {
                 .request_composer_outcome(Command::SendMedia {
                     conv_id,
                     paths,
+                    caption: String::new(),
                     now_ms,
                 })
                 .await;
@@ -3227,6 +3228,7 @@ impl Host for RecordingHost {
         width: i64,
         height: i64,
         is_e2ee: bool,
+        desc: String,
     ) -> Result<UploadedPhotoResult, UploadFileError> {
         let has_hook = self
             .media
@@ -3243,6 +3245,11 @@ impl Host for RecordingHost {
             });
             if is_e2ee && let Some(obj) = args.as_object_mut() {
                 obj.insert("is_e2ee".to_owned(), Value::Bool(true));
+            }
+            if !desc.is_empty()
+                && let Some(obj) = args.as_object_mut()
+            {
+                obj.insert("desc".to_owned(), Value::String(desc));
             }
             self.record("upload_photo", args);
             return self
@@ -10828,6 +10835,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                         .request_composer_outcome(Command::SendMedia {
                             conv_id,
                             paths,
+                            caption: str_arg(args, "caption"),
                             now_ms: ms,
                         })
                         .await;

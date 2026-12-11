@@ -2081,7 +2081,10 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     
     func sendFriendRequestAndWait(uid: String, message: String) async throws  -> UInt64
     
-    func sendMediaCore(convId: String, paths: [String], nowMs: Int64) async  -> ComposerOutcomeRecord
+    /**
+     * `caption`: the photo description (official `desc`) each photo of the send carries, `""` for none.
+     */
+    func sendMediaCore(convId: String, paths: [String], caption: String, nowMs: Int64) async  -> ComposerOutcomeRecord
     
     /**
      * Sends own contact card (plain or 1-1 E2EE via `send_e2ee_contact_card`).
@@ -5131,12 +5134,15 @@ open func sendFriendRequestAndWait(uid: String, message: String)async throws  ->
         )
 }
     
-open func sendMediaCore(convId: String, paths: [String], nowMs: Int64)async  -> ComposerOutcomeRecord  {
+    /**
+     * `caption`: the photo description (official `desc`) each photo of the send carries, `""` for none.
+     */
+open func sendMediaCore(convId: String, paths: [String], caption: String, nowMs: Int64)async  -> ComposerOutcomeRecord  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_coreengine_send_media_core(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterSequenceString.lower(paths),FfiConverterInt64.lower(nowMs)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterSequenceString.lower(paths),FfiConverterString.lower(caption),FfiConverterInt64.lower(nowMs)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -6533,7 +6539,7 @@ public protocol CoreHost: AnyObject, Sendable {
     
     func mediaVideoMetadata(opId: UInt64, path: String, name: String, size: Int64) async  -> VideoMetadataRecord
     
-    func mediaUploadPhoto(opId: UInt64, convId: String, fileName: String, size: Int64, width: Int64, height: Int64, isE2ee: Bool) async  -> UploadPhotoOutcomeRecord
+    func mediaUploadPhoto(opId: UInt64, convId: String, fileName: String, size: Int64, width: Int64, height: Int64, isE2ee: Bool, desc: String) async  -> UploadPhotoOutcomeRecord
     
     func mediaUploadVideo(opId: UInt64, convId: String, fileName: String, size: Int64, durationMs: Int64, width: Int64, height: Int64, hasThumb: Bool, isE2ee: Bool) async  -> UploadVideoOutcomeRecord
     
@@ -7802,12 +7808,12 @@ open func mediaVideoMetadata(opId: UInt64, path: String, name: String, size: Int
         )
 }
     
-open func mediaUploadPhoto(opId: UInt64, convId: String, fileName: String, size: Int64, width: Int64, height: Int64, isE2ee: Bool)async  -> UploadPhotoOutcomeRecord  {
+open func mediaUploadPhoto(opId: UInt64, convId: String, fileName: String, size: Int64, width: Int64, height: Int64, isE2ee: Bool, desc: String)async  -> UploadPhotoOutcomeRecord  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_corehost_media_upload_photo(
-                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(opId),FfiConverterString.lower(convId),FfiConverterString.lower(fileName),FfiConverterInt64.lower(size),FfiConverterInt64.lower(width),FfiConverterInt64.lower(height),FfiConverterBool.lower(isE2ee)
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(opId),FfiConverterString.lower(convId),FfiConverterString.lower(fileName),FfiConverterInt64.lower(size),FfiConverterInt64.lower(width),FfiConverterInt64.lower(height),FfiConverterBool.lower(isE2ee),FfiConverterString.lower(desc)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -10976,6 +10982,7 @@ fileprivate struct UniffiCallbackInterfaceCoreHost {
             width: Int64,
             height: Int64,
             isE2ee: Int8,
+            desc: RustBuffer,
             uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
@@ -10992,7 +10999,8 @@ fileprivate struct UniffiCallbackInterfaceCoreHost {
                      size: try FfiConverterInt64.lift(size),
                      width: try FfiConverterInt64.lift(width),
                      height: try FfiConverterInt64.lift(height),
-                     isE2ee: try FfiConverterBool.lift(isE2ee)
+                     isE2ee: try FfiConverterBool.lift(isE2ee),
+                     desc: try FfiConverterString.lift(desc)
                 )
             }
 
@@ -41901,7 +41909,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_send_friend_request_and_wait() != 44356) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_send_media_core() != 37040) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_send_media_core() != 36691) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_send_my_card() != 33199) {
@@ -42342,7 +42350,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_corehost_media_video_metadata() != 63490) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_photo() != 12445) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_photo() != 53438) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_video() != 1675) {

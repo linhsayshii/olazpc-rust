@@ -1653,6 +1653,8 @@ pub enum Effect {
         width: i64,
         height: i64,
         is_e2ee: bool,
+        /// Photo description (official `desc`); encrypted like the other values for E2EE.
+        desc: String,
     },
     MediaUploadVideo {
         op_id: u64,

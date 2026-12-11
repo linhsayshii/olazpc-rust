@@ -883,9 +883,9 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
         return await engine.hostMediaVideoMetadata(opId: opId, path: path, name: name, size: size)
     }
 
-    func mediaUploadPhoto(opId: UInt64, convId: String, fileName: String, size: Int64, width: Int64, height: Int64, isE2ee: Bool) async -> UploadPhotoOutcomeRecord {
+    func mediaUploadPhoto(opId: UInt64, convId: String, fileName: String, size: Int64, width: Int64, height: Int64, isE2ee: Bool, desc: String) async -> UploadPhotoOutcomeRecord {
         guard let engine else { return .otherError }
-        return await engine.hostMediaUploadPhoto(opId: opId, convId: convId, fileName: fileName, size: size, width: width, height: height, isE2ee: isE2ee)
+        return await engine.hostMediaUploadPhoto(opId: opId, convId: convId, fileName: fileName, size: size, width: width, height: height, isE2ee: isE2ee, desc: desc)
     }
 
     func mediaUploadVideo(opId: UInt64, convId: String, fileName: String, size: Int64, durationMs: Int64, width: Int64, height: Int64, hasThumb: Bool, isE2ee: Bool) async -> UploadVideoOutcomeRecord {

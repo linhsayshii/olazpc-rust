@@ -15,6 +15,8 @@ struct ChatComposer: View {
     /// "Quan trọng" (1) / "Khẩn cấp" (2) for the next message.
     var urgency: Binding<Int>? = nil
     @Binding var replyTo: ChatMessage?
+    /// Picked, dropped or pasted items waiting to go out with the next send (official input preview area).
+    @Binding var attachments: [ComposerAttachment]
     let focusTick: Int
     let send: () -> Void
     let sendLike: () -> Void
@@ -40,7 +42,6 @@ struct ChatComposer: View {
     @State private var importKind = AttachmentKind.files
     @State private var showMyCard = false
     @State private var reminderInfo: ReminderComposeInfo?
-    @State private var pastedAttachment: PastedAttachment?
 
     private enum AttachmentKind { case media, files }
     /// Stickers suggested for the draft (official suggestion logic); they show only while the draft still is the text they were found for.
@@ -52,7 +53,7 @@ struct ChatComposer: View {
         typingStickers.isVisible(draft: draft, mentionListOpen: suggestionsOpen, settingEnabled: StickerSuggestState.shared.setting?.enabled)
     }
 
-    private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var isEmpty: Bool { attachments.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// "Tin nhắn nhanh": "/" then a keyword lists the saved texts that start with it.
     private var quickMatches: [QuickMessage] {
@@ -108,6 +109,10 @@ struct ChatComposer: View {
                                    dismiss: { typingStickers.dismissed = true })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if !attachments.isEmpty {
+                ComposerAttachmentTray(items: $attachments)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             // Container spacing below the stack spacing: the discs and the field stay separate shapes instead of melting together.
             GlassEffectContainer(spacing: 4) {
                 HStack(alignment: .bottom, spacing: 8) {
@@ -127,6 +132,7 @@ struct ChatComposer: View {
         .animation(.snappy(duration: 0.18), value: stickerStripOpen)
         .animation(.snappy(duration: 0.18), value: replyTo?.id)
         .animation(.snappy(duration: 0.18), value: typingLabel)
+        .animation(.snappy(duration: 0.18), value: attachments.isEmpty)
         .onAppear { ComposerTextView.accent = NSColor(ChatPalette.accent(accentStored)) }
         .onChange(of: accentStored) { _, now in ComposerTextView.accent = NSColor(ChatPalette.accent(now)) }
         .task(id: query) { await loadCandidates() }
@@ -142,28 +148,12 @@ struct ChatComposer: View {
         .sheet(isPresented: Binding(get: { reminderInfo != nil }, set: { if !$0 { reminderInfo = nil } })) {
             if let reminderInfo { ReminderComposeSheet(conversationId: conversationId, info: reminderInfo) }
         }
-        .sheet(item: $pastedAttachment) { attachment in
-            VStack(spacing: 14) {
-                Text("Gửi vào \(attachment.conversationName)?").font(.headline)
-                if let image = attachment.preview {
-                    Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 320, maxHeight: 220)
-                } else {
-                    Image(systemName: "doc").font(.system(size: 48))
-                    Text(attachment.fileSummary).lineLimit(2)
-                }
-                HStack {
-                    Button("Hủy") { pastedAttachment = nil }.keyboardShortcut(.cancelAction)
-                    Button("Gửi") {
-                        pastedAttachment = nil
-                        sendPastedAttachment(attachment)
-                    }.keyboardShortcut(.defaultAction).buttonStyle(.glassProminent)
-                }
-            }.padding(24).frame(minWidth: 360)
-        }
         .fileImporter(isPresented: $importing, allowedContentTypes: importKind == .media ? [.image, .movie] : [.item],
                       allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result, !urls.isEmpty else { return }
-            sendAttachments(urls, as: importKind)
+            guard case .success(let urls) = result, !urls.isEmpty, !conversationId.isEmpty else { return }
+            let isMedia = importKind == .media
+            attachments += urls.map { ComposerAttachment(file: .init(url: $0, ownedDirectory: nil), isMedia: isMedia) }
+            handle.focus()
         }
     }
 
@@ -212,7 +202,11 @@ struct ChatComposer: View {
                 onSuggestionKey: suggestionKey,
                 onPasteAttachment: { content in
                     guard !conversationId.isEmpty else { return }
-                    pastedAttachment = PastedAttachment(content: content, conversationId: conversationId, conversationName: name)
+                    let pasted = ComposerAttachment.fromPaste(content)
+                    if pasted.isEmpty {
+                        CardActionCenter.shared.show("Không đọc được ảnh đã sao chép. Hãy thử lại.", in: conversationId)
+                    }
+                    attachments += pasted
                 },
                 onUserTextEdit: { newText in
                     guard !conversationId.isEmpty else { return }
@@ -346,46 +340,6 @@ struct ChatComposer: View {
     }
 
     // MARK: Attachments, reminder
-
-    private func sendPastedAttachment(_ attachment: PastedAttachment) {
-        let target = attachment.conversationId
-        Task {
-            var temporary: URL?
-            let urls: [URL]
-            switch attachment.content {
-            case .image(let png):
-                do {
-                    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-screenshots", isDirectory: true)
-                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                    let url = directory.appendingPathComponent("\(UUID().uuidString).png")
-                    try png.write(to: url, options: .atomic)
-                    temporary = url
-                    urls = [url]
-                } catch {
-                    CardActionCenter.shared.show("Không đọc được ảnh đã sao chép. Hãy thử lại.", in: target)
-                    return
-                }
-            case .files(let files): urls = files
-            }
-            let outcome = attachment.isMedia ? await engine.sendMedia(urls, to: target) : await engine.sendFiles(urls, to: target)
-            if case .pending = outcome {
-                // Keep temp file until upload finishes.
-            } else if let temporary {
-                try? FileManager.default.removeItem(at: temporary)
-            }
-            engine.report(outcome, in: target)
-        }
-    }
-
-    /// The picked files go to the conversation they were picked in, even if another one is open by the time they are sent.
-    private func sendAttachments(_ urls: [URL], as kind: AttachmentKind) {
-        let target = conversationId
-        guard !target.isEmpty else { return }
-        Task {
-            let outcome = kind == .media ? await engine.sendMedia(urls, to: target) : await engine.sendFiles(urls, to: target)
-            engine.report(outcome, in: target)
-        }
-    }
 
     /// The chat-bar gate decides on click, as the official menu item does (its warning when I may not create one here).
     private func openReminder() {
@@ -1003,7 +957,7 @@ struct ComposerTextView: NSViewRepresentable {
     }
 }
 
-/// Clipboard attachments deliberately defer sending until the user confirms.
+/// Clipboard attachments go to the tray above the composer and leave with the next send.
 enum PastedContent {
     case image(Data)
     case files([URL])
@@ -1074,30 +1028,6 @@ enum PastedContent {
         guard let tiff = image.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
         return bitmap.representation(using: .png, properties: [:])
-    }
-}
-
-private struct PastedAttachment: Identifiable {
-    let id = UUID()
-    let content: PastedContent
-    let conversationId: String
-    let conversationName: String
-
-    var isMedia: Bool {
-        switch content {
-        case .image: true
-        case .files(let urls): urls.contains { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
-        }
-    }
-    var preview: NSImage? {
-        switch content {
-        case .image(let png): NSImage(data: png)
-        case .files(let urls): urls.first(where: { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }).flatMap { NSImage(contentsOf: $0) }
-        }
-    }
-    var fileSummary: String {
-        if case .files(let urls) = content { return urls.map(\.lastPathComponent).joined(separator: ", ") }
-        return ""
     }
 }
 

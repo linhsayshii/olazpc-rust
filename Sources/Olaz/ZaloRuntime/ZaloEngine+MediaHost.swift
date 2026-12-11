@@ -249,7 +249,8 @@ extension ZaloEngine {
         size: Int64,
         width: Int64,
         height: Int64,
-        isE2ee: Bool
+        isE2ee: Bool,
+        desc: String
     ) async throws -> UploadedMediaResult? {
         guard let handler = uploadPhotoHostHandler else { return nil }
         var uploadArgs: [String: Any] = [
@@ -261,6 +262,9 @@ extension ZaloEngine {
         ]
         if isE2ee {
             uploadArgs["is_e2ee"] = true
+        }
+        if !desc.isEmpty {
+            uploadArgs["desc"] = desc
         }
         _ = traceHost("upload_photo", args: uploadArgs)
         return try await handler(uploadArgs)
@@ -596,7 +600,8 @@ extension ZaloEngine {
         size: Int64,
         width: Int64,
         height: Int64,
-        isE2ee: Bool
+        isE2ee: Bool,
+        desc: String = ""
     ) async -> UploadPhotoOutcomeRecord {
         do {
             let res: UploadedMediaResult
@@ -606,7 +611,8 @@ extension ZaloEngine {
                 size: size,
                 width: width,
                 height: height,
-                isE2ee: isE2ee
+                isE2ee: isE2ee,
+                desc: desc
             ) {
                 res = hooked
             } else {
@@ -619,6 +625,7 @@ extension ZaloEngine {
                         plaintextData: data,
                         width: Int(width),
                         height: Int(height),
+                        desc: desc,
                         e2eeManager: e2eeManager,
                         store: store,
                         webSocket: webSocket
@@ -629,7 +636,8 @@ extension ZaloEngine {
                         fileName: fileName,
                         data: data,
                         width: Int(width),
-                        height: Int(height)
+                        height: Int(height),
+                        desc: desc
                     )
                 }
             }

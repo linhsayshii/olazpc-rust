@@ -234,6 +234,7 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
         Command::SendMedia {
             conv_id,
             paths,
+            caption,
             now_ms: _,
         } => {
             if paths.is_empty() || conv_id.is_empty() {
@@ -268,6 +269,7 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                     last_failure: None,
                     current_file_name: String::new(),
                     current_size: 0,
+                    caption,
                 },
             );
             if needs_e2ee_load {
@@ -872,6 +874,7 @@ fn on_image_dimensions_done(
         width,
         height,
         is_e2ee: pending.is_e2ee,
+        desc: pending.caption.clone(),
     });
 }
 
@@ -904,17 +907,18 @@ fn on_upload_photo_done(
     now_ms: i64,
     out: &mut ReduceOutput,
 ) {
-    let Some((conv_id, is_e2ee)) = state
+    let Some((conv_id, is_e2ee, caption)) = state
         .media
         .pending_send_media
         .get(&op_id)
-        .map(|p| (p.conv_id.clone(), p.is_e2ee))
+        .map(|p| (p.conv_id.clone(), p.is_e2ee, p.caption.clone()))
     else {
         return;
     };
 
     match result {
         Ok(res) => {
+            // A photo's description is its message text, as for a received one (`chat.photo` `title`).
             record_uploaded_message(
                 state,
                 &conv_id,
@@ -925,7 +929,7 @@ fn on_upload_photo_done(
                     width: res.width,
                     height: res.height,
                 },
-                String::new(),
+                caption,
                 is_e2ee,
                 now_ms,
                 out,
@@ -2585,6 +2589,7 @@ mod tests {
                         "/tmp/v.mp4".into(),
                         "/tmp/d.pdf".into(),
                     ],
+                    caption: String::new(),
                     now_ms: 1_700_000_010_000,
                 },
             },
@@ -2759,6 +2764,7 @@ mod tests {
                 cmd: Command::SendMedia {
                     conv_id: "g5001001".into(),
                     paths: vec!["/tmp/g.jpg".into()],
+                    caption: String::new(),
                     now_ms: 1_700_000_011_000,
                 },
             },
@@ -2862,6 +2868,7 @@ mod tests {
                 cmd: Command::SendMedia {
                     conv_id: "3001003".into(),
                     paths: vec!["/tmp/v.mp4".into()],
+                    caption: String::new(),
                     now_ms: 1_700_000_020_000,
                 },
             },
@@ -2967,6 +2974,7 @@ mod tests {
                             "/tmp/b.mp4".into(),
                             "/tmp/c.pdf".into(),
                         ],
+                        caption: String::new(),
                         now_ms: 1_700_000_030_000,
                     },
                 },
@@ -3153,6 +3161,7 @@ mod tests {
             cmd: Command::SendMedia {
                 conv_id: "3001006".into(),
                 paths: vec!["/tmp/p.jpg".into()],
+                caption: String::new(),
                 now_ms: 1_700_000_040_000,
             },
         };
@@ -3307,6 +3316,7 @@ mod tests {
                 cmd: Command::SendMedia {
                     conv_id: "g3001010".into(),
                     paths: vec!["/tmp/p.jpg".into()],
+                    caption: String::new(),
                     now_ms: 1_700_000_060_000,
                 },
             },
@@ -3422,6 +3432,7 @@ mod tests {
                 cmd: Command::SendMedia {
                     conv_id: conv_id.into(),
                     paths,
+                    caption: String::new(),
                     now_ms: 1_700_000_080_000,
                 },
             },
@@ -3499,6 +3510,60 @@ mod tests {
                 .is_some_and(|l| l.starts_with("sendMedia failed: "))
         );
         assert!(log.as_deref().is_some_and(|l| !l.contains("phiên")));
+    }
+
+    /// Official `_sendPhoto` sends `desc: title`: the caption goes to the photo upload (E2EE
+    /// encrypts it with the other values) and becomes the sent photo's text.
+    #[test]
+    fn photo_caption_is_sent_as_desc_and_kept_as_text() {
+        let mut state = CoreState::default();
+        state.send.e2ee_threads_loaded = true;
+        state.send.e2ee_threads.insert("3001020".to_owned());
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 910,
+                cmd: Command::SendMedia {
+                    conv_id: "3001020".into(),
+                    paths: vec!["/tmp/m0".into()],
+                    caption: "Ảnh hôm qua".into(),
+                    now_ms: 1_700_000_080_000,
+                },
+            },
+        );
+        let _ = reduce(&mut state, media_read(910, "image"));
+        let out = reduce(
+            &mut state,
+            Input::MediaImageDimensionsDone {
+                op_id: 910,
+                width: 4,
+                height: 3,
+            },
+        );
+        assert!(matches!(
+            out.effects.as_slice(),
+            [Effect::MediaUploadPhoto { is_e2ee: true, desc, .. }] if desc == "Ảnh hôm qua"
+        ));
+        let _ = reduce(
+            &mut state,
+            Input::MediaUploadPhotoDone {
+                op_id: 910,
+                now_ms: 1_700_000_080_001,
+                result: Ok(crate::media::UploadedPhotoResult {
+                    url: "https://cdn.example/p.jpg".into(),
+                    msg_id: "m_cap".into(),
+                    cli_msg_id: "c_cap".into(),
+                    width: 4,
+                    height: 3,
+                }),
+            },
+        );
+        let sent = state
+            .messages
+            .windows
+            .get("3001020")
+            .and_then(|list| list.iter().find(|m| m.id == "m_cap").cloned());
+        assert_eq!(sent.map(|m| m.text), Some("Ảnh hôm qua".to_owned()));
     }
 
     /// Item 25 for video: an E2EE video failing on the network after a photo went out shows the
@@ -3844,6 +3909,7 @@ mod tests {
                 cmd: Command::SendMedia {
                     conv_id: "g3001030".into(),
                     paths: vec!["/tmp/huge.iso".into()],
+                    caption: String::new(),
                     now_ms: 1_700_000_300_000,
                 },
             },
@@ -3915,6 +3981,7 @@ mod tests {
                     cmd: Command::SendMedia {
                         conv_id: "3001060".into(),
                         paths: vec![path.into()],
+                        caption: String::new(),
                         now_ms: 1_700_000_500_000,
                     },
                 },
@@ -4140,6 +4207,7 @@ mod tests {
                         cmd: Command::SendMedia {
                             conv_id: conv.into(),
                             paths: vec!["/Users/x/Downloads/big.zip".into()],
+                            caption: String::new(),
                             now_ms: 1_700_000_600_000,
                         },
                     },
@@ -4249,6 +4317,7 @@ mod tests {
                 cmd: Command::SendMedia {
                     conv_id: "g3001060".into(),
                     paths: vec!["/tmp/b.iso".into()],
+                    caption: String::new(),
                     now_ms: 1_700_000_700_000,
                 },
             },

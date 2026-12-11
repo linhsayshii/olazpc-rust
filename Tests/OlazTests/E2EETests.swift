@@ -613,6 +613,19 @@ import os
         let recoveredThumb = try decryptFromURL("https://cdn.example/e2ee_photo_thumb.jpg?e2esession=\(decThumbSession)", ciphertext: uploadedThumbBytes)
         #expect(recoveredThumb.starts(with: [0xFF, 0xD8, 0xFF]))
 
+        // 1b) A photo with a description ("Mô tả"): `desc` is the first value of the official key bundle and is
+        //     encrypted per device like the others; Bob reads the caption back.
+        captured.withLock { $0.removeAll() }
+        _ = try await client.uploadAndSendE2EEPhoto(
+            convId: "bob_uid", fileName: "caption.png", plaintextData: plainPNG, width: 1, height: 1,
+            desc: "Ảnh hôm qua", e2eeManager: mgrAlice, store: storeAlice, webSocket: ws)
+        let captionReq = try #require(captured.withLock { $0 }.first(where: { $0.path == "/api/e2ee/pc/message/photo" }))
+        let captionListStr = try #require(captionReq.payload.dict["listParams"] as? String)
+        let captionList = try #require(try JSONSerialization.jsonObject(with: Data(captionListStr.utf8)) as? [[String: Any]])
+        let captionCipher = try #require(captionList.first(where: { $0["toId"] as? String == "bob_uid" })?["desc"] as? String)
+        #expect(captionCipher != "Ảnh hôm qua")
+        #expect(try await bobDecrypt(captionCipher) == "Ảnh hôm qua")
+
         // 2) E2EE Video (cmd 16012, msgType 5): video & thumb upload (`isE2EE: 1`),
         //    /api/e2ee/pc/message/forward request shape, Signal decryption, and AES-256-GCM round trip.
         captured.withLock { $0.removeAll() }
