@@ -1850,7 +1850,9 @@ pub struct ReadReceiptRecord {
     pub deliver: i64,
 }
 
-pub(crate) fn read_receipt_records(r: &olaz_core::read_receipts::ReadReceipts) -> Vec<ReadReceiptRecord> {
+pub(crate) fn read_receipt_records(
+    r: &olaz_core::read_receipts::ReadReceipts,
+) -> Vec<ReadReceiptRecord> {
     r.iter()
         .flat_map(|(conv_id, members)| {
             members.iter().map(move |(uid, m)| ReadReceiptRecord {
@@ -3586,6 +3588,23 @@ impl CoreEngine {
     pub(crate) fn shared_handle(&self) -> Arc<CoreHandle> {
         Arc::clone(&self.handle)
     }
+
+    /// A group command answered with a bool, settled like the other group calls.
+    async fn group_bool(&self, cmd: Command) -> Result<GroupBoolResultRecord, CoreError> {
+        let handle = Arc::clone(&self.handle);
+        let runner = Arc::clone(&self.runner);
+        run(async move {
+            let ok = handle.request_bool(cmd).await;
+            runner.flush_host().await;
+            runner.flush_store().await;
+            let version = handle
+                .settle()
+                .await
+                .unwrap_or_else(|| handle.current_version());
+            GroupBoolResultRecord { ok, version }
+        })
+        .await
+    }
 }
 
 #[uniffi::export]
@@ -5008,7 +5027,10 @@ impl CoreEngine {
         }
         self.handle.send(Command::ApplyMessageStatus {
             conv_id,
-            entries: entries.into_iter().map(|e| (e.uid, e.seen, e.deliver)).collect(),
+            entries: entries
+                .into_iter()
+                .map(|e| (e.uid, e.seen, e.deliver))
+                .collect(),
         });
     }
 
@@ -6607,6 +6629,7 @@ impl CoreEngine {
         name: String,
         members: Vec<String>,
         avatar: Option<GroupAvatarUploadRecord>,
+        community: bool,
         now_ms: i64,
     ) -> Result<GroupCreateResultRecord, CoreError> {
         let handle = Arc::clone(&self.handle);
@@ -6617,6 +6640,7 @@ impl CoreEngine {
                     name,
                     members,
                     avatar: avatar.map(Into::into),
+                    community,
                     now_ms,
                 })
                 .await;
@@ -6952,23 +6976,65 @@ impl CoreEngine {
         on: bool,
         now_ms: i64,
     ) -> Result<GroupBoolResultRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let ok = handle
-                .request_bool(Command::SetGroupJoinApproval {
-                    group_id,
-                    on,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            GroupBoolResultRecord { ok, version }
+        self.group_bool(Command::SetGroupSetting {
+            group_id,
+            key: "joinAppr".to_owned(),
+            on,
+            now_ms,
+        })
+        .await
+    }
+
+    /// One "Quản lý nhóm" switch: `key` is the group `setting` flag (`blockName`, `lockSendMsg`, …).
+    pub async fn set_group_setting(
+        &self,
+        group_id: String,
+        key: String,
+        on: bool,
+        now_ms: i64,
+    ) -> Result<GroupBoolResultRecord, CoreError> {
+        self.group_bool(Command::SetGroupSetting {
+            group_id,
+            key,
+            on,
+            now_ms,
+        })
+        .await
+    }
+
+    pub async fn unblock_group_member(
+        &self,
+        group_id: String,
+        uid: String,
+        now_ms: i64,
+    ) -> Result<GroupBoolResultRecord, CoreError> {
+        self.group_bool(Command::UnblockGroupMember {
+            group_id,
+            uid,
+            now_ms,
+        })
+        .await
+    }
+
+    /// "Nâng cấp lên cộng đồng" (after `check_community_upgrade` answered ready).
+    pub async fn upgrade_group_to_community(
+        &self,
+        group_id: String,
+        now_ms: i64,
+    ) -> Result<GroupBoolResultRecord, CoreError> {
+        self.group_bool(Command::UpgradeGroupToCommunity { group_id, now_ms })
+            .await
+    }
+
+    /// "Giải tán nhóm" (owner only).
+    pub async fn disperse_group(
+        &self,
+        group_id: String,
+    ) -> Result<GroupBoolResultRecord, CoreError> {
+        self.group_bool(Command::LeaveGroup {
+            group_id,
+            silent: false,
+            disperse: true,
         })
         .await
     }

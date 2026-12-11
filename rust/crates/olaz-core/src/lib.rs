@@ -13,6 +13,7 @@ pub mod bank_card;
 pub mod broadcast;
 pub mod changes;
 pub mod cloud;
+pub mod community;
 pub mod composer;
 pub mod conversations;
 pub mod effect;

@@ -448,7 +448,8 @@ impl CoreApi {
         member_ids: Vec<String>,
     ) -> Result<Vec<crate::core::ReadReceiptRecord>, CoreError> {
         let api = Arc::clone(&self.api);
-        let rows = run(async move { api.fetch_message_status(&conv_id, &member_ids).await }).await??;
+        let rows =
+            run(async move { api.fetch_message_status(&conv_id, &member_ids).await }).await??;
         Ok(rows
             .into_iter()
             .map(|e| crate::core::ReadReceiptRecord {

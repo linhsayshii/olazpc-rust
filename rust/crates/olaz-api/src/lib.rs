@@ -78,9 +78,9 @@ pub use file_upload::{
 };
 pub use me::{MyProfileDetail, parse_my_profile_detail, update_profile_payload};
 pub use messaging::{
-    CallSpec, MessageStatusEntry, ReactionParams, ReactionRequestSpec, RecallParams, SendContactCardParams,
-    SendTextArgs, SendTextParams, build_reaction_request, build_recall_message_request,
-    build_send_contact_card_request, parse_message_status,
+    CallSpec, MessageStatusEntry, ReactionParams, ReactionRequestSpec, RecallParams,
+    SendContactCardParams, SendTextArgs, SendTextParams, build_reaction_request,
+    build_recall_message_request, build_send_contact_card_request, parse_message_status,
 };
 pub use notify::{build_set_mute_payload, extract_suggested_sticker_rows};
 pub use pins::{
@@ -108,5 +108,6 @@ pub use groups::{
     build_group_members_payload, build_invite_group_members_request,
     build_kick_group_members_request, build_leave_group_request, build_rename_group_request,
     build_upload_group_avatar_request, clean_group_member_ids, parse_fetch_group_detail_response,
-    parse_group_invitations, parse_group_link, parse_group_pending_members,
+    parse_group_blocked_members, parse_group_invitations, parse_group_link,
+    parse_group_pending_members,
 };

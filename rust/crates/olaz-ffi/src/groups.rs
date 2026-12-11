@@ -156,6 +156,11 @@ pub struct GroupRolesRecord {
     pub owner: String,
     pub admins: Vec<String>,
     pub join_approval: bool,
+    /// Official `isCommunityFromInfo`.
+    pub community: bool,
+    pub total_member: i64,
+    /// The group's `setting` flags as sent (`blockName`, `lockSendMsg`, …).
+    pub settings: HashMap<String, i64>,
 }
 
 impl fmt::Debug for GroupRolesRecord {
@@ -164,6 +169,8 @@ impl fmt::Debug for GroupRolesRecord {
             .field("has_owner", &!self.owner.is_empty())
             .field("admins", &self.admins.len())
             .field("join_approval", &self.join_approval)
+            .field("community", &self.community)
+            .field("settings", &self.settings.len())
             .finish()
     }
 }
@@ -174,6 +181,9 @@ impl From<GroupRoles> for GroupRolesRecord {
             owner: r.owner,
             admins: r.admins.into_iter().collect(),
             join_approval: r.join_approval,
+            community: r.community,
+            total_member: r.total_member,
+            settings: r.settings.into_iter().collect(),
         }
     }
 }

@@ -24,6 +24,8 @@ struct ChatInspector: View {
     @State private var memberToBlock: MentionCandidate?
     @State private var showGroupLink = false
     @State private var showApproval = false
+    @State private var showManage = false
+    @State private var showUpgrade = false
     @State private var showReport = false
     @State private var showNote = false
     @State private var confirmLeaveGroup = false
@@ -83,8 +85,16 @@ struct ChatInspector: View {
         .sheet(isPresented: $showApproval) {
             GroupApprovalSheet(groupId: id, approvalOn: roles.joinApproval) { Task { await loadMembers() } }
         }
+        .sheet(isPresented: $showManage) {
+            GroupManageSheet(groupId: id, roles: roles, isOwner: roles.isOwner(myUid),
+                             onChange: { Task { await loadMembers() } },
+                             onDisbanded: { shell.hideInspector() })
+        }
+        .sheet(isPresented: $showUpgrade) {
+            CommunityUpgradeSheet(groupId: id, groupName: conversation.displayName) { Task { await loadMembers() } }
+        }
         .alert(
-            "Xác nhận chọn trưởng nhóm mới",
+            roles.text("Xác nhận chọn trưởng nhóm mới"),
             isPresented: Binding(get: { newOwner != nil }, set: { if !$0 { newOwner = nil } }),
             presenting: newOwner
         ) { member in
@@ -94,10 +104,10 @@ struct ChatInspector: View {
             }
             Button("Hủy", role: .cancel) { newOwner = nil }
         } message: { member in
-            Text("\(member.name) sẽ trở thành trưởng nhóm. Bạn sẽ trở thành thành viên bình thường.")
+            Text(roles.text("\(member.name) sẽ trở thành trưởng nhóm. Bạn sẽ trở thành thành viên bình thường."))
         }
         .alert(
-            "Chặn khỏi nhóm",
+            roles.text("Chặn khỏi nhóm"),
             isPresented: Binding(get: { memberToBlock != nil }, set: { if !$0 { memberToBlock = nil } }),
             presenting: memberToBlock
         ) { member in
@@ -107,14 +117,14 @@ struct ChatInspector: View {
             }
             Button("Hủy", role: .cancel) { memberToBlock = nil }
         } message: { member in
-            Text("\(member.name) sẽ bị xóa và không thể tham gia lại nhóm này.")
+            Text(roles.text("\(member.name) sẽ bị xóa và không thể tham gia lại nhóm này."))
         }
         .alert(
             "Xóa thành viên?",
             isPresented: Binding(get: { memberToKick != nil }, set: { if !$0 { memberToKick = nil } }),
             presenting: memberToKick
         ) { member in
-            Button("Xóa khỏi nhóm", role: .destructive) {
+            Button(roles.text("Xóa khỏi nhóm"), role: .destructive) {
                 memberToKick = nil
                 Task {
                     if await engine.kickMember(member.id, from: id) {
@@ -124,7 +134,7 @@ struct ChatInspector: View {
             }
             Button("Hủy", role: .cancel) { memberToKick = nil }
         } message: { member in
-            Text("Bạn có chắc muốn xóa \(member.name) khỏi nhóm này?")
+            Text(roles.text("Bạn có chắc muốn xóa \(member.name) khỏi nhóm này?"))
         }
         .alert("Chặn tin nhắn và cuộc gọi?", isPresented: $confirmBlock) {
             Button("Chặn", role: .destructive) {
@@ -141,8 +151,8 @@ struct ChatInspector: View {
         .task(id: id) {
             if !conversation.isGroup, engine.blockedUsers == nil { await engine.loadBlockedUsers() }
         }
-        .alert("Rời khỏi nhóm?", isPresented: $confirmLeaveGroup) {
-            Button("Rời nhóm", role: .destructive) {
+        .alert(roles.text("Rời khỏi nhóm?"), isPresented: $confirmLeaveGroup) {
+            Button(roles.text("Rời nhóm"), role: .destructive) {
                 Task {
                     leavingGroup = true
                     let ok = await engine.leaveGroup(id)
@@ -154,7 +164,7 @@ struct ChatInspector: View {
             }
             Button("Hủy", role: .cancel) {}
         } message: {
-            Text("Bạn sẽ không còn nhận được tin nhắn từ nhóm \"\(conversation.displayName)\" nữa.")
+            Text(roles.text("Bạn sẽ không còn nhận được tin nhắn từ nhóm \"\(conversation.displayName)\" nữa."))
         }
         .alert("Giải tán nhóm", isPresented: $confirmDisperse) {
             Button("Giải tán nhóm", role: .destructive) {
@@ -236,7 +246,7 @@ struct ChatInspector: View {
 
     private var subtitle: String? {
         if id == engine.selfConversationId { return "Chỉ mình bạn thấy" }
-        if conversation.isGroup { return conversation.members > 0 ? "\(conversation.members) thành viên" : "Nhóm" }
+        if conversation.isGroup { return conversation.members > 0 ? "\(conversation.members) thành viên" : roles.text("Nhóm") }
         if engine.contacts.friends.contains(where: { $0.id == id }) { return "Bạn bè" }
         return engine.contacts.friendsLoaded ? "Chưa là bạn" : nil
     }
@@ -305,7 +315,7 @@ struct ChatInspector: View {
     // MARK: Group
 
     private func groupBoard(_ polls: [LoadedPolls.Poll]) -> some View {
-        section("Bảng tin nhóm") {
+        section(roles.text("Bảng tin nhóm")) {
             list {
                 row(symbol: "note.text.badge.plus", title: "Tạo ghi chú") { showNote = true }
                 Divider().padding(.leading, 40)
@@ -325,17 +335,25 @@ struct ChatInspector: View {
     }
 
     private var groupManagementSection: some View {
-        section("Quản lý nhóm") {
+        section(roles.text("Quản lý nhóm")) {
             list {
-                row(symbol: "pencil", title: "Đổi tên nhóm") { showRenameGroup = true }
+                row(symbol: "pencil", title: roles.text("Đổi tên nhóm")) { showRenameGroup = true }
                 Divider().padding(.leading, 40)
                 row(symbol: "person.badge.plus", title: "Thêm thành viên") { showAddMembers = true }
                 Divider().padding(.leading, 40)
-                row(symbol: "link", title: "Link tham gia nhóm") { showGroupLink = true }
+                row(symbol: "link", title: roles.text("Link tham gia nhóm")) { showGroupLink = true }
                 if myRoleCanManage {
                     Divider().padding(.leading, 40)
                     row(symbol: "person.crop.circle.badge.checkmark", title: "Phê duyệt thành viên mới",
                         subtitle: roles.joinApproval ? "Đang bật" : "Đang tắt") { showApproval = true }
+                    Divider().padding(.leading, 40)
+                    row(symbol: "gearshape", title: roles.text("Quản lý nhóm")) { showManage = true }
+                }
+                // shortcut: shown to every owner of a group; officially only from 100 members or with a server flag
+                // (`enable_create_community_any_size`), and the server's quota check refuses the rest.
+                if roles.isOwner(myUid), !roles.community {
+                    Divider().padding(.leading, 40)
+                    row(symbol: "arrow.up.circle", title: "Nâng cấp lên cộng đồng") { showUpgrade = true }
                 }
             }
         }
@@ -430,11 +448,11 @@ struct ChatInspector: View {
 
     private var leaveGroupSection: some View {
         list {
-            destructiveRow(symbol: "rectangle.portrait.and.arrow.right", title: "Rời nhóm") { confirmLeaveGroup = true }
+            destructiveRow(symbol: "rectangle.portrait.and.arrow.right", title: roles.text("Rời nhóm")) { confirmLeaveGroup = true }
             // Official chat-info panel: only the owner sees "Giải tán nhóm".
             if roles.isOwner(myUid) {
                 Divider().padding(.leading, 40)
-                destructiveRow(symbol: "trash", title: "Giải tán nhóm") { confirmDisperse = true }
+                destructiveRow(symbol: "trash", title: roles.text("Giải tán nhóm")) { confirmDisperse = true }
             }
         }
     }
@@ -501,7 +519,7 @@ struct ChatInspector: View {
                                     }
                                     Divider()
                                     adminItems(member)
-                                    Button("Xóa khỏi nhóm", systemImage: "person.badge.minus", role: .destructive) {
+                                    Button(roles.text("Xóa khỏi nhóm"), systemImage: "person.badge.minus", role: .destructive) {
                                         memberToKick = member
                                     }
                                 } label: {
@@ -527,7 +545,7 @@ struct ChatInspector: View {
                             if canKick {
                                 Divider()
                                 adminItems(member)
-                                Button("Xóa khỏi nhóm", systemImage: "person.badge.minus", role: .destructive) {
+                                Button(roles.text("Xóa khỏi nhóm"), systemImage: "person.badge.minus", role: .destructive) {
                                     memberToKick = member
                                 }
                             }
@@ -559,7 +577,7 @@ struct ChatInspector: View {
     private var myRoleCanManage: Bool { roles.canManage(myUid) }
 
     private func roleLabel(_ uid: String) -> String? {
-        roles.isOwner(uid) ? "Trưởng nhóm" : roles.isAdmin(uid) ? "Phó nhóm" : nil
+        roles.isOwner(uid) ? roles.text("Trưởng nhóm") : roles.isAdmin(uid) ? roles.text("Phó nhóm") : nil
     }
 
     /// Official member menu: the owner adjusts deputies and hands the group over; owner / deputies block members.
@@ -568,18 +586,18 @@ struct ChatInspector: View {
         let iAmOwner = roles.isOwner(myUid)
         if iAmOwner {
             if roles.isAdmin(member.id) {
-                Button("Xóa phó nhóm", systemImage: "person.badge.minus") {
+                Button(roles.text("Xóa phó nhóm"), systemImage: "person.badge.minus") {
                     Task { if await engine.setGroupAdmin(id, uid: member.id, admin: false) { await loadMembers() } }
                 }
             } else {
-                Button("Thêm phó nhóm", systemImage: "person.badge.shield.checkmark") {
+                Button(roles.text("Thêm phó nhóm"), systemImage: "person.badge.shield.checkmark") {
                     Task { if await engine.setGroupAdmin(id, uid: member.id, admin: true) { await loadMembers() } }
                 }
             }
-            Button("Chuyển quyền trưởng nhóm", systemImage: "crown") { newOwner = member }
+            Button(roles.text("Chuyển quyền trưởng nhóm"), systemImage: "crown") { newOwner = member }
         }
         if myRoleCanManage, !roles.isOwner(member.id), iAmOwner || !roles.isAdmin(member.id) {
-            Button("Chặn khỏi nhóm", systemImage: "hand.raised", role: .destructive) { memberToBlock = member }
+            Button(roles.text("Chặn khỏi nhóm"), systemImage: "hand.raised", role: .destructive) { memberToBlock = member }
         }
     }
 

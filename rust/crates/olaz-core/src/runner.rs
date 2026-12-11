@@ -4396,14 +4396,16 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     name,
                     members,
                     avatar,
+                    community,
                     now_ms,
                 } => {
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
+                        let group_type = community.then_some(crate::groups::GROUP_TYPE_COMMUNITY);
                         let result = api
-                            .create_group(&name, &members)
+                            .create_group(&name, &members, group_type)
                             .await
                             .map_err(|olaz_api::ApiError::Net(n)| SessionFailure::from(n));
                         sink.send(Input::GroupCreatedApi {
@@ -4411,6 +4413,7 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                             name,
                             members,
                             avatar,
+                            community,
                             now_ms,
                             result,
                         });
@@ -4604,8 +4607,14 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                             GroupAdminAction::ReviewPending { uids, approve } => {
                                 api.review_group_pending(&gid, uids, *approve).await
                             }
-                            GroupAdminAction::SetJoinApproval { settings } => {
+                            GroupAdminAction::UpdateSettings { settings } => {
                                 api.update_group_settings(&gid, settings).await
+                            }
+                            GroupAdminAction::UnblockMember { uid } => {
+                                api.set_group_member_blocked(&gid, uid, false).await
+                            }
+                            GroupAdminAction::UpgradeCommunity => {
+                                api.upgrade_group_to_community(&gid).await
                             }
                         };
                         let result = res

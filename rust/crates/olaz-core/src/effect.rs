@@ -1789,6 +1789,8 @@ pub enum Effect {
         name: String,
         members: Vec<String>,
         avatar: Option<GroupAvatarUpload>,
+        /// `groupType` 2: a community.
+        community: bool,
         now_ms: i64,
     },
     UploadGroupAvatarApi {
@@ -1820,6 +1822,7 @@ pub enum Effect {
         op_id: Option<u64>,
         gid: String,
         silent: bool,
+        /// "Giải tán nhóm" (`/api/group/disperse`) instead of leaving.
         disperse: bool,
     },
     FetchGroupDetailApi {

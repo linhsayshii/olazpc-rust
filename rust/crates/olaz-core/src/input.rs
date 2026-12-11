@@ -884,6 +884,8 @@ pub enum Command {
         name: String,
         members: Vec<String>,
         avatar: Option<GroupAvatarUpload>,
+        /// "Tạo cộng đồng": `groupType` 2.
+        community: bool,
         now_ms: i64,
     },
     RenameGroup {
@@ -945,9 +947,20 @@ pub enum Command {
         approve: bool,
         now_ms: i64,
     },
-    SetGroupJoinApproval {
+    /// One "Quản lý nhóm" switch (`setting` key such as `joinAppr`, `blockName`, `lockSendMsg`).
+    SetGroupSetting {
         group_id: String,
+        key: String,
         on: bool,
+        now_ms: i64,
+    },
+    UnblockGroupMember {
+        group_id: String,
+        uid: String,
+        now_ms: i64,
+    },
+    UpgradeGroupToCommunity {
+        group_id: String,
         now_ms: i64,
     },
     FetchGroupLink {
@@ -1658,10 +1671,13 @@ impl fmt::Debug for Command {
                 .field("uids_count", &uids.len())
                 .field("approve", approve)
                 .finish(),
-            Self::SetGroupJoinApproval { on, .. } => f
-                .debug_struct("SetGroupJoinApproval")
+            Self::SetGroupSetting { key, on, .. } => f
+                .debug_struct("SetGroupSetting")
+                .field("key", key)
                 .field("on", on)
                 .finish(),
+            Self::UnblockGroupMember { .. } => f.write_str("UnblockGroupMember"),
+            Self::UpgradeGroupToCommunity { .. } => f.write_str("UpgradeGroupToCommunity"),
             Self::FetchGroupLink { .. } => f.write_str("FetchGroupLink"),
             Self::SetGroupLink { renew, .. } => f
                 .debug_struct("SetGroupLink")
@@ -2603,6 +2619,7 @@ pub enum Input {
         name: String,
         members: Vec<String>,
         avatar: Option<GroupAvatarUpload>,
+        community: bool,
         now_ms: i64,
         result: Result<Map<String, Value>, SessionFailure>,
     },

@@ -15,11 +15,12 @@ use crate::changes::DirtyKey;
 use crate::conversations::{MessagePreviewInput, ToastKind};
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::groups::{
-    GROUP_CREATE_DEFAULT_FAILURE, GroupAdminAction, GroupCreateOutcome, GroupDetailPurpose,
-    GroupMetadataPatch, MemberProfilesPurpose, MentionCandidate, MergedGroupMetadataPersistence,
-    UNKNOWN_GROUP_MEMBER_NAME, admin_error_text, apply_group_metadata_update,
-    contact_name_for_group_notice, filter_mention_candidates, group_member_ids,
-    mention_member_fetch_ids, merge_fetched_group_metadata, not_added_text, preferred_profile_name,
+    GROUP_ADMIN_CODE_166_TEXT, GROUP_CREATE_DEFAULT_FAILURE, GroupAdminAction, GroupCreateOutcome,
+    GroupDetailPurpose, GroupMetadataPatch, MemberProfilesPurpose, MentionCandidate,
+    MergedGroupMetadataPersistence, UNKNOWN_GROUP_MEMBER_NAME, admin_error_text,
+    apply_group_metadata_update, community_text, contact_name_for_group_notice,
+    create_group_error_text, filter_mention_candidates, group_member_ids, mention_member_fetch_ids,
+    merge_fetched_group_metadata, not_added_text, preferred_profile_name,
 };
 use crate::input::{Command, Input};
 use crate::messages::{is_valid_url_str, serialize_cached_groups_json, to_db_stored};
@@ -79,6 +80,16 @@ fn emit_persistence(persisted: MergedGroupMetadataPersistence, out: &mut ReduceO
         had_store = true;
     }
     had_store
+}
+
+/// The Zalo error code of a failed call, when the server refused it.
+fn failure_code(failure: &crate::input::SessionFailure) -> Option<i64> {
+    match failure {
+        crate::input::SessionFailure::Failed(crate::state::FailReason::Core(
+            crate::state::CoreFailKind::Session { code, .. },
+        )) => Some(*code),
+        _ => None,
+    }
 }
 
 fn show_toast(
@@ -387,6 +398,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
             name,
             members,
             avatar,
+            community,
             now_ms,
             result,
         } => match result {
@@ -399,7 +411,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     op_id,
                     OpResult::GroupCreate(GroupCreateOutcome::Failed {
                         title: None,
-                        message: GROUP_CREATE_DEFAULT_FAILURE.to_owned(),
+                        message: create_group_error_text(failure_code(&failure), community),
                         closes: false,
                     }),
                     false,
@@ -764,14 +776,24 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
         } => match result {
             Err(failure) => {
                 let desc = format_session_failure_localized(&failure);
-                let (what, text) = if disperse {
-                    ("disperse", "Không thể giải tán nhóm.")
-                } else {
-                    ("leave", "Không thể rời nhóm.")
-                };
+                let verb = if disperse { "disperse" } else { "leave" };
                 out.effects
-                    .push(Effect::EngineLog(format!("{what} group failed: {desc}")));
-                show_toast(state, ToastKind::Failure, text, out);
+                    .push(Effect::EngineLog(format!("{verb} group failed: {desc}")));
+                let community = state.groups.roles(&gid).community;
+                let text = if disperse {
+                    // Official `disperseGroup` catch: the code's own text (161/164/165 in the community form).
+                    match failure_code(&failure) {
+                        Some(161) => community_text("Nhóm không tồn tại", community),
+                        Some(164) => {
+                            community_text("Bạn không còn là thành viên trong nhóm này", community)
+                        }
+                        Some(166) => community_text(GROUP_ADMIN_CODE_166_TEXT, community),
+                        _ => community_text("Giải tán nhóm không thành công.", community),
+                    }
+                } else {
+                    community_text("Không thể rời nhóm.", community)
+                };
+                show_toast(state, ToastKind::Failure, &text, out);
                 complete_op(out, op_id, OpResult::Bool(false), false);
             }
             Ok(()) => {
@@ -1017,13 +1039,14 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
             Ok(()) => {
                 state.groups.member_cache.remove(&gid);
                 out.dirty.insert(DirtyKey::Groups);
+                let community = state.groups.roles(&gid).community;
                 out.effects.push(Effect::FetchGroupDetailApi {
-                    gid,
                     purpose: GroupDetailPurpose::AdminFollowup {
                         op_id,
-                        ok_text: action.ok_text().to_owned(),
+                        ok_text: community_text(action.ok_text(), community),
                         now_ms,
                     },
+                    gid,
                 });
             }
             Err(code) => {
@@ -1031,9 +1054,10 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                 out.effects.push(Effect::EngineLog(format!(
                     "group admin: failed code={code_str}"
                 )));
+                let community = state.groups.roles(&gid).community;
                 out.effects.push(Effect::Host(HostCall::ShowCard {
+                    text: community_text(&admin_error_text(code, action.fail_text()), community),
                     conv_id: Some(gid),
-                    text: admin_error_text(code, action.fail_text()),
                 }));
                 complete_op(out, op_id, OpResult::Bool(false), false);
             }
@@ -1068,6 +1092,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             name,
             members,
             avatar,
+            community,
             now_ms,
         } => {
             out.effects.push(Effect::CreateGroupApi {
@@ -1075,6 +1100,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 name,
                 members,
                 avatar,
+                community,
                 now_ms,
             });
         }
@@ -1304,8 +1330,9 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             });
         }
 
-        Command::SetGroupJoinApproval {
+        Command::SetGroupSetting {
             group_id,
+            key,
             on,
             now_ms,
         } => {
@@ -1315,11 +1342,35 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 .detail_object(&group_id)
                 .and_then(|d| d.get("setting").and_then(Value::as_object).cloned())
                 .unwrap_or_default();
-            settings.insert("joinAppr".to_owned(), Value::from(if on { 1 } else { 0 }));
+            settings.insert(key, Value::from(i64::from(on)));
             out.effects.push(Effect::GroupAdminApi {
                 op_id,
                 gid,
-                action: GroupAdminAction::SetJoinApproval { settings },
+                action: GroupAdminAction::UpdateSettings { settings },
+                now_ms,
+            });
+        }
+
+        Command::UnblockGroupMember {
+            group_id,
+            uid,
+            now_ms,
+        } => {
+            let gid = group_conv_id(&group_id);
+            out.effects.push(Effect::GroupAdminApi {
+                op_id,
+                gid,
+                action: GroupAdminAction::UnblockMember { uid },
+                now_ms,
+            });
+        }
+
+        Command::UpgradeGroupToCommunity { group_id, now_ms } => {
+            let gid = group_conv_id(&group_id);
+            out.effects.push(Effect::GroupAdminApi {
+                op_id,
+                gid,
+                action: GroupAdminAction::UpgradeCommunity,
                 now_ms,
             });
         }
@@ -1406,6 +1457,7 @@ mod tests {
                 name: "   ".to_owned(),
                 members: vec!["3001001".to_owned()],
                 avatar: None,
+                community: false,
                 now_ms: 1_700_000_000_000,
                 result: Ok(root),
             },

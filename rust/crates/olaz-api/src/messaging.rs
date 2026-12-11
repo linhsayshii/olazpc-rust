@@ -537,9 +537,17 @@ impl<T: Transport> ZaloApi<T> {
             return Ok(Vec::new());
         }
         let (service, path, data) = if is_group {
-            ("group", "/api/group/getStatusMsg", json!([{"tId": clean_id, "ids": member_ids}]))
+            (
+                "group",
+                "/api/group/getStatusMsg",
+                json!([{"tId": clean_id, "ids": member_ids}]),
+            )
         } else {
-            ("chat", "/api/message/getStatusMsg", json!([{"tId": clean_id}]))
+            (
+                "chat",
+                "/api/message/getStatusMsg",
+                json!([{"tId": clean_id}]),
+            )
         };
         let payload = json!({"param": swift_json(&json!({"data": data}))});
         let resp = self

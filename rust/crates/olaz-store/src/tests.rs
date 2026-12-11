@@ -1968,14 +1968,31 @@ fn writer_connection_uses_larger_page_cache_and_memory_temp_store() {
 fn mentioned_messages_finds_mentions_of_me_all_and_urgent_newest_first() {
     let mut store = Store::open_in_memory().unwrap();
     let base = |id: &str, ts: i64| msg(id, "g500", &format!("c{id}"), "hi", ts, "text", "sent");
-    let me = with_raw(base("1", 10), json!({"id": "1", "mentions": [{"uid": "100", "pos": 0, "len": 4, "isAll": false}]}));
-    let all = with_raw(base("2", 20), json!({"id": "2", "mentions": [{"uid": "-1", "pos": 0, "len": 4, "isAll": true}]}));
-    let other = with_raw(base("3", 30), json!({"id": "3", "mentions": [{"uid": "200", "pos": 0, "len": 4, "isAll": false}]}));
-    let urgent = with_raw(base("4", 40), json!({"id": "4", "mentions": [], "urgency": 2}));
+    let me = with_raw(
+        base("1", 10),
+        json!({"id": "1", "mentions": [{"uid": "100", "pos": 0, "len": 4, "isAll": false}]}),
+    );
+    let all = with_raw(
+        base("2", 20),
+        json!({"id": "2", "mentions": [{"uid": "-1", "pos": 0, "len": 4, "isAll": true}]}),
+    );
+    let other = with_raw(
+        base("3", 30),
+        json!({"id": "3", "mentions": [{"uid": "200", "pos": 0, "len": 4, "isAll": false}]}),
+    );
+    let urgent = with_raw(
+        base("4", 40),
+        json!({"id": "4", "mentions": [], "urgency": 2}),
+    );
     let plain = with_raw(base("5", 50), json!({"id": "5", "mentions": []}));
-    let mut mine = with_raw(base("6", 60), json!({"id": "6", "mentions": [{"uid": "100", "pos": 0, "len": 4, "isAll": false}]}));
+    let mut mine = with_raw(
+        base("6", 60),
+        json!({"id": "6", "mentions": [{"uid": "100", "pos": 0, "len": 4, "isAll": false}]}),
+    );
     mine.is_mine = true;
-    store.save_messages(&[me, all, other, urgent, plain, mine]).unwrap();
+    store
+        .save_messages(&[me, all, other, urgent, plain, mine])
+        .unwrap();
     let found = store.mentioned_messages("100", 50).unwrap();
     assert_eq!(ids(&found), vec!["4", "2", "1"]);
     assert_eq!(ids(&store.mentioned_messages("100", 1).unwrap()), vec!["4"]);

@@ -49,7 +49,11 @@ pub fn merge_receipt(
 fn uids(row: &Value, key: &str) -> Vec<String> {
     row.get(key)
         .and_then(Value::as_array)
-        .map(|a| a.iter().map(|v| string(Some(v)).trim().to_owned()).collect())
+        .map(|a| {
+            a.iter()
+                .map(|v| string(Some(v)).trim().to_owned())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -81,7 +85,10 @@ pub(crate) fn apply_batch_receipts(state: &mut CoreState, root: &Value, out: &mu
             let (conv, is_group) = if !group.trim().is_empty() {
                 (olaz_wire::group_conv_id(&group), true)
             } else if !thread.trim().is_empty() {
-                (olaz_wire::strip_user_prefix(&thread), olaz_wire::is_group_id(&thread))
+                (
+                    olaz_wire::strip_user_prefix(&thread),
+                    olaz_wire::is_group_id(&thread),
+                )
             } else if let Some(first) = delivered.first() {
                 (first.clone(), false)
             } else {
@@ -95,7 +102,11 @@ pub(crate) fn apply_batch_receipts(state: &mut CoreState, root: &Value, out: &mu
                     merge(&conv, uid, 0, msg_id);
                 }
             } else {
-                let seen = if int64(row.get("seen")) == Some(1) { msg_id } else { 0 };
+                let seen = if int64(row.get("seen")) == Some(1) {
+                    msg_id
+                } else {
+                    0
+                };
                 merge(&conv, &conv, seen, msg_id);
             }
         }
@@ -178,19 +189,44 @@ mod tests {
         apply_batch_receipts(&mut state, &root, &mut out);
         assert!(out.dirty.contains(&DirtyKey::ReadReceipts));
         let g = &state.read_receipts["g500"];
-        assert_eq!(g["201"], Receipt { seen: 7_000_000_000_000_000_012, deliver: 7_000_000_000_000_000_012 });
-        assert_eq!(g["202"], Receipt { seen: 0, deliver: 7_000_000_000_000_000_010 });
+        assert_eq!(
+            g["201"],
+            Receipt {
+                seen: 7_000_000_000_000_000_012,
+                deliver: 7_000_000_000_000_000_012
+            }
+        );
+        assert_eq!(
+            g["202"],
+            Receipt {
+                seen: 0,
+                deliver: 7_000_000_000_000_000_010
+            }
+        );
         assert_eq!(g["203"].seen, 7_000_000_000_000_000_010);
         assert!(!g.contains_key("100"));
-        assert_eq!(state.read_receipts["300"]["300"].seen, 7_000_000_000_000_000_011);
-        assert_eq!(state.read_receipts["400"]["400"].seen, 7_000_000_000_000_000_013);
+        assert_eq!(
+            state.read_receipts["300"]["300"].seen,
+            7_000_000_000_000_000_011
+        );
+        assert_eq!(
+            state.read_receipts["400"]["400"].seen,
+            7_000_000_000_000_000_013
+        );
         assert!(!state.read_receipts.contains_key("100"));
 
         // An older row never lowers a mark, and an unchanged batch is not dirty.
         let mut out = ReduceOutput::default();
-        apply_batch_receipts(&mut state, &json!({"data": {"seens": [{"idTo": "400", "msgId": "5"}]}}), &mut out);
+        apply_batch_receipts(
+            &mut state,
+            &json!({"data": {"seens": [{"idTo": "400", "msgId": "5"}]}}),
+            &mut out,
+        );
         assert!(!out.dirty.contains(&DirtyKey::ReadReceipts));
-        assert_eq!(state.read_receipts["400"]["400"].seen, 7_000_000_000_000_000_013);
+        assert_eq!(
+            state.read_receipts["400"]["400"].seen,
+            7_000_000_000_000_000_013
+        );
     }
 
     #[test]
@@ -201,8 +237,14 @@ mod tests {
         assert_eq!(entries[0].seen, 7_000_000_000_000_000_020);
         let mut state = CoreState::default();
         let mut out = ReduceOutput::default();
-        let rows: Vec<_> = entries.into_iter().map(|e| (e.uid, e.seen, e.deliver)).collect();
+        let rows: Vec<_> = entries
+            .into_iter()
+            .map(|e| (e.uid, e.seen, e.deliver))
+            .collect();
         apply_fetched_receipts(&mut state, "g500", &rows, &mut out);
-        assert_eq!(state.read_receipts["g500"]["201"].deliver, 7_000_000_000_000_000_021);
+        assert_eq!(
+            state.read_receipts["g500"]["201"].deliver,
+            7_000_000_000_000_000_021
+        );
     }
 }
