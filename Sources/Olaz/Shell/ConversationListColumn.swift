@@ -161,6 +161,7 @@ struct ConversationListColumn: View {
                         .disabled(isSearching)
                 }
                 AddFriendButton()
+                BroadcastButton()
                 CreateGroupButton()
             }
             if let label = activeLabel {
@@ -385,6 +386,26 @@ private struct CreateGroupButton: View {
         .fixedSize()
         .help("Tạo nhóm trò chuyện (⇧⌘N)")
         .accessibilityLabel("Tạo nhóm")
+    }
+}
+
+/// "Gửi tin đồng thời" beside "Tạo nhóm" (the official side-bar tab and list action menu open the same modal).
+private struct BroadcastButton: View {
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        Button { shell.broadcastCompose = true } label: {
+            Image(systemName: "paperplane")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("Soạn & gửi tin tới nhiều người cùng lúc.")
+        .accessibilityLabel("Gửi tin đồng thời")
     }
 }
 

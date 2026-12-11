@@ -9,6 +9,8 @@
 
 pub mod actions;
 pub mod actor;
+pub mod bank_card;
+pub mod broadcast;
 pub mod changes;
 pub mod cloud;
 pub mod composer;

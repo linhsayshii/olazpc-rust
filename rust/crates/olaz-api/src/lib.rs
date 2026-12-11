@@ -20,6 +20,7 @@
 
 mod api;
 mod autodelete;
+mod bank;
 mod cloud;
 mod contacts;
 mod conversations;
@@ -49,6 +50,7 @@ pub use autodelete::{
     AUTO_DELETE_OPTIONS, AutoDeleteFetchOutcome, auto_delete_label, auto_delete_remaining,
     build_update_auto_delete_payload, parse_auto_delete_settings,
 };
+pub use bank::{BankCardRow, BankRow, parse_bank_cards, parse_banks};
 pub use cloud::{CloudPlanKind, CloudServerSnapshot, parse_cloud_usage_snapshot};
 pub use contacts::{
     BlockedUserEntry, build_accept_friend_request_payload, build_fid_imei_payload,

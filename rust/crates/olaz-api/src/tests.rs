@@ -2395,6 +2395,94 @@ async fn gif_parse_and_wire() {
     assert_eq!(params_of(&req)["toid"], "300");
 }
 
+/// "Gửi nhanh số tài khoản": the official `/api/transfer/*` shapes.
+#[tokio::test]
+async fn bank_cards_parse_payload_and_wire() {
+    let banks = parse_banks(
+        json!({"banks": [
+            {"bin": 970436, "logo": "https://l/vcb.png", "name": "Ngoại thương", "name_eng": "VCB",
+             "short_name": "Vietcombank", "search_key_word": "vcb|vietcombank"},
+            {"logo": "no bin"}
+        ]})
+        .as_object()
+        .unwrap(),
+    );
+    assert_eq!(banks.len(), 1);
+    assert_eq!(banks[0].short_name, "Vietcombank");
+    assert_eq!(banks[0].search_keyword, "vcb|vietcombank");
+
+    let (cards, more) = parse_bank_cards(
+        json!({"myBanks": [
+            {"id": "a", "account_id": 55, "bin": 970436, "bank_number": "0123", "holder_name": "NGUYEN VAN A",
+             "is_default": true},
+            {"bank_number": "no id"}
+        ], "total": 1, "hasMore": false})
+        .as_object()
+        .unwrap(),
+    );
+    assert!(!more);
+    assert_eq!(
+        cards,
+        vec![BankCardRow {
+            account_id: "55".to_owned(),
+            bin: 970436,
+            bank_number: "0123".to_owned(),
+            holder_name: "NGUYEN VAN A".to_owned(),
+            is_default: true,
+        }]
+    );
+
+    let api = api_with(|req| match req.path().as_str() {
+        "/api/transfer/conf" => ok(json!({"banks": []})),
+        "/api/transfer/list" => ok(json!({"myBanks": [], "hasMore": true})),
+        _ => ok(json!({})),
+    });
+    api.fetch_banks().await.unwrap();
+    let req = last(&api);
+    assert_service(&api, &req, "zimsg");
+    assert_eq!(req.method, olaz_net::Method::Get);
+    assert!(api.fetch_bank_cards(0, 10).await.unwrap().1);
+    assert_eq!(params_of(&last(&api)), json!({"page": 0, "limit": 10}));
+
+    api.create_bank_card(970436, "0123", "NGUYEN VAN A")
+        .await
+        .unwrap();
+    let req = last(&api);
+    assert_eq!(req.method, olaz_net::Method::Post);
+    assert_eq!(req.path(), "/api/transfer/create");
+    assert_eq!(
+        params_of(&req),
+        json!({"bin": 970436, "bank_number": "0123", "holder_name": "NGUYEN VAN A", "language": "vi"})
+    );
+    api.update_bank_card("55", 970436, "9", "B NAME")
+        .await
+        .unwrap();
+    assert_eq!(
+        params_of(&last(&api)),
+        json!({"account_id": 55, "bin": 970436, "bank_number": "9", "holder_name": "B NAME", "language": "vi"})
+    );
+    api.delete_bank_card("55", false).await.unwrap();
+    assert_eq!(
+        params_of(&last(&api)),
+        json!({"account_id": 55, "is_default": false, "language": "vi"})
+    );
+
+    api.send_bank_card("g123", &cards[0]).await.unwrap();
+    let req = last(&api);
+    assert_eq!(req.path(), "/api/transfer/card");
+    assert_eq!(
+        params_of(&req),
+        json!({"binBank": 970436, "numAccBank": "0123", "nameAccBank": "NGUYEN VAN A",
+               "cliMsgId": NOW_MS, "tsMsg": NOW_MS, "destUid": "123", "destType": 1})
+    );
+    api.send_bank_card("456", &cards[0]).await.unwrap();
+    let p = params_of(&last(&api));
+    assert_eq!(
+        (p["destUid"].clone(), p["destType"].clone()),
+        (json!("456"), json!(0))
+    );
+}
+
 /// My profile: official `updateProfileMe`, `updateProfileAvatar`, `getQRProfileUser` wire shapes.
 #[tokio::test]
 async fn my_profile_update_avatar_and_qr_wire() {

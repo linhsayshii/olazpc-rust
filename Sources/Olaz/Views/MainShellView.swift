@@ -110,6 +110,7 @@ struct MainShellView: View {
         .conversationPrompts(engine: engine) { id in if shell.selection == id { engine.openConversation(id) } }
         .conversationToast(engine: engine)
         .sheet(item: $shell.groupCompose) { request in CreateGroupSheet(request: request) }
+        .sheet(isPresented: $shell.broadcastCompose) { BroadcastSheet() }
         .sheet(item: $shell.aliasEdit) { request in
             AliasSheet(request: request) { text in
                 if !text.isEmpty { engine.conversationUI.show(.success, text) }
