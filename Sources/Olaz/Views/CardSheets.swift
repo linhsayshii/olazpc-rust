@@ -148,6 +148,7 @@ struct GroupInviteSheet: View {
 
     @ViewBuilder private func content(_ group: GroupInvitePreview) -> some View {
         RemoteAvatar(url: group.avatar, name: group.name, size: 84)
+            .opensAvatarViewer(url: group.avatar, name: group.name)
         VStack(spacing: 4) {
             Text(group.name).font(.system(size: 17, weight: .bold)).multilineTextAlignment(.center).lineLimit(2)
             Text(subtitle(group)).font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)

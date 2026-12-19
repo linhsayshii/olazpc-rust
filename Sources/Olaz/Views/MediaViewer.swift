@@ -8,6 +8,8 @@ struct MediaViewerItem: Identifiable, Equatable {
         case photo(url: URL?, width: Int, height: Int, encrypted: Bool)
         /// `size` is the display size when known; it only sizes the window.
         case video(file: URL, size: CGSize?)
+        /// A profile or group avatar (no message behind it: no gallery, no resolver).
+        case avatar(url: URL)
     }
 
     let id = UUID()
@@ -24,12 +26,28 @@ struct MediaViewerItem: Identifiable, Equatable {
             width > 0 && height > 0 ? CGSize(width: width, height: height) : nil
         case .video(_, let size):
             size
+        case .avatar:
+            CGSize(width: AvatarURL.viewerSize, height: AvatarURL.viewerSize)
         }
     }
 
+    /// A still image (chat photo or avatar): zoom, top band, no player.
     var isPhoto: Bool {
-        if case .photo = media { return true }
+        switch media {
+        case .photo, .avatar: true
+        case .video: false
+        }
+    }
+
+    var isAvatar: Bool {
+        if case .avatar = media { return true }
         return false
+    }
+
+    /// The viewer item for an avatar: nil for a missing or default avatar, which the official client does not open either.
+    static func avatar(url: URL?, name: String) -> MediaViewerItem? {
+        guard let url, AvatarURL.isViewable(url) else { return nil }
+        return MediaViewerItem(media: .avatar(url: url), conversationId: "", messageId: "", senderName: name, date: Date())
     }
 
     /// Window title (Window menu, VoiceOver): the sender, or the kind of media when the sender is unknown.
@@ -122,7 +140,7 @@ final class MediaViewerState {
     func beginGallery(for item: MediaViewerItem, source: any SharedMediaSource) {
         galleryTask?.cancel()
         galleryLoading = false
-        guard item.isPhoto else { gallery = nil; return }
+        guard case .photo = item.media else { gallery = nil; return }
         gallery = PhotoGallery(current: item)
         galleryLoading = true
         galleryTask = Task { [weak self] in
@@ -204,7 +222,7 @@ final class MediaViewer: NSObject, NSWindowDelegate {
     /// A swap that happened in full screen: the frame to take when leaving it.
     private var pendingFrame: NSRect?
 
-    func show(_ item: MediaViewerItem, engine: ZaloEngine, shell: ShellModel) {
+    func show(_ item: MediaViewerItem, engine: ZaloEngine, shell: ShellModel?) {
         // Privacy: a locked hidden chat must never get as far as ordering the window front, not even for a frame.
         guard !MediaViewer.mustClose(conversationId: item.conversationId, engine: engine) else { return }
         let screen = (window?.isVisible == true ? window?.screen : nil) ?? NSApp.keyWindow?.screen ?? NSApp.mainWindow?.screen ?? NSScreen.main
@@ -377,7 +395,7 @@ final class MediaViewer: NSObject, NSWindowDelegate {
 private struct MediaViewerRoot: View {
     let state: MediaViewerState
     let engine: ZaloEngine
-    let shell: ShellModel
+    let shell: ShellModel?
     @AppStorage(OlazPrefs.accent) private var accent = OlazAccent.blue
 
     private var mustClose: Bool {
@@ -446,7 +464,36 @@ private struct MediaViewerContent: View {
                     MediaViewer.shared.toggleFullScreen()
                 })
             }
+        case .avatar(let url):
+            avatarImage(AvatarURL.largest(url)) {
+                // The bigger size is a CDN host variant; when it fails, the URL the server gave still works.
+                avatarImage(url) {
+                    ContentUnavailableView("Không tải được ảnh đại diện", systemImage: "person.crop.circle.badge.exclamationmark")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, MediaViewerLayout.photoTopBar)
         }
+    }
+
+    private func avatarImage<Failure: View>(_ url: URL, @ViewBuilder failure: @escaping () -> Failure) -> some View {
+        RemoteImage(url: url, contentMode: .fit, maxPixelSize: 2048) { ProgressView().controlSize(.large) }
+            .onFailure { _, _ in failure() }
+            .rendering { image in ZoomableImageView(image: image, zoom: state.zoom, menu: { avatarMenu(image: image) }) }
+    }
+
+    /// Right-click on an avatar: copy it, or save it as a JPEG/PNG wherever the user picks.
+    private func avatarMenu(image: NSImage) -> NSMenu {
+        let name = item.senderName
+        let menu = NSMenu()
+        menu.addAction("Copy hình ảnh", symbol: "photo.on.rectangle") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([image])
+        }
+        menu.addAction("Lưu ảnh", symbol: "arrow.down.circle") {
+            AvatarURL.save(image, suggestedName: name)
+        }
+        return menu
     }
 
     // MARK: Photo menu
@@ -509,6 +556,7 @@ private struct MediaViewerContent: View {
 
     /// "Hôm nay · 14:32", plus the group's name when it differs from the sender (in a 1-1 chat it is the same person).
     private var subtitle: String {
+        if item.isAvatar { return "Ảnh đại diện" }
         var parts = ["\(ChatFormat.daySeparator(item.date)) · \(ChatFormat.time(item.date))"]
         // Through `ConversationDetail.summary` so the self conversation reads "Cloud của tôi", not the official "My Documents".
         if let name = ConversationDetail.summary(for: item.conversationId, engine: engine)?.displayName, name != item.senderName {

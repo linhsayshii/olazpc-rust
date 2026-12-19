@@ -216,6 +216,7 @@ struct ChatInspector: View {
     private var header: some View {
         VStack(spacing: 6) {
             RemoteAvatar(url: conversation.avatar, name: conversation.displayName, size: 76)
+                .opensAvatarViewer(url: conversation.avatar, name: conversation.displayName)
                 .padding(.top, 14)
             HStack(spacing: 5) {
                 Text(conversation.displayName)

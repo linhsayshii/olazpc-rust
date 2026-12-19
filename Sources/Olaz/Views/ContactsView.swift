@@ -95,6 +95,7 @@ struct ContactCardHeader<Actions: View>: View {
     var body: some View {
         VStack(spacing: 5) {
             RemoteAvatar(url: avatar, name: name, size: 104)
+                .opensAvatarViewer(url: avatar, name: name)
                 .overlay(alignment: .bottomTrailing) {
                     if online {
                         Circle().fill(.green).frame(width: 20, height: 20)
