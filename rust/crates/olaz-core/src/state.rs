@@ -625,6 +625,8 @@ pub struct SessionState {
     pub(crate) logged_upload_settings: BTreeSet<String>,
     /// ADR-035: client defaults merged with the server upload settings of this session.
     pub(crate) upload_settings: crate::upload_settings::UploadSettings,
+    /// Server `features.bank_parser` `(enable, enable_e2ee)`; official default off.
+    pub(crate) bank_parser: (bool, bool),
 }
 
 impl SessionState {

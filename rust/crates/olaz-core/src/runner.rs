@@ -2001,6 +2001,22 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                         drop(guard);
                     });
                 }
+                Effect::SubmitParsedBankCardApi {
+                    conv_id,
+                    bin,
+                    number,
+                    cli_msg_id,
+                    ts_ms,
+                } => {
+                    let api = Arc::clone(&self.api);
+                    let guard = sink.track();
+                    self.runtime.spawn(async move {
+                        let _ = api
+                            .submit_parsed_bank_card(&conv_id, bin, &number, &cli_msg_id, ts_ms)
+                            .await;
+                        drop(guard);
+                    });
+                }
                 Effect::SendSeenApi(target) => {
                     let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);

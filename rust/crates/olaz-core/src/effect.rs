@@ -1243,6 +1243,15 @@ pub enum Effect {
     },
     /// Calls `ZaloApi::send_seen` (best-effort fire-and-forget).
     SendSeenApi(SeenTarget),
+    /// Calls `ZaloApi::submit_parsed_bank_card` for an account found in a sent text (best-effort, official
+    /// `BankParser` ignores the reply).
+    SubmitParsedBankCardApi {
+        conv_id: String,
+        bin: i64,
+        number: String,
+        cli_msg_id: String,
+        ts_ms: i64,
+    },
     /// Calls `ZaloApi::set_hidden_conversation` (best-effort, optional op completion).
     SetHiddenConversationApi {
         conv_id: String,
@@ -2043,6 +2052,10 @@ impl fmt::Debug for Effect {
                 .field("unread", unread)
                 .finish(),
             Self::SendSeenApi(t) => f.debug_tuple("SendSeenApi").field(t).finish(),
+            Self::SubmitParsedBankCardApi { bin, .. } => f
+                .debug_struct("SubmitParsedBankCardApi")
+                .field("bin", bin)
+                .finish_non_exhaustive(),
             Self::SetHiddenConversationApi { hidden, .. } => f
                 .debug_struct("SetHiddenConversationApi")
                 .field("hidden", hidden)

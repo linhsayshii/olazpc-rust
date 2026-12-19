@@ -10,6 +10,8 @@
 pub mod actions;
 pub mod actor;
 pub mod bank_card;
+pub mod bank_parser;
+mod bank_parser_data;
 pub mod broadcast;
 pub mod changes;
 pub mod cloud;
