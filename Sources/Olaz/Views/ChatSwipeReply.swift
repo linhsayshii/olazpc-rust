@@ -213,7 +213,9 @@ final class ChatSwipeReplyTracker {
         setShift(rowId, offset, false)
         let past = gesture.pastThreshold
         if past != wasPast {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            // `.levelChange` is the firmest public trackpad pattern (`.alignment` was barely felt);
+            // backing out of the threshold gets the lighter `.generic`.
+            NSHapticFeedbackManager.defaultPerformer.perform(past ? .levelChange : .generic, performanceTime: .now)
             wasPast = past
         }
         if arrow.superview !== document { document.addSubview(arrow) }
@@ -239,7 +241,11 @@ final class ChatSwipeReplyTracker {
                 arrow.removeFromSuperview()
             }
         })
-        if reply { self.reply(rowId) }
+        if reply {
+            // A second firm tap when the reply is committed, so the release is felt as well as the threshold.
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            self.reply(rowId)
+        }
     }
 
     static func phase(of event: NSEvent) -> SwipeReplyGesture.Phase {
