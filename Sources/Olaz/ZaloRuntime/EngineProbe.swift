@@ -8,7 +8,9 @@ import OlazCore
 enum EngineProbe {
     static func run(arguments: [String]) -> Never {
         let mode: String
-        if arguments.contains("selftest-cloud") {
+        if arguments.contains("upload-matrix") {
+            mode = "upload-matrix"
+        } else if arguments.contains("selftest-cloud") {
             mode = "selftest-cloud"
         } else if arguments.contains("audit") {
             mode = "audit"
@@ -47,6 +49,9 @@ enum EngineProbe {
 
         if mode == "selftest-cloud" {
             return await runSelfTestCloud(timeoutSeconds: max(12.0, duration))
+        }
+        if mode == "upload-matrix" {
+            return await runUploadMatrix(timeoutSeconds: max(20.0, duration))
         }
 
         // Default: `login` mode — requests a live VNG QR ticket & verifies valid PNG output.
@@ -137,6 +142,45 @@ enum EngineProbe {
         print("audit: ws_authed=\(wsAuthed) ws_queues=\(wsQueues) ws_frames=\(wsFrames)")
 
         return (friendsCount >= 0 && preloadCount >= 0 && cloudRecentCount >= 0 && wsAuthed) ? 0 : 1
+    }
+
+    /// Which file uploads "Cloud của tôi" accepts: a one-chunk text and PDF and a multi-chunk PDF
+    /// (`OLAZ_MATRIX_SIZE` bytes, default 700000). Prints codes only; every message sent is deleted again.
+    private static func runUploadMatrix(timeoutSeconds: Double) async -> Int32 {
+        let engine = ZaloEngine()
+        engine.start()
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline, engine.phase != .ready || engine.selfConversationId == nil {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        guard engine.phase == .ready, let selfId = engine.selfConversationId else { print("matrix: not ready"); return 1 }
+        try? await Task.sleep(for: .seconds(3))
+        let pdf = Data("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n".utf8)
+        let txt = Data("olaz upload matrix\n".utf8)
+        var big = pdf
+        let n = Int(ProcessInfo.processInfo.environment["OLAZ_MATRIX_SIZE"] ?? "") ?? 700_000
+        let seed = UInt8.random(in: 1...250)
+        big.append(Data((0..<n).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ Int(seed)) }))
+        let cases: [(String, Data)] = [("matrix.txt", txt), ("matrix.pdf", pdf), ("matrix-big.pdf", big)]
+        var sent: [String] = []
+        for (name, data) in cases {
+            do {
+                let r = try await engine.sessionClient.uploadAndSendFile(convId: selfId, fileName: name, data: data, webSocket: engine.webSocket)
+                print("matrix: \(name) ok")
+                if !r.msgId.isEmpty { sent.append(r.msgId) }
+            } catch let e as ZaloSessionError {
+                print("matrix: \(name) session code=\(e.code)")
+            } catch {
+                print("matrix: \(name) error=\(type(of: error)) \(String(describing: error).prefix(80))")
+            }
+        }
+        for mid in sent {
+            try? await engine.sessionClient.coreApi()?.deleteMessageForMe(
+                convId: selfId, msgId: mid, cliMsgId: mid, senderId: engine.profile?.userId ?? "")
+            try? await engine.sqliteStore?.deleteMessage(convId: selfId, id: mid)
+        }
+        await engine.webSocket.stop()
+        return 0
     }
 
     private static func runSelfTestCloud(timeoutSeconds: Double) async -> Int32 {

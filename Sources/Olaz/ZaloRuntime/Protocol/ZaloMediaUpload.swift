@@ -688,7 +688,38 @@ extension ZaloSessionClient {
 
     /// One upload through `CoreEngine.uploadFileChunked`: Rust reads the file at `fileURL` (and
     /// encrypts it for E2EE), so no file bytes cross FFI. Writes one shape-only `upload:` line.
+    /// Chunk size of the one retry after a refused first chunk (`asyncfile/upload` code 112).
+    static let retryChunkSize: Int64 = 512_000
+
+    /// `uploadChunkedOnce`, retried once with `retryChunkSize` when the server refuses the upload with
+    /// code 112. Live 2026-12-20: every plain upload of more than one 256000-byte chunk (the size
+    /// `login_info` gives) got 112 "Lỗi không xác định" on chunk 1; 200000, 255999, 256001, 512000
+    /// and 1 MiB chunks all went through. Why 256000 is refused is not known.
     private func uploadChunked(
+        fileURL: URL,
+        convId: String,
+        fileName: String,
+        size: Int64,
+        clientId: Int64,
+        isE2EE: Bool,
+        chunkSize: Int64,
+        progress: MediaProgress?,
+        cancel: MediaCancel,
+        webSocket: ZaloWebSocket?
+    ) async throws -> ChunkedUploadRecord {
+        do {
+            return try await uploadChunkedOnce(
+                fileURL: fileURL, convId: convId, fileName: fileName, size: size, clientId: clientId,
+                isE2EE: isE2EE, chunkSize: chunkSize, progress: progress, cancel: cancel, webSocket: webSocket)
+        } catch let e as ZaloSessionError where e.code == 112 && size > chunkSize && chunkSize != Self.retryChunkSize {
+            await EngineLog.shared.write("upload: code=112 chunk=\(chunkSize) e2ee=\(isE2EE), retry chunk=\(Self.retryChunkSize)")
+            return try await uploadChunkedOnce(
+                fileURL: fileURL, convId: convId, fileName: fileName, size: size, clientId: clientId,
+                isE2EE: isE2EE, chunkSize: Self.retryChunkSize, progress: progress, cancel: cancel, webSocket: webSocket)
+        }
+    }
+
+    private func uploadChunkedOnce(
         fileURL: URL,
         convId: String,
         fileName: String,
