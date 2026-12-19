@@ -22,10 +22,10 @@ import Foundation
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
     }
 
-    @Test func pinnedReleaseMatches26_11_10() {
-        #expect(ZaloRuntime.pinned.version == "26.11.10")
-        #expect(ZaloRuntime.pinned.url.absoluteString == "https://res-download-pc.zadn.vn/mac/ZaloSetup-universal-26.11.10.dmg")
-        #expect(ZaloRuntime.pinned.sha256 == "eff7e9c887a1164ae078e919f950b5552ffc3d846f8a63bd12ce88171ba79092")
+    @Test func pinnedReleaseMatches26_12_10() {
+        #expect(ZaloRuntime.pinned.version == "26.12.10")
+        #expect(ZaloRuntime.pinned.url.absoluteString == "https://res-download-pc.zadn.vn/mac/ZaloSetup-universal-26.12.10.dmg")
+        #expect(ZaloRuntime.pinned.sha256 == "6ab12a334cbfd57830aad367343e4f066bfa0c35bebd20f0f853e7c54bb07112")
     }
 
     @Test func readsVersionFromInstallerName() {

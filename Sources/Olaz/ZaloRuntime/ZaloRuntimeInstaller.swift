@@ -33,9 +33,9 @@ enum ZaloRuntime {
     /// The Zalo PC release this Olaz build is tested with. Bumping it (version, DMG URL, DMG checksum) is how Olaz moves
     /// to a newer Zalo: an older runtime is upgraded in the background and swapped in at the next launch.
     static let pinned = Release(
-        version: "26.11.10",
-        url: URL(string: "https://res-download-pc.zadn.vn/mac/ZaloSetup-universal-26.11.10.dmg")!,
-        sha256: "eff7e9c887a1164ae078e919f950b5552ffc3d846f8a63bd12ce88171ba79092")
+        version: "26.12.10",
+        url: URL(string: "https://res-download-pc.zadn.vn/mac/ZaloSetup-universal-26.12.10.dmg")!,
+        sha256: "6ab12a334cbfd57830aad367343e4f066bfa0c35bebd20f0f853e7c54bb07112")
 
     /// The download button of zalo.me/pc: redirects a Mac browser to the current DMG. Used when the pinned one is gone.
     static let latestLink = URL(string: "https://zalo.me/download/zalo-pc")!
@@ -132,7 +132,7 @@ enum ZaloRuntime {
         return false
     }
 
-    /// `ZaloSetup-universal-26.11.10.dmg` → `26.11.10`.
+    /// `ZaloSetup-universal-26.12.10.dmg` → `26.11.10`.
     static func version(fromInstallerName name: String) -> String? {
         name.firstMatch(of: /^ZaloSetup-[A-Za-z0-9]+-(\d+(?:\.\d+)+)\.dmg$/).map { String($0.1) }
     }

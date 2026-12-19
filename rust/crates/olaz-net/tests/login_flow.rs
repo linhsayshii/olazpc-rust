@@ -688,7 +688,7 @@ async fn restored_694_imei_is_sent_unchanged_on_get_login_info() {
     let expected_cipher =
         ParamCipher::with_zcid_ext("23", &imei_694, NOW_MS, "abcdef0123".to_owned()).unwrap();
     assert_eq!(req.query_value("zcid"), Some(expected_cipher.zcid()));
-    assert_eq!(req.query_value("client_version"), Some("695"));
+    assert_eq!(req.query_value("client_version"), Some("699"));
     let plain = olaz_crypto::decode_aes(
         expected_cipher.key_data(),
         req.query_value("params").unwrap(),

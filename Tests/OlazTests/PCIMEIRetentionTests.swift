@@ -77,7 +77,7 @@ private final class LoopbackLoginServer: @unchecked Sendable {
 @Suite(.serialized) struct PCIMEIRetentionTests {
     private static let imeiDefaultsKey = "olaz.native.pc.imei"
     private static let suffix694 = ZaloCrypto.md5Hex("ZaloPC-darwin-23v694")
-    private static let suffix695 = ZaloCrypto.md5Hex("ZaloPC-darwin-23v695")
+    private static let suffix699 = ZaloCrypto.md5Hex("ZaloPC-darwin-23v699")
     private static let stored694IMEI = "123e4567-e89b-42d3-a456-426614174000-\(suffix694)"
 
     private static func makeTempDir() throws -> URL {
@@ -189,20 +189,20 @@ private final class LoopbackLoginServer: @unchecked Sendable {
         #expect(!ZaloSessionClient.isValidPCIMEI("123e4567-e89b-42d3-a456-426614174000-\(String(repeating: "g", count: 32))"))
     }
 
-    @Test func emptyAndMalformedUserDefaultsMint695IMEI() async throws {
+    @Test func emptyAndMalformedUserDefaultsMint699IMEI() async throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        // Empty UserDefaults -> mints fresh IMEI with 695 suffix and stores it.
+        // Empty UserDefaults -> mints fresh IMEI with 699 suffix and stores it.
         let emptySuite = Self.makeSuiteName()
         defer { UserDefaults(suiteName: emptySuite)?.removePersistentDomain(forName: emptySuite) }
         let freshClient = ZaloSessionClient(dataDirectory: dir, useKeychain: false, userDefaultsSuiteName: emptySuite)
         let minted = await freshClient.imei
         #expect(ZaloSessionClient.isValidPCIMEI(minted))
-        #expect(minted.hasSuffix("-\(Self.suffix695)"))
+        #expect(minted.hasSuffix("-\(Self.suffix699)"))
         #expect(UserDefaults(suiteName: emptySuite)?.string(forKey: Self.imeiDefaultsKey) == minted)
 
-        // Malformed stored values -> rejected, mints a fresh 695 IMEI and overwrites UserDefaults.
+        // Malformed stored values -> rejected, mints a fresh 699 IMEI and overwrites UserDefaults.
         let malformedSamples = [
             "short",
             Self.stored694IMEI.uppercased(),
@@ -217,7 +217,7 @@ private final class LoopbackLoginServer: @unchecked Sendable {
             let imei = await client.imei
             #expect(imei != bad)
             #expect(ZaloSessionClient.isValidPCIMEI(imei))
-            #expect(imei.hasSuffix("-\(Self.suffix695)"))
+            #expect(imei.hasSuffix("-\(Self.suffix699)"))
             #expect(UserDefaults(suiteName: suite)?.string(forKey: Self.imeiDefaultsKey) == imei)
         }
     }
@@ -253,7 +253,7 @@ private final class LoopbackLoginServer: @unchecked Sendable {
 
         let swiftReq = try #require(server.requestLines.first(where: { $0.contains("/api/login/getLoginInfo") }))
         let swiftParsed = try Self.extractIMEIFromLoginInfoRequest(swiftReq)
-        #expect(swiftParsed.clientVersion == "695")
+        #expect(swiftParsed.clientVersion == "699")
         #expect(swiftParsed.payloadIMEI == Self.stored694IMEI)
         #expect(swiftParsed.zcidPlain.hasPrefix("23,\(Self.stored694IMEI),"))
 
@@ -270,7 +270,7 @@ private final class LoopbackLoginServer: @unchecked Sendable {
         #expect(status == .valid)
         let coreReq = try #require(server.requestLines.dropFirst(countBefore).first(where: { $0.contains("/api/login/getLoginInfo") }))
         let coreParsed = try Self.extractIMEIFromLoginInfoRequest(coreReq)
-        #expect(coreParsed.clientVersion == "695")
+        #expect(coreParsed.clientVersion == "699")
         #expect(coreParsed.payloadIMEI == Self.stored694IMEI)
         #expect(coreParsed.zcidPlain.hasPrefix("23,\(Self.stored694IMEI),"))
     }
@@ -282,7 +282,7 @@ private final class LoopbackLoginServer: @unchecked Sendable {
         try await server.start()
         defer { server.stop() }
 
-        // 1. Malformed IMEI in a type-23 native-session.json is ignored; newly minted 695 IMEI is kept.
+        // 1. Malformed IMEI in a type-23 native-session.json is ignored; newly minted 699 IMEI is kept.
         let dirBad = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dirBad) }
         let badIMEI = "\(String(repeating: "x", count: 36))-\(String(repeating: "y", count: 32))"
@@ -291,7 +291,7 @@ private final class LoopbackLoginServer: @unchecked Sendable {
         defer { UserDefaults(suiteName: badSuite)?.removePersistentDomain(forName: badSuite) }
         let badClient = ZaloSessionClient(dataDirectory: dirBad, useKeychain: false, userDefaultsSuiteName: badSuite)
         let minted = await badClient.imei
-        #expect(minted.hasSuffix("-\(Self.suffix695)"))
+        #expect(minted.hasSuffix("-\(Self.suffix699)"))
         #expect(await badClient.loadSavedSession())
         #expect(await badClient.imei == minted)
 
