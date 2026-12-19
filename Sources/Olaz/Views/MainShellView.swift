@@ -357,6 +357,10 @@ struct ConversationDetail: View {
         if let group = engine.contacts.groups.first(where: { $0.id == id }) {
             return .init(id: id, isGroup: true, name: group.name, avatar: group.avatar, pinned: false, members: group.members, unread: 0, preview: nil)
         }
+        // A stranger opened from a phone search or a contact card: the first message creates the conversation.
+        if let peer = engine.pendingChatPeers[id] {
+            return .init(id: id, isGroup: false, name: peer.name, avatar: peer.avatar, pinned: false, members: 0, unread: 0, preview: nil)
+        }
         return nil
     }
 

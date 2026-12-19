@@ -1058,8 +1058,16 @@ impl MessagesState {
         Some(SeenTarget {
             conv_id: conv_id.to_owned(),
             msg_id: last.id.clone(),
-            cli_msg_id: last.id.clone(),
+            // Official `cmi` is the message's own client id (`cliMsgId`), not its server id.
+            cli_msg_id: if last.client_id.trim().is_empty() {
+                last.id.clone()
+            } else {
+                last.client_id.clone()
+            },
             sender_id: last.sender_id.clone(),
+            ts_ms: last.date_ms,
+            msg_type: official_msg_type(&last.kind).to_owned(),
+            my_uid: String::new(),
         })
     }
 
@@ -2722,6 +2730,22 @@ impl MessagesState {
             self.history_cursor
                 .insert(conv_id.to_owned(), last_msg_id.to_owned());
         }
+    }
+}
+
+/// Official `msgType` of a message kind, for the `mt` of a seen receipt.
+fn official_msg_type(kind: &olaz_wire::Kind) -> &'static str {
+    use olaz_wire::Kind;
+    match kind {
+        Kind::Photo { .. } => "chat.photo",
+        Kind::Sticker { .. } => "chat.sticker",
+        Kind::Gif { .. } => "chat.gif",
+        Kind::Video { .. } => "chat.video.msg",
+        Kind::Voice { .. } => "chat.voice",
+        Kind::File { .. } => "share.file",
+        Kind::Link { .. } | Kind::ContactCard(_) => "chat.recommended",
+        Kind::Location(_) => "chat.location.new",
+        _ => "webchat",
     }
 }
 

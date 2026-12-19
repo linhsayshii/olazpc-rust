@@ -2085,6 +2085,7 @@ impl RecordingHost {
             msg_id: last.id.clone(),
             cli_msg_id: last.client_id.clone(),
             sender_id: last.sender_id.clone(),
+            ..SeenTarget::default()
         })
     }
 

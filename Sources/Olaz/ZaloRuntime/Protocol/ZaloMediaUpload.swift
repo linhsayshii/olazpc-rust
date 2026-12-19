@@ -709,7 +709,9 @@ extension ZaloSessionClient {
                 path: fileURL.path,
                 convId: convId,
                 fileName: fileName,
-                mimeType: Self.mimeType(forFileName: fileName),
+                // Official `new File([chunk], name)` has no type, so the part goes as octet-stream.
+                // A typed part (`application/pdf`, `text/plain`…) is refused with code 112.
+                mimeType: "application/octet-stream",
                 size: size,
                 clientId: clientId,
                 isE2ee: isE2EE,
@@ -732,8 +734,7 @@ extension ZaloSessionClient {
         error.code == -108 || error.code == -104 || error.code == 401
     }
 
-    /// Plain file send: Rust chunk upload, then `/api/{message,group}/asyncfile/msg`. A file of
-    /// 10 MB or less whose upload fails falls back to `sharefile_full` (unchanged Olaz behavior).
+    /// Plain file send: Rust chunk upload, then `/api/{message,group}/asyncfile/msg`.
     func uploadAndSendFile(
         convId: String,
         fileURL: URL,
@@ -750,7 +751,6 @@ extension ZaloSessionClient {
         let cliInt = clientId ?? nextClientId()
         let cliId = "\(cliInt)"
         let ext = URL(fileURLWithPath: fileName).pathExtension.lowercased()
-        let mime = Self.mimeType(forFileName: fileName)
 
         var fileId = ""
         var fileUrl = ""
@@ -810,26 +810,9 @@ extension ZaloSessionClient {
             }
         }
 
+        // The old `sharefile_full` fallback answers 405 now and only hid the real error.
         if sendResp == nil {
-            if size <= 10 * 1024 * 1024, let data = try? Data(contentsOf: fileURL) {
-                var shareBody: [String: Any] = ["clientId": cliId]
-                if isGroup { shareBody["grid"] = cleanId } else { shareBody["toid"] = cleanId }
-                let sharePath = isGroup ? "/api/group/sharefile_full" : "/api/message/sharefile_full"
-                sendResp = try await postMultipart(
-                    service: "file",
-                    path: sharePath,
-                    queryParams: ["type": isGroup ? "11" : "2"],
-                    encryptedPayload: shareBody,
-                    fieldName: "fileContent",
-                    fileName: fileName,
-                    mimeType: mime,
-                    chunkData: data
-                )
-            } else if let capturedError {
-                throw capturedError
-            } else {
-                throw ZaloSessionError(code: -1, message: "Tải tệp lên thất bại.", url: "/api/message/asyncfile/upload")
-            }
+            throw capturedError ?? ZaloSessionError(code: -1, message: "Tải tệp lên thất bại.", url: "/api/message/asyncfile/upload")
         }
 
         let d = sendResp?["data"] as? [String: Any] ?? [:]

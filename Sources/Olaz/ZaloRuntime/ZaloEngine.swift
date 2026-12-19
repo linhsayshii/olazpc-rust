@@ -144,6 +144,9 @@ final class ZaloEngine {
     var transferStartBlockedReason: String?
 
     var selfConversationId: String?
+    /// A person opened for chat with no conversation and no friendship yet (`openContactConversation`).
+    struct PendingChatPeer: Equatable { var name: String; var avatar: URL? }
+    var pendingChatPeers: [String: PendingChatPeer] = [:]
     @ObservationIgnored internal var lastMirroredGroupNavigationRequest: String?
     var navigationRequest: String? {
         didSet {

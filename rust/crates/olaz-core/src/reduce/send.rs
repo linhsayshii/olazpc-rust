@@ -12,7 +12,7 @@ use olaz_wire::{
 use crate::changes::DirtyKey;
 use crate::conversations::MessagePreviewInput;
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
-use crate::input::{Command, E2eeQuoteArg, Input, StickerSendError};
+use crate::input::{Command, E2eeQuoteArg, Input, SeenTarget, StickerSendError};
 use crate::messages::{WindowChange, is_valid_url_str, to_db_stored};
 use crate::reduce::{ReduceOutput, conversations};
 use crate::state::CoreState;
@@ -166,7 +166,16 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             out,
         ),
         Command::MarkRead { id } => {
-            let seen_target = state.messages.seen_target_for(&id);
+            let my_uid = state
+                .session
+                .profile
+                .as_ref()
+                .map(|p| p.user_id.clone())
+                .unwrap_or_default();
+            let seen_target = state
+                .messages
+                .seen_target_for(&id)
+                .map(|t| SeenTarget { my_uid, ..t });
             conversations::mark_conversation_read(state, id, seen_target, op_id, out);
         }
         Command::SetE2eeThreads(threads) => {
@@ -1088,7 +1097,9 @@ mod tests {
             Effect::SendSeenApi(target)
                 if target.conv_id == "3000001"
                     && target.msg_id == "8012001"
-                    && target.cli_msg_id == "8012001"
+                    && target.cli_msg_id == "c8012001"
+                    && target.ts_ms == 1_700_000_120_000
+                    && target.msg_type == "webchat"
         )));
     }
 }

@@ -495,34 +495,72 @@ impl<T: Transport> ZaloApi<T> {
             .await;
     }
 
-    /// Swift `sendSeenAPI` (errors are ignored; empty ids are a no-op).
-    pub async fn send_seen(&self, conv_id: &str, msg_id: &str, cli_msg_id: &str, _sender_id: &str) {
+    /// Official `sendSeen` (`seenv2`, `ack_seen.v2_enable` defaults to on): one `msgInfos.data` entry
+    /// `{cmi, gmi, si, di, mt, st, at, cmd, ts}` for the newest incoming message; `imei` on both paths.
+    /// Empty ids are a no-op. Returns the server `error_code` (or `None` when nothing was sent or the
+    /// request failed) for a shape-only log line.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_seen(
+        &self,
+        conv_id: &str,
+        msg_id: &str,
+        cli_msg_id: &str,
+        sender_id: &str,
+        my_uid: &str,
+        msg_type: &str,
+        ts_ms: i64,
+    ) -> Option<Result<i64, ApiError>> {
         let (is_group, clean_id) = conv_target(conv_id);
         let trimmed = msg_id.trim();
         if clean_id.is_empty() || trimmed.is_empty() {
-            return;
+            return None;
         }
-        let cmi = if cli_msg_id.is_empty() {
+        let cmi = if cli_msg_id.trim().is_empty() {
             trimmed
         } else {
-            cli_msg_id
+            cli_msg_id.trim()
         };
-        let data = json!([{"gmi": trimmed, "cmi": cmi}]);
+        let si = {
+            let s = olaz_wire::strip_user_prefix(sender_id.trim());
+            if s.is_empty() { clean_id.clone() } else { s }
+        };
+        // Official: `di` is the group id, else `idTo` when it differs from the sender, else "0".
+        let di = if is_group {
+            clean_id.clone()
+        } else if !my_uid.is_empty() && my_uid != si {
+            my_uid.to_owned()
+        } else {
+            "0".to_owned()
+        };
+        let entry = json!({
+            "cmi": cmi,
+            "gmi": trimmed,
+            "si": si,
+            "di": di,
+            "mt": if msg_type.is_empty() { "webchat" } else { msg_type },
+            "st": -1,
+            "at": -1,
+            "cmd": -1,
+            "ts": if ts_ms > 0 { ts_ms } else { -1 },
+        });
+        let data = json!([entry]);
         let infos = if is_group {
             json!({"data": data, "grid": clean_id})
         } else {
             json!({"data": data, "senderId": clean_id})
         };
         let mut payload = json!({"msgInfos": swift_json(&infos)});
+        insert(&mut payload, "imei", Value::from(self.imei()));
         let (service, path) = if is_group {
-            insert(&mut payload, "imei", Value::from(self.imei()));
             ("group", "/api/group/seenv2")
         } else {
             ("chat", "/api/message/seenv2")
         };
-        let _ = self
-            .post(ApiRequest::new(service, path).payload(payload))
-            .await;
+        Some(
+            self.post(ApiRequest::new(service, path).payload(payload))
+                .await
+                .map(|resp| olaz_json::int64(resp.get("error_code")).unwrap_or(0)),
+        )
     }
 
     /// Who has received / seen messages in `conv_id` (official `getStatusMsg`): the newest message id each

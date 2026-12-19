@@ -2004,16 +2004,42 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 Effect::SendSeenApi(target) => {
                     let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
+                    let host = Arc::clone(&self.host);
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let _ = api
+                        let result = api
                             .send_seen(
                                 &target.conv_id,
                                 &target.msg_id,
                                 &target.cli_msg_id,
                                 &target.sender_id,
+                                &target.my_uid,
+                                &target.msg_type,
+                                target.ts_ms,
                             )
                             .await;
+                        // Shapes only: which path, whether ids were complete, what the server said.
+                        if let Some(result) = result {
+                            let answer = match result {
+                                Ok(code) => format!("code={code}"),
+                                Err(e) => e.session_error().map_or_else(
+                                    || "error=net".to_owned(),
+                                    |se| format!("code={}", se.code),
+                                ),
+                            };
+                            let is_group = olaz_wire::is_group_id(&target.conv_id);
+                            host.engine_log(format!(
+                                "seen: send group={is_group} cmi={} ts={} mt={} {answer}",
+                                target.cli_msg_id != target.msg_id,
+                                target.ts_ms > 0,
+                                if target.msg_type.is_empty() {
+                                    "-"
+                                } else {
+                                    target.msg_type.as_str()
+                                },
+                            ))
+                            .await;
+                        }
                         drop(guard);
                     });
                 }

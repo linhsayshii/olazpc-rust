@@ -1269,16 +1269,28 @@ async fn typing_payloads() {
 #[tokio::test]
 async fn seen_payloads_and_guards() {
     let api = api_ok();
-    api.send_seen("200", " 9 ", "", "300").await;
+    // Official `sendSeen` entry: cmi, gmi, si, di, mt, st, at, cmd, ts; imei on the 1-1 path too.
+    let code = api.send_seen("200", " 9 ", "", "200", "100", "", 0).await;
+    assert!(matches!(code, Some(Ok(0))));
     let req = last(&api);
     assert_eq!(req.path(), "/api/message/seenv2");
     let p = params_of(&req);
-    assert_eq!(p.as_object().unwrap().len(), 1);
+    assert_eq!(p["imei"], "imei-1");
     assert_eq!(
         parsed_json_string(&p["msgInfos"]),
-        json!({"data": [{"gmi": "9", "cmi": "9"}], "senderId": "200"})
+        json!({"data": [{"gmi": "9", "cmi": "9", "si": "200", "di": "100", "mt": "webchat",
+            "st": -1, "at": -1, "cmd": -1, "ts": -1}], "senderId": "200"})
     );
-    api.send_seen("g555", "9", "8", "300").await;
+    api.send_seen(
+        "g555",
+        "9",
+        "8",
+        "300",
+        "100",
+        "chat.photo",
+        1_700_000_000_000,
+    )
+    .await;
     let req = last(&api);
     assert_eq!(req.path(), "/api/group/seenv2");
     assert_service(&api, &req, "group");
@@ -1286,16 +1298,16 @@ async fn seen_payloads_and_guards() {
     assert_eq!(p["imei"], "imei-1");
     assert_eq!(
         parsed_json_string(&p["msgInfos"]),
-        json!({"data": [{"gmi": "9", "cmi": "8"}], "grid": "555"})
-    );
-    // Swift order is unspecified; ours is sorted.
-    assert_eq!(
-        p["msgInfos"].as_str().unwrap(),
-        r#"{"data":[{"cmi":"8","gmi":"9"}],"grid":"555"}"#
+        json!({"data": [{"gmi": "9", "cmi": "8", "si": "300", "di": "555", "mt": "chat.photo",
+            "st": -1, "at": -1, "cmd": -1, "ts": 1_700_000_000_000_i64}], "grid": "555"})
     );
     let before = sent(&api).len();
-    api.send_seen("200", "  ", "1", "").await;
-    api.send_seen("", "9", "1", "").await;
+    assert!(
+        api.send_seen("200", "  ", "1", "", "", "", 0)
+            .await
+            .is_none()
+    );
+    assert!(api.send_seen("", "9", "1", "", "", "", 0).await.is_none());
     assert_eq!(sent(&api).len(), before);
 }
 

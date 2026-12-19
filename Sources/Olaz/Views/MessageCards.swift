@@ -52,38 +52,45 @@ struct ContactCardView: View {
     @State private var isSelf = false
     @State private var isFriend = false
     @State private var stateKnown = false
+    /// The Zalo uid of an E2EE card, resolved from its global id; nil until known.
+    @State private var resolvedUid: String?
+
+    /// The uid the buttons act on: an E2EE card's global id only once resolved.
+    private var uid: String { card.hasGlobalId ? (resolvedUid ?? "") : card.uid }
 
     private var extra: String { card.phone.isEmpty ? card.oaLink : card.phone }
 
     private func profileRequest(addFriend: Bool) -> ProfileRequest {
-        ProfileRequest(uid: card.uid, conversationId: actions.conversationId, name: card.name, avatar: card.avatar, phone: card.phone,
+        ProfileRequest(uid: uid, conversationId: actions.conversationId, name: card.name, avatar: card.avatar, phone: card.phone,
                        isOfficialAccount: card.isOfficialAccount, origin: addFriend ? .add : .card, startWithFriendRequest: addFriend)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                if !card.uid.isEmpty { actions.showProfile(profileRequest(addFriend: false)) }
+                if !uid.isEmpty { actions.showProfile(profileRequest(addFriend: false)) }
             } label: { header }
             .buttonStyle(.plain)
-            .disabled(card.uid.isEmpty)
-            .help(card.uid.isEmpty ? "" : "Xem trang cá nhân")
-            if !card.uid.isEmpty, !isSelf {
+            .disabled(uid.isEmpty)
+            .help(uid.isEmpty ? "" : "Xem trang cá nhân")
+            if !uid.isEmpty, !isSelf {
                 Divider()
                 HStack(spacing: 0) {
                     if stateKnown, !card.isOfficialAccount {
                         if isFriend { callButton } else { addFriendButton }
                         Divider().frame(height: 22)
                     }
-                    footerButton("NHẮN TIN", help: "Mở cuộc trò chuyện với \(card.name)") { engine.openContactConversation(card.uid) }
+                    footerButton("NHẮN TIN", help: "Mở cuộc trò chuyện với \(card.name)") { engine.openContactConversation(uid, name: card.name, avatar: card.avatar) }
                 }
             }
         }
         .frame(width: 280)
         .cardChrome()
         .task(id: card.uid) {
-            guard !card.uid.isEmpty else { return }
-            let state = await engine.contactCardState(card.uid)
+            if card.hasGlobalId, resolvedUid == nil { resolvedUid = await engine.resolveCardUid(card.uid) }
+            let uid = self.uid
+            guard !uid.isEmpty else { return }
+            let state = await engine.contactCardState(uid)
             isSelf = state.isSelf
             isFriend = state.isFriend
             stateKnown = true
@@ -122,7 +129,7 @@ struct ContactCardView: View {
 
     private var callButton: some View {
         footerButton("GỌI ĐIỆN", help: engine.canCall ? "Gọi thoại" : CardActionText.callUnsupported, enabled: engine.canCall) {
-            engine.startCall(to: card.uid, video: false)
+            engine.startCall(to: uid, video: false)
         }
     }
 

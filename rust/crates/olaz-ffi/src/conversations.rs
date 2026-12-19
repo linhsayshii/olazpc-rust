@@ -820,6 +820,7 @@ impl From<SeenTargetRecord> for SeenTarget {
             msg_id: s.msg_id,
             cli_msg_id: s.cli_msg_id,
             sender_id: s.sender_id,
+            ..Self::default()
         }
     }
 }
