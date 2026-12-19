@@ -1448,9 +1448,35 @@ pub(crate) fn mark_conversation_read(
             unread: 0,
         }));
     if let Some(target) = seen_target {
-        out.effects.push(Effect::SendSeenApi(target));
+        out.effects
+            .push(Effect::SendSeenApi(complete_seen_target(state, target)));
     }
     complete_op(op_id, OpResult::Unit, true, out);
+}
+
+/// Fills what a seen target lost on its way through the host (`SeenTargetRecord` carries only the
+/// ids): the message's own `cliMsgId`, time and type from the window, and my uid.
+fn complete_seen_target(
+    state: &CoreState,
+    mut target: crate::input::SeenTarget,
+) -> crate::input::SeenTarget {
+    if target.my_uid.is_empty()
+        && let Some(p) = state.session.profile.as_ref()
+    {
+        target.my_uid = p.user_id.clone();
+    }
+    if target.ts_ms <= 0
+        && target.msg_type.is_empty()
+        && let Some(full) = state
+            .messages
+            .seen_target_for(&target.conv_id)
+            .filter(|t| t.msg_id == target.msg_id)
+    {
+        target.cli_msg_id = full.cli_msg_id;
+        target.ts_ms = full.ts_ms;
+        target.msg_type = full.msg_type;
+    }
+    target
 }
 
 /// Lowers unread badges for conversations read on another device (`data.clearUnreads` in a chat
