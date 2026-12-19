@@ -2029,7 +2029,8 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                             };
                             let is_group = olaz_wire::is_group_id(&target.conv_id);
                             host.engine_log(format!(
-                                "seen: send group={is_group} cmi={} ts={} mt={} {answer}",
+                                "seen: send group={is_group} e2ee={} cmi={} ts={} mt={} {answer}",
+                                target.is_e2ee,
                                 target.cli_msg_id != target.msg_id,
                                 target.ts_ms > 0,
                                 if target.msg_type.is_empty() {

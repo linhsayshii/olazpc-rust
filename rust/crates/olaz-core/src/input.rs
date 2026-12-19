@@ -90,6 +90,8 @@ pub struct SeenTarget {
     pub msg_type: String,
     /// My uid: the `di` of an incoming 1-1 message.
     pub my_uid: String,
+    /// The message is E2EE (log only; official sends both kinds through `seenv2`).
+    pub is_e2ee: bool,
 }
 
 impl fmt::Debug for SeenTarget {

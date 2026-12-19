@@ -1475,6 +1475,7 @@ fn complete_seen_target(
         target.cli_msg_id = full.cli_msg_id;
         target.ts_ms = full.ts_ms;
         target.msg_type = full.msg_type;
+        target.is_e2ee = full.is_e2ee;
     }
     target
 }
@@ -1599,6 +1600,46 @@ mod tests {
             unread,
             preview: None,
         }
+    }
+
+    /// The open-conversation path hands the seen target through the host with ids only
+    /// (`SeenTargetRecord`); the receipt must still carry the message's cliMsgId, time and type.
+    #[test]
+    fn ids_only_seen_target_is_completed_from_the_window() {
+        let mut state = CoreState::default();
+        state.session.profile = Some(crate::state::Profile {
+            user_id: "100".to_owned(),
+            display_name: "Me".to_owned(),
+            avatar: None,
+            phone: None,
+        });
+        state
+            .conversations
+            .conversations
+            .push(unread_conv("200", 1));
+        let mut msg = incoming("200", "1001");
+        msg.date_ms = 1_700_000_000_000;
+        msg.is_e2ee = true;
+        state.messages.windows.insert("200".to_owned(), vec![msg]);
+        let mut out = ReduceOutput::default();
+        let ids_only = crate::input::SeenTarget {
+            conv_id: "200".to_owned(),
+            msg_id: "1001".to_owned(),
+            cli_msg_id: "1001".to_owned(),
+            sender_id: "200".to_owned(),
+            ..crate::input::SeenTarget::default()
+        };
+        mark_conversation_read(&mut state, "200".to_owned(), Some(ids_only), None, &mut out);
+        let sent = out.effects.iter().find_map(|e| match e {
+            Effect::SendSeenApi(t) => Some(t.clone()),
+            _ => None,
+        });
+        let sent = sent.expect("seen receipt");
+        assert_eq!(sent.cli_msg_id, "cli_1001");
+        assert_eq!(sent.ts_ms, 1_700_000_000_000);
+        assert_eq!(sent.msg_type, "webchat");
+        assert_eq!(sent.my_uid, "100");
+        assert!(sent.is_e2ee);
     }
 
     #[test]

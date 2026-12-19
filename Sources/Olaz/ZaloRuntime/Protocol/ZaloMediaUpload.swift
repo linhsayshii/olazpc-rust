@@ -710,7 +710,8 @@ extension ZaloSessionClient {
                 convId: convId,
                 fileName: fileName,
                 // Official `new File([chunk], name)` has no type, so the part goes as octet-stream.
-                // A typed part (`application/pdf`, `text/plain`…) is refused with code 112.
+                // Plain (non-E2EE) PDFs sent as `application/pdf` got code 112 while xlsx / zip
+                // (already octet-stream) went through; the type is the likely cause, not proven.
                 mimeType: "application/octet-stream",
                 size: size,
                 clientId: clientId,

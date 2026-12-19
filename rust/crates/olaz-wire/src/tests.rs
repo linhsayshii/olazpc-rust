@@ -1410,3 +1410,22 @@ fn video_and_voice_wire_durations_always_milliseconds() {
         );
     }
 }
+
+#[test]
+fn stored_e2ee_contact_card_is_repaired_on_decode() {
+    let card = crate::model::ContactCard {
+        name: r#"{"gUid":"TM74S7OD6A93E3SAA2G579Q47NK3U2G0","phone":"0900000000"}"#.to_owned(),
+        uid: "Nguyen Thi C".to_owned(),
+        ..Default::default()
+    }
+    .repaired_e2ee();
+    assert_eq!(card.name, "Nguyen Thi C");
+    assert_eq!(card.uid, "TM74S7OD6A93E3SAA2G579Q47NK3U2G0");
+    assert_eq!(card.phone, "0900000000");
+    let plain = crate::model::ContactCard {
+        name: "Lan".to_owned(),
+        uid: "2".to_owned(),
+        ..Default::default()
+    };
+    assert_eq!(plain.clone().repaired_e2ee(), plain);
+}

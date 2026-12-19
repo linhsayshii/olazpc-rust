@@ -1068,6 +1068,7 @@ impl MessagesState {
             ts_ms: last.date_ms,
             msg_type: official_msg_type(&last.kind).to_owned(),
             my_uid: String::new(),
+            is_e2ee: last.is_e2ee,
         })
     }
 
