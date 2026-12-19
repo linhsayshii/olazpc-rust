@@ -523,6 +523,35 @@ fn enqueue_optimistic_send(
     send_id
 }
 
+/// Official `BankParser` after a text is sent: when the server enables it (`bank_parser`), an account named in the
+/// text (no link, @mentions cut out) goes to `/api/transfer/card` and the server posts the bank card with its QR.
+// shortcut: forwarded texts are not parsed (official `BankParserController.onForwardMessages`); add with forward.
+fn submit_parsed_bank_card(
+    state: &CoreState,
+    msg: &ChatMessage,
+    cli_msg_id: &str,
+    ts_ms: i64,
+    out: &mut ReduceOutput,
+) {
+    let (enable, enable_e2ee) = state.session.bank_parser;
+    if !enable || (msg.is_e2ee && !enable_e2ee) || crate::bank_parser::has_link(&msg.text) {
+        return;
+    }
+    let text = crate::bank_parser::without_mentions(&msg.text, &msg.mentions);
+    if let Some(found) = crate::bank_parser::parse(&text) {
+        out.effects.push(Effect::EngineLog(
+            "bankparser: account found, submitting card".to_owned(),
+        ));
+        out.effects.push(Effect::SubmitParsedBankCardApi {
+            conv_id: msg.conversation_id.clone(),
+            bin: found.bin,
+            number: found.number,
+            cli_msg_id: cli_msg_id.to_owned(),
+            ts_ms,
+        });
+    }
+}
+
 /// Shared U5 send completion path for both `send_text` and `send_sticker`.
 fn finish_send(
     state: &mut CoreState,
@@ -541,6 +570,14 @@ fn finish_send(
             } else {
                 res.cli_msg_id
             };
+            if matches!(pending.kind, SendKind::Text) {
+                let ts_ms = if res.ts_ms > 0 {
+                    res.ts_ms
+                } else {
+                    pending.optimistic.date_ms
+                };
+                submit_parsed_bank_card(state, &pending.optimistic, &final_cli_id, ts_ms, out);
+            }
 
             // If the HTTP reply carried no server msgId (`res.msg_id == cli_id`) and the WS echo
             // already delivered the server copy, keep the echoed row and drop any leftover optimistic.
@@ -896,6 +933,80 @@ mod tests {
                 after_store: true
             }
         )));
+    }
+
+    /// Official `BankParser`: only with the server's `bank_parser.enable`, after the send succeeds.
+    #[test]
+    fn sent_text_naming_an_account_submits_the_bank_card_when_enabled() {
+        fn send(state: &mut CoreState) -> Vec<Effect> {
+            let out = reduce(
+                state,
+                Input::OpRequest {
+                    op_id: 3,
+                    cmd: Command::SendText {
+                        conv_id: "3000001".to_owned(),
+                        text: "stk 0123456789 Vietcombank".to_owned(),
+                        quote_id: None,
+                        mentions: Vec::new(),
+                        styles: Vec::new(),
+                        urgency: 0,
+                        client_id: 5_000_000_000_002,
+                        now_ms: 1_700_000_010_000,
+                        is_e2ee: None,
+                        ttl_ms: None,
+                    },
+                },
+            );
+            let Some(Effect::SendTextApi { send_id, .. }) = out.effects.first() else {
+                panic!("no send")
+            };
+            reduce(
+                state,
+                Input::SendTextDone {
+                    send_id: *send_id,
+                    result: Ok(olaz_api::SendMessageResult {
+                        msg_id: "9001002".to_owned(),
+                        cli_msg_id: "5000000000002".to_owned(),
+                        ts_ms: 1_700_000_010_500,
+                    }),
+                },
+            )
+            .effects
+        }
+        let mut state = ready_state();
+        assert!(
+            !send(&mut state)
+                .iter()
+                .any(|e| matches!(e, Effect::SubmitParsedBankCardApi { .. }))
+        );
+        state.session.bank_parser = (true, false);
+        let effects = send(&mut state);
+        let submit = effects.iter().find_map(|e| match e {
+            Effect::SubmitParsedBankCardApi {
+                conv_id,
+                bin,
+                number,
+                cli_msg_id,
+                ts_ms,
+            } => Some((
+                conv_id.as_str(),
+                *bin,
+                number.as_str(),
+                cli_msg_id.as_str(),
+                *ts_ms,
+            )),
+            _ => None,
+        });
+        assert_eq!(
+            submit,
+            Some((
+                "3000001",
+                970436,
+                "0123456789",
+                "5000000000002",
+                1_700_000_010_500
+            ))
+        );
     }
 
     #[test]
