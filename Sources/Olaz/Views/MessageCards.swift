@@ -73,14 +73,16 @@ struct ContactCardView: View {
             .buttonStyle(.plain)
             .disabled(uid.isEmpty)
             .help(uid.isEmpty ? "" : "Xem trang cá nhân")
-            if !uid.isEmpty, !isSelf {
+            // An E2EE card keeps its footer while its uid resolves: the list measures a row once, so a
+            // footer that appears later would overlap the next message.
+            if !uid.isEmpty || card.hasGlobalId, !isSelf {
                 Divider()
                 HStack(spacing: 0) {
                     if stateKnown, !card.isOfficialAccount {
                         if isFriend { callButton } else { addFriendButton }
                         Divider().frame(height: 22)
                     }
-                    footerButton("NHẮN TIN", help: "Mở cuộc trò chuyện với \(card.name)") { engine.openContactConversation(uid, name: card.name, avatar: card.avatar) }
+                    footerButton("NHẮN TIN", help: "Mở cuộc trò chuyện với \(card.name)", enabled: !uid.isEmpty) { engine.openContactConversation(uid, name: card.name, avatar: card.avatar) }
                 }
             }
         }
