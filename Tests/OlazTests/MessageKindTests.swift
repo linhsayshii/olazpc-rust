@@ -16,6 +16,22 @@ import Foundation
         #expect(try kind(#"{"type":"link","title":"T","url":"","thumbnail":""}"#) == .link(title: "T", url: nil, thumbnail: nil))
     }
 
+    /// A link message shows the sender's whole text above the card; the card has the page title, else the URL.
+    @Test func linkPartsSplitTheSendersTextFromTheCard() {
+        let url = URL(string: "https://docs.example/f/1")
+        let text = "https://docs.example/f/1\n\na) Bài 1\nb) Bài 2"
+        #expect(LinkParts.caption(of: text, url: url) == text)
+        #expect(LinkParts.caption(of: " https://docs.example/f/1 ", url: url) == nil, "a bare URL is the card alone")
+        #expect(LinkParts.caption(of: "[Link] x", url: url) == nil)
+        #expect(LinkParts.caption(of: "", url: url) == nil)
+        #expect(LinkParts.cardTitle("Buổi 1 - Tài liệu", caption: text, url: url) == "Buổi 1 - Tài liệu")
+        // Rows stored before the fix carry the sender's text as the title: the card falls back to the URL.
+        #expect(LinkParts.cardTitle(text, caption: text, url: url) == "https://docs.example/f/1")
+        #expect(LinkParts.cardTitle("", caption: text, url: url) == "https://docs.example/f/1")
+        #expect(LinkParts.cardDescription("a) Bài 1...", caption: text) == "", "the text already holds it")
+        #expect(LinkParts.cardDescription("Thư mục chung", caption: text) == "Thư mục chung")
+    }
+
     /// E2EE cards stored before the parser fix: the JSON description sat in `name`, the real name in `uid`.
     @Test func storedE2EEContactCardIsRepaired() throws {
         let k = try kind(#"{"type":"contactCard","name":"{\"gUid\":\"TM74S7OD6A93E3SAA2G579Q47NK3U2G0\",\"phone\":\"0900000000\"}","uid":"Nguyen Thi C","avatar":"https://t/a.jpg","isOA":false}"#)

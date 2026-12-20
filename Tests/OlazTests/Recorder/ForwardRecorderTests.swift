@@ -177,7 +177,7 @@ final class ForwardRecorderTests: XCTestCase {
                                 id: "9080202",
                                 convId: "3000802a",
                                 senderId: "3000802a",
-                                text: "Ignored link text",
+                                text: "Link caption",
                                 kind: .object([
                                     "type": .string("link"),
                                     "title": .string("Example Page"),

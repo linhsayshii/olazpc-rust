@@ -156,7 +156,8 @@ struct ChatMessage: Identifiable, Equatable, Sendable {
         case video(thumbnail: URL?, duration: Int, url: URL? = nil)
         case voice(url: URL?, duration: Int)
         case file(name: String, size: Int64, url: URL?)
-        /// Link preview card (official `recommened.link`): `title` is the page title (or the URL), `source` the site.
+        /// Link preview card (official `recommened.link`): `title` is the page title (`params.mediaTitle`, or the URL),
+        /// `source` the site. The text the sender wrote (`content.title`) is the message's `text`.
         case link(title: String, url: URL?, thumbnail: URL?, description: String = "", source: String = "")
         case contactCard(ContactCard)
         case location(LocationInfo)
@@ -969,5 +970,32 @@ struct TypingStatus: Equatable, Sendable {
     func label(isGroup: Bool) -> String {
         let suffix = onPC ? " trên máy tính" : ""
         return isGroup ? "\(name) đang soạn tin\(suffix)" : "Đang soạn tin\(suffix)"
+    }
+}
+
+/// Parts of a link message (official `recommened.link`, module "SJ2v"): the text the sender wrote, shown in full,
+/// and the page card under it.
+enum LinkParts {
+    /// The text the sender wrote, shown in full above the card; nil when it is empty, only the URL, or a "[Link]" stand-in.
+    static func caption(of text: String, url: URL?) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("[Link]"), trimmed != url?.absoluteString else { return nil }
+        return text
+    }
+
+    /// The card's title: the page title (`params.mediaTitle`), else the URL. Rows saved before the sender's text and
+    /// the page title were told apart carry that text as the title; they get the URL too.
+    static func cardTitle(_ title: String, caption: String, url: URL?) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == caption.trimmingCharacters(in: .whitespacesAndNewlines) {
+            return url?.absoluteString ?? trimmed
+        }
+        return title
+    }
+
+    /// Official: the description is left out when the sender's text already holds it (its part before "...").
+    static func cardDescription(_ description: String, caption: String) -> String {
+        let head = description.components(separatedBy: "...").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !head.isEmpty && caption.contains(head) ? "" : description
     }
 }

@@ -130,12 +130,46 @@ fn parses_text_photo_link_like_sqlite_store_test() {
     }
     match m3.kind {
         Kind::Link { title, url, .. } => {
-            assert_eq!(title, "Example");
+            // No `params.mediaTitle`: the card is titled with the URL; `title` is the sender's text.
+            assert_eq!(title, "https://example.com");
             assert_eq!(url.as_deref(), Some("https://example.com"));
         }
         other => panic!("{other:?}"),
     }
     assert_eq!(m3.text, "Example");
+}
+
+/// Official link card ("SJ2v"): `content.title` is the text the sender wrote (several lines, shown in full above
+/// the card), the card shows `params.mediaTitle`, the description and `params.src`.
+#[test]
+fn link_message_keeps_the_senders_text_apart_from_the_page_title() {
+    let (m, _) = msg_of(parse(
+        r#"{"msgId":"104","cliMsgId":"c4","uidFrom":"u1","idTo":"me","msgType":"chat.recommended",
+        "content":{"action":"recommened.link","href":"https://docs.example/folder/1",
+        "title":"https://docs.example/folder/1\n\na) Bài 1\nb) Bài 2","description":"Thư mục chung",
+        "thumb":"https://cdn.example/t.png",
+        "params":"{\"mediaTitle\":\"Buổi 1 - Tài liệu\",\"src\":\"docs.example\",\"type\":2}"},"ts":4000}"#,
+        "me",
+    ));
+    assert_eq!(
+        m.text,
+        "https://docs.example/folder/1\n\na) Bài 1\nb) Bài 2"
+    );
+    match m.kind {
+        Kind::Link {
+            title,
+            url,
+            description,
+            source,
+            ..
+        } => {
+            assert_eq!(title, "Buổi 1 - Tài liệu");
+            assert_eq!(url.as_deref(), Some("https://docs.example/folder/1"));
+            assert_eq!(description, "Thư mục chung");
+            assert_eq!(source, "docs.example");
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

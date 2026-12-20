@@ -118,7 +118,8 @@ import Testing
 
         let link = try Self.message(row("3000202", "3000202", "7412345678901235100", 6,
             #"{"action":"recommened.link","title":"Bài viết","href":"https://example.com/a","thumb":"https://example.com/a.jpg","description":"mô tả"}"#))
-        #expect(link.0.kind == .link(title: "Bài viết", url: URL(string: "https://example.com/a"),
+        // `title` is the sender's text; with no `params.mediaTitle` the card is titled with the URL.
+        #expect(link.0.kind == .link(title: "https://example.com/a", url: URL(string: "https://example.com/a"),
                                      thumbnail: URL(string: "https://example.com/a.jpg"), description: "mô tả", source: ""))
         #expect(link.1.text == "Bài viết")
     }

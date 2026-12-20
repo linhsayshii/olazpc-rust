@@ -290,17 +290,16 @@ fn advance_forward(state: &mut CoreState, forward_id: u64, out: &mut ReduceOutpu
             }
 
             Kind::Link { title, url, .. } => {
-                let body = url
-                    .as_deref()
-                    .filter(|u| !u.is_empty())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| {
-                        if msg.text.is_empty() {
-                            title.clone()
-                        } else {
-                            msg.text.clone()
-                        }
-                    });
+                // The text the sender wrote goes along (official forward keeps the link message's `title`),
+                // with the URL added when that text does not hold it.
+                let url = url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+                let caption = msg.text.trim();
+                let body = match (caption.is_empty() || caption.starts_with("[Link]"), url) {
+                    (false, Some(u)) if !caption.contains(u) => format!("{caption}\n{u}"),
+                    (false, _) => caption.to_owned(),
+                    (true, Some(u)) => u.to_owned(),
+                    (true, None) => title.clone(),
+                };
                 if body.trim().is_empty() || target.is_empty() {
                     flow.target_idx = flow.target_idx.saturating_add(1);
                     continue;
@@ -1023,6 +1022,64 @@ mod tests {
                 after_store: false,
             }] if msg == MSG_FORWARD_FAILED
         ));
+    }
+
+    /// The body a forward of `message` sends, read from the in-flight step after the first reduce.
+    fn forwarded_text(message: ChatMessage) -> Option<String> {
+        let mut state = ready_state();
+        reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 7,
+                cmd: Command::Forward {
+                    message: Box::new(message),
+                    targets: vec!["3000800b".to_owned()],
+                    now_ms: 1_700_000_010_000,
+                },
+            },
+        );
+        state
+            .forward
+            .in_flight
+            .values()
+            .find_map(|flow| match &flow.step {
+                ForwardStep::AllocatingClientId {
+                    body: ForwardClientBody::Text(t),
+                    ..
+                } => Some(t.clone()),
+                _ => None,
+            })
+    }
+
+    #[test]
+    fn link_forward_keeps_the_senders_text() {
+        let link = |text: &str| {
+            make_msg(
+                "1",
+                "3000800a",
+                Kind::Link {
+                    title: "Trang".to_owned(),
+                    url: Some("https://docs.example/f/1".to_owned()),
+                    thumbnail: None,
+                    description: String::new(),
+                    source: String::new(),
+                },
+                text,
+                Availability::Available,
+            )
+        };
+        assert_eq!(
+            forwarded_text(link("https://docs.example/f/1\n\na) Bài 1")).as_deref(),
+            Some("https://docs.example/f/1\n\na) Bài 1")
+        );
+        assert_eq!(
+            forwarded_text(link("Xem nhé")).as_deref(),
+            Some("Xem nhé\nhttps://docs.example/f/1")
+        );
+        assert_eq!(
+            forwarded_text(link("")).as_deref(),
+            Some("https://docs.example/f/1")
+        );
     }
 
     #[test]
