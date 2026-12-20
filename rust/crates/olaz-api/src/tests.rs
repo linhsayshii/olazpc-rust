@@ -2530,3 +2530,29 @@ async fn my_profile_update_avatar_and_qr_wire() {
     assert_eq!(req.path(), "/api/friend/mget-qr");
     assert_eq!(params_of(&req), json!({"fids": ["100"]}));
 }
+
+#[tokio::test]
+async fn fetch_full_avatar_reads_full_avatar() {
+    let api = api_with(|spec| match spec.path().as_str() {
+        "/api/social/profile/avatar" => ok(json!({
+            "full_avatar": "https://f1.example.invalid/full.jpg",
+            "bk_full_avatar": "https://f2.example.invalid/full.jpg"
+        })),
+        _ => ok(json!({})),
+    });
+    let full = api.fetch_full_avatar("u3001").await.unwrap().unwrap();
+    assert_eq!(full.url, "https://f1.example.invalid/full.jpg");
+    assert_eq!(full.backup.as_deref(), Some("https://f2.example.invalid/full.jpg"));
+    let req = last(&api);
+    assert_service(&api, &req, "profile");
+    assert_eq!(req.path(), "/api/social/profile/avatar");
+    assert_eq!(params_of(&req), json!({"fid": "3001", "imei": "imei-1"}));
+}
+
+#[tokio::test]
+async fn fetch_full_avatar_empty_and_invalid_uid() {
+    let api = api_with(|_| ok(json!({"full_avatar": ""})));
+    assert_eq!(api.fetch_full_avatar("3001").await.unwrap(), None);
+    assert_eq!(api.fetch_full_avatar("").await.unwrap(), None);
+    assert_eq!(sent(&api).len(), 1);
+}

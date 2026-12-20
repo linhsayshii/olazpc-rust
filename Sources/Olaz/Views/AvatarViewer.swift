@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 /// Avatar URLs as Zalo's CDN serves them, for the avatar viewer.
 enum AvatarURL {
-    /// Size the viewer window is laid out for (it still opens at its minimum size; the image is fitted inside).
-    static let viewerSize: CGFloat = 240
+    /// Size the viewer window is laid out for: a square, the shape of a full-size avatar.
+    static let viewerSize: CGFloat = 1024
 
     /// Official `R.g(profile)`: a missing or default avatar ("…/default", `DEFAULT_AVATAR`) does not open the viewer.
     static func isViewable(_ url: URL) -> Bool {
@@ -43,19 +43,21 @@ enum AvatarURL {
 extension View {
     /// Click to see the avatar big, in the media viewer (official `onAvatarClick` → `showImage(fullAvatar || avatar)`).
     /// Does nothing for a missing or default avatar.
-    func opensAvatarViewer(url: URL?, name: String) -> some View {
-        modifier(AvatarViewerModifier(url: url, name: name))
+    /// `uid`: the user, so the viewer can ask for the full-size avatar; nil for groups.
+    func opensAvatarViewer(url: URL?, name: String, uid: String? = nil) -> some View {
+        modifier(AvatarViewerModifier(url: url, name: name, uid: uid))
     }
 }
 
 private struct AvatarViewerModifier: ViewModifier {
     let url: URL?
     let name: String
+    let uid: String?
     @Environment(ZaloEngine.self) private var engine
     @Environment(ShellModel.self) private var shell: ShellModel?
 
     func body(content: Content) -> some View {
-        if let item = MediaViewerItem.avatar(url: url, name: name) {
+        if let item = MediaViewerItem.avatar(url: url, name: name, uid: uid) {
             content
                 .contentShape(Circle())
                 .onTapGesture { MediaViewer.shared.show(item, engine: engine, shell: shell) }

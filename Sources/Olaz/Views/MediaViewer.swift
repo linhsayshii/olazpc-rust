@@ -8,8 +8,9 @@ struct MediaViewerItem: Identifiable, Equatable {
         case photo(url: URL?, width: Int, height: Int, encrypted: Bool)
         /// `size` is the display size when known; it only sizes the window.
         case video(file: URL, size: CGSize?)
-        /// A profile or group avatar (no message behind it: no gallery, no resolver).
-        case avatar(url: URL)
+        /// A profile or group avatar (no message behind it: no gallery, no resolver). `uid`: a user whose full-size
+        /// avatar the server can give (official `getFullAvatar`); nil for groups.
+        case avatar(url: URL, uid: String?)
     }
 
     let id = UUID()
@@ -45,9 +46,10 @@ struct MediaViewerItem: Identifiable, Equatable {
     }
 
     /// The viewer item for an avatar: nil for a missing or default avatar, which the official client does not open either.
-    static func avatar(url: URL?, name: String) -> MediaViewerItem? {
+    static func avatar(url: URL?, name: String, uid: String? = nil) -> MediaViewerItem? {
         guard let url, AvatarURL.isViewable(url) else { return nil }
-        return MediaViewerItem(media: .avatar(url: url), conversationId: "", messageId: "", senderName: name, date: Date())
+        let uid = uid.map(ZaloWireParser.stripUserPrefix).flatMap { $0.isEmpty || $0.hasPrefix("g") ? nil : $0 }
+        return MediaViewerItem(media: .avatar(url: url, uid: uid), conversationId: "", messageId: "", senderName: name, date: Date())
     }
 
     /// Window title (Window menu, VoiceOver): the sender, or the kind of media when the sender is unknown.
@@ -464,27 +466,70 @@ private struct MediaViewerContent: View {
                     MediaViewer.shared.toggleFullScreen()
                 })
             }
-        case .avatar(let url):
-            avatarImage(AvatarURL.largest(url)) {
-                // The bigger size is a CDN host variant; when it fails, the URL the server gave still works.
-                avatarImage(url) {
-                    ContentUnavailableView("Không tải được ảnh đại diện", systemImage: "person.crop.circle.badge.exclamationmark")
-                }
+        case .avatar(let url, let uid):
+            AvatarViewerImage(thumbnail: url, uid: uid, zoom: state.zoom, name: item.senderName)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.top, MediaViewerLayout.photoTopBar)
+        }
+    }
+}
+
+/// The avatar in the viewer: a user's full-size avatar from `/api/social/profile/avatar` (official `getFullAvatar`),
+/// else the biggest CDN size of the thumbnail, else the thumbnail itself. The thumbnail shows while the full one loads.
+private struct AvatarViewerImage: View {
+    let thumbnail: URL
+    let uid: String?
+    let zoom: ZoomController
+    let name: String
+    @Environment(ZaloEngine.self) private var engine
+    /// nil while asking the server; then the full-size URL(s) or an empty list.
+    @State private var full: [URL]?
+
+    var body: some View {
+        Group {
+            if let full {
+                chain(full + [AvatarURL.largest(thumbnail), thumbnail])
+            } else {
+                // Shown from the cache at once (the popup already loaded it); swapped when the full one is known.
+                image(thumbnail) { ProgressView().controlSize(.large) }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.top, MediaViewerLayout.photoTopBar)
+        }
+        .task(id: uid) {
+            guard let uid else { full = []; return }
+            if let answer = await engine.sessionClient.fullAvatar(uid: uid) {
+                full = [answer.url] + (answer.backup.map { [$0] } ?? [])
+            } else {
+                full = []
+            }
         }
     }
 
-    private func avatarImage<Failure: View>(_ url: URL, @ViewBuilder failure: @escaping () -> Failure) -> some View {
-        RemoteImage(url: url, contentMode: .fit, maxPixelSize: 2048) { ProgressView().controlSize(.large) }
-            .onFailure { _, _ in failure() }
-            .rendering { image in ZoomableImageView(image: image, zoom: state.zoom, menu: { avatarMenu(image: image) }) }
+    /// Tries each URL in turn, falling to the next on failure.
+    private func chain(_ urls: [URL]) -> AnyView {
+        var unique: [URL] = []
+        for url in urls where !unique.contains(url) { unique.append(url) }
+        guard let first = unique.first else {
+            return AnyView(ContentUnavailableView("Không tải được ảnh đại diện", systemImage: "person.crop.circle.badge.exclamationmark"))
+        }
+        let rest = Array(unique.dropFirst())
+        return AnyView(image(first) { chain(rest) })
     }
 
-    /// Right-click on an avatar: copy it, or save it as a JPEG/PNG wherever the user picks.
+    private func image<Failure: View>(_ url: URL, @ViewBuilder failure: @escaping () -> Failure) -> some View {
+        RemoteImage(url: url, contentMode: .fit, maxPixelSize: 4096) {
+            // The thumbnail stays up under the spinner-free load of a bigger copy.
+            if url != thumbnail { RemoteImage(url: thumbnail, contentMode: .fit, maxPixelSize: 512) { ProgressView().controlSize(.large) } }
+            else { ProgressView().controlSize(.large) }
+        }
+        .uncached()
+        .onFailure { _, _ in failure() }
+        .rendering { image in ZoomableImageView(image: image, zoom: zoom, menu: { avatarMenu(image: image) }) }
+        .id(url)
+    }
+
+    /// Right-click on an avatar: copy it, or save it wherever the user picks.
     private func avatarMenu(image: NSImage) -> NSMenu {
-        let name = item.senderName
+        let name = name
         let menu = NSMenu()
         menu.addAction("Copy hình ảnh", symbol: "photo.on.rectangle") {
             NSPasteboard.general.clearContents()
@@ -495,6 +540,9 @@ private struct MediaViewerContent: View {
         }
         return menu
     }
+}
+
+private extension MediaViewerContent {
 
     // MARK: Photo menu
 

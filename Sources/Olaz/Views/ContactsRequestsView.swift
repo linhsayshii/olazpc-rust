@@ -139,7 +139,7 @@ private struct RequestCard: View {
     var body: some View {
         Form {
             Section {
-                ContactCardHeader(avatar: request.avatar, name: request.name, status: statusLine) {
+                ContactCardHeader(avatar: request.avatar, name: request.name, status: statusLine, uid: request.id) {
                     HStack(spacing: 10) {
                         if received {
                             Button("Từ chối") { perform(.decline) }.buttonStyle(.glass)
@@ -265,7 +265,7 @@ private struct FoundUserCard: View {
         Form {
             Section {
                 ContactCardHeader(avatar: user.avatar, name: user.name, secondaryName: user.zaloName,
-                                  status: user.bio.isEmpty ? nil : user.bio) {
+                                  status: user.bio.isEmpty ? nil : user.bio, uid: user.id) {
                     if user.isFriend {
                         Button { engine.openContactConversation(user.id) } label: {
                             Label("Nhắn tin", systemImage: "bubble.left.fill")

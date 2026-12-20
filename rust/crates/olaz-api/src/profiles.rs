@@ -108,3 +108,34 @@ impl<T: Transport> ZaloApi<T> {
         })
     }
 }
+
+impl<T: Transport> ZaloApi<T> {
+    /// Official `getFullAvatar(fid)` (cmd 11860): `GET /api/social/profile/avatar` on the profile service with
+    /// `{fid, imei}`. Returns `data.full_avatar` (the full-size picture the profile popup shows when the avatar is
+    /// clicked), or `None` when the server gives none. `bk_full_avatar` is the official client's backup URL.
+    pub async fn fetch_full_avatar(&self, uid: &str) -> Result<Option<FullAvatar>, ApiError> {
+        let Some(fid) = sanitize_profile_uid(uid) else {
+            return Ok(None);
+        };
+        let resp = self
+            .get(
+                ApiRequest::new("profile", "/api/social/profile/avatar")
+                    .payload(json!({"fid": fid, "imei": self.imei()})),
+            )
+            .await?;
+        let data = crate::util::data_object(&resp);
+        let url = olaz_json::string(data.get("full_avatar"));
+        if url.is_empty() {
+            return Ok(None);
+        }
+        let backup = olaz_json::string(data.get("bk_full_avatar"));
+        Ok(Some(FullAvatar { url, backup: (!backup.is_empty()).then_some(backup) }))
+    }
+}
+
+/// `/api/social/profile/avatar` answer: the full-size avatar and the official client's backup copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FullAvatar {
+    pub url: String,
+    pub backup: Option<String>,
+}

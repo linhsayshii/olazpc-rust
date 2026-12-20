@@ -90,12 +90,14 @@ struct ContactCardHeader<Actions: View>: View {
     var secondaryName: String?
     var status: String?
     var online = false
+    /// The user, so a click on the avatar can show the full-size one; nil for groups.
+    var uid: String? = nil
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
         VStack(spacing: 5) {
             RemoteAvatar(url: avatar, name: name, size: 104)
-                .opensAvatarViewer(url: avatar, name: name)
+                .opensAvatarViewer(url: avatar, name: name, uid: uid)
                 .overlay(alignment: .bottomTrailing) {
                     if online {
                         Circle().fill(.green).frame(width: 20, height: 20)
@@ -340,7 +342,7 @@ struct FriendCard: View {
             Section {
                 ContactCardHeader(avatar: friend.avatar, name: titleName,
                                   secondaryName: secondaryName,
-                                  status: status, online: friend.online) {
+                                  status: status, online: friend.online, uid: friend.id) {
                     GlassEffectContainer(spacing: 20) {
                         HStack(spacing: 20) {
                             ContactActionButton(title: "Nhắn tin", symbol: "bubble.left.fill", prominent: true) {
