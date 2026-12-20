@@ -407,6 +407,66 @@ private final class CallHarness {
         h.bridge.shutdown()
     }
 
+    /// End of a call: the engine stops the helper on `callState free` (`reset()`), then the end-call signal
+    /// responses arrive. They must not start a helper: without `init` it answers the next `makeCall` with `killMe`.
+    @Test func repliesAfterTheCallEndedDoNotStartAHelper() async throws {
+        let h = CallHarness()
+        h.bridge.setInit(json: #"{"type":"update","command":"init","data":{}}"#)
+        h.bridge.sendToNative(json: #"{"type":"request","command":"makeCall","data":{}}"#, optional: false)
+        #expect(await h.wait("ready") { h.events.contains(.ready) })
+        h.bridge.reset()
+        h.bridge.sendToRunningNative(json: #"{"type":"recvSignal","command":409,"data":{}}"#)
+        h.bridge.sendToRunningNative(json: #"{"type":"response","command":"serverTime","data":{}}"#)
+        #expect(h.processes.count == 1)
+        #expect(!h.bridge.started)
+
+        // The next call starts a fresh helper, which gets init first and nothing of the previous call.
+        h.bridge.setInit(json: #"{"type":"update","command":"init","data":{}}"#)
+        h.bridge.sendToNative(json: #"{"type":"request","command":"makeCall","data":{"n":2}}"#, optional: false)
+        #expect(h.processes.count == 2)
+        let second = try #require(h.natives.last)
+        #expect(await h.wait("second makeCall") { second.received.count >= 2 })
+        #expect(second.received.count == 2)
+        #expect(second.received.first?.contains("\"command\":\"init\"") == true)
+        #expect(second.received.last?.contains("\"n\":2") == true)
+        h.bridge.shutdown()
+    }
+
+    /// A helper that dies before `native-ready`: its queued `makeCall` never reaches the next call's helper.
+    @Test func helperDyingBeforeReadyLeavesNothingForTheNextCall() async throws {
+        let h = CallHarness()
+        h.announceReady = false
+        h.bridge.setInit(json: #"{"type":"update","command":"init","data":{}}"#)
+        h.bridge.sendToNative(json: #"{"type":"request","command":"makeCall","data":{"n":1}}"#, optional: false)
+        let first = try #require(h.processes.first)
+        #expect(await h.wait("connected") { first.native.isConnected && h.bridge.hasSendConnection })
+        first.terminate()
+        #expect(await h.wait("exit") { h.events.contains { if case .exited = $0 { true } else { false } } })
+        #expect(!h.bridge.started)
+
+        h.announceReady = true
+        h.bridge.setInit(json: #"{"type":"update","command":"init","data":{}}"#)
+        h.bridge.sendToNative(json: #"{"type":"request","command":"makeCall","data":{"n":2}}"#, optional: false)
+        let second = try #require(h.natives.last)
+        #expect(await h.wait("second") { second.received.count >= 2 })
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(second.received.count == 2)
+        #expect(!second.received.contains { $0.contains("\"n\":1") })
+        h.bridge.shutdown()
+    }
+
+    @Test func repliesWhileTheHelperStartsWaitForIt() async throws {
+        let h = CallHarness()
+        h.bridge.setInit(json: #"{"type":"update","command":"init","data":{}}"#)
+        h.bridge.sendToNative(json: #"{"type":"control","data":{"act":"request"}}"#, optional: false)
+        h.bridge.sendToRunningNative(json: #"{"type":"control","data":{"act":"cancel"}}"#)
+        let native = try #require(h.natives.first)
+        #expect(await h.wait("3 messages") { native.received.count >= 3 })
+        #expect(native.received.first?.contains("\"command\":\"init\"") == true)
+        #expect(native.received.last?.contains("cancel") == true)
+        h.bridge.shutdown()
+    }
+
     @Test func missingHelperFailsGracefully() async {
         let h = CallHarness(executableExists: false)
         h.bridge.sendToNative(json: "{}", optional: false)

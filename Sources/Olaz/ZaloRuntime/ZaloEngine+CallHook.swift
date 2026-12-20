@@ -206,6 +206,14 @@ extension ZaloEngine {
         if callBridge == nil {
             let bridge = CallBridge(emit: { [weak self] channel, args in
                 self?.relayCallSignal(channel: channel, args: args)
+            }, log: { line in
+                // Helper lifecycle and message names (start, ready, init, show, 401, free, killMe, exit) go to
+                // engine.log too, with its timestamps, so a slow or failed call can be read there. Names only.
+                CallBridge.osLog(line)
+                // Group-call pings and state broadcasts repeat every few seconds during a call: system log only.
+                if !line.hasPrefix("call: native → sendSignal/12097"), !line.hasPrefix("call: native → sendSignal/12098") {
+                    EngineLog.shared.write(line)
+                }
             })
             bridge.onEvent = { [weak self] event in
                 self?.handleCall(event: event)
@@ -229,6 +237,32 @@ extension ZaloEngine {
                 }
             }
         }
+    }
+
+    /// Official renderer: `sendInitData(…, { shouldStartNative: call.launch_native_in_startup })` (default 1) starts
+    /// ZaloCall with the init data as soon as the account is known, so pressing call only sends `makeCall` to a
+    /// helper that is already up. Olaz does the same once the session is ready.
+    internal func prewarmCallHelperIfNeeded() {
+        guard Self.prewarmsCallHelper, call.helperInstalled, call.helperProblem == nil,
+              !(profile?.userId ?? "").isEmpty else { return }
+        if callBridge?.started == true { return }
+        ensureCallBridgeStartedIfNeeded()
+        guard let bridge = callBridge, !bridge.started else { return }
+        EngineLog.shared.write("call: prewarm helper")
+        bridge.startNative()
+    }
+
+    /// Only the real app starts the helper by itself: not tests, UI smoke or perf probes.
+    nonisolated static var prewarmsCallHelper: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return Bundle.main.bundleIdentifier == "app.olaz.mac"
+            && env["OLAZ_UI_SMOKE"] == nil && env["OLAZ_PERF_PROBE"] == nil && env["OLAZ_NO_CALL_PREWARM"] == nil
+    }
+
+    /// App quit (official `stop()` → `child.kill()`): ZaloCall does not exit when its sockets close.
+    func stopCallHelper() {
+        callBridge?.shutdown()
+        callBridge = nil
     }
 
     internal func relayCallSignal(channel: String, args: [Any]) {
@@ -257,7 +291,7 @@ extension ZaloEngine {
                     EngineLog.shared.write("call: signal cmd=\(cmd) err=\(errCode)")
                     if errCode == 0 {
                         let recvJSON = ZaloVoiceCallProtocol.buildRecvSignalJSON(command: cmd, data: resp.dict["data"])
-                        self.callBridge?.sendToNative(json: recvJSON, optional: false)
+                        self.callBridge?.sendToRunningNative(json: recvJSON)
                     } else if cmd == 401 || cmd == 12433 {
                         let errMsg = JSONLossless.string(resp.dict["error_message"])
                         if !errMsg.isEmpty {
@@ -294,7 +328,7 @@ extension ZaloEngine {
             ]
             if let raw = try? JSONSerialization.data(withJSONObject: resp),
                let json = String(data: raw, encoding: .utf8) {
-                callBridge?.sendToNative(json: json, optional: false)
+                callBridge?.sendToRunningNative(json: json)
             }
 
         case "getAliasName":
@@ -313,7 +347,7 @@ extension ZaloEngine {
                 ]
                 if let raw = try? JSONSerialization.data(withJSONObject: resp),
                    let json = String(data: raw, encoding: .utf8) {
-                    self.callBridge?.sendToNative(json: json, optional: true)
+                    self.callBridge?.sendToRunningNative(json: json)
                 }
             }
 
@@ -360,8 +394,9 @@ extension ZaloEngine {
         switch command {
         case "listDevice":
             let initJSON = currentCallInitJSON()
+            // Official `handleUpdate("listDevice")` → `sendInitData()` only stores the init data for the next
+            // `native-ready` (`call-init`); it does not send it to the running helper.
             callBridge?.setInit(json: initJSON)
-            callBridge?.sendToNative(json: initJSON, optional: true)
         default:
             break
         }
@@ -755,7 +790,7 @@ extension ZaloEngine {
             if launchHelperIfNeeded, callBridge != nil {
                 let ctrlJSON = ZaloVoiceCallProtocol.buildControlJSON(voipPayload: voipCtrl)
                 EngineLog.shared.write("call: forward voip control act=\(trimmedAct)")
-                callBridge?.sendToNative(json: ctrlJSON, optional: true)
+                callBridge?.sendToRunningNative(json: ctrlJSON)
             }
         }
     }
@@ -781,14 +816,14 @@ extension ZaloEngine {
             next.nativeState = nil
             next.busy = false
             next.incoming = nil
-            callBridge = nil
+            // Keep the bridge: after `killMe` it restarts the helper itself (dropping it here left that new helper
+            // without the sockets' owner). It forgets the dead helper's queue on its own.
         case .callState(let state):
             next.nativeState = state
             next.busy = (state != "free")
             if state == "free" {
+                // The helper stays up for the next call, like the official main process (it only kills it on quit).
                 next.incoming = nil
-                // Reap helper promptly once call ends so 0 idle helpers remain.
-                callBridge?.reset()
             }
         case .popup(let header, let content):
             if !content.isEmpty || !header.isEmpty {

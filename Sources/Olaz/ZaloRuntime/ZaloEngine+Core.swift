@@ -2088,6 +2088,7 @@ extension ZaloEngine {
                 attestEnforced: session.attestEnforced,
                 qrPayload: qrPayload
             )
+            if case .ready = mappedPhase { prewarmCallHelperIfNeeded() }
 
             // Update lifecycle gates when boot hands off to QR or QR reaches a terminal failure/expiry.
             if case .login(let login) = mappedPhase {

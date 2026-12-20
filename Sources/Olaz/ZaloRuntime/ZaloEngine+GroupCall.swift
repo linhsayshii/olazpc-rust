@@ -207,7 +207,7 @@ extension ZaloEngine {
             ]
             if let data = try? JSONSerialization.data(withJSONObject: resp),
                let json = String(data: data, encoding: .utf8) {
-                callBridge?.sendToNative(json: json, optional: false)
+                callBridge?.sendToRunningNative(json: json)
             }
         } else {
             let partners: [(id: String, name: String, avatar: String)] = ids.map { uid in
