@@ -141,7 +141,7 @@ struct SuggestionCard: View {
         Form {
             Section {
                 ContactCardHeader(avatar: suggestion.avatar, name: suggestion.name, secondaryName: suggestion.zaloName,
-                                  status: subtitle.isEmpty ? nil : subtitle) {
+                                  status: subtitle.isEmpty ? nil : subtitle, uid: suggestion.id) {
                     HStack(spacing: 10) {
                         Button("Bỏ qua", action: dismiss).buttonStyle(.glass)
                         if !composing {

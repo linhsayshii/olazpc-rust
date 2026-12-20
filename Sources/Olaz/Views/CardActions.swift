@@ -451,6 +451,7 @@ struct ContactProfileSheet: View {
     var body: some View {
         VStack(spacing: 14) {
             RemoteAvatar(url: profile?.avatar ?? request.avatar, name: name, size: 84)
+                .opensAvatarViewer(url: profile?.avatar ?? request.avatar, name: name, uid: request.uid)
             VStack(spacing: 4) {
                 HStack(spacing: 6) {
                     Text(name).font(.system(size: 17, weight: .bold)).multilineTextAlignment(.center)

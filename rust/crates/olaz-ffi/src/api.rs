@@ -31,6 +31,13 @@ fn blobs(rows: &[JsonObject]) -> Vec<String> {
 }
 
 /// Result of a send call (Swift `SendMessageResult`).
+/// `/api/social/profile/avatar` answer (official `getFullAvatar`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FullAvatarRecord {
+    pub url: String,
+    pub backup: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SendResultRecord {
     pub msg_id: String,
@@ -289,6 +296,13 @@ impl CoreApi {
     ) -> Result<HashMap<String, String>, CoreError> {
         let api = Arc::clone(&self.api);
         Ok(run(async move { api.encrypt_global_ids(&ids).await }).await??)
+    }
+
+    /// Official `getFullAvatar(fid)`: the full-size avatar of a user, `None` when the server has none.
+    pub async fn fetch_full_avatar(&self, uid: String) -> Result<Option<FullAvatarRecord>, CoreError> {
+        let api = Arc::clone(&self.api);
+        let full = run(async move { api.fetch_full_avatar(&uid).await }).await??;
+        Ok(full.map(|f| FullAvatarRecord { url: f.url, backup: f.backup }))
     }
 
     /// `{"data": {"profiles": {uid: row}}}` as lossless JSON.
