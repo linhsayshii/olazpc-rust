@@ -5821,6 +5821,12 @@ impl CoreEngine {
         .await
     }
 
+    /// Starts the background walk of "Cloud của tôi" into the store unless one is running (launch and the
+    /// zCloud tab, after `refresh_cloud_async`). Returns at once; the walk keeps running.
+    pub fn start_cloud_backfill(&self) {
+        self.handle.send(Command::StartCloudBackfill);
+    }
+
     /// Queries a sorted, paginated page of zCloud items (SQLite + unsynced in-memory merge).
     pub async fn cloud_list(
         &self,

@@ -2312,6 +2312,12 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func start() 
     
     /**
+     * Starts the background walk of "Cloud của tôi" into the store unless one is running (launch and the
+     * zCloud tab, after `refresh_cloud_async`). Returns at once; the walk keeps running.
+     */
+    func startCloudBackfill() 
+    
+    /**
      * Reads persisted `stickerSuggest` preference without mutating in-memory suggest state.
      */
     func stickerSetting() async throws  -> StickerSuggestSettingRecord?
@@ -5983,6 +5989,18 @@ open func showTypingIndicator(convId: String, name: String, onPc: Bool)  {try! r
 open func start()  {try! rustCall() {
         uniffiCallStatus in
     uniffi_olaz_ffi_fn_method_coreengine_start(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Starts the background walk of "Cloud của tôi" into the store unless one is running (launch and the
+     * zCloud tab, after `refresh_cloud_async`). Returns at once; the walk keeps running.
+     */
+open func startCloudBackfill()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_coreengine_start_cloud_backfill(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
@@ -44420,6 +44438,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_start() != 22299) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_start_cloud_backfill() != 55814) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_sticker_setting() != 38154) {

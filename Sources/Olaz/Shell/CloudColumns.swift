@@ -28,7 +28,7 @@ struct CloudListColumn: View {
                 row("Cài đặt zCloud", "gearshape.fill", .settings)
             }
         }
-        .task { engine.refreshCloud() }
+        .task { engine.refreshCloud(backfill: true) }
         // Free accounts only have "Cloud của tôi": leave the hidden media screens.
         .onChange(of: cloud.hasMediaScreens, initial: true) { _, hasMedia in
             if !hasMedia, shell.cloudRoute == .media || shell.cloudRoute == .conversations { shell.cloudRoute = .myCloud }

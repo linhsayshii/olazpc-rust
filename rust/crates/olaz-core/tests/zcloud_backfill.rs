@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 //! zCloud lists the stored messages of "Cloud của tôi". Like the official client's background "get full"
-//! job, the core walks that conversation's whole history into the store on `RefreshCloud` (launch and the
-//! zCloud tab), without waiting for the user to scroll the chat, and remembers how far it got.
+//! job, the core walks that conversation's whole history into the store on `StartCloudBackfill` (sent after
+//! every `RefreshCloud`: launch and the zCloud tab), without waiting for the user to scroll the chat, and remembers how far it got.
 
 use olaz_core::changes::DirtyKey;
 use olaz_core::cloud::CloudBackfillProgress;
@@ -85,9 +85,9 @@ fn saved_progress(out: &ReduceOutput) -> Option<CloudBackfillProgress> {
     })
 }
 
-/// `RefreshCloud` → progress read → returns the generation of the run.
+/// `StartCloudBackfill` → progress read → returns the generation of the run.
 fn start(state: &mut CoreState, progress: Option<&str>) -> (u64, ReduceOutput) {
-    let out = reduce(state, Input::Command(Command::RefreshCloud));
+    let out = reduce(state, Input::Command(Command::StartCloudBackfill));
     let run_gen = out
         .effects
         .iter()
@@ -99,7 +99,7 @@ fn start(state: &mut CoreState, progress: Option<&str>) -> (u64, ReduceOutput) {
             }
             _ => None,
         })
-        .expect("RefreshCloud starts the backfill of Cloud của tôi");
+        .expect("StartCloudBackfill starts the backfill of Cloud của tôi");
     let out = reduce(
         state,
         Input::CloudBackfillProgressLoaded {
@@ -317,7 +317,7 @@ fn a_failed_page_stops_and_the_next_refresh_starts_again() {
 fn refresh_while_running_does_not_start_a_second_walk() {
     let mut state = ready_state();
     let _ = start(&mut state, None);
-    let out = reduce(&mut state, Input::Command(Command::RefreshCloud));
+    let out = reduce(&mut state, Input::Command(Command::StartCloudBackfill));
     assert!(
         !out.effects
             .iter()
