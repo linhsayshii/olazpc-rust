@@ -3,22 +3,26 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use olaz_store::{StoredCloudConversationSummary, StoredCloudMediaItem};
-use olaz_wire::{ChatMessage, Kind};
+use olaz_wire::{ChatMessage, Kind, ParsedWireEvent};
+use serde_json::{Map, Value};
 
 use crate::changes::DirtyKey;
 use crate::cloud::{
-    CLOUD_FETCH_FAILED_ERROR, CLOUD_LOCAL_READ_ERROR, CLOUD_NOT_FOUND_ERROR,
-    CLOUD_OFFLOAD_UNSUPPORTED_ERROR, CloudActionResult, CloudFetch, CloudFile, CloudItem,
-    CloudItemKind, CloudPage, CloudServerSnapshot, ESTIMATED_PHOTO_BYTES, ESTIMATED_VIDEO_BYTES,
+    CLOUD_BACKFILL_PREF_PREFIX, CLOUD_FETCH_FAILED_ERROR, CLOUD_LOCAL_READ_ERROR,
+    CLOUD_NOT_FOUND_ERROR, CLOUD_OFFLOAD_UNSUPPORTED_ERROR, CloudActionResult, CloudBackfillPhase,
+    CloudBackfillProgress, CloudBackfillRun, CloudFetch, CloudFile, CloudItem, CloudItemKind,
+    CloudPage, CloudServerSnapshot, ESTIMATED_PHOTO_BYTES, ESTIMATED_VIDEO_BYTES,
     ESTIMATED_VOICE_BYTES, FileResolutionOutcome, MediaResolutionOutcome, PendingCloudDelete,
     PendingCloudFetchStage, PendingCloudList, apply_cloud_snapshot, cloud_item_from_message,
     cloud_item_from_stored, collect_list_memory_media_ids, collect_memory_media_ids,
     message_cloud_kind, path_extension, resolve_cloud_conversation_meta, sort_cloud_items,
     split_cloud_key,
 };
-use crate::effect::{Effect, HostCall, OpResult};
+use crate::effect::{Effect, HistoryFetchPurpose, HostCall, OpResult, StoreOp};
 use crate::input::{Command, Input};
+use crate::messages::{parse_batch_events, server_msg_id, to_db_stored};
 use crate::reduce::ReduceOutput;
+use crate::reduce::messages::{Pass2Options, emit_pass2_events, page_paging};
 use crate::state::CoreState;
 
 /// Pure entry point for all zCloud commands and async completion inputs.
@@ -85,6 +89,14 @@ pub fn reduce_cloud(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
         Input::CloudRemoteDeleteDone { op_id } => {
             on_cloud_remote_delete_done(state, op_id, out);
         }
+        Input::CloudBackfillProgressLoaded { run_gen, value } => {
+            handle_backfill_progress_loaded(state, run_gen, value.as_deref(), out);
+        }
+        Input::CloudBackfillPageFetched {
+            run_gen,
+            conv_id,
+            page,
+        } => handle_backfill_page(state, run_gen, &conv_id, page, out),
         _ => {}
     }
 }
@@ -98,6 +110,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 media_ids_by_conv,
                 skip_api_if_no_store: true,
             });
+            start_backfill(state, out);
         }
         Command::CloudList {
             conv_id,
@@ -268,6 +281,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             }
         }
         Command::ResetCloud => {
+            state.cloud.stop_backfill();
             if state.cloud.reset_snapshot() {
                 out.dirty.insert(DirtyKey::Cloud);
             }
@@ -819,4 +833,309 @@ pub fn on_cloud_remote_delete_done(state: &mut CoreState, op_id: u64, out: &mut 
     }
     del.index += 1;
     advance_cloud_delete(state, op_id, out);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// zCloud backfill. The official client fills its cloud index with a background "get full" job (media store
+// `runGetFullJob` / `loadOldMessagesFromCloudForConversation`, one page a second) instead of waiting for the
+// user to scroll. Olaz's zCloud lists the stored messages, so this walks "Cloud của tôi" through
+// `/api/cm/getrecentv2` / `getoldv2` and saves every page, newest first, remembering how far it got.
+
+/// Messages per backfill page.
+const BACKFILL_PAGE_COUNT: i64 = 50;
+/// Pages between two zCloud list refreshes while the walk runs.
+const BACKFILL_REFRESH_EVERY: u32 = 4;
+
+fn backfill_pref_key(conv_id: &str) -> String {
+    format!("{CLOUD_BACKFILL_PREF_PREFIX}{conv_id}")
+}
+
+/// Starts the backfill of "Cloud của tôi" unless one is running (every `RefreshCloud`: launch and zCloud tab).
+fn start_backfill(state: &mut CoreState, out: &mut ReduceOutput) {
+    if state.cloud.backfill.is_some() {
+        return;
+    }
+    let Some(conv_id) = state
+        .session
+        .self_conversation_id
+        .clone()
+        .filter(|c| !c.is_empty())
+    else {
+        return;
+    };
+    state.cloud.backfill_gen += 1;
+    let run_gen = state.cloud.backfill_gen;
+    out.effects
+        .push(Effect::Store(StoreOp::LoadCloudBackfillProgress {
+            key: backfill_pref_key(&conv_id),
+            run_gen,
+        }));
+    state.cloud.backfill = Some(CloudBackfillRun {
+        run_gen,
+        conv_id,
+        phase: CloudBackfillPhase::Loading,
+        progress: CloudBackfillProgress::default(),
+        cursor: None,
+        cursor_is_old: false,
+        newest_seen: 0,
+        removed: BTreeSet::new(),
+        pages: 0,
+        saved_rows: 0,
+    });
+}
+
+fn handle_backfill_progress_loaded(
+    state: &mut CoreState,
+    run_gen: u64,
+    value: Option<&str>,
+    out: &mut ReduceOutput,
+) {
+    let Some(run) = state.cloud.backfill.as_mut() else {
+        return;
+    };
+    if run.run_gen != run_gen || run.phase != CloudBackfillPhase::Loading {
+        return;
+    }
+    run.progress = value.map(CloudBackfillProgress::decode).unwrap_or_default();
+    // Always start from the newest page: a first walk goes all the way down (tail phase from the top), a later
+    // one first picks up what arrived since `head`, then resumes the tail if it never reached the end.
+    run.phase = if run.progress.head == 0 {
+        CloudBackfillPhase::Tail
+    } else {
+        CloudBackfillPhase::Head {
+            stop_at: run.progress.head,
+        }
+    };
+    run.cursor = None;
+    run.cursor_is_old = false;
+    out.effects.push(backfill_fetch(run));
+}
+
+fn backfill_fetch(run: &CloudBackfillRun) -> Effect {
+    Effect::FetchHistoryPageApi {
+        conv_id: run.conv_id.clone(),
+        before_msg_id: run.cursor.clone(),
+        local_msg_ids: Vec::new(),
+        count: BACKFILL_PAGE_COUNT,
+        is_old: Some(run.cursor_is_old),
+        purpose: HistoryFetchPurpose::CloudBackfill {
+            run_gen: run.run_gen,
+        },
+    }
+}
+
+fn parse_u64_id(raw: &str) -> Option<u64> {
+    raw.parse::<u64>().ok().filter(|n| *n > 0)
+}
+
+#[allow(clippy::too_many_lines)]
+fn handle_backfill_page(
+    state: &mut CoreState,
+    run_gen: u64,
+    conv_id: &str,
+    page: Option<Map<String, Value>>,
+    out: &mut ReduceOutput,
+) {
+    let Some(run) = state.cloud.backfill.as_ref() else {
+        return;
+    };
+    if run.run_gen != run_gen || run.conv_id != conv_id || run.phase == CloudBackfillPhase::Loading
+    {
+        return;
+    }
+    let Some(page) = page else {
+        let pages = run.pages;
+        out.effects.push(Effect::EngineLog(format!(
+            "zcloud-backfill: page failed after {pages} pages; resumes on next refresh"
+        )));
+        finish_backfill(state, out);
+        return;
+    };
+
+    let my_uid = state
+        .session
+        .profile
+        .as_ref()
+        .map_or("", |p| p.user_id.as_str())
+        .to_owned();
+    let self_conv_id = state.session.self_conversation_id.clone();
+    let (has_more, last_msg_id) = page_paging(&page);
+    let page_is_old = page
+        .get("data")
+        .and_then(|d| d.get("isOld"))
+        .is_some_and(|v| {
+            olaz_wire::lossless::int64(Some(v)).unwrap_or(0) != 0 || v.as_bool() == Some(true)
+        });
+    let snap = state.identity_snapshot();
+    let events = parse_batch_events(
+        &Value::Object(page),
+        &my_uid,
+        self_conv_id.as_deref(),
+        0,
+        Some(conv_id),
+        Some(false),
+        &snap,
+    );
+
+    let Some(run) = state.cloud.backfill.as_mut() else {
+        return;
+    };
+    // Delete / recall records are newer than the message they remove, so they arrive first on the way down.
+    for ev in &events {
+        if let ParsedWireEvent::Delete {
+            msg_id, cli_msg_id, ..
+        }
+        | ParsedWireEvent::Undo {
+            msg_id, cli_msg_id, ..
+        } = ev
+        {
+            for id in [msg_id, cli_msg_id] {
+                if !id.is_empty() && id != "0" {
+                    run.removed.insert(id.clone());
+                }
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    let mut page_min: Option<u64> = None;
+    let mut page_max: Option<u64> = None;
+    for ev in &events {
+        if let ParsedWireEvent::Message(msg, stored) = ev {
+            if let Some(id) = server_msg_id(msg) {
+                page_min = Some(page_min.map_or(id, |m| m.min(id)));
+                page_max = Some(page_max.map_or(id, |m| m.max(id)));
+            }
+            if run.removed.contains(&msg.id) || run.removed.contains(&stored.client_id) {
+                continue;
+            }
+            rows.push(to_db_stored(stored));
+        }
+    }
+    let last_id = parse_u64_id(&last_msg_id);
+    if let Some(m) = page_max.into_iter().chain(last_id).max() {
+        run.newest_seen = run.newest_seen.max(m);
+    }
+    run.pages += 1;
+    run.saved_rows += rows.len();
+    let moves_on = has_more == Some(true)
+        && last_id.is_some()
+        && run.cursor.as_deref() != Some(last_msg_id.as_str());
+
+    // What this page means for the stored range and where the walk goes next.
+    let mut next_cursor: Option<(String, bool)> = None;
+    match run.phase.clone() {
+        CloudBackfillPhase::Head { stop_at } => {
+            let overlaps =
+                page_min.is_some_and(|m| m <= stop_at) || last_id.is_some_and(|l| l <= stop_at);
+            let reached_end = has_more != Some(true);
+            if overlaps || reached_end {
+                run.progress.head = run.progress.head.max(run.newest_seen);
+                if reached_end && !overlaps {
+                    run.progress.done = true;
+                    run.progress.tail = None;
+                }
+                if !run.progress.done {
+                    run.phase = CloudBackfillPhase::Tail;
+                    // A progress saved before any tail cursor (only `head`) restarts the tail from the top.
+                    next_cursor = Some(
+                        run.progress
+                            .tail
+                            .clone()
+                            .map_or((String::new(), false), |t| (t, run.progress.tail_is_old)),
+                    );
+                }
+            } else if moves_on {
+                next_cursor = Some((last_msg_id.clone(), page_is_old));
+            }
+        }
+        CloudBackfillPhase::Tail => {
+            run.progress.head = run.progress.head.max(run.newest_seen);
+            if has_more != Some(true) {
+                run.progress.done = true;
+                run.progress.tail = None;
+            } else if moves_on {
+                run.progress.tail = Some(last_msg_id.clone());
+                run.progress.tail_is_old = page_is_old;
+                next_cursor = Some((last_msg_id.clone(), page_is_old));
+            }
+        }
+        CloudBackfillPhase::Loading => {}
+    }
+
+    let key = backfill_pref_key(conv_id);
+    let progress_value = run.progress.encode();
+    let pages = run.pages;
+    let saved_rows = run.saved_rows;
+    let phase_name = match run.phase {
+        CloudBackfillPhase::Head { .. } => "head",
+        CloudBackfillPhase::Tail => "tail",
+        CloudBackfillPhase::Loading => "loading",
+    };
+    let row_count = rows.len();
+    if !rows.is_empty() {
+        out.effects.push(Effect::Store(StoreOp::SaveMessages {
+            rows,
+            preserve_existing_reactions: true,
+        }));
+    }
+    out.effects
+        .push(Effect::Store(StoreOp::SetPreferenceString {
+            key,
+            value: progress_value,
+        }));
+    // Deletes / recalls / reactions of the page apply to rows already stored, as when the chat pages.
+    emit_pass2_events(
+        state,
+        &events,
+        Pass2Options {
+            update_preview_immediately: false,
+            emit_typing: false,
+            persist_conversations: false,
+            now_ms: None,
+        },
+        out,
+    );
+    out.effects.push(Effect::EngineLog(format!(
+        "zcloud-backfill: page {pages} phase={phase_name} rows={row_count} more={has_more:?} saved={saved_rows}"
+    )));
+
+    match next_cursor {
+        Some((cursor, is_old)) => {
+            let Some(run) = state.cloud.backfill.as_mut() else {
+                return;
+            };
+            run.cursor = (!cursor.is_empty()).then_some(cursor);
+            run.cursor_is_old = is_old;
+            out.effects.push(backfill_fetch(run));
+            if row_count > 0 && pages % BACKFILL_REFRESH_EVERY == 0 {
+                bump_cloud_changed(state, out);
+            }
+        }
+        None => finish_backfill(state, out),
+    }
+}
+
+/// Ends the run; when it saved anything, recomputes the zCloud sizes and reloads the open list.
+fn finish_backfill(state: &mut CoreState, out: &mut ReduceOutput) {
+    let Some(run) = state.cloud.backfill.take() else {
+        return;
+    };
+    out.effects.push(Effect::EngineLog(format!(
+        "zcloud-backfill: finished pages={} saved={} done={}",
+        run.pages, run.saved_rows, run.progress.done
+    )));
+    if run.saved_rows > 0 {
+        bump_cloud_changed(state, out);
+        out.effects.push(Effect::RefreshCloudData {
+            op_id: None,
+            media_ids_by_conv: collect_memory_media_ids(state),
+            skip_api_if_no_store: true,
+        });
+    }
+}
+
+/// `CloudMediaView` reloads its list when `changed` moves.
+fn bump_cloud_changed(state: &mut CoreState, out: &mut ReduceOutput) {
+    state.cloud.snapshot.changed += 1;
+    out.dirty.insert(DirtyKey::Cloud);
 }

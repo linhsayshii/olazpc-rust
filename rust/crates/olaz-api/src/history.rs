@@ -52,6 +52,33 @@ impl<T: Transport> ZaloApi<T> {
         is_old: Option<bool>,
         local_msg_ids: &[String],
     ) -> Result<JsonObject, ApiError> {
+        self.fetch_history_inner(conv_id, last_msg_id, count, is_old, local_msg_ids, true)
+            .await
+    }
+
+    /// [`Self::fetch_history_with`] for a background walk of a cloud conversation (zCloud backfill): it
+    /// neither reads nor writes the per-conversation `isOld` memory, so it cannot move the cursor of the chat
+    /// the user is scrolling. The caller passes the previous page's `isOld` itself.
+    pub async fn fetch_history_detached(
+        &self,
+        conv_id: &str,
+        last_msg_id: Option<&str>,
+        count: i64,
+        is_old: bool,
+    ) -> Result<JsonObject, ApiError> {
+        self.fetch_history_inner(conv_id, last_msg_id, count, Some(is_old), &[], false)
+            .await
+    }
+
+    async fn fetch_history_inner(
+        &self,
+        conv_id: &str,
+        last_msg_id: Option<&str>,
+        count: i64,
+        is_old: Option<bool>,
+        local_msg_ids: &[String],
+        remember_is_old: bool,
+    ) -> Result<JsonObject, ApiError> {
         let (is_group, clean_id) = conv_target(conv_id);
         let account = self.client().account();
         let send2me = account.as_ref().map(|a| a.send2me_id.clone());
@@ -79,7 +106,7 @@ impl<T: Transport> ZaloApi<T> {
         if is_old == Some(true) && !has_valid_cursor {
             return Ok(empty_msgs());
         }
-        if !has_valid_cursor && is_old.is_none() {
+        if remember_is_old && !has_valid_cursor && is_old.is_none() {
             self.state()
                 .cloud_is_old_by_conv
                 .insert(cloud_id.clone(), false);
@@ -153,9 +180,11 @@ impl<T: Transport> ZaloApi<T> {
             let server_has_more = flag(d.get("hasMore"));
             let raw_last = string(d.get("lastMsgId"));
 
-            self.state()
-                .cloud_is_old_by_conv
-                .insert(cloud_id.clone(), server_is_old);
+            if remember_is_old {
+                self.state()
+                    .cloud_is_old_by_conv
+                    .insert(cloud_id.clone(), server_is_old);
+            }
             current_is_old = server_is_old;
             final_has_more = server_has_more;
             final_last_msg_id = raw_last.clone();
