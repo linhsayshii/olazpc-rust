@@ -46,8 +46,19 @@ use crate::typed_chat::TypedChatEnvelope;
 /// Distinguishes which history-paging flow requested [`Effect::FetchHistoryPageApi`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryFetchPurpose {
-    Open { open_seq: u64, op_id: Option<u64> },
-    LoadOlder { load_seq: u64, op_id: Option<u64> },
+    Open {
+        open_seq: u64,
+        op_id: Option<u64>,
+    },
+    LoadOlder {
+        load_seq: u64,
+        op_id: Option<u64>,
+    },
+    /// Background walk of a cloud conversation for zCloud (`CloudState::backfill`): the page is only saved,
+    /// never merged into a chat window; fetched without touching the shared `isOld` memory.
+    CloudBackfill {
+        run_gen: u64,
+    },
 }
 
 // U12
@@ -187,6 +198,11 @@ pub enum StoreOp {
     LoadPreferenceString {
         key: String,
         boot_gen: u64,
+    },
+    /// Reads the zCloud backfill progress preference; answers `Input::CloudBackfillProgressLoaded`.
+    LoadCloudBackfillProgress {
+        key: String,
+        run_gen: u64,
     },
     ProbeAndSaveMessages {
         probe_targets: BTreeMap<String, String>,
@@ -347,6 +363,10 @@ impl fmt::Debug for StoreOp {
                 .field("group_count", &group_ids.len())
                 .finish(),
             // U4-bootstrap
+            Self::LoadCloudBackfillProgress { run_gen, .. } => f
+                .debug_struct("LoadCloudBackfillProgress")
+                .field("run_gen", run_gen)
+                .finish(),
             Self::LoadPreferenceString { key, boot_gen } => f
                 .debug_struct("LoadPreferenceString")
                 .field("key", key)

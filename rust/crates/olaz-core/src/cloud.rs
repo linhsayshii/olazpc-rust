@@ -339,6 +339,85 @@ pub(crate) struct PendingCloudDelete {
     pub first_error: Option<String>,
 }
 
+/// Preference key prefix of the zCloud backfill progress (`<prefix><conv_id>`).
+pub const CLOUD_BACKFILL_PREF_PREFIX: &str = "zcloudBackfill.";
+
+/// How far the zCloud backfill has walked one cloud conversation, kept in a preference so the walk resumes
+/// across launches. Every message between `tail` and `head` is in the store; `done` means `tail` reached the
+/// oldest message.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudBackfillProgress {
+    /// Newest server message id of the contiguous stored range (0 before the first page).
+    pub head: u64,
+    /// `lastMsgId` cursor where the next older page starts.
+    pub tail: Option<String>,
+    /// The `isOld` the server answered with the page that set `tail`.
+    pub tail_is_old: bool,
+    pub done: bool,
+}
+
+impl CloudBackfillProgress {
+    /// Parses `v1|head|tail|isOld|done`; anything else reads as no progress.
+    #[must_use]
+    pub fn decode(raw: &str) -> Self {
+        let parts: Vec<&str> = raw.split('|').collect();
+        if parts.len() != 5 || parts[0] != "v1" {
+            return Self::default();
+        }
+        Self {
+            head: parts[1].parse().unwrap_or(0),
+            tail: parts[2]
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n > 0)
+                .map(|n| n.to_string()),
+            tail_is_old: parts[3] == "1",
+            done: parts[4] == "1",
+        }
+    }
+
+    #[must_use]
+    pub fn encode(&self) -> String {
+        format!(
+            "v1|{}|{}|{}|{}",
+            self.head,
+            self.tail.as_deref().unwrap_or(""),
+            u8::from(self.tail_is_old),
+            u8::from(self.done)
+        )
+    }
+}
+
+/// Which part of the conversation the running backfill walks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CloudBackfillPhase {
+    /// Waiting for the progress preference.
+    Loading,
+    /// From the newest message down to the stored `head` (messages that arrived since the last walk).
+    Head { stop_at: u64 },
+    /// From `tail` down to the oldest message.
+    Tail,
+}
+
+/// The running zCloud backfill (official media "get full" job): pages one cloud conversation's history into
+/// the store, without touching its chat window, so zCloud lists every file without scrolling the chat.
+#[derive(Clone, Debug)]
+pub(crate) struct CloudBackfillRun {
+    pub run_gen: u64,
+    pub conv_id: String,
+    pub phase: CloudBackfillPhase,
+    pub progress: CloudBackfillProgress,
+    /// Cursor of the page in flight (`None` = newest page).
+    pub cursor: Option<String>,
+    pub cursor_is_old: bool,
+    /// Newest server id seen in this run.
+    pub newest_seen: u64,
+    /// Message ids a delete / recall record of this run removed: an older page must not bring them back.
+    pub removed: BTreeSet<String>,
+    pub pages: u32,
+    pub saved_rows: usize,
+}
+
 /// Domain state owned by `CoreState::cloud`.
 #[derive(Clone, Default)]
 pub struct CloudState {
@@ -347,6 +426,8 @@ pub struct CloudState {
     pub(crate) pending_fetches: BTreeMap<u64, PendingCloudFetchStage>,
     pub(crate) pending_thumbnails: BTreeSet<u64>,
     pub(crate) pending_deletes: BTreeMap<u64, PendingCloudDelete>,
+    pub(crate) backfill: Option<CloudBackfillRun>,
+    pub(crate) backfill_gen: u64,
 }
 
 impl fmt::Debug for CloudState {
@@ -357,6 +438,7 @@ impl fmt::Debug for CloudState {
             .field("pending_fetches", &self.pending_fetches.len())
             .field("pending_thumbnails", &self.pending_thumbnails.len())
             .field("pending_deletes", &self.pending_deletes.len())
+            .field("backfill_running", &self.backfill.is_some())
             .finish()
     }
 }
@@ -368,7 +450,14 @@ impl CloudState {
         self.pending_fetches.clear();
         self.pending_thumbnails.clear();
         self.pending_deletes.clear();
+        self.stop_backfill();
         self.reset_snapshot()
+    }
+
+    /// Stops the running backfill; its late pages are ignored (generation bump).
+    pub(crate) fn stop_backfill(&mut self) {
+        self.backfill = None;
+        self.backfill_gen += 1;
     }
 
     /// Resets only the observable `snapshot` (used on `ResetCloud`). Returns `true` if changed.
