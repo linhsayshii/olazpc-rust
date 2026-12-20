@@ -250,3 +250,14 @@ struct ZaloHistoryPage: @unchecked Sendable {
         ZaloJSONBox(RustCore.object(rustBatch.rawJson()))
     }
 }
+
+extension ZaloSessionClient {
+    /// Official `getFullAvatar(fid)` (`/api/social/profile/avatar`): the full-size avatar the official client shows
+    /// when a profile avatar is clicked. Nil when the server has none or the request fails (the caller keeps the
+    /// thumbnail URL it already has).
+    func fullAvatar(uid: String) async -> (url: URL, backup: URL?)? {
+        guard let core = coreApi(), let full = try? await core.fetchFullAvatar(uid: uid),
+              let url = URL(string: full.url) else { return nil }
+        return (url, full.backup.flatMap(URL.init(string:)))
+    }
+}

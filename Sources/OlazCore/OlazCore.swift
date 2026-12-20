@@ -739,6 +739,11 @@ public protocol CoreApiProtocol: AnyObject, Sendable {
     func fetchFriends(page: Int64, count: Int64) async throws  -> [String]
     
     /**
+     * Official `getFullAvatar(fid)`: the full-size avatar of a user, `None` when the server has none.
+     */
+    func fetchFullAvatar(uid: String) async throws  -> FullAvatarRecord?
+    
+    /**
      * `{gridVerMap, gridInfoMap}` as lossless JSON.
      */
     func fetchGroupsList() async throws  -> String
@@ -1051,6 +1056,25 @@ open func fetchFriends(page: Int64, count: Int64)async throws  -> [String]  {
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterSequenceString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Official `getFullAvatar(fid)`: the full-size avatar of a user, `None` when the server has none.
+     */
+open func fetchFullAvatar(uid: String)async throws  -> FullAvatarRecord?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreapi_fetch_full_avatar(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(uid)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeFullAvatarRecord.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -22112,6 +22136,64 @@ public func FfiConverterTypeFriendSuggestionsRecord_lower(_ value: FriendSuggest
 
 
 /**
+ * Result of a send call (Swift `SendMessageResult`).
+ * `/api/social/profile/avatar` answer (official `getFullAvatar`).
+ */
+public struct FullAvatarRecord: Equatable, Hashable {
+    public var url: String
+    public var backup: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(url: String, backup: String?) {
+        self.url = url
+        self.backup = backup
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FullAvatarRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFullAvatarRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FullAvatarRecord {
+        return
+            try FullAvatarRecord(
+                url: FfiConverterString.read(from: &buf), 
+                backup: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FullAvatarRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterOptionString.write(value.backup, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFullAvatarRecord_lift(_ buf: RustBuffer) throws -> FullAvatarRecord {
+    return try FfiConverterTypeFullAvatarRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFullAvatarRecord_lower(_ value: FullAvatarRecord) -> RustBuffer {
+    return FfiConverterTypeFullAvatarRecord.lower(value)
+}
+
+
+/**
  * One GIF result.
  */
 public struct GifRecord: Equatable, Hashable {
@@ -30724,9 +30806,6 @@ public func FfiConverterTypeSeenTargetRecord_lower(_ value: SeenTargetRecord) ->
 }
 
 
-/**
- * Result of a send call (Swift `SendMessageResult`).
- */
 public struct SendResultRecord: Equatable, Hashable {
     public var msgId: String
     public var cliMsgId: String
@@ -38565,6 +38644,30 @@ fileprivate struct FfiConverterOptionTypeFoundUserRecord: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeFullAvatarRecord: FfiConverterRustBuffer {
+    typealias SwiftType = FullAvatarRecord?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFullAvatarRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFullAvatarRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeGroupAvatarUploadRecord: FfiConverterRustBuffer {
     typealias SwiftType = GroupAvatarUploadRecord?
 
@@ -43573,6 +43676,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_friends() != 49270) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_full_avatar() != 35293) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreapi_fetch_groups_list() != 15252) {
