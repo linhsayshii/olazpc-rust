@@ -1038,13 +1038,17 @@ mod tests {
                 },
             },
         );
-        state.forward.in_flight.values().find_map(|flow| match &flow.step {
-            ForwardStep::AllocatingClientId {
-                body: ForwardClientBody::Text(t),
-                ..
-            } => Some(t.clone()),
-            _ => None,
-        })
+        state
+            .forward
+            .in_flight
+            .values()
+            .find_map(|flow| match &flow.step {
+                ForwardStep::AllocatingClientId {
+                    body: ForwardClientBody::Text(t),
+                    ..
+                } => Some(t.clone()),
+                _ => None,
+            })
     }
 
     #[test]

@@ -151,9 +151,18 @@ fn link_message_keeps_the_senders_text_apart_from_the_page_title() {
         "params":"{\"mediaTitle\":\"Buổi 1 - Tài liệu\",\"src\":\"docs.example\",\"type\":2}"},"ts":4000}"#,
         "me",
     ));
-    assert_eq!(m.text, "https://docs.example/folder/1\n\na) Bài 1\nb) Bài 2");
+    assert_eq!(
+        m.text,
+        "https://docs.example/folder/1\n\na) Bài 1\nb) Bài 2"
+    );
     match m.kind {
-        Kind::Link { title, url, description, source, .. } => {
+        Kind::Link {
+            title,
+            url,
+            description,
+            source,
+            ..
+        } => {
             assert_eq!(title, "Buổi 1 - Tài liệu");
             assert_eq!(url.as_deref(), Some("https://docs.example/folder/1"));
             assert_eq!(description, "Thư mục chung");
