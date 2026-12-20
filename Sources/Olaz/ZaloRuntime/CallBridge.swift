@@ -127,6 +127,11 @@ final class CallBridge {
         }
     }
 
+    /// The default `log`: the system log (category `calls`).
+    nonisolated static func osLog(_ line: String) {
+        callLog.info("\(line, privacy: .public)")
+    }
+
     /// pid of the running helper (for bringing its window forward).
     var helperPID: Int32? { process?.pid }
 
@@ -137,6 +142,20 @@ final class CallBridge {
     func sendToNative(json: String, optional: Bool) {
         guard !shutDown else { return }
         if !optional { startNative() }
+        deliver(json)
+    }
+
+    /// Replies and follow-ups for the helper of the current call (signal responses, `serverTime`, forwarded
+    /// controls): queued while a helper is starting, dropped when none is started. After a call ends the engine
+    /// stops the helper and forgets `init` (`reset()`), and the end-of-call signal responses arrive a moment later;
+    /// sent with `sendToNative(optional: false)` they started a helper without `init`, which answers the next
+    /// `makeCall` with `killMe`, so that call was lost.
+    func sendToRunningNative(json: String) {
+        guard !shutDown else { return }
+        guard started else {
+            log("call: no helper, message dropped")
+            return
+        }
         deliver(json)
     }
 
@@ -447,6 +466,7 @@ final class CallBridge {
         switch type {
         case "update":
             if command == "native-ready" {
+                log("call: native ready")
                 nativeReady = true
                 flushedForReady = false
                 onEvent?(.ready)
@@ -462,6 +482,7 @@ final class CallBridge {
         case "request":
             if command == "killMe" {
                 guard let process else { return }
+                log("call: native asked killMe (nativeReady=\(nativeReady), init=\(initJSON != nil))")
                 restartAfterExit = true
                 process.interrupt()
                 log("call: kill native")
