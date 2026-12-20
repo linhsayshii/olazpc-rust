@@ -159,11 +159,52 @@ impl<T: Transport> ZaloApi<T> {
     /// Official `submitBankCardInfo`: `POST zimsg /api/transfer/card`. `cliMsgId` and `tsMsg` are both the current
     /// time, `destUid` the user or group id without prefix, `destType` 1 for a group.
     pub async fn send_bank_card(&self, conv_id: &str, card: &BankCardRow) -> Result<(), ApiError> {
-        let (is_group, dest) = conv_target(conv_id);
         let now = self.now_ms();
+        self.submit_bank_card(
+            conv_id,
+            card.bin,
+            &card.bank_number,
+            &card.holder_name,
+            json!(now),
+            json!(now),
+        )
+        .await
+    }
+
+    /// The same call after a sent text named an account (official `BankParser.submit`): the text's own `cliMsgId`
+    /// and time as strings, holder `"---"`.
+    pub async fn submit_parsed_bank_card(
+        &self,
+        conv_id: &str,
+        bin: i64,
+        number: &str,
+        cli_msg_id: &str,
+        ts_ms: i64,
+    ) -> Result<(), ApiError> {
+        self.submit_bank_card(
+            conv_id,
+            bin,
+            number,
+            "---",
+            json!(cli_msg_id),
+            json!(ts_ms.to_string()),
+        )
+        .await
+    }
+
+    async fn submit_bank_card(
+        &self,
+        conv_id: &str,
+        bin: i64,
+        number: &str,
+        holder: &str,
+        cli_msg_id: Value,
+        ts_msg: Value,
+    ) -> Result<(), ApiError> {
+        let (is_group, dest) = conv_target(conv_id);
         self.post(ApiRequest::new("zimsg", "/api/transfer/card").payload(json!({
-            "binBank": card.bin, "numAccBank": card.bank_number, "nameAccBank": card.holder_name,
-            "cliMsgId": now, "tsMsg": now, "destUid": dest, "destType": i64::from(is_group),
+            "binBank": bin, "numAccBank": number, "nameAccBank": holder,
+            "cliMsgId": cli_msg_id, "tsMsg": ts_msg, "destUid": dest, "destType": i64::from(is_group),
         })))
         .await?;
         Ok(())

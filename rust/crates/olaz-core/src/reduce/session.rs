@@ -327,6 +327,7 @@ pub fn reduce_session(state: &mut CoreState, input: Input, out: &mut ReduceOutpu
         Input::ServerSettingsReceived { source, payload } => {
             apply_upload_settings(&mut state.session, source, &payload, out);
             apply_server_settings(&mut state.session, source, &payload, out);
+            apply_bank_parser(&mut state.session, &payload);
         }
 
         _ => {}
@@ -577,6 +578,36 @@ fn apply_server_settings(
     }
 }
 
+/// Official `bank_parser` remote config (`features.bank_parser.{enable, enable_e2ee}`); a payload without it keeps
+/// what an earlier one set.
+fn apply_bank_parser(
+    state: &mut SessionState,
+    payload: &serde_json::Map<String, serde_json::Value>,
+) {
+    let root = payload
+        .get("data")
+        .and_then(|d| d.as_object())
+        .unwrap_or(payload);
+    let Some(cfg) = ["setttings", "settings"]
+        .iter()
+        .filter_map(|k| {
+            root.get(*k)?
+                .get("features")?
+                .get("bank_parser")?
+                .as_object()
+        })
+        .next()
+    else {
+        return;
+    };
+    let flag = |k: &str| {
+        cfg.get(k)
+            .and_then(|v| olaz_json::bool_value(Some(v)))
+            .unwrap_or(false)
+    };
+    state.bank_parser = (flag("enable"), flag("enable_e2ee"));
+}
+
 /// ADR-035: merges the payload's upload settings and logs one shape-only line per distinct
 /// (source, settings) pair (numbers, booleans and key paths only).
 fn apply_upload_settings(
@@ -608,6 +639,7 @@ fn reset_session_fields(state: &mut SessionState) {
     state.last_attest_flags = None;
     state.logged_upload_settings.clear();
     state.upload_settings = crate::upload_settings::UploadSettings::default();
+    state.bank_parser = (false, false);
 }
 
 fn apply_qr_failure(state: &mut SessionState, failure: SessionFailure, out: &mut ReduceOutput) {
