@@ -54,6 +54,9 @@ pub struct SendState {
     /// with non-empty threads or via `MediaE2eeThreadsLoaded` on cold start).
     pub e2ee_threads_loaded: bool,
     pub auto_delete_ttl_ms: BTreeMap<String, i64>,
+    /// Last message each conversation's seen receipt was sent for: opening a chat marks it read
+    /// several times within a second, and the official client queues these (`ack_seen.queue_delay`).
+    pub seen_sent: BTreeMap<String, String>,
     in_flight: BTreeMap<u64, PendingSend>,
     next_send_id: u64,
 }
