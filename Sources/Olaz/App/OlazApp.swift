@@ -117,7 +117,10 @@ private struct OlazAppearance: ViewModifier {
             .environment(\.locale, Locale(identifier: "vi_VN"))
             .environment(\.olazTextScale, textSize.scale)
             .tint(accent.color)
-            .preferredColorScheme(appearance.colorScheme)
+            // The mode goes to AppKit (`NSApp.appearance`), not `.preferredColorScheme`: going from Sáng/Tối back to "Theo
+            // hệ thống" through `preferredColorScheme(nil)` left SwiftUI on the old scheme while the windows followed macOS,
+            // so text kept the old color over the new background. Every window, AppKit's own included, follows this.
+            .onChange(of: appearance, initial: true) { _, mode in NSApplication.shared.appearance = mode.nsAppearance }
             // `initial` restores the chosen Dock icon on launch; the Settings window repeats it harmlessly.
             .onChange(of: appIcon, initial: true) { _, icon in icon.applyToDock() }
     }
@@ -160,11 +163,12 @@ enum Appearance: String, CaseIterable, Identifiable {
         case .dark: "Tối"
         }
     }
-    var colorScheme: ColorScheme? {
+    /// The app-wide AppKit appearance for this mode; nil follows macOS.
+    var nsAppearance: NSAppearance? {
         switch self {
         case .system: nil
-        case .light: .light
-        case .dark: .dark
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
         }
     }
 }
