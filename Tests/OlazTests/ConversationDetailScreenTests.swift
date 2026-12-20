@@ -18,4 +18,15 @@ import Testing
         #expect(ConversationDetail.screen(for: "3000555", engine: engine) == .none)
         #expect(ConversationDetail.screen(for: nil, engine: engine) == .none)
     }
+
+    /// "Nhắn tin" on a stranger found by phone opens a chat even with no conversation yet.
+    @Test func strangerOpenedForChatGetsAPlaceholder() {
+        let engine = ZaloEngine.isolated()
+        engine.conversationActions.hiddenKnown = true
+        #expect(ConversationDetail.screen(for: "3000777", engine: engine) == .none)
+        engine.openContactConversation("3000777", name: "Người tìm thấy")
+        #expect(engine.navigationRequest == "3000777")
+        #expect(ConversationDetail.screen(for: "3000777", engine: engine) == .chat)
+        #expect(ConversationDetail.summary(for: "3000777", engine: engine)?.name == "Người tìm thấy")
+    }
 }

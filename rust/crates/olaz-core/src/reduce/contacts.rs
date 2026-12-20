@@ -55,6 +55,40 @@ fn candidate_uids_equal(a: &str, b: &str) -> bool {
     sa == sb
 }
 
+/// Official `getMessageErrorForGetUserByPhone` (Zalo PC 26.11.10) with its Vietnamese strings: the
+/// reason a phone lookup found nobody. A server message wins for the hour / day limits (312, 313),
+/// like the official global search; other failures fall back to the generic texts.
+pub(crate) fn phone_search_error_text(failure: &SessionFailure) -> String {
+    const UNREGISTERED: &str = "Số điện thoại chưa đăng ký tài khoản hoặc không cho phép tìm kiếm.";
+    const INVALID: &str = "Số điện thoại này không hợp lệ";
+    if let SessionFailure::Failed(FailReason::Core(CoreFailKind::Session {
+        code, message, ..
+    })) = failure
+    {
+        let limited = |fallback: &str| {
+            let m = message.trim();
+            if m.is_empty() {
+                fallback.to_owned()
+            } else {
+                m.to_owned()
+            }
+        };
+        return match *code {
+            210 | 212 | 216 | 302 => UNREGISTERED.to_owned(),
+            219 | 114 | -148 => INVALID.to_owned(),
+            221 => "Bạn đã tìm kiếm quá số lần cho phép. Vui lòng thử lại sau.".to_owned(),
+            312 => limited(
+                "Tìm số điện thoại quá nhiều lần trong 1 giờ có thể bị xem là hoạt động bất thường. Bạn hãy thử lại sau.",
+            ),
+            313 => limited(
+                "Tìm số điện thoại quá nhiều lần trong 1 ngày có thể bị xem là hoạt động bất thường. Bạn hãy thử lại sau.",
+            ),
+            _ => UNREGISTERED.to_owned(),
+        };
+    }
+    format_session_failure_localized(failure)
+}
+
 pub(crate) fn format_session_failure_localized(failure: &SessionFailure) -> String {
     match failure {
         SessionFailure::Cancelled => "Đã hủy.".to_owned(),
@@ -665,7 +699,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
                 Err(failure) => {
                     state.contacts.search = ContactSearchState {
                         status: ContactSearchStatus::Error,
-                        error: Some(format_session_failure_localized(&failure)),
+                        error: Some(phone_search_error_text(&failure)),
                         user: None,
                     };
                 }
@@ -827,6 +861,33 @@ mod tests {
     use crate::messages::{contact_fold, localized_standard_cmp};
     use crate::reduce::reduce;
     use serde_json::json;
+
+    #[test]
+    fn phone_search_errors_use_the_official_texts() {
+        let session = |code: i64, message: &str| {
+            SessionFailure::Failed(FailReason::Core(CoreFailKind::Session {
+                code,
+                message: message.to_owned(),
+                url: "/api/friend/profile/get".to_owned(),
+            }))
+        };
+        assert_eq!(
+            phone_search_error_text(&session(216, "raw server text")),
+            "Số điện thoại chưa đăng ký tài khoản hoặc không cho phép tìm kiếm."
+        );
+        assert_eq!(
+            phone_search_error_text(&session(219, "")),
+            "Số điện thoại này không hợp lệ"
+        );
+        assert_eq!(
+            phone_search_error_text(&session(312, "Thử lại vào 10:00")),
+            "Thử lại vào 10:00"
+        );
+        assert!(
+            phone_search_error_text(&session(9999, "raw"))
+                .starts_with("Số điện thoại chưa đăng ký")
+        );
+    }
 
     #[test]
     fn contact_fold_vietnamese_and_fullwidth_parity() {

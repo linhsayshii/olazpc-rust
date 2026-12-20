@@ -12,7 +12,7 @@ use olaz_wire::{
 use crate::changes::DirtyKey;
 use crate::conversations::MessagePreviewInput;
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
-use crate::input::{Command, E2eeQuoteArg, Input, StickerSendError};
+use crate::input::{Command, E2eeQuoteArg, Input, SeenTarget, StickerSendError};
 use crate::messages::{WindowChange, is_valid_url_str, to_db_stored};
 use crate::reduce::{ReduceOutput, conversations};
 use crate::state::CoreState;
@@ -54,6 +54,9 @@ pub struct SendState {
     /// with non-empty threads or via `MediaE2eeThreadsLoaded` on cold start).
     pub e2ee_threads_loaded: bool,
     pub auto_delete_ttl_ms: BTreeMap<String, i64>,
+    /// Last message each conversation's seen receipt was sent for: opening a chat marks it read
+    /// several times within a second, and the official client queues these (`ack_seen.queue_delay`).
+    pub seen_sent: BTreeMap<String, String>,
     in_flight: BTreeMap<u64, PendingSend>,
     next_send_id: u64,
 }
@@ -166,7 +169,16 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             out,
         ),
         Command::MarkRead { id } => {
-            let seen_target = state.messages.seen_target_for(&id);
+            let my_uid = state
+                .session
+                .profile
+                .as_ref()
+                .map(|p| p.user_id.clone())
+                .unwrap_or_default();
+            let seen_target = state
+                .messages
+                .seen_target_for(&id)
+                .map(|t| SeenTarget { my_uid, ..t });
             conversations::mark_conversation_read(state, id, seen_target, op_id, out);
         }
         Command::SetE2eeThreads(threads) => {
@@ -1199,7 +1211,9 @@ mod tests {
             Effect::SendSeenApi(target)
                 if target.conv_id == "3000001"
                     && target.msg_id == "8012001"
-                    && target.cli_msg_id == "8012001"
+                    && target.cli_msg_id == "c8012001"
+                    && target.ts_ms == 1_700_000_120_000
+                    && target.msg_type == "webchat"
         )));
     }
 }

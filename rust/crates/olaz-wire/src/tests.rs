@@ -139,6 +139,29 @@ fn parses_text_photo_link_like_sqlite_store_test() {
 }
 
 #[test]
+fn e2ee_contact_card_reads_name_from_title_and_ids_from_the_json_description() {
+    let root = val(r#"{"error_code":0,"data":[{"threadId":"t","type":0,"msgs":[
+        {"msgId":"301","uidFrom":"peer1","idTo":"0","msgType":"chat.recommended",
+         "content":{"action":"recommened.user","title":"Nguyen Thi C","thumb":"https://cdn.example/c.jpg",
+          "description":"{\"gUid\":\"TM74S7OD6A93E3SAA2G579Q47NK3U2G0\",\"phone\":\"0900000000\"}",
+          "href":"https://zaloapp.com"},"ts":3000}
+        ]}]}"#);
+    let events = extract_batch_events(&root, "me123", &opts());
+    let card = events.iter().find_map(|ev| match ev {
+        ParsedWireEvent::Message(msg, _) => match &msg.kind {
+            Kind::ContactCard(c) => Some((c.clone(), msg.text.clone())),
+            _ => None,
+        },
+        _ => None,
+    });
+    let (card, text) = card.expect("contact card");
+    assert_eq!(card.name, "Nguyen Thi C");
+    assert_eq!(card.uid, "TM74S7OD6A93E3SAA2G579Q47NK3U2G0");
+    assert_eq!(card.phone, "0900000000");
+    assert_eq!(text, "[Danh thiếp] Nguyen Thi C");
+}
+
+#[test]
 fn extract_batch_events_cloud_routing_int_types_contact_cards_and_reactions() {
     let root = val(
         r#"{"error_code":0,"data":[{"threadId":"thread_ignored","type":0,"msgs":[
@@ -1386,4 +1409,23 @@ fn video_and_voice_wire_durations_always_milliseconds() {
             "voice stored roundtrip raw_ms={raw_ms}"
         );
     }
+}
+
+#[test]
+fn stored_e2ee_contact_card_is_repaired_on_decode() {
+    let card = crate::model::ContactCard {
+        name: r#"{"gUid":"TM74S7OD6A93E3SAA2G579Q47NK3U2G0","phone":"0900000000"}"#.to_owned(),
+        uid: "Nguyen Thi C".to_owned(),
+        ..Default::default()
+    }
+    .repaired_e2ee();
+    assert_eq!(card.name, "Nguyen Thi C");
+    assert_eq!(card.uid, "TM74S7OD6A93E3SAA2G579Q47NK3U2G0");
+    assert_eq!(card.phone, "0900000000");
+    let plain = crate::model::ContactCard {
+        name: "Lan".to_owned(),
+        uid: "2".to_owned(),
+        ..Default::default()
+    };
+    assert_eq!(plain.clone().repaired_e2ee(), plain);
 }

@@ -812,23 +812,35 @@ pub fn parse_wire_message(
                     } else {
                         String::new()
                     };
-                    let card_uid =
-                        first_non_empty(&[&dd.ps("uid"), &plain_param_uid, &dd.ds("title")]);
-                    let card_name = first_non_empty(&[
-                        &dd.ps("userName"),
-                        &if plain_param_uid.is_empty() {
-                            String::new()
-                        } else {
-                            dd.ds("title")
-                        },
-                        &dd.ds("description"),
-                        &card_uid,
-                    ]);
+                    // E2EE card (official `_extractForwardContent`): `title` is the name and
+                    // `description` a JSON `{gUid, phone?, qrCodeUrl?}`; the uid is the global id.
+                    let e2ee_desc = e2ee_card_desc(&dd.ds("description"));
+                    let (card_uid, card_name, phone, qr) = if let Some(desc) = e2ee_desc {
+                        let uid = first_non_empty(&[&dd.ps("uid"), &string(desc.get("gUid"))]);
+                        let name = first_non_empty(&[&dd.ps("userName"), &dd.ds("title"), &uid]);
+                        let phone = first_non_empty(&[&dd.ps("phone"), &string(desc.get("phone"))]);
+                        let qr = first_non_empty(&[&dd.ps("qr"), &string(desc.get("qrCodeUrl"))]);
+                        (uid, name, phone, qr)
+                    } else {
+                        let uid =
+                            first_non_empty(&[&dd.ps("uid"), &plain_param_uid, &dd.ds("title")]);
+                        let name = first_non_empty(&[
+                            &dd.ps("userName"),
+                            &if plain_param_uid.is_empty() {
+                                String::new()
+                            } else {
+                                dd.ds("title")
+                            },
+                            &dd.ds("description"),
+                            &uid,
+                        ]);
+                        (uid, name, dd.ps("phone"), dd.ps("qr"))
+                    };
                     let avatar = string(dd.d("thumb").or(dd.p("avatar")));
                     let is_oa = action == "recommened.vip";
                     kind_dict = obj(json!({
                         "type": "contactCard", "name": card_name, "uid": card_uid, "avatar": avatar,
-                        "phone": dd.ps("phone"), "qr": dd.ps("qr"), "oaLink": dd.ps("oaLink"), "isOA": is_oa
+                        "phone": phone, "qr": qr, "oaLink": dd.ps("oaLink"), "isOA": is_oa
                     }));
                     kind_tag = "contactCard".into();
                     text_body = format!("[Danh thiếp] {card_name}");
@@ -1246,4 +1258,14 @@ pub fn parse_wire_message(
         raw_json_data,
     };
     ParsedWireEvent::Message(Box::new(chat_message), Box::new(stored))
+}
+
+/// The JSON `description` of an E2EE contact card (`{gUid, phone?, qrCodeUrl?}`), when it is one.
+fn e2ee_card_desc(description: &str) -> Option<serde_json::Map<String, Value>> {
+    let t = description.trim();
+    if !t.starts_with('{') {
+        return None;
+    }
+    let map = serde_json::from_str::<Value>(t).ok()?.as_object()?.clone();
+    map.contains_key("gUid").then_some(map)
 }

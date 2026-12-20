@@ -162,7 +162,30 @@ extension ZaloEngine {
     }
 
     /// Opens the 1-1 or group conversation with `id` (the shell observes `navigationRequest`).
-    func openContactConversation(_ id: String) { navigationRequest = id }
+    /// `name` / `avatar` name a person who has no conversation and is no friend yet (a stranger found by
+    /// phone, a contact card): the chat opens on a placeholder, as the official chatbox does.
+    func openContactConversation(_ id: String, name: String = "", avatar: URL? = nil) {
+        let clean = ZaloWireParser.stripUserPrefix(id)
+        if !clean.isEmpty, !ZaloWireParser.isGroupId(id),
+           !conversations.contains(where: { $0.id == clean }),
+           !contacts.friends.contains(where: { $0.id == clean }) {
+            let known = lookupPersonInfo(clean)
+            let shownName = [name, known?.name ?? ""].first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+            pendingChatPeers[clean] = PendingChatPeer(
+                name: shownName.isEmpty ? "Người lạ" : shownName,
+                avatar: avatar ?? known.flatMap { URL(string: $0.avatar) })
+            navigationRequest = clean
+            return
+        }
+        navigationRequest = id
+    }
+
+    /// The Zalo uid behind an E2EE contact card's global id (`/api/gid/decrypt`), nil when unknown.
+    func resolveCardUid(_ globalId: String) async -> String? {
+        let map = await sessionClient.decryptGlobalIds([globalId])
+        guard let uid = map[globalId], !uid.isEmpty else { return nil }
+        return uid
+    }
 
     // MARK: State
 

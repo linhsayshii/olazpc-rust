@@ -16,6 +16,16 @@ import Foundation
         #expect(try kind(#"{"type":"link","title":"T","url":"","thumbnail":""}"#) == .link(title: "T", url: nil, thumbnail: nil))
     }
 
+    /// E2EE cards stored before the parser fix: the JSON description sat in `name`, the real name in `uid`.
+    @Test func storedE2EEContactCardIsRepaired() throws {
+        let k = try kind(#"{"type":"contactCard","name":"{\"gUid\":\"TM74S7OD6A93E3SAA2G579Q47NK3U2G0\",\"phone\":\"0900000000\"}","uid":"Nguyen Thi C","avatar":"https://t/a.jpg","isOA":false}"#)
+        guard case .contactCard(let card) = k else { Issue.record("not a contact card"); return }
+        #expect(card.name == "Nguyen Thi C")
+        #expect(card.uid == "TM74S7OD6A93E3SAA2G579Q47NK3U2G0")
+        #expect(card.phone == "0900000000")
+        #expect(card.hasGlobalId)
+    }
+
     @Test func contactCard() throws {
         let k = try kind(#"{"type":"contactCard","name":"Lan","uid":"2","avatar":"https://t/a.jpg","phone":"09123","qr":"https://q","oaLink":"","isOA":false}"#)
         guard case .contactCard(let card) = k else { Issue.record("not a contact card"); return }

@@ -76,13 +76,22 @@ impl fmt::Debug for E2eeQuoteArg {
     }
 }
 
-/// Message metadata needed to send a read receipt (`sendSeenAPI`) on `mark_read`.
-#[derive(Clone, PartialEq, Eq)]
+/// Message metadata needed to send a read receipt (`sendSeenAPI`) on `mark_read`: one entry of the
+/// official `sendSeen` `msgInfos.data` (`cmi, gmi, si, di, mt, st, at, cmd, ts`).
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SeenTarget {
     pub conv_id: String,
     pub msg_id: String,
     pub cli_msg_id: String,
     pub sender_id: String,
+    /// Server time of the message in ms (`ts`), 0 when unknown (sent as -1).
+    pub ts_ms: i64,
+    /// Official `msgType` (`mt`), e.g. `webchat`; empty when unknown.
+    pub msg_type: String,
+    /// My uid: the `di` of an incoming 1-1 message.
+    pub my_uid: String,
+    /// The message is E2EE (log only; official sends both kinds through `seenv2`).
+    pub is_e2ee: bool,
 }
 
 impl fmt::Debug for SeenTarget {

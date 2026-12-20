@@ -138,6 +138,49 @@ pub struct ContactCard {
     pub is_official_account: bool,
 }
 
+impl ContactCard {
+    /// E2EE cards stored before the parser knew them: `name` holds the JSON description
+    /// `{gUid, phone?, qrCodeUrl?}` and `uid` the title (the real name). Same rule as Swift
+    /// `ContactCard.repairedE2EE()`.
+    #[must_use]
+    pub fn repaired_e2ee(self) -> Self {
+        let raw = self.name.trim();
+        if !raw.starts_with('{') {
+            return self;
+        }
+        let Some(desc) = serde_json::from_str::<Value>(raw)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+        else {
+            return self;
+        };
+        let Some(g_uid) = desc
+            .get("gUid")
+            .and_then(Value::as_str)
+            .filter(|g| !g.is_empty())
+        else {
+            return self;
+        };
+        let text = |k: &str| desc.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+        let qr = text("qrCodeUrl");
+        Self {
+            name: if self.uid.is_empty() {
+                "Danh thiếp".to_owned()
+            } else {
+                self.uid.clone()
+            },
+            uid: g_uid.to_owned(),
+            phone: if self.phone.is_empty() {
+                text("phone")
+            } else {
+                self.phone
+            },
+            qr: self.qr.or_else(|| (!qr.is_empty()).then_some(qr)),
+            ..self
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LocationInfo {
     pub title: String,
@@ -590,15 +633,18 @@ impl Kind {
                 description: text("description"),
                 source: text("source"),
             },
-            "contactCard" => Kind::ContactCard(ContactCard {
-                name: text("name"),
-                uid: text("uid"),
-                avatar: url("avatar"),
-                phone: text("phone"),
-                qr: url("qr"),
-                oa_link: text("oaLink"),
-                is_official_account: flag("isOA"),
-            }),
+            "contactCard" => Kind::ContactCard(
+                ContactCard {
+                    name: text("name"),
+                    uid: text("uid"),
+                    avatar: url("avatar"),
+                    phone: text("phone"),
+                    qr: url("qr"),
+                    oa_link: text("oaLink"),
+                    is_official_account: flag("isOA"),
+                }
+                .repaired_e2ee(),
+            ),
             "location" => {
                 let mut info = LocationInfo {
                     title: text("title"),

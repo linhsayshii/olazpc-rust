@@ -1447,10 +1447,43 @@ pub(crate) fn mark_conversation_read(
             id,
             unread: 0,
         }));
-    if let Some(target) = seen_target {
-        out.effects.push(Effect::SendSeenApi(target));
+    if let Some(target) = seen_target
+        && state.send.seen_sent.get(&target.conv_id) != Some(&target.msg_id)
+    {
+        state
+            .send
+            .seen_sent
+            .insert(target.conv_id.clone(), target.msg_id.clone());
+        out.effects
+            .push(Effect::SendSeenApi(complete_seen_target(state, target)));
     }
     complete_op(op_id, OpResult::Unit, true, out);
+}
+
+/// Fills what a seen target lost on its way through the host (`SeenTargetRecord` carries only the
+/// ids): the message's own `cliMsgId`, time and type from the window, and my uid.
+fn complete_seen_target(
+    state: &CoreState,
+    mut target: crate::input::SeenTarget,
+) -> crate::input::SeenTarget {
+    if target.my_uid.is_empty()
+        && let Some(p) = state.session.profile.as_ref()
+    {
+        target.my_uid = p.user_id.clone();
+    }
+    if target.ts_ms <= 0
+        && target.msg_type.is_empty()
+        && let Some(full) = state
+            .messages
+            .seen_target_for(&target.conv_id)
+            .filter(|t| t.msg_id == target.msg_id)
+    {
+        target.cli_msg_id = full.cli_msg_id;
+        target.ts_ms = full.ts_ms;
+        target.msg_type = full.msg_type;
+        target.is_e2ee = full.is_e2ee;
+    }
+    target
 }
 
 /// Lowers unread badges for conversations read on another device (`data.clearUnreads` in a chat
@@ -1572,6 +1605,102 @@ mod tests {
             members: 0,
             unread,
             preview: None,
+        }
+    }
+
+    /// The open-conversation path hands the seen target through the host with ids only
+    /// (`SeenTargetRecord`); the receipt must still carry the message's cliMsgId, time and type.
+    #[test]
+    fn ids_only_seen_target_is_completed_from_the_window() {
+        let mut state = CoreState::default();
+        state.session.profile = Some(crate::state::Profile {
+            user_id: "100".to_owned(),
+            display_name: "Me".to_owned(),
+            avatar: None,
+            phone: None,
+        });
+        state
+            .conversations
+            .conversations
+            .push(unread_conv("200", 1));
+        let mut msg = incoming("200", "1001");
+        msg.date_ms = 1_700_000_000_000;
+        msg.is_e2ee = true;
+        state.messages.windows.insert("200".to_owned(), vec![msg]);
+        let mut out = ReduceOutput::default();
+        let ids_only = crate::input::SeenTarget {
+            conv_id: "200".to_owned(),
+            msg_id: "1001".to_owned(),
+            cli_msg_id: "1001".to_owned(),
+            sender_id: "200".to_owned(),
+            ..crate::input::SeenTarget::default()
+        };
+        mark_conversation_read(&mut state, "200".to_owned(), Some(ids_only), None, &mut out);
+        let sent = out.effects.iter().find_map(|e| match e {
+            Effect::SendSeenApi(t) => Some(t.clone()),
+            _ => None,
+        });
+        let Some(sent) = sent else {
+            panic!("seen receipt");
+        };
+        assert_eq!(sent.cli_msg_id, "cli_1001");
+        assert_eq!(sent.ts_ms, 1_700_000_000_000);
+        assert_eq!(sent.msg_type, "webchat");
+        assert_eq!(sent.my_uid, "100");
+        assert!(sent.is_e2ee);
+    }
+
+    #[test]
+    fn seen_receipt_is_sent_once_per_message() {
+        let mut state = CoreState::default();
+        state
+            .conversations
+            .conversations
+            .push(unread_conv("200", 1));
+        state
+            .messages
+            .windows
+            .insert("200".to_owned(), vec![incoming("200", "1001")]);
+        let target = || state_target("200", "1001");
+        let sends = |out: &ReduceOutput| {
+            out.effects
+                .iter()
+                .filter(|e| matches!(e, Effect::SendSeenApi(_)))
+                .count()
+        };
+        let mut out = ReduceOutput::default();
+        mark_conversation_read(&mut state, "200".to_owned(), Some(target()), None, &mut out);
+        assert_eq!(sends(&out), 1);
+        let mut again = ReduceOutput::default();
+        mark_conversation_read(
+            &mut state,
+            "200".to_owned(),
+            Some(target()),
+            None,
+            &mut again,
+        );
+        assert_eq!(sends(&again), 0);
+        if let Some(w) = state.messages.windows.get_mut("200") {
+            w.push(incoming("200", "1002"));
+        }
+        let mut newer = ReduceOutput::default();
+        mark_conversation_read(
+            &mut state,
+            "200".to_owned(),
+            Some(state_target("200", "1002")),
+            None,
+            &mut newer,
+        );
+        assert_eq!(sends(&newer), 1);
+    }
+
+    fn state_target(conv: &str, msg: &str) -> crate::input::SeenTarget {
+        crate::input::SeenTarget {
+            conv_id: conv.to_owned(),
+            msg_id: msg.to_owned(),
+            cli_msg_id: msg.to_owned(),
+            sender_id: conv.to_owned(),
+            ..crate::input::SeenTarget::default()
         }
     }
 

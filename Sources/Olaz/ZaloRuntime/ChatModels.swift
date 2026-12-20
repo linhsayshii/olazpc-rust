@@ -193,6 +193,28 @@ struct ChatMessage: Identifiable, Equatable, Sendable {
         var qr: URL?
         var oaLink: String = ""
         var isOfficialAccount: Bool = false
+
+        /// A global id (E2EE cards carry `gUid`, letters and digits) instead of a numeric Zalo uid.
+        var hasGlobalId: Bool { Self.isGlobalId(uid) }
+
+        static func isGlobalId(_ id: String) -> Bool {
+            !id.isEmpty && id.count >= 16 && id.contains(where: \.isLetter) && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        }
+
+        /// E2EE cards stored before the parser knew them: the name holds the JSON description
+        /// `{gUid, phone?, qrCodeUrl?}` and the uid holds the title (the real name).
+        func repairedE2EE() -> ContactCard {
+            let raw = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard raw.hasPrefix("{"), let data = raw.data(using: .utf8),
+                  let desc = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let gUid = desc["gUid"] as? String, !gUid.isEmpty else { return self }
+            var card = self
+            card.name = uid.isEmpty ? "Danh thiếp" : uid
+            card.uid = gUid
+            if card.phone.isEmpty, let phone = desc["phone"] as? String { card.phone = phone }
+            if card.qr == nil, let qr = desc["qrCodeUrl"] as? String { card.qr = URL(string: qr) }
+            return card
+        }
     }
 
     /// Shared location: the official card shows title, address and a map of the coordinates.
@@ -756,7 +778,7 @@ extension ChatMessage.Kind {
         case "contactCard":
             self = .contactCard(ChatMessage.ContactCard(
                 name: text("name"), uid: text("uid"), avatar: url(json["avatar"]), phone: text("phone"),
-                qr: url(json["qr"]), oaLink: text("oaLink"), isOfficialAccount: flag("isOA")))
+                qr: url(json["qr"]), oaLink: text("oaLink"), isOfficialAccount: flag("isOA")).repairedE2EE())
         case "location":
             var info = ChatMessage.LocationInfo(title: text("title"), address: text("address"), thumbnail: url(json["thumbnail"]))
             if flag("hasCoordinates") {

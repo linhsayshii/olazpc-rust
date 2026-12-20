@@ -477,7 +477,7 @@ impl CoreApi {
     ) -> Result<(), CoreError> {
         let api = Arc::clone(&self.api);
         run(async move {
-            api.send_seen(&conv_id, &msg_id, &cli_msg_id, &sender_id)
+            api.send_seen(&conv_id, &msg_id, &cli_msg_id, &sender_id, "", "", 0)
                 .await;
         })
         .await

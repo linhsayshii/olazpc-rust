@@ -506,7 +506,10 @@ struct ContactProfileSheet: View {
 
     private var actionRow: some View {
         HStack(spacing: 8) {
-            Button { engine.openContactConversation(request.uid); dismiss() } label: {
+            Button {
+                engine.openContactConversation(request.uid, name: profile?.name ?? request.name, avatar: profile?.avatar ?? request.avatar)
+                dismiss()
+            } label: {
                 Label("Nhắn tin", systemImage: "bubble.left.fill")
             }
             .buttonStyle(.glassProminent)

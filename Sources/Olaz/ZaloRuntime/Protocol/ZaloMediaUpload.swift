@@ -688,7 +688,38 @@ extension ZaloSessionClient {
 
     /// One upload through `CoreEngine.uploadFileChunked`: Rust reads the file at `fileURL` (and
     /// encrypts it for E2EE), so no file bytes cross FFI. Writes one shape-only `upload:` line.
+    /// Chunk size of the one retry after a refused first chunk (`asyncfile/upload` code 112).
+    static let retryChunkSize: Int64 = 512_000
+
+    /// `uploadChunkedOnce`, retried once with `retryChunkSize` when the server refuses the upload with
+    /// code 112. Live 2026-12-20: every plain upload of more than one 256000-byte chunk (the size
+    /// `login_info` gives) got 112 "Lỗi không xác định" on chunk 1; 200000, 255999, 256001, 512000
+    /// and 1 MiB chunks all went through. Why 256000 is refused is not known.
     private func uploadChunked(
+        fileURL: URL,
+        convId: String,
+        fileName: String,
+        size: Int64,
+        clientId: Int64,
+        isE2EE: Bool,
+        chunkSize: Int64,
+        progress: MediaProgress?,
+        cancel: MediaCancel,
+        webSocket: ZaloWebSocket?
+    ) async throws -> ChunkedUploadRecord {
+        do {
+            return try await uploadChunkedOnce(
+                fileURL: fileURL, convId: convId, fileName: fileName, size: size, clientId: clientId,
+                isE2EE: isE2EE, chunkSize: chunkSize, progress: progress, cancel: cancel, webSocket: webSocket)
+        } catch let e as ZaloSessionError where e.code == 112 && size > chunkSize && chunkSize != Self.retryChunkSize {
+            await EngineLog.shared.write("upload: code=112 chunk=\(chunkSize) e2ee=\(isE2EE), retry chunk=\(Self.retryChunkSize)")
+            return try await uploadChunkedOnce(
+                fileURL: fileURL, convId: convId, fileName: fileName, size: size, clientId: clientId,
+                isE2EE: isE2EE, chunkSize: Self.retryChunkSize, progress: progress, cancel: cancel, webSocket: webSocket)
+        }
+    }
+
+    private func uploadChunkedOnce(
         fileURL: URL,
         convId: String,
         fileName: String,
@@ -709,7 +740,8 @@ extension ZaloSessionClient {
                 path: fileURL.path,
                 convId: convId,
                 fileName: fileName,
-                mimeType: Self.mimeType(forFileName: fileName),
+                // Official `new File([chunk], name)` has no type, so the part goes as octet-stream.
+                mimeType: "application/octet-stream",
                 size: size,
                 clientId: clientId,
                 isE2ee: isE2EE,
@@ -732,8 +764,7 @@ extension ZaloSessionClient {
         error.code == -108 || error.code == -104 || error.code == 401
     }
 
-    /// Plain file send: Rust chunk upload, then `/api/{message,group}/asyncfile/msg`. A file of
-    /// 10 MB or less whose upload fails falls back to `sharefile_full` (unchanged Olaz behavior).
+    /// Plain file send: Rust chunk upload, then `/api/{message,group}/asyncfile/msg`.
     func uploadAndSendFile(
         convId: String,
         fileURL: URL,
@@ -750,7 +781,6 @@ extension ZaloSessionClient {
         let cliInt = clientId ?? nextClientId()
         let cliId = "\(cliInt)"
         let ext = URL(fileURLWithPath: fileName).pathExtension.lowercased()
-        let mime = Self.mimeType(forFileName: fileName)
 
         var fileId = ""
         var fileUrl = ""
@@ -810,26 +840,9 @@ extension ZaloSessionClient {
             }
         }
 
+        // The old `sharefile_full` fallback answers 405 now and only hid the real error.
         if sendResp == nil {
-            if size <= 10 * 1024 * 1024, let data = try? Data(contentsOf: fileURL) {
-                var shareBody: [String: Any] = ["clientId": cliId]
-                if isGroup { shareBody["grid"] = cleanId } else { shareBody["toid"] = cleanId }
-                let sharePath = isGroup ? "/api/group/sharefile_full" : "/api/message/sharefile_full"
-                sendResp = try await postMultipart(
-                    service: "file",
-                    path: sharePath,
-                    queryParams: ["type": isGroup ? "11" : "2"],
-                    encryptedPayload: shareBody,
-                    fieldName: "fileContent",
-                    fileName: fileName,
-                    mimeType: mime,
-                    chunkData: data
-                )
-            } else if let capturedError {
-                throw capturedError
-            } else {
-                throw ZaloSessionError(code: -1, message: "Tải tệp lên thất bại.", url: "/api/message/asyncfile/upload")
-            }
+            throw capturedError ?? ZaloSessionError(code: -1, message: "Tải tệp lên thất bại.", url: "/api/message/asyncfile/upload")
         }
 
         let d = sendResp?["data"] as? [String: Any] ?? [:]
