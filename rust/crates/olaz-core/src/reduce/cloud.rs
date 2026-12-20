@@ -110,8 +110,8 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 media_ids_by_conv,
                 skip_api_if_no_store: true,
             });
-            start_backfill(state, out);
         }
+        Command::StartCloudBackfill => start_backfill(state, out),
         Command::CloudList {
             conv_id,
             kind,
@@ -850,7 +850,7 @@ fn backfill_pref_key(conv_id: &str) -> String {
     format!("{CLOUD_BACKFILL_PREF_PREFIX}{conv_id}")
 }
 
-/// Starts the backfill of "Cloud của tôi" unless one is running (every `RefreshCloud`: launch and zCloud tab).
+/// Starts the backfill of "Cloud của tôi" unless one is running (`StartCloudBackfill`, sent after every `RefreshCloud`: launch and zCloud tab).
 fn start_backfill(state: &mut CoreState, out: &mut ReduceOutput) {
     if state.cloud.backfill.is_some() {
         return;

@@ -121,6 +121,7 @@ fn is_cloud_command(cmd: &Command) -> bool {
     matches!(
         cmd,
         Command::RefreshCloud
+            | Command::StartCloudBackfill
             | Command::CloudList { .. }
             | Command::CloudThumbnail { .. }
             | Command::CloudFetch { .. }

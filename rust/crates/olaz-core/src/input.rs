@@ -718,6 +718,9 @@ pub enum Command {
     SeedBlockedUsers(Option<Vec<BlockedUserState>>),
     // U11: zCloud
     RefreshCloud,
+    /// Starts the zCloud backfill of "Cloud của tôi" unless one is running. Sent right after `RefreshCloud`
+    /// (launch and the zCloud tab) by `refresh_cloud_async`, so a refresh alone keeps its own requests.
+    StartCloudBackfill,
     CloudList {
         conv_id: Option<String>,
         kind: Option<CloudItemKind>,
@@ -1512,6 +1515,7 @@ impl fmt::Debug for Command {
                 .field("count", &users.as_ref().map(Vec::len))
                 .finish(),
             Self::RefreshCloud => f.write_str("RefreshCloud"),
+            Self::StartCloudBackfill => f.write_str("StartCloudBackfill"),
             Self::CloudList {
                 kind,
                 sort_by_size,

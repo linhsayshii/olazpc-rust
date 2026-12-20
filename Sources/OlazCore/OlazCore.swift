@@ -1983,7 +1983,8 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     
     /**
      * Refreshes zCloud quota/settings/storage snapshot (server API + SQLite + memory merge)
-     * and returns the published version once reduced.
+     * and returns the published version once reduced. Then starts the background walk of "Cloud của tôi"
+     * (`StartCloudBackfill`), which keeps running after this returns.
      */
     func refreshCloudAsync() async throws  -> UInt64
     
@@ -4733,7 +4734,8 @@ open func refreshBoardPins(convId: String)async throws  -> UInt64  {
     
     /**
      * Refreshes zCloud quota/settings/storage snapshot (server API + SQLite + memory merge)
-     * and returns the published version once reduced.
+     * and returns the published version once reduced. Then starts the background walk of "Cloud của tôi"
+     * (`StartCloudBackfill`), which keeps running after this returns.
      */
 open func refreshCloudAsync()async throws  -> UInt64  {
     return
@@ -44149,7 +44151,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_refresh_board_pins() != 5831) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_refresh_cloud_async() != 58373) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_refresh_cloud_async() != 39986) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_refresh_contacts() != 37332) {
