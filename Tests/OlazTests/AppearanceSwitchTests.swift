@@ -23,6 +23,10 @@ import Testing
         (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables(in:))
     }
 
+    private func scrollViews(in view: NSView) -> [NSScrollView] {
+        (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews(in:))
+    }
+
     /// Mean brightness of the darkest and the lightest tenth of a view's pixels: text is one end, the background the other.
     private func textBrightness(of view: NSView, dark: Bool) -> Double {
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return .nan }
@@ -30,7 +34,7 @@ import Testing
         var values: [Double] = []
         for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
             for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
-                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.genericGray), c.alphaComponent > 0.5 else { continue }
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.genericGray), c.alphaComponent > 0.2 else { continue }
                 values.append(c.whiteComponent)
             }
         }
@@ -130,5 +134,47 @@ import Testing
         #expect(app.appearance == nil)
         let systemIsDark = app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         try expectRowText(dark: systemIsDark, in: view)
+    }
+
+    /// The message list recolors on a light/dark switch as well (incoming text bubbles: dark text on light gray, then light
+    /// text on dark gray).
+    @Test func messageListTextFollowsTheSystemAppearance() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = NSApplication.shared
+        let previous = app.appearance
+        defer { app.appearance = previous }
+        let rows = (1...4).map { i in
+            let m = ChatMessage(id: "m\(i)", conversationId: "c1", senderId: "u1", senderName: "Chị Tư", senderAvatar: nil,
+                                isMine: false, kind: .text, text: "██████████ \(i)",
+                                date: Date(timeIntervalSince1970: 1_700_000_000 + Double(i) * 60), status: .sent, quote: nil,
+                                reactions: [], isE2EE: false)
+            return ChatRow(id: m.id, kind: .message(m, first: true, last: true, status: false))
+        }
+        let list = ChatListView(conversationId: "c1", rows: rows, isGroup: false, newestId: rows.last?.id, highlightedId: nil,
+                                loadingOlder: false, insets: EdgeInsets(), commands: ChatListCommands(),
+                                onReply: { _ in }, onReact: { _, _ in }, onMetrics: { _ in })
+            .environment(ZaloEngine(dataDirectory: dir, useKeychain: false))
+            .environment(ShellModel())
+        let view = NSHostingView(rootView: list.frame(width: 400, height: 500))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 500), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        await settle(view)
+        var seen: [Bool: Double] = [:]
+        for dark in [false, true, false, true] {
+            app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            await settle(view)
+            let scroll = try #require(scrollViews(in: view).first)
+            let rowsShown = scroll.documentView?.subviews.filter { $0.frame.intersects(scroll.documentVisibleRect) } ?? []
+            #expect(!rowsShown.isEmpty)
+            let brightness = rowsShown.map { textBrightness(of: $0, dark: dark) }.reduce(0, +) / Double(max(1, rowsShown.count))
+            if let before = seen[!dark] {
+                #expect(dark ? brightness > before + 0.3 : brightness < before - 0.3, "dark=\(dark) \(brightness) vs \(before)")
+            }
+            seen[dark] = brightness
+        }
     }
 }

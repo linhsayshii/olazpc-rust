@@ -256,9 +256,11 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     func update(entries next: [ConversationTableEntry], selection: String?, environment: EnvironmentValues) {
         let key = RowEnvironment(environment)
         let envChanged = key != rowEnvironment
+        // Only the type size changes how tall the rows are; a light/dark switch only redraws them.
+        let sizeChanged = key.dynamicTypeSize != rowEnvironment?.dynamicTypeSize
         rowEnvironment = key
         self.environment = environment
-        if envChanged { conversationHeight = nil; headerHeights = [:] }
+        if sizeChanged { conversationHeight = nil; headerHeights = [:] }
         let old = entries
         let oldIds = old.map(\.id)
         let newIds = next.map(\.id)
@@ -286,7 +288,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
                 cell.configure(entry, content: rowContent(entry), environment: environment)
             }
         }
-        if envChanged {
+        if sizeChanged {
             heightsChanged = IndexSet(integersIn: 0..<entries.count)
         } else {
             // Header lines are measured again, but the table only hears of the ones whose height really changed: noting any row
@@ -341,12 +343,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private struct RowEnvironment: Equatable {
         let colorScheme: ColorScheme
         let dynamicTypeSize: DynamicTypeSize
-        let controlActiveState: ControlActiveState
 
         init(_ environment: EnvironmentValues) {
             colorScheme = environment.colorScheme
             dynamicTypeSize = environment.dynamicTypeSize
-            controlActiveState = environment.controlActiveState
         }
     }
 
