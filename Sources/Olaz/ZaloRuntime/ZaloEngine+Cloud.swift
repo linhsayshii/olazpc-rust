@@ -168,13 +168,16 @@ struct CloudActionResult: Sendable {
 extension ZaloEngine {
     // MARK: Actions
 
-    func refreshCloud() {
+    /// `backfill`: then walk the whole "Cloud của tôi" history into the store in the background (launch and the
+    /// zCloud tab), like the official client's "get full" job.
+    func refreshCloud(backfill: Bool = false) {
         guard traceU4Host("refresh_cloud") else {
             return
         }
         guard let core = coreLifecycle.core else { return }
         cloudRefreshTask = Task { [weak self] in
             if let version = try? await core.refreshCloudAsync() {
+                if backfill { core.startCloudBackfill() }
                 await self?.waitForMirrorVersion(version)
             }
         }

@@ -5811,17 +5811,20 @@ impl CoreEngine {
     // --- Cloud domain commands (U11) ---
 
     /// Refreshes zCloud quota/settings/storage snapshot (server API + SQLite + memory merge)
-    /// and returns the published version once reduced. Then starts the background walk of "Cloud của tôi"
-    /// (`StartCloudBackfill`), which keeps running after this returns.
+    /// and returns the published version once reduced.
     pub async fn refresh_cloud_async(&self) -> Result<u64, CoreError> {
         let handle = Arc::clone(&self.handle);
         run(async move {
             handle.request_unit(Command::RefreshCloud).await;
-            let version = handle.current_version();
-            handle.send(Command::StartCloudBackfill);
-            version
+            handle.current_version()
         })
         .await
+    }
+
+    /// Starts the background walk of "Cloud của tôi" into the store unless one is running (launch and the
+    /// zCloud tab, after `refresh_cloud_async`). Returns at once; the walk keeps running.
+    pub fn start_cloud_backfill(&self) {
+        self.handle.send(Command::StartCloudBackfill);
     }
 
     /// Queries a sorted, paginated page of zCloud items (SQLite + unsynced in-memory merge).

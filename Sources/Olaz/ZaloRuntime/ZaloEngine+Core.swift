@@ -350,7 +350,7 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
         guard let engine else { return }
         await engine.syncCachedIdentityPreferencesFromStore()
         await MainActor.run {
-            engine.refreshCloud()
+            engine.refreshCloud(backfill: true)
         }
     }
 

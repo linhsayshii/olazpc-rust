@@ -718,8 +718,8 @@ pub enum Command {
     SeedBlockedUsers(Option<Vec<BlockedUserState>>),
     // U11: zCloud
     RefreshCloud,
-    /// Starts the zCloud backfill of "Cloud của tôi" unless one is running. Sent right after `RefreshCloud`
-    /// (launch and the zCloud tab) by `refresh_cloud_async`, so a refresh alone keeps its own requests.
+    /// Starts the zCloud backfill of "Cloud của tôi" unless one is running. Sent after `RefreshCloud` on launch
+    /// and on the zCloud tab (`start_cloud_backfill`), so a refresh alone keeps its own requests.
     StartCloudBackfill,
     CloudList {
         conv_id: Option<String>,

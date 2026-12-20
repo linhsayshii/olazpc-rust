@@ -1983,8 +1983,7 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     
     /**
      * Refreshes zCloud quota/settings/storage snapshot (server API + SQLite + memory merge)
-     * and returns the published version once reduced. Then starts the background walk of "Cloud của tôi"
-     * (`StartCloudBackfill`), which keeps running after this returns.
+     * and returns the published version once reduced.
      */
     func refreshCloudAsync() async throws  -> UInt64
     
@@ -2311,6 +2310,12 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * Starts the engine (idempotent; subsequent calls are no-ops).
      */
     func start() 
+    
+    /**
+     * Starts the background walk of "Cloud của tôi" into the store unless one is running (launch and the
+     * zCloud tab, after `refresh_cloud_async`). Returns at once; the walk keeps running.
+     */
+    func startCloudBackfill() 
     
     /**
      * Reads persisted `stickerSuggest` preference without mutating in-memory suggest state.
@@ -4734,8 +4739,7 @@ open func refreshBoardPins(convId: String)async throws  -> UInt64  {
     
     /**
      * Refreshes zCloud quota/settings/storage snapshot (server API + SQLite + memory merge)
-     * and returns the published version once reduced. Then starts the background walk of "Cloud của tôi"
-     * (`StartCloudBackfill`), which keeps running after this returns.
+     * and returns the published version once reduced.
      */
 open func refreshCloudAsync()async throws  -> UInt64  {
     return
@@ -5985,6 +5989,18 @@ open func showTypingIndicator(convId: String, name: String, onPc: Bool)  {try! r
 open func start()  {try! rustCall() {
         uniffiCallStatus in
     uniffi_olaz_ffi_fn_method_coreengine_start(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Starts the background walk of "Cloud của tôi" into the store unless one is running (launch and the
+     * zCloud tab, after `refresh_cloud_async`). Returns at once; the walk keeps running.
+     */
+open func startCloudBackfill()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_coreengine_start_cloud_backfill(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
@@ -44151,7 +44167,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_refresh_board_pins() != 5831) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_refresh_cloud_async() != 39986) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_refresh_cloud_async() != 58373) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_refresh_contacts() != 37332) {
@@ -44422,6 +44438,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_start() != 22299) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_start_cloud_backfill() != 55814) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_sticker_setting() != 38154) {
