@@ -1007,7 +1007,7 @@ fn history_events_shape(events: &[ParsedWireEvent], conv_id: &str) -> String {
 }
 
 /// A history page's `hasMore` (when present) and `lastMsgId`.
-fn page_paging(page: &Map<String, Value>) -> (Option<bool>, String) {
+pub(crate) fn page_paging(page: &Map<String, Value>) -> (Option<bool>, String) {
     let data = page.get("data").and_then(Value::as_object);
     let has_more = data.and_then(|d| d.get("hasMore")).map(|v| {
         olaz_wire::lossless::int64(Some(v)).unwrap_or(0) != 0 || v.as_bool() == Some(true)
@@ -1504,14 +1504,14 @@ fn ingest_parsed_events_with_now(
     applied_count
 }
 
-struct Pass2Options {
-    update_preview_immediately: bool,
-    emit_typing: bool,
-    persist_conversations: bool,
-    now_ms: Option<i64>,
+pub(crate) struct Pass2Options {
+    pub(crate) update_preview_immediately: bool,
+    pub(crate) emit_typing: bool,
+    pub(crate) persist_conversations: bool,
+    pub(crate) now_ms: Option<i64>,
 }
 
-fn emit_pass2_events(
+pub(crate) fn emit_pass2_events(
     state: &mut CoreState,
     events: &[ParsedWireEvent],
     opts: Pass2Options,

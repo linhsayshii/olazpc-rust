@@ -2356,7 +2356,23 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
-                        let page = if client.is_authenticated() {
+                        let page = if !client.is_authenticated() {
+                            None
+                        } else if let HistoryFetchPurpose::CloudBackfill { .. } = purpose {
+                            // Pace the background walk like the official media "get full" job (1 s
+                            // between pages) so it never competes with what the user is doing.
+                            if before_msg_id.is_some() {
+                                tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                            }
+                            api.fetch_history_detached(
+                                &conv_id,
+                                before_msg_id.as_deref(),
+                                count,
+                                is_old.unwrap_or(false),
+                            )
+                            .await
+                            .ok()
+                        } else {
                             api.fetch_history_with(
                                 &conv_id,
                                 before_msg_id.as_deref(),
@@ -2366,8 +2382,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                             )
                             .await
                             .ok()
-                        } else {
-                            None
                         };
                         match purpose {
                             HistoryFetchPurpose::Open { open_seq, op_id } => {
@@ -2385,6 +2399,13 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                                     before_msg_id,
                                     page,
                                     op_id,
+                                });
+                            }
+                            HistoryFetchPurpose::CloudBackfill { run_gen } => {
+                                sink.send(Input::CloudBackfillPageFetched {
+                                    run_gen,
+                                    conv_id,
+                                    page,
                                 });
                             }
                         }
@@ -5420,6 +5441,22 @@ async fn run_store_worker_with(
                         };
                         sink.send(Input::LegacyQuotedLookupDone { op_id, rows });
                     }
+                    StoreOp::LoadCloudBackfillProgress { key, run_gen } => {
+                        let value = if let Some(store_arc) = store_opt {
+                            runtime
+                                .spawn_blocking(move || {
+                                    let store =
+                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                                    store.get_preference_string(&key).ok().flatten()
+                                })
+                                .await
+                                .ok()
+                                .flatten()
+                        } else {
+                            None
+                        };
+                        sink.send(Input::CloudBackfillProgressLoaded { run_gen, value });
+                    }
                     // U4-bootstrap
                     StoreOp::LoadPreferenceString { key, boot_gen } => {
                         let last_refresh_pref = if let Some(store_arc) = store_opt {
@@ -5854,6 +5891,7 @@ async fn run_store_worker_with(
                                         }
                                         StoreOp::LoadMentionPreviewMessages { .. }
                                         | StoreOp::LoadPreferenceString { .. }
+                                        | StoreOp::LoadCloudBackfillProgress { .. }
                                         | StoreOp::ProbeAndSaveMessages { .. }
                                         | StoreOp::LoadOpenLocalMessages { .. }
                                         | StoreOp::LoadOlderStoreMessages { .. }

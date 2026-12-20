@@ -2455,6 +2455,17 @@ pub enum Input {
         op_id: u64,
         message: Option<Box<ChatMessage>>,
     },
+    /// The zCloud backfill progress preference (`None` when never saved).
+    CloudBackfillProgressLoaded {
+        run_gen: u64,
+        value: Option<String>,
+    },
+    /// One page of the zCloud backfill walk (`None` on a network / server failure).
+    CloudBackfillPageFetched {
+        run_gen: u64,
+        conv_id: String,
+        page: Option<Map<String, Value>>,
+    },
     CloudResolveMediaDone {
         op_id: u64,
         outcome: MediaResolutionOutcome,
@@ -3021,6 +3032,16 @@ impl fmt::Debug for Input {
                 .debug_struct("LoadOlderStoreRead")
                 .field("load_seq", load_seq)
                 .field("rows", &rows.len())
+                .finish(),
+            Self::CloudBackfillProgressLoaded { run_gen, value } => f
+                .debug_struct("CloudBackfillProgressLoaded")
+                .field("run_gen", run_gen)
+                .field("has_value", &value.is_some())
+                .finish(),
+            Self::CloudBackfillPageFetched { run_gen, page, .. } => f
+                .debug_struct("CloudBackfillPageFetched")
+                .field("run_gen", run_gen)
+                .field("has_page", &page.is_some())
                 .finish(),
             Self::LoadOlderPageFetched { load_seq, page, .. } => f
                 .debug_struct("LoadOlderPageFetched")

@@ -401,7 +401,9 @@ pub fn reduce(state: &mut CoreState, input: Input) -> ReduceOutput {
         | Input::CloudResolveMediaDone { .. }
         | Input::CloudResolveFileDone { .. }
         | Input::CloudDeleteMessageApiDone { .. }
-        | Input::CloudRemoteDeleteDone { .. } => cloud::reduce_cloud(state, input, &mut out),
+        | Input::CloudRemoteDeleteDone { .. }
+        | Input::CloudBackfillProgressLoaded { .. }
+        | Input::CloudBackfillPageFetched { .. } => cloud::reduce_cloud(state, input, &mut out),
 
         // U6
         Input::Command(ref cmd) if is_action_command(cmd) => {
