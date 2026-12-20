@@ -788,15 +788,19 @@ pub fn parse_wire_message(
             let action = dd.ds("action");
             match action.as_str() {
                 "recommened.link" | "recommended.link" => {
+                    // Official link card (module "SJ2v"): `content.title` is the text the sender wrote
+                    // (shown above the card), the card's title is `params.mediaTitle` or the URL, its
+                    // site `params.src` or the URL's domain.
                     let url = dd.ds("href");
-                    let title = first_non_empty(&[&dd.ds("title"), &url]);
+                    let caption = first_non_empty(&[&dd.ds("title"), &url]);
+                    let card_title = first_non_empty(&[&dd.ps("mediaTitle"), &url]);
                     let src = string(dd.p("src").or(dd.d("src")));
                     kind_dict = obj(json!({
-                        "type": "link", "title": title, "url": url, "thumbnail": dd.ds("thumb"),
+                        "type": "link", "title": card_title, "url": url, "thumbnail": dd.ds("thumb"),
                         "description": dd.ds("description"), "source": src
                     }));
                     kind_tag = "link".into();
-                    text_body = title;
+                    text_body = caption;
                 }
                 "recommened.user" | "recommened.vip" | "recommended.user" => {
                     let raw_params_str = dd

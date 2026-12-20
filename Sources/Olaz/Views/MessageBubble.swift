@@ -616,11 +616,17 @@ struct MessageRow: View {
             .cardChrome(radius: 16)
             .opacity(message.status == .sending ? 0.7 : 1)
         case .link(let title, let url, let thumbnail, let description, let source):
+            // Official link message ("SJ2v"): the text the sender wrote in full, then the page card.
             VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
-                if !message.text.isEmpty, message.text != url?.absoluteString, message.text != title, !message.text.hasPrefix("[Link]") {
-                    bubble(tail: false) { textBody(message.text) }
+                if let caption = LinkParts.caption(of: message.text, url: url) {
+                    bubble(tail: false) { textBody(caption) }
                 }
-                LinkCard(title: title, url: url, thumbnail: thumbnail, description: description, source: source)
+                LinkCard(
+                    title: LinkParts.cardTitle(title, caption: message.text, url: url),
+                    url: url, thumbnail: thumbnail,
+                    description: LinkParts.cardDescription(description, caption: message.text),
+                    source: source
+                )
             }
         case .contactCard(let card):
             ContactCardView(card: card)

@@ -167,7 +167,8 @@ struct SharedLinkRow: View {
     var body: some View {
         if case .link(let title, let url, _, _, let source) = message.kind {
             let site = source.isEmpty ? ChatFormat.host(url) : source
-            InspectorRow(symbol: "link", title: title.isEmpty ? (url?.absoluteString ?? "Liên kết") : title, subtitle: site, lines: 2) {
+            let shown = LinkParts.cardTitle(title, caption: message.text, url: url)
+            InspectorRow(symbol: "link", title: shown.isEmpty ? "Liên kết" : shown, subtitle: site, lines: 2) {
                 WebLink.open(url)
             }
             .disabled(WebLink.sanitized(url) == nil)

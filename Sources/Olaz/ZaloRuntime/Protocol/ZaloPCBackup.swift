@@ -169,10 +169,14 @@ enum ZaloPCBackup {
             let ext = (name as NSString).pathExtension.lowercased()
             return (.file, "", Attach(type: "", action: "", params: json(["fileSize": String(size), "fileExt": ext]),
                                       title: name, href: url.absoluteString, thumb: "", description: "", childNumber: 0))
-        case .link(let title, let url, let thumbnail, let description, _):
+        case .link(let title, let url, let thumbnail, let description, let source):
             guard let url else { return nil }
-            return (.contact, "", Attach(type: "", action: "recommened.link", params: "", title: title,
-                                         href: url.absoluteString, thumb: thumbnail?.absoluteString ?? "",
+            // Official shape: `title` is the sender's text, the page title and site go in `params`.
+            let caption = LinkParts.caption(of: m.text, url: url) ?? url.absoluteString
+            let pageTitle = LinkParts.cardTitle(title, caption: m.text, url: url)
+            return (.contact, "", Attach(type: "", action: "recommened.link",
+                                         params: json(["mediaTitle": pageTitle, "src": source.isEmpty ? (url.host ?? "") : source]),
+                                         title: caption, href: url.absoluteString, thumb: thumbnail?.absoluteString ?? "",
                                          description: description, childNumber: 0))
         case .contactCard(let card):
             // Official `Rn`: the card's uid becomes the contact's global id; no global id drops the message.
