@@ -280,6 +280,9 @@ final class CallBridge {
         process = nil
         started = false
         resetConnectionState()
+        // What was queued for the helper that died belongs to its call (a `makeCall` never delivered must not
+        // reach the next helper). `init` stays for the restart.
+        pending.removeAll()
         emit("call-update", ["callState", ["state": "free"]])
         onEvent?(.exited(status))
         if restartAfterExit {

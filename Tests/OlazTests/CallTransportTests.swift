@@ -432,18 +432,13 @@ private final class CallHarness {
         h.bridge.shutdown()
     }
 
-    /// A helper that dies before `native-ready`: the engine resets the bridge on `.exited`, so its queued
-    /// `makeCall` never reaches the next call's helper.
+    /// A helper that dies before `native-ready`: its queued `makeCall` never reaches the next call's helper.
     @Test func helperDyingBeforeReadyLeavesNothingForTheNextCall() async throws {
         let h = CallHarness()
         h.announceReady = false
         h.bridge.setInit(json: #"{"type":"update","command":"init","data":{}}"#)
         h.bridge.sendToNative(json: #"{"type":"request","command":"makeCall","data":{"n":1}}"#, optional: false)
         let first = try #require(h.processes.first)
-        h.bridge.onEvent = { [unowned h] event in
-            h.events.append(event)
-            if case .exited = event { h.bridge.reset() }   // what ZaloEngine.handleCall(event:) does
-        }
         #expect(await h.wait("connected") { first.native.isConnected && h.bridge.hasSendConnection })
         first.terminate()
         #expect(await h.wait("exit") { h.events.contains { if case .exited = $0 { true } else { false } } })

@@ -239,6 +239,32 @@ extension ZaloEngine {
         }
     }
 
+    /// Official renderer: `sendInitData(…, { shouldStartNative: call.launch_native_in_startup })` (default 1) starts
+    /// ZaloCall with the init data as soon as the account is known, so pressing call only sends `makeCall` to a
+    /// helper that is already up. Olaz does the same once the session is ready.
+    internal func prewarmCallHelperIfNeeded() {
+        guard Self.prewarmsCallHelper, call.helperInstalled, call.helperProblem == nil,
+              !(profile?.userId ?? "").isEmpty else { return }
+        if callBridge?.started == true { return }
+        ensureCallBridgeStartedIfNeeded()
+        guard let bridge = callBridge, !bridge.started else { return }
+        EngineLog.shared.write("call: prewarm helper")
+        bridge.startNative()
+    }
+
+    /// Only the real app starts the helper by itself: not tests, UI smoke or perf probes.
+    nonisolated static var prewarmsCallHelper: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return Bundle.main.bundleIdentifier == "app.olaz.mac"
+            && env["OLAZ_UI_SMOKE"] == nil && env["OLAZ_PERF_PROBE"] == nil && env["OLAZ_NO_CALL_PREWARM"] == nil
+    }
+
+    /// App quit (official `stop()` → `child.kill()`): ZaloCall does not exit when its sockets close.
+    func stopCallHelper() {
+        callBridge?.shutdown()
+        callBridge = nil
+    }
+
     internal func relayCallSignal(channel: String, args: [Any]) {
         switch channel {
         case "call-send-signal":
@@ -790,17 +816,14 @@ extension ZaloEngine {
             next.nativeState = nil
             next.busy = false
             next.incoming = nil
-            // Keep the bridge (dropping it here, while it was restarting the helper after `killMe`, left that new
-            // helper without the sockets' owner) but forget the ended helper's queue and restart: the next call or
-            // incoming request starts a fresh helper with its own init, and no helper idles without a call.
-            callBridge?.reset()
+            // Keep the bridge: after `killMe` it restarts the helper itself (dropping it here left that new helper
+            // without the sockets' owner). It forgets the dead helper's queue on its own.
         case .callState(let state):
             next.nativeState = state
             next.busy = (state != "free")
             if state == "free" {
+                // The helper stays up for the next call, like the official main process (it only kills it on quit).
                 next.incoming = nil
-                // Reap helper promptly once call ends so 0 idle helpers remain.
-                callBridge?.reset()
             }
         case .popup(let header, let content):
             if !content.isEmpty || !header.isEmpty {
