@@ -207,11 +207,11 @@ extension ZaloEngine {
             let bridge = CallBridge(emit: { [weak self] channel, args in
                 self?.relayCallSignal(channel: channel, args: args)
             }, log: { line in
-                // Helper lifecycle (start, ready, init, killMe, exit) goes to engine.log too, with its timestamps,
-                // so a slow or failed call can be read there. Per-message routing lines stay in the system log.
+                // Helper lifecycle and message names (start, ready, init, show, 401, free, killMe, exit) go to
+                // engine.log too, with its timestamps, so a slow or failed call can be read there. Names only.
                 CallBridge.osLog(line)
-                if !line.hasPrefix("call: native → update/"), !line.hasPrefix("call: native → sendSignal"),
-                   !line.hasPrefix("call: native → response") {
+                // Group-call pings and state broadcasts repeat every few seconds during a call: system log only.
+                if !line.hasPrefix("call: native → sendSignal/12097"), !line.hasPrefix("call: native → sendSignal/12098") {
                     EngineLog.shared.write(line)
                 }
             })
@@ -790,8 +790,10 @@ extension ZaloEngine {
             next.nativeState = nil
             next.busy = false
             next.incoming = nil
-            // Keep the bridge: after `killMe` it restarts the helper itself (dropping it here left that new helper
-            // without its sockets' owner), and a later call reuses it.
+            // Keep the bridge (dropping it here, while it was restarting the helper after `killMe`, left that new
+            // helper without the sockets' owner) but forget the ended helper's queue and restart: the next call or
+            // incoming request starts a fresh helper with its own init, and no helper idles without a call.
+            callBridge?.reset()
         case .callState(let state):
             next.nativeState = state
             next.busy = (state != "free")

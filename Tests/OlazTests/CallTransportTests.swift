@@ -432,6 +432,34 @@ private final class CallHarness {
         h.bridge.shutdown()
     }
 
+    /// A helper that dies before `native-ready`: the engine resets the bridge on `.exited`, so its queued
+    /// `makeCall` never reaches the next call's helper.
+    @Test func helperDyingBeforeReadyLeavesNothingForTheNextCall() async throws {
+        let h = CallHarness()
+        h.announceReady = false
+        h.bridge.setInit(json: #"{"type":"update","command":"init","data":{}}"#)
+        h.bridge.sendToNative(json: #"{"type":"request","command":"makeCall","data":{"n":1}}"#, optional: false)
+        let first = try #require(h.processes.first)
+        h.bridge.onEvent = { [unowned h] event in
+            h.events.append(event)
+            if case .exited = event { h.bridge.reset() }   // what ZaloEngine.handleCall(event:) does
+        }
+        #expect(await h.wait("connected") { first.native.isConnected && h.bridge.hasSendConnection })
+        first.terminate()
+        #expect(await h.wait("exit") { h.events.contains { if case .exited = $0 { true } else { false } } })
+        #expect(!h.bridge.started)
+
+        h.announceReady = true
+        h.bridge.setInit(json: #"{"type":"update","command":"init","data":{}}"#)
+        h.bridge.sendToNative(json: #"{"type":"request","command":"makeCall","data":{"n":2}}"#, optional: false)
+        let second = try #require(h.natives.last)
+        #expect(await h.wait("second") { second.received.count >= 2 })
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(second.received.count == 2)
+        #expect(!second.received.contains { $0.contains("\"n\":1") })
+        h.bridge.shutdown()
+    }
+
     @Test func repliesWhileTheHelperStartsWaitForIt() async throws {
         let h = CallHarness()
         h.bridge.setInit(json: #"{"type":"update","command":"init","data":{}}"#)
