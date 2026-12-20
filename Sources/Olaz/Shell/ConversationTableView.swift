@@ -211,6 +211,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     private(set) var entries: [ConversationTableEntry] = []
     private var environment = EnvironmentValues()
+    /// What of `environment` the rows were last drawn and measured with (see `RowEnvironment`).
+    private var rowEnvironment: RowEnvironment?
     /// Height of a conversation line (they all reserve two preview lines) and of each header line, for `measuredWidth`.
     private var conversationHeight: CGFloat?
     private var headerHeights: [String: CGFloat] = [:]
@@ -252,9 +254,13 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     // MARK: Update
 
     func update(entries next: [ConversationTableEntry], selection: String?, environment: EnvironmentValues) {
-        let envChanged = !Self.sameEnvironment(environment, self.environment)
+        let key = RowEnvironment(environment)
+        let envChanged = key != rowEnvironment
+        // Only the type size changes how tall the rows are; a light/dark switch only redraws them.
+        let sizeChanged = key.dynamicTypeSize != rowEnvironment?.dynamicTypeSize
+        rowEnvironment = key
         self.environment = environment
-        if envChanged { conversationHeight = nil; headerHeights = [:] }
+        if sizeChanged { conversationHeight = nil; headerHeights = [:] }
         let old = entries
         let oldIds = old.map(\.id)
         let newIds = next.map(\.id)
@@ -267,13 +273,22 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let oldById = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let visible = tableView.rows(in: tableView.visibleRect)
         var heightsChanged = IndexSet()
-        for row in visible.lowerBound..<min(visible.upperBound, entries.count) {
-            let entry = entries[row]
-            guard envChanged || entry.refreshesAlways || oldById[entry.id] != entry,
-                  let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ConversationCell else { continue }
-            cell.configure(entry, content: rowContent(entry), environment: environment)
-        }
         if envChanged {
+            // Every row the table holds, not only the visible ones: rows prepared just outside the visible area are shown
+            // again without asking `viewFor`, and kept the old colors.
+            tableView.enumerateAvailableRowViews { rowView, row in
+                guard row < entries.count, let cell = rowView.view(atColumn: 0) as? ConversationCell else { return }
+                cell.configure(entries[row], content: rowContent(entries[row]), environment: environment)
+            }
+        } else {
+            for row in visible.lowerBound..<min(visible.upperBound, entries.count) {
+                let entry = entries[row]
+                guard entry.refreshesAlways || oldById[entry.id] != entry,
+                      let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ConversationCell else { continue }
+                cell.configure(entry, content: rowContent(entry), environment: environment)
+            }
+        }
+        if sizeChanged {
             heightsChanged = IndexSet(integersIn: 0..<entries.count)
         } else {
             // Header lines are measured again, but the table only hears of the ones whose height really changed: noting any row
@@ -322,8 +337,17 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         }
     }
 
-    private static func sameEnvironment(_ a: EnvironmentValues, _ b: EnvironmentValues) -> Bool {
-        a.colorScheme == b.colorScheme && a.dynamicTypeSize == b.dynamicTypeSize && a.controlActiveState == b.controlActiveState
+    /// What of the environment changes how the rows draw or measure, as plain values. Two `EnvironmentValues` cannot be
+    /// compared for this: the copy kept from the last update reads the live environment, so it already holds the new color
+    /// scheme and a light/dark switch went unnoticed (the rows kept the old text colors until each one changed).
+    private struct RowEnvironment: Equatable {
+        let colorScheme: ColorScheme
+        let dynamicTypeSize: DynamicTypeSize
+
+        init(_ environment: EnvironmentValues) {
+            colorScheme = environment.colorScheme
+            dynamicTypeSize = environment.dynamicTypeSize
+        }
     }
 
     @objc private func frameChanged() {

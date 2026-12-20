@@ -9,6 +9,9 @@ final class OlazAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
+        // The chosen mode before the first window draws (the window root applies it again and on every change).
+        let mode = UserDefaults.standard.string(forKey: Appearance.storageKey).flatMap(Appearance.init(rawValue:)) ?? .system
+        NSApp.appearance = mode.nsAppearance
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -105,7 +108,7 @@ struct OlazApp: App {
 private struct OlazAppearance: ViewModifier {
     let engine: ZaloEngine
     let shell: ShellModel
-    @AppStorage("olaz.appearance") private var appearance = Appearance.system
+    @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @AppStorage(OlazPrefs.accent) private var accent = OlazAccent.blue
     @AppStorage(OlazPrefs.textSize) private var textSize = OlazTextSize.standard
     @AppStorage(OlazPrefs.appIcon) private var appIcon = OlazAppIcon.c
@@ -117,7 +120,10 @@ private struct OlazAppearance: ViewModifier {
             .environment(\.locale, Locale(identifier: "vi_VN"))
             .environment(\.olazTextScale, textSize.scale)
             .tint(accent.color)
-            .preferredColorScheme(appearance.colorScheme)
+            // The mode goes to AppKit (`NSApp.appearance`), not `.preferredColorScheme`: going from Sáng/Tối back to "Theo
+            // hệ thống" through `preferredColorScheme(nil)` left SwiftUI on the old scheme while the windows followed macOS,
+            // so text kept the old color over the new background. Every window, AppKit's own included, follows this.
+            .onChange(of: appearance, initial: true) { _, mode in NSApplication.shared.appearance = mode.nsAppearance }
             // `initial` restores the chosen Dock icon on launch; the Settings window repeats it harmlessly.
             .onChange(of: appIcon, initial: true) { _, icon in icon.applyToDock() }
     }
@@ -152,6 +158,8 @@ extension OlazAppIcon {
 
 enum Appearance: String, CaseIterable, Identifiable {
     case system, light, dark
+    /// The `UserDefaults` key of the mode picked in Settings ▸ Giao diện.
+    static let storageKey = "olaz.appearance"
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -160,11 +168,12 @@ enum Appearance: String, CaseIterable, Identifiable {
         case .dark: "Tối"
         }
     }
-    var colorScheme: ColorScheme? {
+    /// The app-wide AppKit appearance for this mode; nil follows macOS.
+    var nsAppearance: NSAppearance? {
         switch self {
         case .system: nil
-        case .light: .light
-        case .dark: .dark
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
         }
     }
 }
