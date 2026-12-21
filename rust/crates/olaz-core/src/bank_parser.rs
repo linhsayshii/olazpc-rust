@@ -1,9 +1,15 @@
-//! Bank account detection in a sent text (official `BankParser`, Zalo PC 26.11 `main-dist/mainless-worker.js`):
-//! after a text is sent, a number next to a bank name is submitted to `/api/transfer/card` and the server posts the
-//! bank card (with its QR) into the chat. Keyword trie + scoring, no network; data in `bank_parser_data`.
+//! Bank account detection in a sent text (official `BankParser`, Zalo PC 26.11 and 26.12
+//! `main-dist/mainless-worker.js`): after a text is sent, a number next to a bank name is submitted to
+//! `/api/transfer/card` and the server posts the bank card (with its QR) into the chat. Keyword matching + scoring, no
+//! network; data in `bank_parser_data`. A step-by-step port, quirks included: a different answer here means a card
+//! that Zalo PC would not post, or a missing one.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+
+use icu_properties::props::{Diacritic, GeneralCategory, GeneralCategoryGroup};
+use icu_properties::{CodePointMapData, CodePointSetData};
 
 use crate::bank_parser_data::{BANKS, KEYWORDS, PATTERNS};
 
@@ -11,12 +17,16 @@ use crate::bank_parser_data::{BANKS, KEYWORDS, PATTERNS};
 const MIN_DIGITS: usize = 5;
 const MAX_DIGITS: usize = 16;
 const MAX_DISTANCE: usize = 15;
+/// Real spaces between two words of a line that start a new sub-section.
+const SUB_SECTION_SPACES: usize = 3;
 /// A label touching one of these on both sides is not a label.
 const LABEL_WRAP: &str = ":;/-?@#%^&*!~+_=\\[]{}<>|`$'\"";
 /// A number between two of these is not an account number.
 const NUMBER_WRAP: &str = "(/)?@#%^&*!~+_=\\[]{}<>|`$'\"";
-const MONEY_AFTER: [&str; 5] = ["vnd", "d", "dong", "ti", "ty"];
 const MONEY_BEFORE: [&str; 4] = ["so tien", "khoan tien", "khoang tien", "luong tien"];
+/// Label classes, in the order they win: 2 phone, 3 ID card, 4 other number, 5 payment (generic word or bank).
+const PHONE: usize = 2;
+const PAYMENT: usize = 5;
 
 /// One detected account: the first one is what the official client submits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +40,17 @@ pub struct BankMatch {
 struct Keyword {
     code: u8,
     group: u8,
-    m: u8,
+    probability: f64,
+}
+
+impl Keyword {
+    fn class(self) -> usize {
+        usize::from(self.code).min(PAYMENT)
+    }
+
+    fn is_bank(self) -> bool {
+        self.code >= 6
+    }
 }
 
 struct Tables {
@@ -51,7 +71,7 @@ fn tables() -> &'static Tables {
                 Keyword {
                     code: num(1),
                     group: num(2),
-                    m: num(3).max(1),
+                    probability: 1.0 / f64::from(num(3).max(1)),
                 },
             );
         }
@@ -77,76 +97,276 @@ fn tables() -> &'static Tables {
     })
 }
 
-/// A folded word (lower-case, no diacritics, letters and digits only) and its byte range in the text.
 struct Word {
     text: String,
+    /// UTF-16 offsets in the split text, `end` exclusive.
     start: usize,
     end: usize,
-    line: usize,
 }
 
-enum Tok {
-    Word,
-    Label { kw: Keyword },
-    Num { digits: String },
+/// Inclusive word indexes.
+type Range = (usize, usize);
+
+/// Official `preProcessText`.
+struct Text {
+    /// Trimmed and lower-cased, with its accents.
+    original: Vec<u16>,
+    /// The same without diacritics. Word offsets index it although they count an emoji as one unit where this holds
+    /// two: after an emoji every lookup is one unit early, as in the official client.
+    plain: Vec<u16>,
+    words: Vec<Word>,
+    /// Each line having words, with its parts split by wide gaps.
+    sections: Vec<(Range, Vec<Range>)>,
 }
 
-impl Tok {
-    fn group(&self) -> u8 {
-        match self {
-            Self::Label { kw } => kw.group,
-            _ => 0,
-        }
-    }
-}
+impl Text {
+    fn new(text: &str) -> Self {
+        let original = text.trim().to_lowercase();
+        let marks = CodePointSetData::new::<Diacritic>();
+        let categories = CodePointMapData::<GeneralCategory>::new();
+        let in_word = |c: char| {
+            GeneralCategoryGroup::Letter
+                .union(GeneralCategoryGroup::Number)
+                .contains(categories.get(c))
+        };
+        let plain: String = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd()
+            .normalize(&original)
+            .chars()
+            .filter(|&c| !marks.contains(c))
+            .map(|c| {
+                if matches!(c, 'đ' | 'ð' | '₫' | '\u{89}') {
+                    'd'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let split: Vec<u16> = plain
+            .chars()
+            .map(|c| if in_word(c) || c == '\n' { c } else { ' ' })
+            .collect::<String>()
+            .encode_utf16()
+            .collect();
+        let plain: Vec<u16> = plain.encode_utf16().collect();
 
-fn class(code: u8) -> usize {
-    usize::from(code.min(5))
-}
-
-fn words(text: &str) -> Vec<Word> {
-    let mut out = Vec::new();
-    let mut cur: Option<Word> = None;
-    let mut line = 0;
-    for (i, ch) in text.char_indices() {
-        if ('\u{0300}'..='\u{036F}').contains(&ch) {
-            if let Some(w) = cur.as_mut() {
-                w.end = i + ch.len_utf8();
+        let mut words: Vec<Word> = Vec::new();
+        let mut sections: Vec<(Range, Vec<Range>)> = Vec::new();
+        let mut new_line = true;
+        let mut spaces = 0;
+        for (at, &unit) in split.iter().enumerate() {
+            // A letter outside the BMP is two surrogates, neither of them a letter.
+            if let Some(c) = char::from_u32(u32::from(unit)).filter(|&c| in_word(c)) {
+                match words.last_mut().filter(|w| w.end == at) {
+                    Some(word) => word.text.push(c),
+                    None => {
+                        let w = words.len();
+                        match sections.last_mut().filter(|_| !new_line) {
+                            Some((_, parts)) if spaces >= SUB_SECTION_SPACES => parts.push((w, w)),
+                            Some(_) => {}
+                            None => sections.push(((w, w), vec![(w, w)])),
+                        }
+                        words.push(Word {
+                            text: c.into(),
+                            start: at,
+                            end: at,
+                        });
+                        (new_line, spaces) = (false, 0);
+                    }
+                }
+                let last = words.len() - 1;
+                words[last].end = at + 1;
+                if let Some((line, parts)) = sections.last_mut() {
+                    line.1 = last;
+                    if let Some(part) = parts.last_mut() {
+                        part.1 = last;
+                    }
+                }
             }
-            continue;
+            new_line |= unit == u16::from(b'\n');
+            spaces += usize::from(plain[at] == u16::from(b' '));
         }
-        let folded = crate::messages::fold_contact_str(&ch.to_string()).to_lowercase();
-        if !folded.is_empty() && folded.chars().all(char::is_alphanumeric) {
-            let w = cur.get_or_insert_with(|| Word {
-                text: String::new(),
-                start: i,
-                end: i,
-                line,
-            });
-            w.text.push_str(&folded);
-            w.end = i + ch.len_utf8();
-        } else {
-            out.extend(cur.take());
-        }
-        if ch == '\n' {
-            line += 1;
+        Self {
+            original: original.encode_utf16().collect(),
+            plain,
+            words,
+            sections,
         }
     }
-    out.extend(cur);
-    out
+
+    fn char_at(&self, at: Option<usize>) -> Option<char> {
+        char::from_u32(u32::from(*self.plain.get(at?)?))
+    }
+
+    fn slice(&self, start: usize, end: usize) -> String {
+        let end = end.min(self.plain.len());
+        String::from_utf16_lossy(&self.plain[start.min(end)..end])
+    }
+
+    fn wrapped(&self, first: usize, last: usize, set: &str) -> bool {
+        let inside = |at| self.char_at(at).is_some_and(|c| set.contains(c));
+        inside(self.words[first].start.checked_sub(1)) && inside(Some(self.words[last].end))
+    }
+
+    /// Official `findBNAMatchList`: the longest keyword at each word.
+    fn labels(&self) -> Vec<Item> {
+        let t = tables();
+        let mut out = Vec::new();
+        let mut first = 0;
+        while first < self.words.len() {
+            let longest = (1..=t.max_words.min(self.words.len() - first))
+                .rev()
+                .find_map(|n| {
+                    let phrase: Vec<&str> = self.words[first..first + n]
+                        .iter()
+                        .map(|w| w.text.as_str())
+                        .collect();
+                    Some((n, *t.keywords.get(phrase.join(" ").as_str())?))
+                });
+            let mut last = first;
+            if let Some((n, keyword)) = longest {
+                last = first + n - 1;
+                // The official check looks around the first word only.
+                if !self.wrapped(first, first, LABEL_WRAP) {
+                    out.push(Item {
+                        first,
+                        last,
+                        kind: Kind::Label(keyword),
+                    });
+                }
+            }
+            first = last + 1;
+        }
+        out
+    }
+
+    /// Official `findBNUMatchList`: runs of digit words that read as one number.
+    fn numbers(&self) -> Vec<Item> {
+        let mut out = Vec::new();
+        let mut run: Option<Range> = None;
+        for (w, word) in self.words.iter().enumerate() {
+            if !is_digits(&word.text) {
+                out.extend(run.take().and_then(|r| self.number(r)));
+                continue;
+            }
+            run = match run {
+                Some(r) if self.joins(self.words[r.1].end, word.start) => Some((r.0, w)),
+                other => {
+                    out.extend(other.and_then(|r| self.number(r)));
+                    Some((w, w))
+                }
+            };
+        }
+        out.extend(run.and_then(|r| self.number(r)));
+        out
+    }
+
+    fn joins(&self, end: usize, start: usize) -> bool {
+        if start - end > 1 {
+            let gap = self.slice(end, start);
+            return gap.chars().all(|c| c == ' ' || c == '-') && gap.matches('-').count() <= 1;
+        }
+        self.char_at(Some(end))
+            .is_some_and(|c| " ,.-\u{A0}\u{2007}\u{202F}".contains(c))
+    }
+
+    /// Official `checkValidAccountNumber`.
+    fn number(&self, (first, last): Range) -> Option<Item> {
+        let words = &self.words[first..=last];
+        let digits: String = words.iter().map(|w| w.text.as_str()).collect();
+        let span = self.slice(words[0].start, self.words[last].end);
+        let badly_split = span.contains([',', '.', '-'])
+            && (words.len() == 2 || words.iter().any(|w| w.text.len() < 3));
+        let valid = (MIN_DIGITS..=MAX_DIGITS).contains(&digits.len())
+            && !badly_split
+            && !self.wrapped(first, last, NUMBER_WRAP)
+            && !self.is_money(&span, first, last);
+        valid.then_some(Item {
+            first,
+            last,
+            kind: Kind::Number(digits),
+        })
+    }
+
+    /// Official `isMoney`: `1.000.000`, a round amount, or a number with a currency after or "số tiền" before it.
+    fn is_money(&self, span: &str, first: usize, last: usize) -> bool {
+        let mut groups = span.split(['.', ',']);
+        let head = groups.next().unwrap_or("");
+        let rest: Vec<&str> = groups.collect();
+        let grouped = !rest.is_empty()
+            && is_digits(head)
+            && head.len() <= 3
+            && !head.starts_with('0')
+            && rest.iter().all(|g| g.len() == 3 && is_digits(g));
+        let lead = span.trim_end_matches('0');
+        let round = is_digits(lead)
+            && lead.len() <= 3
+            && !lead.contains('0')
+            && (3..=8).contains(&(span.len() - lead.len()));
+        if grouped || round {
+            return true;
+        }
+        let leading_digits = span.bytes().take_while(u8::is_ascii_digit).count();
+        if leading_digits < 5 || span.starts_with('0') {
+            return false;
+        }
+        let after = self
+            .words
+            .get(last + 1)
+            .is_some_and(|w| match w.text.as_str() {
+                "vnd" | "d" => true,
+                "dong" => self.has_accented(w.start, "đồng"),
+                "ti" => self.has_accented(w.start, "tỉ"),
+                "ty" => self.has_accented(w.start, "tỷ"),
+                _ => false,
+            });
+        after
+            || first >= 2 && {
+                let before = self.slice(self.words[first - 2].start, self.words[first - 1].end);
+                MONEY_BEFORE.iter().any(|m| before.ends_with(m))
+            }
+    }
+
+    /// Official `doubleCheckAccentWord`: the accented word near the same place of the original text.
+    fn has_accented(&self, at: usize, accented: &str) -> bool {
+        let word: Vec<u16> = accented.encode_utf16().collect();
+        let slack = self.plain.len().abs_diff(self.original.len()).min(10);
+        let from = at.saturating_sub(slack);
+        let to = (at + word.len() + slack).min(self.original.len());
+        from < to
+            && self.original[from..to]
+                .windows(word.len())
+                .any(|w| w == word.as_slice())
+    }
 }
 
-fn char_before(text: &str, at: usize) -> Option<char> {
-    text[..at].chars().next_back()
+#[derive(Clone)]
+enum Kind {
+    Label(Keyword),
+    Number(String),
 }
 
-fn char_after(text: &str, at: usize) -> Option<char> {
-    text[at..].chars().next()
+/// A keyword or an account number, on words `first..=last`.
+#[derive(Clone)]
+struct Item {
+    first: usize,
+    last: usize,
+    kind: Kind,
 }
 
-fn wrapped(text: &str, start: usize, end: usize, set: &str) -> bool {
-    let inside = |c: Option<char>| c.is_some_and(|c| set.contains(c));
-    inside(char_before(text, start)) && inside(char_after(text, end))
+impl Item {
+    fn label(&self) -> Option<Keyword> {
+        match self.kind {
+            Kind::Label(keyword) => Some(keyword),
+            Kind::Number(_) => None,
+        }
+    }
+
+    fn number(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Label(_) => None,
+            Kind::Number(digits) => Some(digits),
+        }
+    }
 }
 
 fn is_digits(s: &str) -> bool {
@@ -154,291 +374,283 @@ fn is_digits(s: &str) -> bool {
 }
 
 /// Official `checkIsPhoneNumber`, on digits.
-fn is_phone(d: &str) -> bool {
-    let n = d
+fn is_phone(digits: &str) -> bool {
+    let n = digits
         .strip_prefix("84")
-        .map_or_else(|| d.to_owned(), |r| format!("0{r}"));
-    (n.starts_with('0') && (n.len() == 10 || n.len() == 11))
-        || ((n.starts_with("1800") || n.starts_with("1900")) && (8..=10).contains(&n.len()))
+        .map_or_else(|| digits.to_owned(), |rest| format!("0{rest}"));
+    match n.len() {
+        10 if n.starts_with('0') => true,
+        11 if n.starts_with('0') => true,
+        8..=10 => n.starts_with("1800") || n.starts_with("1900"),
+        _ => false,
+    }
 }
 
-/// Official `isMoney`: `1.000.000`, round amounts, or a number followed by a currency / preceded by "số tiền".
-fn is_money(span: &str, digits: &str, words: &[Word], first: usize, last: usize) -> bool {
-    let grouped = {
-        let mut parts = span.split(['.', ',']);
-        let head = parts.next().unwrap_or("");
-        let rest: Vec<&str> = parts.collect();
-        !rest.is_empty()
-            && is_digits(head)
-            && head.len() <= 3
-            && !head.starts_with('0')
-            && rest.iter().all(|p| p.len() == 3 && is_digits(p))
-    };
-    let round = {
-        let lead = digits.trim_end_matches('0');
-        let zeros = digits.len() - lead.len();
-        (1..=3).contains(&lead.len()) && !lead.contains('0') && (3..=8).contains(&zeros)
-    };
-    if grouped || round {
-        return true;
-    }
-    if digits.len() < 5 || digits.starts_with('0') {
-        return false;
-    }
-    let after = words
-        .get(last + 1)
-        .is_some_and(|w| MONEY_AFTER.contains(&w.text.as_str()));
-    let before = first >= 2 && {
-        let two = format!("{} {}", words[first - 2].text, words[first - 1].text);
-        MONEY_BEFORE.iter().any(|p| two.ends_with(p))
-    };
-    after || before
+/// Labels of a scope: per-class probability without a cap, as the official ranking uses it.
+struct Stats {
+    payment: f64,
+    only_payment: bool,
+    len: usize,
 }
 
-/// Official `checkValidAccountNumber`.
-fn valid_number(text: &str, words: &[Word], first: usize, last: usize, digits: &str) -> bool {
-    let (start, end) = (words[first].start, words[last].end);
-    let span = &text[start..end];
-    if !(MIN_DIGITS..=MAX_DIGITS).contains(&digits.len()) {
-        return false;
-    }
-    if span.contains([',', '.', '-']) {
-        let segments: Vec<&str> = span
-            .split(|c: char| !c.is_ascii_digit())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if segments.len() == 2 || segments.iter().any(|s| s.len() < 3) {
-            return false;
+impl Stats {
+    fn new(items: &[Item]) -> Self {
+        let labels = || items.iter().filter_map(Item::label);
+        let payment = labels()
+            .filter(|l| l.class() == PAYMENT)
+            .map(|l| l.probability)
+            .sum::<f64>();
+        Self {
+            payment,
+            only_payment: payment > 0.0 && labels().all(|l| l.class() == PAYMENT),
+            len: items.len(),
         }
     }
-    !wrapped(text, start, end, NUMBER_WRAP) && !is_money(span, digits, words, first, last)
+
+    fn optimal(&self) -> bool {
+        self.only_payment && self.payment >= 1.0
+    }
+
+    fn rank(&self, other: &Self) -> Ordering {
+        self.only_payment
+            .cmp(&other.only_payment)
+            .then(other.payment.total_cmp(&self.payment))
+            .then(self.len.cmp(&other.len))
+    }
 }
 
-fn tokens(text: &str, words: &[Word], range: std::ops::Range<usize>) -> Vec<Tok> {
-    let t = tables();
-    let mut out = Vec::new();
-    let mut i = range.start;
-    'outer: while i < range.end {
-        for n in (1..=t.max_words.min(range.end - i)).rev() {
-            let phrase = words[i..i + n]
-                .iter()
-                .map(|w| w.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if let Some(kw) = t.keywords.get(phrase.as_str())
-                && !wrapped(text, words[i].start, words[i + n - 1].end, LABEL_WRAP)
-            {
-                out.push(Tok::Label { kw: *kw });
-                i += n;
-                continue 'outer;
-            }
-        }
-        if is_digits(&words[i].text) {
-            let mut last = i;
-            while last + 1 < range.end && is_digits(&words[last + 1].text) {
-                let gap = &text[words[last].end..words[last + 1].start];
-                if !gap.chars().all(|c| " ,.-".contains(c)) || gap.matches('-').count() > 1 {
-                    break;
-                }
-                last += 1;
-            }
-            let digits: String = words[i..=last].iter().map(|w| w.text.as_str()).collect();
-            if valid_number(text, words, i, last, &digits) {
-                out.push(Tok::Num { digits });
-            } else {
-                out.extend((i..=last).map(|_| Tok::Word));
-            }
-            i = last + 1;
-            continue;
-        }
-        out.push(Tok::Word);
-        i += 1;
+/// Official `findConstraints`: each number with the items at most `MAX_DISTANCE` plain words away. A number reached
+/// from an earlier one belongs to it and gets no group of its own.
+fn constraints(items: &[Item]) -> Vec<Vec<usize>> {
+    let mut plain_before = Vec::with_capacity(items.len());
+    let (mut plain, mut prev_end) = (0_isize, 0_isize);
+    for item in items {
+        plain += item.first.saturating_sub(1).cast_signed() - prev_end;
+        prev_end = item.last.cast_signed();
+        plain_before.push(plain);
     }
-    out
-}
-
-/// Entities (labels and numbers) around token `at`, up to `MAX_DISTANCE` plain words on each side.
-fn window(toks: &[Tok], at: usize) -> Vec<usize> {
-    let mut out = vec![at];
-    let mut plain = 0;
-    for i in (0..at).rev() {
-        if matches!(toks[i], Tok::Word) {
-            plain += 1;
-            if plain > MAX_DISTANCE {
-                break;
-            }
-        } else {
-            out.insert(0, i);
-        }
-    }
-    plain = 0;
-    for (i, tok) in toks.iter().enumerate().skip(at + 1) {
-        if matches!(tok, Tok::Word) {
-            plain += 1;
-            if plain > MAX_DISTANCE {
-                break;
-            }
-        } else {
-            out.push(i);
-        }
-    }
-    out
-}
-
-fn distinct_banks(toks: &[Tok], w: &[usize]) -> usize {
-    let mut codes: Vec<u8> = w
-        .iter()
-        .filter_map(|&i| match toks[i] {
-            Tok::Label { kw } if kw.code >= 6 => Some(kw.code),
-            _ => None,
-        })
+    let near = |a: usize, b: usize| plain_before[a].abs_diff(plain_before[b]) <= MAX_DISTANCE;
+    let numbers: Vec<usize> = (0..items.len())
+        .filter(|&i| items[i].number().is_some())
         .collect();
-    codes.sort_unstable();
-    codes.dedup();
-    codes.len()
+    let mut out = vec![Vec::new(); numbers.len()];
+    let mut next = 0;
+    while next < numbers.len() {
+        let group = next;
+        let mut center = numbers[group];
+        next += 1;
+        let mut from = center;
+        while from > 0 && near(center, from - 1) {
+            from -= 1;
+        }
+        let mut to = center;
+        while to + 1 < items.len() && near(center, to + 1) {
+            to += 1;
+            if items[to].number().is_some() {
+                center = to;
+                next += 1;
+            }
+        }
+        out[group] = (from..=to).collect();
+    }
+    out
 }
 
-/// Official simple rule: per-class probabilities (capped at 1), first class of phone, ID, other, payment to reach
-/// 0.5 wins; a payment win gives the bank label nearest the number.
-fn simple(toks: &[Tok], w: &[usize], at: usize) -> Option<u8> {
-    let Tok::Num { digits, .. } = &toks[at] else {
-        return None;
-    };
-    let phone_like = is_phone(digits);
-    let mut sums = [0.0_f64; 6];
-    let (mut phone_label, mut generic_payment) = (false, false);
-    for &i in w {
-        let Tok::Label { kw } = toks[i] else { continue };
-        let c = class(kw.code);
-        phone_label |= c == 2;
-        generic_payment |= kw.code == 5;
-        if c == 2 && !phone_like {
+/// Official `checkIsPaymentResultSafe`: whether a number that is not a phone number may ignore a phone label.
+fn safe_beside_phone_label(items: &[Item], group: &[usize], center: usize) -> bool {
+    let banks = group
+        .iter()
+        .filter(|&&i| items[i].label().is_some_and(Keyword::is_bank))
+        .count();
+    let others: Vec<&str> = group
+        .iter()
+        .filter(|&&i| i != center)
+        .filter_map(|&i| items[i].number())
+        .collect();
+    banks < 2 && others.len() < 2 && !others.iter().any(|n| is_phone(n))
+}
+
+/// Official `resolveEntities`: the accounts of one scope, in order.
+fn resolve(items: &[Item]) -> Vec<BankMatch> {
+    let mut found = Vec::new();
+    let mut groups: Vec<(Option<usize>, Vec<usize>)> = constraints(items)
+        .into_iter()
+        .zip((0..items.len()).filter(|&i| items[i].number().is_some()))
+        .map(|(group, center)| (Some(center), group))
+        .collect();
+    let mut at = 0;
+    while at < groups.len() {
+        let (center, all) = groups[at].clone();
+        at += 1;
+        let Some(center) = center else { continue };
+        // One item per label, the most probable; `cut` is where a second number joins labels.
+        let mut group: Vec<usize> = Vec::new();
+        let (mut numbers, mut labels, mut complex, mut cut) = (0, 0, false, 0);
+        for i in all {
+            if let Some(label) = items[i].label() {
+                labels += 1;
+                let same = group.iter_mut().find_map(|g| {
+                    let seen = items[*g].label().filter(|l| l.code == label.code)?;
+                    Some((g, seen))
+                });
+                match same {
+                    Some((g, seen)) if label.probability > seen.probability => *g = i,
+                    Some(_) => {}
+                    None => group.push(i),
+                }
+            } else {
+                numbers += 1;
+                group.push(i);
+            }
+            complex |= numbers > 1 && labels > 0;
+            if !complex {
+                cut = group.len();
+            }
+        }
+        let banks = group
+            .iter()
+            .filter(|&&i| items[i].label().is_some_and(Keyword::is_bank))
+            .count();
+        if complex {
+            let key: Vec<String> = group
+                .iter()
+                .map(|&i| items[i].label().map_or(0, |l| l.group).to_string())
+                .collect();
+            if let Some(outputs) = tables().patterns.get(key.join(",").as_str()) {
+                at -= 1;
+                for (n, output) in outputs.iter().enumerate() {
+                    let split: Vec<usize> = output.iter().map(|&k| group[k]).collect();
+                    let number = split.iter().copied().find(|&i| items[i].number().is_some());
+                    if at + n < groups.len() {
+                        groups[at + n] = (number, split);
+                    } else {
+                        groups.push((number, split));
+                    }
+                }
+                continue;
+            }
+        }
+        if banks > 1 && (complex || numbers < 2) {
             continue;
         }
-        sums[c] = (sums[c] + 1.0 / f64::from(kw.m)).min(1.0);
+        found.extend(resolve_number(items, &group, cut, center));
     }
-    if phone_label && !phone_like && !generic_payment {
-        return None;
-    }
-    let winner = (2..=5).find(|&c| sums[c] >= 0.5 - 1e-9)?;
-    if winner != 5 {
-        return None;
-    }
-    w.iter()
-        .filter_map(|&i| match toks[i] {
-            Tok::Label { kw } if kw.code >= 6 => Some((i.abs_diff(at), kw.code)),
-            _ => None,
-        })
-        .min_by_key(|(d, _)| *d)
-        .map(|(_, code)| code)
+    found
 }
 
-fn resolve(toks: &[Tok], at: usize) -> Option<u8> {
-    let w = window(toks, at);
-    let numbers = w
-        .iter()
-        .filter(|&&i| matches!(toks[i], Tok::Num { .. }))
-        .count();
-    let (mut classes, mut generic): (Vec<usize>, Vec<u8>) = (Vec::new(), Vec::new());
-    for &i in &w {
-        if let Tok::Label { kw } = toks[i] {
-            classes.push(class(kw.code));
-            if [2, 3, 4, 5].contains(&kw.code) {
-                generic.push(kw.code);
-            }
-        }
-    }
-    classes.sort_unstable();
-    classes.dedup();
-    generic.sort_unstable();
-    generic.dedup();
-    let complex = numbers >= 2 && (classes.len() > 1 || generic.len() >= 2);
-    if complex {
-        let key = w
-            .iter()
-            .map(|&i| toks[i].group().to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        if let Some(outputs) = tables().patterns.get(key.as_str()) {
-            let pos = w.iter().position(|&i| i == at)?;
-            let sub: Vec<usize> = outputs
-                .iter()
-                .find(|o| o.contains(&pos))?
-                .iter()
-                .filter_map(|&k| w.get(k).copied())
-                .collect();
-            return simple(toks, &sub, at);
-        }
-        if distinct_banks(toks, &w) >= 2 {
-            return None;
-        }
-    } else if numbers == 1 && distinct_banks(toks, &w) >= 2 {
-        return None;
-    }
-    simple(toks, &w, at)
-}
-
-fn parse_range(text: &str, words: &[Word], range: std::ops::Range<usize>) -> Option<BankMatch> {
-    let toks = tokens(text, words, range);
-    let labels = || {
-        toks.iter().filter_map(|t| {
-            if let Tok::Label { kw } = t {
-                Some(kw.code)
-            } else {
-                None
-            }
-        })
-    };
-    if !labels().any(|c| c >= 6) {
-        return None;
-    }
-    toks.iter()
-        .enumerate()
-        .filter(|(_, t)| matches!(t, Tok::Num { .. }))
-        .find_map(|(at, tok)| {
-            let code = resolve(&toks, at)?;
-            let Tok::Num { digits, .. } = tok else {
+/// The class whose labels add up to 0.5 first wins; a payment win gives the first bank label.
+/// (The official side weights only differ for generic words, which are never a bank.)
+fn resolve_number(items: &[Item], group: &[usize], cut: usize, center: usize) -> Option<BankMatch> {
+    let number = items[center].number()?;
+    let mut sums = [0.0_f64; PAYMENT + 1];
+    let mut bank = None;
+    for &i in &group[..cut] {
+        let Some(label) = items[i].label() else {
+            continue;
+        };
+        if label.class() == PHONE && !is_phone(number) {
+            if !safe_beside_phone_label(items, group, center) {
                 return None;
-            };
-            let &(_, name, bin) = BANKS.iter().find(|b| b.0 == code)?;
-            Some(BankMatch {
-                bin,
-                bank_name: name,
-                number: digits.clone(),
-            })
-        })
+            }
+            continue;
+        }
+        let sum = &mut sums[label.class()];
+        *sum = (*sum + label.probability).min(1.0);
+        if label.is_bank() {
+            bank = bank.or(Some(label.code));
+        }
+    }
+    if (PHONE..=PAYMENT).find(|&c| sums[c] >= 0.5)? != PAYMENT {
+        return None;
+    }
+    let code = bank?;
+    let &(_, bank_name, bin) = BANKS.iter().find(|b| b.0 == code)?;
+    Some(BankMatch {
+        bin,
+        bank_name,
+        number: number.to_owned(),
+    })
 }
 
-/// The account the official client would submit for this text: each line, then each part of a line split by a
-/// wide gap (3+ separators), then the whole text; the first scope with a result wins.
+/// Official `slideMatchedLabelResult`.
+fn within(items: &[Item], (first, last): Range) -> Vec<Item> {
+    items
+        .iter()
+        .take_while(|i| i.last <= last)
+        .filter(|i| i.first >= first)
+        .cloned()
+        .collect()
+}
+
+/// Official `checkIsNotContainsAbandonedLabel`: the part stands alone (a bank with a number, or a labelled phone).
+fn stands_alone(part: &[Item]) -> bool {
+    let mut numbers = part.iter().filter_map(Item::number);
+    let first = numbers.next();
+    let has = |test: fn(Keyword) -> bool| part.iter().filter_map(Item::label).any(test);
+    part.is_empty()
+        || first.is_some() && has(Keyword::is_bank)
+        || first.is_some_and(is_phone) && has(|l| l.class() == PHONE)
+}
+
+/// Accounts with the stats of the scope they came from.
+type Found = Vec<(BankMatch, std::rc::Rc<Stats>)>;
+
+fn resolve_into(out: &mut Found, items: &[Item]) -> bool {
+    let stats = std::rc::Rc::new(Stats::new(items));
+    let before = out.len();
+    out.extend(resolve(items).into_iter().map(|m| (m, stats.clone())));
+    out.len() > before
+}
+
+/// Official `runForSubSections`: the parts of a line, when each one stands alone.
+fn resolve_parts(out: &mut Found, items: &[Item], parts: &[Range]) -> bool {
+    let parts: Vec<Vec<Item>> = parts.iter().map(|&p| within(items, p)).collect();
+    if parts.len() < 2 || !parts.iter().all(|p| stands_alone(p)) {
+        return false;
+    }
+    let mut any = false;
+    for part in parts.iter().filter(|p| p.len() > 1) {
+        any |= resolve_into(out, part);
+    }
+    any
+}
+
+/// The account the official client would submit for this text (`parseInternal`, first result): line by line, stopping
+/// at a line that only talks about payment, then the whole text.
 #[must_use]
 pub fn parse(text: &str) -> Option<BankMatch> {
-    let words = words(text);
-    let mut scopes: Vec<std::ops::Range<usize>> = Vec::new();
-    let mut lines: Vec<std::ops::Range<usize>> = Vec::new();
-    let mut parts: Vec<std::ops::Range<usize>> = Vec::new();
-    let mut line_start = 0;
-    let mut part_start = 0;
-    for i in 1..=words.len() {
-        let end = i == words.len();
-        if end || words[i].line != words[i - 1].line {
-            lines.push(line_start..i);
-            parts.push(part_start..i);
-            line_start = i;
-            part_start = i;
-        } else if text[words[i - 1].end..words[i].start].chars().count() >= 3 {
-            parts.push(part_start..i);
-            part_start = i;
+    let text = Text::new(text);
+    let numbers = text.numbers();
+    let mut items = text.labels();
+    if numbers.is_empty() || !items.iter().filter_map(Item::label).any(Keyword::is_bank) {
+        return None;
+    }
+    items.extend(numbers);
+    items.sort_by_key(|i| i.last);
+
+    let mut found = Found::new();
+    let mut optimal = false;
+    if let [(_, parts)] = text.sections.as_slice() {
+        optimal = resolve_parts(&mut found, &items, parts) && Stats::new(&items).optimal();
+    } else {
+        for (line, parts) in &text.sections {
+            let line = within(&items, *line);
+            if line.len() > 1
+                && (resolve_into(&mut found, &line) || resolve_parts(&mut found, &line, parts))
+                && Stats::new(&line).optimal()
+            {
+                optimal = true;
+                break;
+            }
+        }
+        if !optimal {
+            found.sort_by(|a, b| a.1.rank(&b.1));
         }
     }
-    scopes.extend(lines.iter().cloned());
-    scopes.extend(parts.into_iter().filter(|p| !lines.contains(p)));
-    if lines.len() > 1 {
-        scopes.push(0..words.len());
+    if !optimal {
+        resolve_into(&mut found, &items);
     }
-    scopes
-        .into_iter()
-        .find_map(|r| parse_range(text, &words, r))
+    found.into_iter().next().map(|(m, _)| m)
 }
 
 /// Official `isMessageParsable` minus the type / E2EE checks: no link in the text.
@@ -520,6 +732,26 @@ mod tests {
         for (text, want) in cases {
             assert_eq!(found(text), want, "{text}");
         }
+    }
+
+    /// Made-up messages with the official parser's answer (Zalo PC 26.12.10, `BIN:number` or `-`), one per line.
+    #[test]
+    fn matches_official_corpus() {
+        let wrong: Vec<String> = include_str!("../tests/golden/bank_parser.tsv")
+            .lines()
+            .filter_map(|line| {
+                let (text, want) = line.rsplit_once('\t').unwrap();
+                let text: String = serde_json::from_str(text).unwrap();
+                let got = parse(&text).map_or("-".into(), |m| format!("{}:{}", m.bin, m.number));
+                (got != want).then(|| format!("{text:?}: got {got}, want {want}"))
+            })
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "{} wrong:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
     }
 
     #[test]

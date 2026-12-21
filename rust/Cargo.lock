@@ -1614,6 +1614,7 @@ dependencies = [
  "async-trait",
  "icu_collator",
  "icu_normalizer",
+ "icu_properties",
  "olaz-api",
  "olaz-crypto",
  "olaz-json",
