@@ -270,6 +270,9 @@ final class ChatListController: NSObject {
     private var loadingOlder = false
     private var spinnerHost: NSHostingView<AnyView>?
     private var tiling = false
+    /// `apply` is putting the list back in place and tiles right after: a tile from the scroll it causes would not know the
+    /// row to hold.
+    private var placing = false
     private var attachedIds: Set<String> = []
     private var applyingUpdate = false
     private var lastMetrics: ChatListMetrics?
@@ -548,8 +551,10 @@ final class ChatListController: NSObject {
             hosts[id] = nil
         }
         updateSpinner()
+        placing = true
         rebuildTops()
         if let anchor { restore(anchor) }
+        placing = false
         tile(keeping: anchor)
     }
 
@@ -662,6 +667,7 @@ final class ChatListController: NSObject {
     @objc private func boundsChanged() {
         guard !tiling else { return }
         if clip.bounds.size != lastClipSize { resized(); return }
+        if placing { return }
         if !applyingUpdate {
             lastScrollTime = CACurrentMediaTime()
             ChatScrollActivity.noteScroll()
