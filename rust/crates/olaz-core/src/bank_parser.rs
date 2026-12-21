@@ -181,9 +181,10 @@ impl Text {
                         part.1 = last;
                     }
                 }
+            } else {
+                new_line |= unit == u16::from(b'\n');
+                spaces += usize::from(plain[at] == u16::from(b' '));
             }
-            new_line |= unit == u16::from(b'\n');
-            spaces += usize::from(plain[at] == u16::from(b' '));
         }
         Self {
             original: original.encode_utf16().collect(),
