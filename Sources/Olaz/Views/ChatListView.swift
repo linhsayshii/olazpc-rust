@@ -949,11 +949,15 @@ final class ChatListController: NSObject {
                                 content: contentHeight - insets.top - insets.bottom, visible: b.height - insets.top - insets.bottom)
         guard m != lastMetrics else { return }
         lastMetrics = m
-        guard let onMetrics else { return }
         if applyingUpdate {
-            DispatchQueue.main.async { onMetrics(m) }
+            // The position at delivery: a scroll step may have been reported in between, and an older value after it would
+            // leave the chat believing the reader is not at the top.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let latest = lastMetrics else { return }
+                onMetrics?(latest)
+            }
         } else {
-            onMetrics(m)
+            onMetrics?(m)
         }
     }
 

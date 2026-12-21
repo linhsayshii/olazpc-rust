@@ -889,9 +889,6 @@ private struct MessageList: View {
     @State private var lastContentHeight: CGFloat = 0
     @State private var loadingOlder = false
     @State private var olderTask: Task<Void, Never>?
-    /// False from the moment an older page lands until the reader leaves the top: one page per pull, like the official
-    /// client, instead of paging on and on while the kept position still reads as "at the top".
-    @State private var olderArmed = true
     /// Room the bars (pinned bar, composer, toolbar) take over the list; the list scrolls under them.
     @State private var insets = EdgeInsets()
 
@@ -933,17 +930,9 @@ private struct MessageList: View {
 
     private func withHistoryObservers<V: View>(_ content: V, msgs: [ChatMessage], hasMore: Bool) -> some View {
         content
-            .onChange(of: atTop) { _, _ in maybeLoadOlder(hasMore: hasMore, count: msgs.count) }
-            .onChange(of: olderArmed) { _, _ in maybeLoadOlder(hasMore: hasMore, count: msgs.count) }
             .onChange(of: hasMore) { _, now in
                 if !now { loadingOlder = false; olderTask?.cancel() }
                 maybeLoadOlder(hasMore: now, count: msgs.count)
-            }
-            .onChange(of: msgs.first?.id) { old, _ in
-                // Older history was prepended (the list keeps the reader's row in place): wait for the reader to leave the
-                // top again before the next page.
-                guard let old, let idx = msgs.firstIndex(where: { $0.id == old }), idx > 0 else { return }
-                olderArmed = false
             }
             .onChange(of: engine.historyTicks[id] ?? 0) { _, _ in
                 // An older page arrived but every message in it is a hidden card: ask for the next one.
@@ -951,7 +940,9 @@ private struct MessageList: View {
                 olderTask?.cancel()
                 maybeLoadOlder(hasMore: hasMore, count: msgs.count)
             }
-            .onChange(of: msgs.count) { _, _ in
+            .onChange(of: msgs.first?.id) { _, _ in
+                // Older history was prepended (the list keeps the reader's row in place). A full page takes the reader out
+                // of the top band; after a short one they are still in it and the next page follows.
                 loadingOlder = false
                 olderTask?.cancel()
                 maybeLoadOlder(hasMore: hasMore, count: msgs.count)
@@ -983,8 +974,6 @@ private struct MessageList: View {
                 atTop = false
                 nearBottom = true
                 lastContentHeight = 0
-                // Disarmed until the list has left the top band once (the metrics re-arm it).
-                olderArmed = false
                 showInitialPosition()
             }
             .onDisappear { olderTask?.cancel() }
@@ -1010,9 +999,11 @@ private struct MessageList: View {
         // Older history is asked for about a screen before the top, so it is usually there before the reader is.
         let band = max(120, m.visible)
         let top = m.top < band
-        // Re-armed once the reader is away from the top, or when the history is too short to ever leave the top band.
-        if !olderArmed, !top || m.content - m.visible < band { olderArmed = true }
-        if top != atTop { atTop = top }
+        if top != atTop {
+            atTop = top
+            // Asked for here, not from an `onChange`: that misses the reader leaving the top and coming back in one update.
+            if top { maybeLoadOlder(hasMore: hasMore, count: count) }
+        }
         // Only scrolling (not content growth) changes "near bottom".
         if abs(m.content - lastContentHeight) < 1 {
             let near = m.fromBottom < 160
@@ -1033,11 +1024,12 @@ private struct MessageList: View {
     }
 
     private func maybeLoadOlder(hasMore: Bool, count: Int) {
-        guard atTop, olderArmed, hasMore, !loadingOlder, count > 0 else { return }
+        guard atTop, hasMore, !loadingOlder, count > 0 else { return }
         olderTask?.cancel()
         olderTask = Task {
-            try? await Task.sleep(for: .milliseconds(150)) // debounce
-            guard !Task.isCancelled, atTop, olderArmed, engine.hasMoreHistory(in: id) == true else { return }
+            // Debounce; also lets the list report its position after a page landed.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, atTop, !loadingOlder, engine.hasMoreHistory(in: id) == true else { return }
             loadingOlder = true
             engine.loadOlderMessages(id)
             try? await Task.sleep(for: .seconds(6)) // give up the spinner if nothing arrives

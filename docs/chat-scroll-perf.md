@@ -111,7 +111,8 @@ How each maps onto Olaz:
 2. **`MessageList`** (`ChatView.swift`) drives the new list.
    - It keeps the same behaviors: open at the newest message, follow new messages near the bottom, jump to a pin or
      search match, "scroll to newest" button, the tour step.
-   - Older history is now requested one screen before the top (it was 120 pt). Paging is still one page per pull.
+   - Older history is now requested one screen before the top (it was 120 pt). A page that
+     leaves the reader within a screen of the top is followed by the next one.
    - Removed: the scroll-position restore and the 2 s bottom pin, which existed only to work around `LazyVStack`.
 3. **Hover suppressed while scrolling** (`MessageRow.onHover` + `ChatScrollActivity`). This matches Messages and
    Telegram: the hover bar appears again on the next mouse move after the list stops.
