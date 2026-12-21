@@ -353,7 +353,7 @@ struct BankCardBubble: View {
                 VStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle").font(.system(size: 20))
                     Text("Tải nội dung không thành công")
-                    Button("Thử lại") { attempt += 1 }.buttonStyle(.link)
+                    Button("Thử lại") { attempt += 1 }.buttonStyle(.link).foregroundStyle(.tint)
                 }
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
@@ -378,7 +378,7 @@ struct BankCardBubble: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(face.number).font(.system(size: 16, weight: .bold)).foregroundStyle(.white).lineLimit(1)
                         .minimumScaleFactor(0.7)
-                    Text(face.caption).font(.system(size: 13)).lineLimit(2)
+                    Text(face.caption).font(.system(size: 13)).lineLimit(1).minimumScaleFactor(0.85)
                 }
                 Spacer(minLength: 0)
                 image(face.qr).frame(width: 100, height: 100)
