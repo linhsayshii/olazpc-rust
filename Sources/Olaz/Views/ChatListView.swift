@@ -612,7 +612,10 @@ final class ChatListController: NSObject {
         // brought in by the caller.
         if !appending, stuckToBottom { return .bottom }
         let visibleTop = origin + insets.top
-        let i = min(firstRow(below: visibleTop), models.count - 1)
+        var i = min(firstRow(below: visibleTop), models.count - 1)
+        // Not a day's separator (always the first row at the very top): it is named after the day's first message, so an
+        // older page of the same day renames it and the place would be lost. The message under it stays.
+        if models[i].row.id.hasPrefix(ChatRow.dayPrefix), i + 1 < models.count { i += 1 }
         return .row(models[i].row.id, tops[i] - origin)
     }
 

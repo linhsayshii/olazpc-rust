@@ -42,6 +42,18 @@ import Testing
         #expect(!list.isAtBottom)
     }
 
+    /// At the very top the first row is the day's separator, which an older page of the same day renames.
+    @Test func prependedPageOfTheSameDayKeepsTheReaderInPlaceAtTheTop() throws {
+        let day = { (first: Int) in ChatRow(id: "\(ChatRow.dayPrefix)r\(first)", kind: .day(Date(timeIntervalSince1970: 0))) }
+        let list = makeList()
+        show(list, [day(100)] + rows(100...200))
+        list.scrollForTesting(to: 0)
+        let before = try #require(list.offsetOnScreen(of: "r100"))
+        show(list, [day(50)] + rows(50...200))
+        let after = try #require(list.offsetOnScreen(of: "r100"))
+        #expect(abs(after - before) < 0.5)
+    }
+
     @Test func staysAtTheBottomWhenTheChatChangesBelowAnotherConversation() throws {
         let list = makeList()
         show(list, rows(1...50))
