@@ -528,7 +528,6 @@ fn enqueue_optimistic_send(
 
 /// Official `BankParser` after a text is sent: when the server enables it (`bank_parser`), an account named in the
 /// text (no link, @mentions cut out) goes to `/api/transfer/card` and the server posts the bank card with its QR.
-// shortcut: forwarded texts are not parsed (official `BankParserController.onForwardMessages`); add with forward.
 fn submit_parsed_bank_card(
     state: &CoreState,
     msg: &ChatMessage,

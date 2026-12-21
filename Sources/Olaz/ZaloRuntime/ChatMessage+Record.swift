@@ -149,6 +149,7 @@ extension ChatMessage.Kind {
                 question: p.question, header: p.header, anonymous: p.anonymous, pollId: p.pollId, conversationId: p.conversationId))
         case .stickerSet(let t, let th): self = .stickerSet(title: t, thumbnail: url(th))
         case .zinstant(let t, let x, let th): self = .zinstant(title: t, text: x, thumbnail: url(th))
+        case .bankCard(let u): self = .bankCard(url: url(u))
         case .notice(let s, let t): self = .notice(symbol: s, text: t)
         case .placeholder(let s, let t): self = .placeholder(symbol: s, text: t)
         case .system: self = .system
@@ -202,6 +203,7 @@ extension ChatMessage.Kind {
                 question: p.question, header: p.header, anonymous: p.anonymous, pollId: p.pollId, conversationId: p.conversationId))
         case .stickerSet(let t, let th): return .stickerSet(title: t, thumbnail: s(th))
         case .zinstant(let t, let x, let th): return .zinstant(title: t, text: x, thumbnail: s(th))
+        case .bankCard(let u): return .bankCard(url: s(u) ?? "")
         case .notice(let sym, let t): return .notice(symbol: sym, text: t)
         case .placeholder(let sym, let t): return .placeholder(symbol: sym, text: t)
         case .system: return .system

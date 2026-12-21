@@ -464,7 +464,7 @@ struct MessageRow: View {
         case .contactCard(let card): "Danh thiếp \(card.name)"
         case .location(let info): "Vị trí \(info.title.isEmpty ? info.address : info.title)"
         case .call(let video, let missed, _, _, _): (missed ? "Cuộc gọi nhỡ " : "") + (video ? "video" : "thoại")
-        case .ecard, .oaMessage, .poll, .stickerSet, .zinstant, .notice, .placeholder: message.text
+        case .ecard, .oaMessage, .poll, .stickerSet, .zinstant, .bankCard, .notice, .placeholder: message.text
         case .recalled: "Tin nhắn đã được thu hồi"
         case .unsupported(let type): "Tin nhắn không hỗ trợ \(type)"
         case .text, .system: message.text
@@ -673,6 +673,8 @@ struct MessageRow: View {
                 ZInstantCard(title: title, text: text, thumbnail: thumbnail, buttons: message.cardButtons)
                     .cardActionHost(message)
             }
+        case .bankCard(let url):
+            BankCardBubble(url: url)
         case .placeholder(let symbol, let text):
             bubble(muted: true) {
                 Label(text, systemImage: symbol).font(.system(size: scaled(13)))

@@ -331,6 +331,30 @@ impl<'a> Dicts<'a> {
     }
 }
 
+/// HTML of a bank card in a zinstant message: `pcItem.data_url`, when `action` is the official `zinstant.bankcard` or
+/// the template is the bank card's (11845), on the official template hosts only (the message comes from another user).
+/// `pcItem` is in `params` (`chat.webcontent`), or in `zinstant_data.data` as base64 of the zlib JSON (`.v2`).
+fn bank_card_url(dd: &Dicts<'_>) -> Option<String> {
+    let object = |v: Option<&Value>| match v? {
+        Value::Object(m) => Some(m.clone()),
+        Value::String(s) => lossless::parse_object(s.as_bytes()),
+        _ => None,
+    };
+    let packed = || {
+        let data = string(object(dd.d("zinstant_data"))?.get("data"));
+        let mut data = data.replace('-', "+").replace('_', "/");
+        data.extend(std::iter::repeat_n('=', (4 - data.len() % 4) % 4));
+        let bytes = olaz_crypto::decode_foundation_base64(&data).ok()?;
+        let json = olaz_crypto::inflate_zlib_or_gzip_max(&bytes, 1 << 20).ok()?;
+        object(lossless::parse_object(&json)?.get("pcItem"))
+    };
+    let url = string(object(dd.p("pcItem")).or_else(packed)?.get("data_url"));
+    let official = ["https://zinst-stc.zadn.vn/", "https://zinst-stc.zdn.vn/"]
+        .iter()
+        .any(|host| url.starts_with(host));
+    (official && (dd.ds("action") == "zinstant.bankcard" || url.contains("/11845/"))).then_some(url)
+}
+
 fn content_dict_of(raw_content: Option<&Value>) -> Option<Map<String, Value>> {
     match raw_content? {
         Value::Object(m) => Some(m.clone()),
@@ -1032,9 +1056,15 @@ pub fn parse_wire_message(
             {
                 z_title = vi_en(custom);
             }
-            kind_dict = obj(json!({"type": "text"}));
-            kind_tag = "text".into();
-            text_body = first_non_empty(&[&z_title, "[Thẻ thông tin]"]);
+            if let Some(url) = bank_card_url(&dd) {
+                kind_dict = obj(json!({"type": "bankCard", "url": url}));
+                kind_tag = "bankCard".into();
+                text_body = first_non_empty(&[&z_title, "[Tài khoản ngân hàng]"]);
+            } else {
+                kind_dict = obj(json!({"type": "text"}));
+                kind_tag = "text".into();
+                text_body = first_non_empty(&[&z_title, "[Thẻ thông tin]"]);
+            }
         }
         _ => {
             if let (Some(s), None) = (raw_content_str, &content_dict)

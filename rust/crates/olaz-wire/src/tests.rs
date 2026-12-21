@@ -1463,3 +1463,43 @@ fn stored_e2ee_contact_card_is_repaired_on_decode() {
     };
     assert_eq!(plain.clone().repaired_e2ee(), plain);
 }
+
+/// Bank card (`zinstant.bankcard`, template 11845): both webcontent variants keep the template's URL and the preview
+/// text; a page from another host, or another zinstant, stays a text line.
+#[test]
+fn bank_card_keeps_its_template_url() {
+    let v1 = |action: &str, url: &str| {
+        let params = format!(
+            r#"{{"item":{{"data_url":"https://mobile"}},"pcItem":{{"data_url":"{url}","data_type":4}},"customMsg":{{"msg":{{"vi":"[Tài khoản ngân hàng]"}}}}}}"#
+        );
+        serde_json::json!({"msgId": "9", "cliMsgId": "c9", "uidFrom": "u1", "idTo": "me", "msgType": "chat.webcontent",
+            "ts": 1000, "content": {"title": "", "action": action, "params": params}})
+        .to_string()
+    };
+    let url = "https://zinst-stc.zadn.vn/static/3m/11845/20261222/abc?data=html";
+    let card = Kind::BankCard { url: url.into() };
+    let (m, s) = msg_of(parse(&v1("", url), "me"));
+    assert_eq!((&m.kind, m.text.as_str()), (&card, "[Tài khoản ngân hàng]"));
+    assert_eq!(decode_stored_message(&s).unwrap().kind, card);
+    let forged = "https://zinst-stc.zadn.vn.evil.example/static/3m/11845/x";
+    assert_eq!(
+        msg_of(parse(&v1("zinstant.bankcard", forged), "me")).0.kind,
+        Kind::Text
+    );
+    let other = "https://zinst-stc.zadn.vn/static/3m/7/20261222/abc";
+    assert_eq!(msg_of(parse(&v1("", other), "me")).0.kind, Kind::Text);
+
+    // `.v2`: url-safe base64 of the zlib JSON, no padding.
+    let v2 = r#"{"msgId":"9","cliMsgId":"c9","uidFrom":"u1","idTo":"me","msgType":"chat.webcontent.v2","ts":1000,
+        "content":{"action":"zinstant.bankcard","zinstant_data":"{\"data\":\"DATA\"}"}}"#
+        .replace(
+            "DATA",
+            "eJyrVsosSc1VslKortVRUCpI9oTylFISSxLjS4tygByljJKSgmIrff2qzLziEt3ikmS9qpQ8vbI8_eKSxJLMZH3jXH1DfSMDIzNDIyMj_Qp7kF7bjJLcHKXaWgAVFx_O",
+        );
+    let m = msg_of(parse(&v2, "me")).0;
+    let url = "https://zinst-stc.zdn.vn/static/3m/1/20261222/x?data=html".to_string();
+    assert_eq!(
+        (m.kind, m.text.as_str()),
+        (Kind::BankCard { url }, "[Tài khoản ngân hàng]")
+    );
+}

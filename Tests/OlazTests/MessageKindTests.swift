@@ -99,6 +99,12 @@ import Foundation
         #expect(try kind(#"{"type":"zinstant","title":"","text":"Xin chào Lan","thumb":""}"#) == .zinstant(title: "", text: "Xin chào Lan", thumbnail: nil))
     }
 
+    @Test func bankCardKeepsItsTemplateLink() throws {
+        let card = ChatMessage.Kind.bankCard(url: URL(string: "https://zinst-stc.zadn.vn/static/3m/11845/x?data=html"))
+        #expect(try kind(#"{"type":"bankCard","url":"https://zinst-stc.zadn.vn/static/3m/11845/x?data=html"}"#) == card)
+        #expect(ChatMessage.Kind(record: card.record) == card)
+    }
+
     @Test func noticesAndPlaceholders() throws {
         #expect(try kind(#"{"type":"notice","symbol":"checklist","text":"Việc cần làm"}"#) == .notice(symbol: "checklist", text: "Việc cần làm"))
         #expect(try kind(#"{"type":"notice","text":"x"}"#) == .notice(symbol: "info.circle", text: "x"))

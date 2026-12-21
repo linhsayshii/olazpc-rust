@@ -121,6 +121,7 @@ pub fn serialize_kind(kind: &Kind) -> (Map<String, Value>, &'static str) {
             json!({"type": "zinstant", "title": title, "text": text, "thumb": opt(thumbnail)}),
             "zinstant",
         ),
+        Kind::BankCard { url } => (json!({"type": "bankCard", "url": url}), "bankCard"),
         Kind::Notice { symbol, text } => (
             json!({"type": "notice", "symbol": symbol, "text": text}),
             "notice",

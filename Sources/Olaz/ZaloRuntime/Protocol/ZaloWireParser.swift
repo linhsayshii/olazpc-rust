@@ -431,6 +431,8 @@ enum ZaloWireParser {
             return (["type": "stickerSet", "title": title, "thumb": thumb?.absoluteString ?? ""], "stickerSet")
         case .zinstant(let title, let text, let thumb):
             return (["type": "zinstant", "title": title, "text": text, "thumb": thumb?.absoluteString ?? ""], "zinstant")
+        case .bankCard(let url):
+            return (["type": "bankCard", "url": url?.absoluteString ?? ""], "bankCard")
         case .notice(let symbol, let text):
             return (["type": "notice", "symbol": symbol, "text": text], "notice")
         case .placeholder(let symbol, let text):

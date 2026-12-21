@@ -762,6 +762,7 @@ final class ChatListController: NSObject {
             case .sticker: return top + 130
             case .gif: return top + GifView.displaySize(width: 0, height: 0).height
             case .video: return top + 160
+            case .bankCard: return top + BankCardBubble.size.height
             case .system, .notice: return 40
             default: return top + 64
             }

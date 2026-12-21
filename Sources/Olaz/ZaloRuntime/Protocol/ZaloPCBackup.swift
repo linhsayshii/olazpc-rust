@@ -137,7 +137,7 @@ enum ZaloPCBackup {
 
     private static func kindPayload(_ m: ChatMessage, ids: IdMap) -> (MsgType, String, Attach?)? {
         switch m.kind {
-        case .text:
+        case .text, .bankCard:
             let text = m.text
             return text.isEmpty ? nil : (.text, text, nil)
         case .photo(let url, let width, let height):

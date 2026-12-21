@@ -237,6 +237,9 @@ pub enum KindRecord {
         text: String,
         thumbnail: Option<String>,
     },
+    BankCard {
+        url: String,
+    },
     Notice {
         symbol: String,
         text: String,
@@ -505,6 +508,7 @@ impl From<&Kind> for KindRecord {
                 text: text.clone(),
                 thumbnail: thumbnail.clone(),
             },
+            Kind::BankCard { url } => Self::BankCard { url: url.clone() },
             Kind::Notice { symbol, text } => Self::Notice {
                 symbol: symbol.clone(),
                 text: text.clone(),
@@ -637,6 +641,7 @@ impl From<&KindRecord> for Kind {
                 text: text.clone(),
                 thumbnail: thumbnail.clone(),
             },
+            KindRecord::BankCard { url } => Self::BankCard { url: url.clone() },
             KindRecord::Notice { symbol, text } => Self::Notice {
                 symbol: symbol.clone(),
                 text: text.clone(),

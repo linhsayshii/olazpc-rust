@@ -168,6 +168,8 @@ struct ChatMessage: Identifiable, Equatable, Sendable {
         case poll(PollInfo)
         case stickerSet(title: String, thumbnail: URL?)
         case zinstant(title: String, text: String, thumbnail: URL?)
+        /// Bank card: `url` is the HTML the server drew for this account (`BankCardBubble`).
+        case bankCard(url: URL?)
         /// Centered notice with an SF Symbol (info message, to-do, vanish, syncing).
         case notice(symbol: String, text: String)
         /// A bubble standing in for a message that cannot be shown yet (end-to-end encryption pending / failed).
@@ -820,6 +822,7 @@ extension ChatMessage.Kind {
                                               pollId: text("pollId"), conversationId: text("conversationId")))
         case "stickerSet": self = .stickerSet(title: text("title"), thumbnail: url(json["thumb"]))
         case "zinstant": self = .zinstant(title: text("title"), text: text("text"), thumbnail: url(json["thumb"]))
+        case "bankCard": self = .bankCard(url: url(json["url"]))
         case "notice": self = .notice(symbol: text("symbol").isEmpty ? "info.circle" : text("symbol"), text: text("text"))
         case "placeholder": self = .placeholder(symbol: text("symbol").isEmpty ? "lock" : text("symbol"), text: text("text"))
         case "system": self = .system

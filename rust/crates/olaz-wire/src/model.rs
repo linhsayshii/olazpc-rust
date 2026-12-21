@@ -310,6 +310,11 @@ pub enum Kind {
         text: String,
         thumbnail: Option<String>,
     },
+    /// Bank card (zinstant template 11845): `url` is the HTML the server drew for this account, read by
+    /// [`crate::bank_card::parse_bank_card_html`].
+    BankCard {
+        url: String,
+    },
     Notice {
         symbol: String,
         text: String,
@@ -739,6 +744,7 @@ impl Kind {
                 text: text("text"),
                 thumbnail: url("thumb"),
             },
+            "bankCard" => Kind::BankCard { url: text("url") },
             "notice" => Kind::Notice {
                 symbol: if text("symbol").is_empty() {
                     "info.circle".into()
