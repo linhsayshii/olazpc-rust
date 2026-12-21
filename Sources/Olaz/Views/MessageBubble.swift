@@ -679,7 +679,7 @@ struct MessageRow: View {
         case .bankCard(let url):
             // List rows are recycled with their view state: without its own identity a reused row keeps showing the
             // previous card's account and QR.
-            BankCardBubble(url: url).id(url)
+            BankCardBubble(url: url, conversationId: message.conversationId).id(url)
         case .placeholder(let symbol, let text):
             bubble(muted: true) {
                 Label(text, systemImage: symbol).font(.system(size: scaled(13)))

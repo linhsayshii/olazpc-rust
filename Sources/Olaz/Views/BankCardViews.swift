@@ -331,6 +331,7 @@ private struct BankCardForm: View {
 /// white text, one background image per bank).
 struct BankCardBubble: View {
     let url: URL?
+    let conversationId: String
 
     static let size = CGSize(width: 300, height: 192)
     /// Faces already read, so a row scrolled back in does not flash its loading state.
@@ -340,8 +341,9 @@ struct BankCardBubble: View {
     @State private var failed = false
     @State private var attempt = 0
 
-    init(url: URL?) {
+    init(url: URL?, conversationId: String) {
         self.url = url
+        self.conversationId = conversationId
         _face = State(initialValue: url.flatMap { Self.faces[$0] })
     }
 
@@ -349,6 +351,8 @@ struct BankCardBubble: View {
         ZStack {
             if let face {
                 card(face)
+                    // The template's own click action on PC (`action.zinstant.show.toast` on `vw_card`).
+                    .onTapGesture { CardActionCenter.shared.show("Mở Zalo quét mã QR để chuyển khoản", in: conversationId) }
             } else if failed {
                 VStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle").font(.system(size: 20))

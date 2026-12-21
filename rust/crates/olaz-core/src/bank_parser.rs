@@ -654,22 +654,31 @@ pub fn parse(text: &str) -> Option<BankMatch> {
     found.into_iter().next().map(|(m, _)| m)
 }
 
-/// Official `isMessageParsable` minus the type / E2EE checks: no link in the text.
+/// Official `isMessageParsable` minus the type / E2EE checks: no link in the text (`findFirstUrl`: a scheme or `www.`
+/// with something after it, or a bare domain under one of the client's own short list of endings).
 #[must_use]
 pub fn has_link(text: &str) -> bool {
-    const TLDS: [&str; 12] = [
-        "com", "vn", "net", "org", "io", "me", "info", "biz", "co", "app", "dev", "xyz",
+    const TLDS: [&str; 14] = [
+        "vn", "com", "net", "info", "io", "ai", "org", "uk", "in", "jp", "my", "edu", "me", "sg",
     ];
-    text.split_whitespace().any(|w| {
-        let w = w.to_lowercase();
-        w.contains("://")
-            || w.starts_with("www.")
-            // shortcut: a known TLD after a dot with a letter before it; the official `findFirstUrl` linkifier knows more TLDs.
-            || w.split('/').next().unwrap_or("").rsplit_once('.').is_some_and(|(head, tld)| {
-                let tld = tld.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
-                TLDS.contains(&tld) && head.chars().any(char::is_alphabetic)
-            })
-    })
+    let text = text.to_lowercase();
+    let opens = |marker: &str| {
+        text.match_indices(marker).any(|(at, _)| {
+            let rest = text[at + marker.len()..]
+                .split(|c: char| c.is_whitespace() || c == '"')
+                .next()
+                .unwrap_or("");
+            // shortcut: any scheme name counts, the official list has 267; add it if an unknown one ever matters.
+            !rest.trim_end_matches([',', '.']).is_empty()
+                && (marker == "www." || text[..at].ends_with(|c: char| c.is_ascii_alphanumeric()))
+        })
+    };
+    opens("www.")
+        || opens("://")
+        || text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || ".-_".contains(c)))
+            .filter_map(|run| run.rsplit_once('.'))
+            .any(|(head, tld)| TLDS.contains(&tld) && !head.is_empty() && !head.ends_with('.'))
 }
 
 /// Official `formatMessageContent`: the text without its @mentions (UTF-16 `pos` / `len`).
@@ -757,10 +766,42 @@ mod tests {
 
     #[test]
     fn links_and_mentions() {
-        assert!(has_link("xem https://x.y nhé"));
-        assert!(has_link("vào zalo.me/abc"));
-        assert!(!has_link("Vietcombank 0123456789"));
-        assert!(!has_link("chuyển 5.000.000 vcb"));
+        // Answers of the official `findFirstUrl` (Zalo PC 26.12.10).
+        for link in [
+            "xem https://x.y nhé",
+            "vào zalo.me/abc",
+            "1.vn",
+            "user@gmail.com vcb 0123456789",
+            "vietcombank.com.vn",
+            "x.info?y=1",
+            "ftp://a.b",
+            "tên.vn 0123456789",
+            "Cty ABC.JP 0123456789",
+            "0123456789.vn",
+            "www.x",
+        ] {
+            assert!(has_link(link), "{link}");
+        }
+        for plain in [
+            "Vietcombank 0123456789",
+            "chuyển 5.000.000 vcb",
+            "vcb 0123456789 shop.store",
+            "NGUYEN VAN A.MB",
+            "mb.bank 0123456789",
+            "stk:0123456789.vcb",
+            "Tp.HCM vcb 0123456789",
+            "ck.nhé vcb 0123456789",
+            "abc.co,",
+            "(shop.online)",
+            "https:/x",
+            "https://",
+            "bit.ly/x",
+            "a..vn",
+            "vcb 0123456789 a.vn.",
+            "vcb 0123456789 www.",
+        ] {
+            assert!(!has_link(plain), "{plain}");
+        }
         let m = olaz_wire::Mention {
             uid: "1".into(),
             pos: 0,

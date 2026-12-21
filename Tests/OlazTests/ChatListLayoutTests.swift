@@ -1,4 +1,5 @@
 import AppKit
+import OlazCore
 import SwiftUI
 import Testing
 @testable import Olaz
@@ -225,9 +226,9 @@ import Testing
             view.cacheDisplay(in: view.bounds, to: rep)
             return (view, try #require(rep.tiffRepresentation))
         }
-        let mine = card("1", number: "1111111111"), theirs = card("2", number: "8888888888")
+        let own = card("1", number: "1111111111"), theirs = card("2", number: "8888888888")
         let list = makeList()
-        let first = try await open(list, mine, conversation: "c1")
+        let first = try await open(list, own, conversation: "c1")
         let recycled = try await open(list, theirs, conversation: "c2")
         #expect(recycled.view === first.view)
         let fresh = try await open(makeList(), theirs, conversation: "c2")
