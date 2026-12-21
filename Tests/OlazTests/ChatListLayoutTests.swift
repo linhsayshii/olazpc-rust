@@ -202,6 +202,39 @@ import Testing
         #expect(list.offsetOnScreen(of: "7000000000004") != nil)
     }
 
+    /// A bank card row re-uses the view of a card from another chat: it must show its own account, never the other one.
+    @Test func aRecycledBankCardShowsItsOwnAccount() async throws {
+        let (environment, dir) = try messageEnvironment()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func card(_ id: String, number: String) -> ChatRow {
+            let url = URL(string: "https://zinst-stc.zadn.vn/static/3m/11845/test-\(number)")!
+            BankCardBubble.faces[url] = BankCardFaceRecord(bankName: "Ngân hàng", number: number, caption: "", background: "", logo: "", qr: "")
+            var m = mine(id, clientId: "", at: 100 * 86_400)
+            m.kind = .bankCard(url: url)
+            return row(m)
+        }
+        func open(_ list: ChatListController, _ row: ChatRow, conversation: String) async throws -> (view: NSView, pixels: Data) {
+            list.update(conversationId: conversation, rows: [row], isGroup: false, newestId: nil, highlightedId: nil,
+                        loadingOlder: false, insets: EdgeInsets(), environment: environment)
+            let view = try #require(list.hostViewForTesting(of: row.id))
+            for _ in 0..<6 {
+                view.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            return (view, try #require(rep.tiffRepresentation))
+        }
+        let mine = card("1", number: "1111111111"), theirs = card("2", number: "8888888888")
+        let list = makeList()
+        let first = try await open(list, mine, conversation: "c1")
+        let recycled = try await open(list, theirs, conversation: "c2")
+        #expect(recycled.view === first.view)
+        let fresh = try await open(makeList(), theirs, conversation: "c2")
+        #expect(recycled.pixels == fresh.pixels)
+        #expect(recycled.pixels != first.pixels)
+    }
+
     @Test func onlyAnOwnMessageTakingItsServerIdCountsAsAnAcknowledgement() {
         let acknowledged = mine("7000000000001", clientId: "900001", at: 1)
         #expect(ChatRow.isAcknowledgement(of: "900001", newLast: acknowledged))

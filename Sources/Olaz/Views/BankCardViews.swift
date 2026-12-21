@@ -334,7 +334,7 @@ struct BankCardBubble: View {
 
     static let size = CGSize(width: 300, height: 192)
     /// Faces already read, so a row scrolled back in does not flash its loading state.
-    @MainActor private static var faces: [URL: BankCardFaceRecord] = [:]
+    @MainActor static var faces: [URL: BankCardFaceRecord] = [:]
 
     @State private var face: BankCardFaceRecord?
     @State private var failed = false
