@@ -385,8 +385,9 @@ struct BankCardBubble: View {
                     Text(face.caption).font(.system(size: 13)).lineLimit(1).minimumScaleFactor(0.85)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                image(face.qr).frame(width: 100, height: 100)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                // 100×100 with the 2 pt border around the picture, not over its white margin.
+                image(face.qr).frame(width: 96, height: 96)
+                    .padding(2)
                     .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(.white.opacity(0.25), lineWidth: 2) }
                     .accessibilityLabel("Mã QR chuyển khoản")
             }
