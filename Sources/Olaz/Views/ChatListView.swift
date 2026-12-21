@@ -550,7 +550,7 @@ final class ChatListController: NSObject {
         updateSpinner()
         rebuildTops()
         if let anchor { restore(anchor) }
-        tile()
+        tile(keeping: anchor)
     }
 
     private func resetForConversation() {
@@ -776,7 +776,9 @@ final class ChatListController: NSObject {
     /// Rows within this distance of the screen are measured and attached ahead of time.
     private var overscan: CGFloat { max(400, clip.bounds.height) }
 
-    private func tile() {
+    /// `kept` is the place to hold while rows get their real heights, by default the first row on screen (after a page landed
+    /// that can be a new row above the reader's, which would then shift by the error of its estimated height).
+    private func tile(keeping kept: Anchor? = nil) {
         guard !tiling, width > 0, !models.isEmpty || spinnerHost != nil else { reportMetrics(); return }
         tiling = true
         defer { tiling = false }
@@ -791,7 +793,7 @@ final class ChatListController: NSObject {
             let near = (b.minY - Self.attachMargin)...(b.maxY + Self.attachMargin)
             var i = firstRow(below: b.minY - overscan)
             var dirty = false
-            let anchor = captureAnchor()
+            let anchor = kept ?? captureAnchor()
             while i < models.count, tops[i] < b.maxY + overscan {
                 if !exact[i] {
                     let onScreen = near.overlaps(tops[i]...(tops[i] + heights[i]))
