@@ -374,13 +374,13 @@ struct BankCardBubble: View {
                 Text(face.bankName).font(.system(size: 14)).lineLimit(2)
             }
             Spacer(minLength: 0)
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 4) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(face.number).font(.system(size: 16, weight: .bold)).foregroundStyle(.white).lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Text(face.caption).font(.system(size: 13)).lineLimit(1).minimumScaleFactor(0.85)
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 image(face.qr).frame(width: 100, height: 100)
                     .clipShape(RoundedRectangle(cornerRadius: 3))
                     .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(.white.opacity(0.25), lineWidth: 2) }

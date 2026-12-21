@@ -331,9 +331,9 @@ impl<'a> Dicts<'a> {
     }
 }
 
-/// HTML of a bank card in a zinstant message: `pcItem.data_url`, when `action` is the official `zinstant.bankcard` or
+/// HTML of a bank card in a zinstant message: `pcItem.data_url` (else `item.data_url`, as the official readers), when `action` is the official `zinstant.bankcard` or
 /// the template is the bank card's (11845), on the official template hosts only (the message comes from another user).
-/// `pcItem` is in `params` (`chat.webcontent`), or in `zinstant_data.data` as base64 of the zlib JSON (`.v2`).
+/// The items are in `params` (`chat.webcontent`), or in `zinstant_data.data` as base64 of the zlib JSON (`.v2`).
 fn bank_card_url(dd: &Dicts<'_>) -> Option<String> {
     let object = |v: Option<&Value>| match v? {
         Value::Object(m) => Some(m.clone()),
@@ -346,9 +346,17 @@ fn bank_card_url(dd: &Dicts<'_>) -> Option<String> {
         data.extend(std::iter::repeat_n('=', (4 - data.len() % 4) % 4));
         let bytes = olaz_crypto::decode_foundation_base64(&data).ok()?;
         let json = olaz_crypto::inflate_zlib_or_gzip_max(&bytes, 1 << 20).ok()?;
-        object(lossless::parse_object(&json)?.get("pcItem"))
+        lossless::parse_object(&json)
     };
-    let url = string(object(dd.p("pcItem")).or_else(packed)?.get("data_url"));
+    let link = |item: Option<&Value>| {
+        Some(string(object(item)?.get("data_url"))).filter(|url| !url.is_empty())
+    };
+    let url = link(dd.p("pcItem"))
+        .or_else(|| link(dd.p("item")))
+        .or_else(|| {
+            let items = packed()?;
+            link(items.get("pcItem")).or_else(|| link(items.get("item")))
+        })?;
     let official = ["https://zinst-stc.zadn.vn/", "https://zinst-stc.zdn.vn/"]
         .iter()
         .any(|host| url.starts_with(host));
@@ -1206,12 +1214,14 @@ pub fn parse_wire_message(
     let can_recall = is_mine
         && !is_self_cloud_envelope
         && !["call", "system", "notice", "recalled", "placeholder"].contains(&kind_tag.as_str());
+    // The official client offers neither forward nor star on a bank card: only its preview text would go along.
+    let is_bank_card = kind_tag == "bankCard";
     let menu = json!({
-        "forward": if is_undecrypted_e2ee { "blocked" } else { "ok" },
+        "forward": if is_bank_card { "hidden" } else if is_undecrypted_e2ee { "blocked" } else { "ok" },
         "recall": can_recall,
         "delete": if is_self_cloud_envelope { "plain" } else { "forMe" },
         "pin": inferred_group && !is_self_cloud_envelope && !is_undecrypted_e2ee,
-        "star": "star",
+        "star": if is_bank_card { Value::Null } else { "star".into() },
         "starred": false,
         "pinned": false,
         "protected": false

@@ -1480,7 +1480,16 @@ fn bank_card_keeps_its_template_url() {
     let card = Kind::BankCard { url: url.into() };
     let (m, s) = msg_of(parse(&v1("", url), "me"));
     assert_eq!((&m.kind, m.text.as_str()), (&card, "[Tài khoản ngân hàng]"));
-    assert_eq!(decode_stored_message(&s).unwrap().kind, card);
+    let stored = decode_stored_message(&s).unwrap();
+    assert_eq!(stored.kind, card);
+    assert_eq!(
+        (stored.menu.forward, stored.menu.star),
+        (Availability::Hidden, None)
+    );
+    let no_pc_item = v1("zinstant.bankcard", url)
+        .replace("pcItem", "other")
+        .replace("https://mobile", url);
+    assert_eq!(msg_of(parse(&no_pc_item, "me")).0.kind, card);
     let forged = "https://zinst-stc.zadn.vn.evil.example/static/3m/11845/x";
     assert_eq!(
         msg_of(parse(&v1("zinstant.bankcard", forged), "me")).0.kind,

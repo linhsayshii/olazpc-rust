@@ -17,7 +17,7 @@ struct MessageSelection: Equatable {
 extension ChatMessage {
     /// Messages that take part in "Chọn nhiều tin nhắn": not info lines, poll events or pending sends.
     var isSelectable: Bool {
-        !kind.isStandalone && status != .sending
+        !kind.isStandalone && !isBankCard && status != .sending
     }
 }
 

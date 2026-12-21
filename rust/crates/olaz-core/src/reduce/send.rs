@@ -572,7 +572,11 @@ fn finish_send(
             } else {
                 res.cli_msg_id
             };
-            if matches!(pending.kind, SendKind::Text) {
+            let parsed = match pending.completion {
+                SendCompletion::Forward(id) => state.forward.parses_bank_account(id),
+                _ => true,
+            };
+            if parsed && matches!(pending.kind, SendKind::Text) {
                 let ts_ms = if res.ts_ms > 0 {
                     res.ts_ms
                 } else {

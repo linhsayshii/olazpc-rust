@@ -1363,6 +1363,89 @@ mod tests {
             } if t == MSG_FORWARD_DONE
         )));
     }
+    /// Official `onForwardMessages`: a lone forwarded text naming an account posts its bank card, a multi-selection does
+    /// not, and the typed note is looked at either way.
+    #[test]
+    fn only_a_lone_forward_or_its_note_submits_a_bank_card() {
+        let cards = |texts: &[&str], note: &str| {
+            let mut state = ready_state();
+            state.session.bank_parser = (true, false);
+            let messages = texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    make_msg(
+                        &format!("3{i}"),
+                        "3000800a",
+                        Kind::Text,
+                        t,
+                        Availability::Available,
+                    )
+                })
+                .collect();
+            let _ = reduce(
+                &mut state,
+                Input::Command(Command::ForwardSelection { messages }),
+            );
+            let mut out = reduce(
+                &mut state,
+                Input::OpRequest {
+                    op_id: 1,
+                    cmd: Command::ForwardAll {
+                        targets: vec!["3000800b".to_owned()],
+                        caption: note.to_owned(),
+                        now_ms: 1_700_000_030_000,
+                    },
+                },
+            );
+            let mut cards = Vec::new();
+            for client_id in 5_000_000_000_001.. {
+                if !out
+                    .effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::AllocClientId { .. }))
+                {
+                    break;
+                }
+                let sent = reduce(
+                    &mut state,
+                    Input::ForwardClientIdAllocated {
+                        forward_id: 1,
+                        client_id,
+                    },
+                );
+                let send_id = sent
+                    .effects
+                    .iter()
+                    .find_map(|e| match e {
+                        Effect::SendTextApi { send_id, .. } => Some(*send_id),
+                        _ => None,
+                    })
+                    .expect("send");
+                out = reduce(
+                    &mut state,
+                    Input::SendTextDone {
+                        send_id,
+                        result: Ok(olaz_api::SendMessageResult {
+                            msg_id: format!("9{client_id}"),
+                            cli_msg_id: client_id.to_string(),
+                            ts_ms: 1_700_000_030_500,
+                        }),
+                    },
+                );
+                cards.extend(out.effects.iter().filter_map(|e| match e {
+                    Effect::SubmitParsedBankCardApi { number, .. } => Some(number.clone()),
+                    _ => None,
+                }));
+            }
+            cards
+        };
+        let (vcb, mb) = ("stk 0123456789 Vietcombank", "stk 987654321 MBBank");
+        assert_eq!(cards(&[vcb], ""), ["0123456789"]);
+        assert_eq!(cards(&[vcb, mb], ""), Vec::<String>::new());
+        assert_eq!(cards(&[vcb, "ok"], mb), ["987654321"]);
+    }
+
     #[test]
     fn share_dialog_text_captions_lone_photo_or_follows_items() {
         // Lone photo: the typed text rides on the re-uploaded photo as its caption.

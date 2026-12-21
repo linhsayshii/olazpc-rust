@@ -351,7 +351,8 @@ struct MessageRow: View {
                     .padding(.trailing, 4)
                     .help("Mã hóa đầu cuối")
             }
-            if message.kind != .recalled {
+            // Official `messageQuickActionConfig` of a bank card: no reaction, reply or share here.
+            if message.kind != .recalled, !message.isBankCard {
                 barButton("Thả cảm xúc", symbol: "face.smiling") { showsReactionPicker.toggle() }
                     .popover(isPresented: $showsReactionPicker, arrowEdge: .top) {
                         ReactionPicker(emojis: Self.reactionEmojis, mine: Set(message.reactions.filter(\.includesMe).map(\.emoji)),
@@ -525,9 +526,11 @@ struct MessageRow: View {
                     Button("Copy chú thích", systemImage: "text.quote") { engine.copyText(caption, in: message.conversationId) }
                 }
             }
-            Menu("Biểu cảm", systemImage: "face.smiling") {
-                ForEach(Self.reactionEmojis, id: \.self) { emoji in
-                    Button(emoji) { onReact(emoji, message) }
+            if !message.isBankCard {
+                Menu("Biểu cảm", systemImage: "face.smiling") {
+                    ForEach(Self.reactionEmojis, id: \.self) { emoji in
+                        Button(emoji) { onReact(emoji, message) }
+                    }
                 }
             }
             if message.isSelectable {

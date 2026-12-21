@@ -210,6 +210,18 @@ impl ForwardState {
         self.next_forward_id
     }
 
+    /// Whether the text a forward is sending may post a bank card: the official client looks for an account in a lone
+    /// forwarded message and in the note typed with it (no id), not in the messages of a multi-selection.
+    pub(crate) fn parses_bank_account(&self, forward_id: u64) -> bool {
+        self.in_flight.get(&forward_id).is_none_or(|flow| {
+            !matches!(flow.mode, ForwardMode::All { has_more: true, .. })
+                || flow
+                    .messages
+                    .get(flow.msg_idx)
+                    .is_none_or(|m| m.id.is_empty())
+        })
+    }
+
     /// Clears `self.request`, returning `true` if a request was present.
     pub(crate) fn clear_request(&mut self) -> bool {
         self.request.take().is_some()
