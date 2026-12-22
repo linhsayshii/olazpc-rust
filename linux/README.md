@@ -26,13 +26,17 @@ Data is in `~/.local/share/olaz`: `session.json` (only you can read it, not encr
 ## What works
 
 QR login and saved session, conversation list with its folders and search by name, live messages, older messages on
-scrolling up, sending text, 1-1 end-to-end encryption, typing notices, read receipts, notifications.
+scrolling up, 1-1 end-to-end encryption, typing notices, read receipts, notifications.
+
+Sending text, photos, files and folders (button, drag and drop, paste), in encrypted chats too. A click saves a received
+file to Downloads, the next click shows it in the file manager; a photo opens large and can be saved; videos and voice
+messages open in the desktop's player.
 
 ## What does not yet
 
 | Missing | Where it will come from |
 |---|---|
-| Sending photos, files, videos | the upload host, still in Swift (`ZaloMediaUpload*.swift`) |
+| Videos sent as videos (they go as files), upload progress and cancel | `src/upload.rs` |
 | Stickers, reactions, quotes, polls, profile, groups | the core has them; the window does not show the controls |
 | Phone sync | being moved into the core |
 | Calls | `olaz-call` and `olaz-call-devices` (PR 99); the window has to draw the call screen |
@@ -44,6 +48,7 @@ Buttons for missing parts say so when pressed.
 
 - `src/host.rs`: files, store and account; implements `olaz_core::runner::Host`. No GTK.
 - `src/engine.rs`: starts the core on its own threads.
+- `src/upload.rs`, `src/download.rs`: photos and files on their way out and in.
 - `src/model.rs`: the core's changes as list rows. No GTK.
 - `src/ui/`: the window. One CSS file per look over `base.css`.
 - `src/demo.rs`: the data of `--demo`.

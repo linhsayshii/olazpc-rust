@@ -299,14 +299,16 @@ pub fn size_text(bytes: i64) -> String {
     glib::format_size(u64::try_from(bytes).unwrap_or(0)).into()
 }
 
-fn picture(url: &str, width: i64, height: i64, limit: i32, paint: &Paint) -> gtk::Widget {
-    let (w, h) =
-        (f64::from(i32::try_from(width).unwrap_or(0)).max(1.0), f64::from(i32::try_from(height).unwrap_or(0)).max(1.0));
-    let (w, h) = if width > 0 && height > 0 { (w, h) } else { (4.0, 3.0) };
-    let scale = (f64::from(limit) / w).min(f64::from(limit) / h);
+/// The Mac's largest photo in a chat.
+const PHOTO: (f64, f64) = (280.0, 340.0);
+
+/// `size` in pixels as the message gives it, 0 when unknown; `limit` is the largest frame.
+fn picture(url: &str, size: (i64, i64), limit: (f64, f64), paint: &Paint) -> gtk::Widget {
+    let (w, h) = if size.0 > 0 && size.1 > 0 { (size.0 as f64, size.1 as f64) } else { (240.0, 180.0) };
+    let scale = (limit.0 / w).min(limit.1 / h).min(1.5);
     let view = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
     #[expect(clippy::cast_possible_truncation, reason = "bounded by `limit`")]
-    let (w, h) = ((w * scale).max(60.0) as i32, (h * scale).max(60.0) as i32);
+    let (w, h) = ((w * scale).max(80.0) as i32, (h * scale).max(60.0) as i32);
     view.set_size_request(w, h);
     view.set_overflow(gtk::Overflow::Hidden);
     view.add_css_class("photo-frame");
@@ -386,7 +388,7 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     let fill = Some(paint.look.fill(m.is_mine, paint.dark));
     let content: gtk::Widget = match &m.kind {
         Kind::Photo { url: Some(url), width, height } => {
-            let photo = picture(url, *width, *height, 300, paint);
+            let photo = picture(url, (*width, *height), PHOTO, paint);
             let photo = opens(m, &photo, "Xem ảnh");
             if m.text.trim().is_empty() {
                 photo.set_margin_start(5);
@@ -395,7 +397,9 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
             }
             photo
         }
-        Kind::Sticker { url: Some(url) } | Kind::Gif { url: Some(url) } => return picture(url, 1, 1, 130, paint),
+        Kind::Sticker { url: Some(url) } | Kind::Gif { url: Some(url) } => {
+            return picture(url, (130, 130), (130.0, 130.0), paint);
+        }
         Kind::File { name, size, .. } => {
             let (icon, state, tip) = match &r.received {
                 None => ("folder-download-symbolic", None, "Tải về"),
