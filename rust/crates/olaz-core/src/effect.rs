@@ -6,8 +6,8 @@ use std::fmt;
 use std::time::Duration;
 
 use olaz_api::{
-    CreateReminderParams, GroupLink, GroupPendingMember, PollState, SendContactCardParams,
-    SendStickerParams, SendTextParams,
+    CreateReminderParams, GroupLink, GroupPendingMember, LinkCard, PollState,
+    SendContactCardParams, SendStickerParams, SendTextParams,
 };
 use olaz_net::{LoginAccount, QrTicket};
 use olaz_store::{StoredConversation, StoredMessage};
@@ -801,6 +801,7 @@ pub enum HostCall {
         text: String,
         client_id: String,
         quote: Option<E2eeQuoteArg>,
+        link: Option<LinkCard>,
     },
     // U8
     ShowCard {
@@ -1024,10 +1025,16 @@ impl fmt::Debug for HostCall {
             Self::ShowBatchTyping { .. } => f.write_str("ShowBatchTyping"),
             Self::TransportBatchSettled => f.write_str("TransportBatchSettled"),
             // U5-send
-            Self::SendE2eeText { send_id, quote, .. } => f
+            Self::SendE2eeText {
+                send_id,
+                quote,
+                link,
+                ..
+            } => f
                 .debug_struct("SendE2eeText")
                 .field("send_id", send_id)
                 .field("has_quote", &quote.is_some())
+                .field("has_link", &link.is_some())
                 .finish(),
             // U8
             Self::ShowCard { conv_id, .. } => f
@@ -1396,10 +1403,11 @@ pub enum Effect {
         conv_id: String,
     },
     // U5-send
-    /// Calls `ZaloApi::send_text` for a plain-text send and returns [`Input::SendTextDone`].
+    /// Calls `ZaloApi::send_text`, or `send_link` with a card, and returns [`Input::SendTextDone`].
     SendTextApi {
         send_id: u64,
         params: SendTextParams,
+        link: Option<LinkCard>,
     },
     // U8
     /// Allocates a client id from `SessionClient::next_client_id` and returns [`Input::ForwardClientIdAllocated`].
@@ -1799,6 +1807,10 @@ pub enum Effect {
         search_gen: u64,
         op_id: Option<u64>,
     },
+    RemoveFriendApi {
+        uid: String,
+        op_id: Option<u64>,
+    },
     LoadBlockedUsersApi {
         op_id: Option<u64>,
     },
@@ -2187,10 +2199,15 @@ impl fmt::Debug for Effect {
                 .finish(),
             Self::CancelTypingExpiry { .. } => f.write_str("CancelTypingExpiry"),
             // U5-send
-            Self::SendTextApi { send_id, params } => f
+            Self::SendTextApi {
+                send_id,
+                params,
+                link,
+            } => f
                 .debug_struct("SendTextApi")
                 .field("send_id", send_id)
                 .field("params", params)
+                .field("link", link)
                 .finish(),
             // U8
             Self::AllocClientId { forward_id } => f
@@ -2445,6 +2462,10 @@ impl fmt::Debug for Effect {
             } => f
                 .debug_struct("FindFriendByPhoneApi")
                 .field("search_gen", search_gen)
+                .field("op_id", op_id)
+                .finish(),
+            Self::RemoveFriendApi { op_id, .. } => f
+                .debug_struct("RemoveFriendApi")
                 .field("op_id", op_id)
                 .finish(),
             Self::LoadBlockedUsersApi { op_id } => f

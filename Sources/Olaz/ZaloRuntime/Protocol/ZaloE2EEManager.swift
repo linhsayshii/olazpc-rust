@@ -956,6 +956,21 @@ actor ZaloE2EEManager {
         )
     }
 
+    /// Official link message (endpoint `link`, cmd 16002): these seven strings are encrypted, in the order
+    /// `ZaloEngine.e2eeLinkFields` names them.
+    func encryptLinkMessage(
+        peerUid: String,
+        myUid: String,
+        text: String,
+        link: E2eeLinkRecord,
+        store: ZaloSQLiteStore?
+    ) async -> [(toId: String, platform: Int, registrationId: Int, ciphers: [String])] {
+        let values = [text, link.href, link.src, link.title, link.desc, link.thumb, link.params]
+        return await encryptBatch(
+            peerUid: peerUid, myUid: myUid, values: values.map { .string($0) },
+            formats: values.map { _ in "string" }, store: store)
+    }
+
     func encryptFileMessage(
         peerUid: String,
         myUid: String,

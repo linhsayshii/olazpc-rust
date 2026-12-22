@@ -308,6 +308,10 @@ private struct FriendMenu: View {
             Button("Gọi video", systemImage: "video") { engine.startCall(to: friend.id, video: true) }
                 .disabled(engine.callAvailability(for: target, video: true) != .available)
         }
+        if engine.canEditAlias(for: friend.id, isGroup: false) {
+            Divider()
+            UnfriendButton(uid: friend.id)
+        }
     }
 }
 

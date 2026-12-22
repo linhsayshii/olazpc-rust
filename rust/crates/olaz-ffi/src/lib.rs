@@ -51,6 +51,7 @@ mod file_upload;
 mod groups;
 mod http;
 mod identity;
+mod links;
 mod media;
 mod media_core;
 mod messages;

@@ -19,6 +19,7 @@ struct ChatView: View {
     @State private var draftUrgency = 0
     @State private var replyTo: ChatMessage?
     @State private var attachments: [ComposerAttachment] = []
+    @State private var linkPreview = LinkPreview()
     @State private var focusTick = 0
     @State private var sendTick = 0
     @State private var notice: SendNotice?
@@ -114,6 +115,7 @@ struct ChatView: View {
                 urgency: $draftUrgency,
                 replyTo: $replyTo,
                 attachments: $attachments,
+                linkPreview: linkPreview,
                 focusTick: focusTick,
                 send: send,
                 sendLike: {
@@ -229,6 +231,7 @@ struct ChatView: View {
         replyTo = nil
         ChatDropLoader.cleanup(attachments.map(\.file))
         attachments = []
+        linkPreview.reset()
         notice = nil
         jumpTarget = nil
         searchOpen = false
@@ -280,7 +283,8 @@ struct ChatView: View {
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard attachments.isEmpty else { return sendWithAttachments(text) }
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || linkPreview.card != nil else { return }
+        let linkCard = linkPreview.take()
         // Untrimmed draft: the engine re-bases mention offsets when it trims.
         let (sentDraft, sentMentions, sentReply, sentStyles, sentUrgency) = (draft, draftMentions, replyTo, draftStyles, draftUrgency)
         draft = ""
@@ -291,11 +295,14 @@ struct ChatView: View {
         sendTick += 1
         let (engine, id) = (engine, id)
         Task {
+            let card = await linkCard()
             guard await !engine.sendText(sentDraft, to: id, quoting: sentReply?.id, mentions: sentMentions, styles: sentStyles,
-                                         urgency: sentUrgency) else { return }
+                                         urgency: sentUrgency, link: card) else { return }
             // Nothing was sent. The view may be gone by now (conversation switched): the engine keeps the text and the
             // composer shown for this conversation takes it back (`restoreFailedDraft`).
-            engine.failedDrafts.stash(ComposerDraft(text: sentDraft, mentions: sentMentions, replyTo: sentReply), for: id)
+            // A card sent without text comes back as its link.
+            engine.failedDrafts.stash(ComposerDraft(text: text.isEmpty ? card?.href ?? "" : sentDraft, mentions: sentMentions,
+                                                    replyTo: sentReply), for: id)
         }
     }
 
@@ -304,9 +311,11 @@ struct ChatView: View {
     private func sendWithAttachments(_ text: String) {
         let items = attachments
         let (sentDraft, sentMentions, sentReply, sentStyles, sentUrgency) = (draft, draftMentions, replyTo, draftStyles, draftUrgency)
+        let sendsLink = linkPreview.card != nil || (linkPreview.link != nil && !text.isEmpty)
+        let linkCard = linkPreview.take()
         let textCaption = ComposerAttachment.textBecomesCaption(
             items, text: text,
-            plainText: sentReply == nil && sentMentions.isEmpty && sentStyles.isEmpty && sentUrgency == 0) ? text : nil
+            plainText: sentReply == nil && sentMentions.isEmpty && sentStyles.isEmpty && sentUrgency == 0 && !sendsLink) ? text : nil
         attachments = []
         draft = ""
         draftMentions = []
@@ -316,10 +325,12 @@ struct ChatView: View {
         sendTick += 1
         let (engine, id) = (engine, id)
         Task {
-            if textCaption == nil, !text.isEmpty,
+            let card = sendsLink ? await linkCard() : nil
+            if textCaption == nil, !text.isEmpty || sendsLink,
                await !engine.sendText(sentDraft, to: id, quoting: sentReply?.id, mentions: sentMentions, styles: sentStyles,
-                                      urgency: sentUrgency) {
-                engine.failedDrafts.stash(ComposerDraft(text: sentDraft, mentions: sentMentions, replyTo: sentReply), for: id)
+                                      urgency: sentUrgency, link: card) {
+                engine.failedDrafts.stash(ComposerDraft(text: text.isEmpty ? card?.href ?? "" : sentDraft, mentions: sentMentions,
+                                                        replyTo: sentReply), for: id)
             }
             for item in items {
                 let outcome = item.isMedia

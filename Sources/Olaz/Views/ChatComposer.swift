@@ -17,6 +17,7 @@ struct ChatComposer: View {
     @Binding var replyTo: ChatMessage?
     /// Picked, dropped or pasted items waiting to go out with the next send (official input preview area).
     @Binding var attachments: [ComposerAttachment]
+    let linkPreview: LinkPreview
     let focusTick: Int
     let send: () -> Void
     let sendLike: () -> Void
@@ -54,7 +55,7 @@ struct ChatComposer: View {
         typingStickers.isVisible(draft: draft, mentionListOpen: suggestionsOpen, settingEnabled: StickerSuggestState.shared.setting?.enabled)
     }
 
-    private var isEmpty: Bool { attachments.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var isEmpty: Bool { attachments.isEmpty && linkPreview.card == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// "Tin nhắn nhanh": "/" then a keyword lists the saved texts that start with it.
     private var quickMatches: [QuickMessage] {
@@ -110,6 +111,7 @@ struct ChatComposer: View {
                                    dismiss: { typingStickers.dismissed = true })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            LinkPreviewCard(preview: linkPreview)
             if !attachments.isEmpty {
                 ComposerAttachmentTray(items: $attachments)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -134,11 +136,14 @@ struct ChatComposer: View {
         .animation(.snappy(duration: 0.18), value: replyTo?.id)
         .animation(.snappy(duration: 0.18), value: typingLabel)
         .animation(.snappy(duration: 0.18), value: attachments.isEmpty)
+        .animation(.snappy(duration: 0.18), value: linkPreview.link)
         .onAppear { ComposerTextView.accent = NSColor(ChatPalette.accent(accentStored)) }
         .onChange(of: accentStored) { _, now in ComposerTextView.accent = NSColor(ChatPalette.accent(now)) }
         .task(id: query) { await loadCandidates() }
         .task(id: draft) { await loadStickerSuggestions() }
-        .onChange(of: draft) { _, newDraft in
+        .onChange(of: replyTo?.id) { _, _ in checkLink(previous: draft) }
+        .onChange(of: draft) { oldDraft, newDraft in
+            checkLink(previous: oldDraft)
             typingStickers.dismissed = false
             if newDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !conversationId.isEmpty {
                 engine.resetOutgoingTyping(in: conversationId)
@@ -445,6 +450,11 @@ struct ChatComposer: View {
     }
 
     /// Keys the text view forwards while the popover is open; returns whether it consumed the key.
+    private func checkLink(previous: String) {
+        guard !conversationId.isEmpty else { return }
+        linkPreview.check(draft, previous: previous, quoting: replyTo != nil) { [engine] in await engine.loadLinkCard($0) }
+    }
+
     private func suggestionKey(_ key: MentionKey) -> Bool {
         // Esc hides the sticker suggestions (they take no other keys: Return keeps sending the text).
         if !suggestionsOpen, stickerStripOpen, key == .cancel { typingStickers.dismissed = true; return true }

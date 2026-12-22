@@ -2834,6 +2834,7 @@ impl Host for RecordingHost {
         text: String,
         client_id: String,
         quote: Option<E2eeQuoteArg>,
+        _link: Option<olaz_api::LinkCard>,
     ) -> Result<SendMessageResult, String> {
         let quote_val = match quote {
             Some(q) => json!({
@@ -9028,6 +9029,7 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                         now_ms: ts_ms,
                         is_e2ee: None,
                         ttl_ms: None,
+                        link: None,
                     };
                     if is_async {
                         let target_held = transport.held_arrived_count() + 1;

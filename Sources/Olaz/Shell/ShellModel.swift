@@ -76,6 +76,15 @@ enum TourStep: Int, CaseIterable, Identifiable {
     var previous: TourStep? { TourStep(rawValue: rawValue - 1) }
 }
 
+/// "Xóa bạn" waiting for the user's yes.
+struct UnfriendRequest: Equatable {
+    let uid: String
+    let name: String
+
+    /// Official confirm text.
+    var question: String { "Xóa \(name) khỏi danh sách bạn bè?" }
+}
+
 /// Window-level UI state shared by the shell views and the menu-bar commands (one main window).
 /// Conversation data stays in `ZaloEngine`; this only holds what the user is looking at.
 @MainActor
@@ -119,6 +128,8 @@ final class ShellModel {
     var broadcastCompose = false
     /// The "Đặt tên gợi nhớ" sheet opened from menus or contact info, nil when not shown.
     var aliasEdit: AliasRequest?
+    /// The friend "Xóa bạn" asks about, nil when it does not.
+    var unfriend: UnfriendRequest?
 
     // Ticks: a view observing one of these performs the action when it changes.
     /// Focus the list search field (⌘F in the list, ⌥⌘F).
@@ -160,6 +171,7 @@ final class ShellModel {
         hideInspector()
         groupCompose = nil
         broadcastCompose = false
+        unfriend = nil
     }
 
     func toggleSidebar() {

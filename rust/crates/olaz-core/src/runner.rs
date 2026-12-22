@@ -515,6 +515,7 @@ pub trait Host: Send + Sync {
         _text: String,
         _client_id: String,
         _quote: Option<E2eeQuoteArg>,
+        _link: Option<olaz_api::LinkCard>,
     ) -> Result<olaz_api::SendMessageResult, String> {
         Err("send_e2ee_text not implemented by host".to_owned())
     }
@@ -2588,15 +2589,21 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     self.cancel_typing_expiry(Some(&conv_id));
                 }
                 // U5-send
-                Effect::SendTextApi { send_id, params } => {
+                Effect::SendTextApi {
+                    send_id,
+                    params,
+                    link,
+                } => {
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let result = api
-                            .send_text(&params.as_args())
-                            .await
-                            .map_err(|err| err.display_without_url());
+                        let args = params.as_args();
+                        let result = match &link {
+                            Some(card) => api.send_link(card, &args).await,
+                            None => api.send_text(&args).await,
+                        }
+                        .map_err(|err| err.display_without_url());
                         sink.send(Input::SendTextDone { send_id, result });
                         drop(guard);
                     });
@@ -2905,12 +2912,15 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     text,
                     client_id,
                     quote,
+                    link,
                 }) => {
                     let host = Arc::clone(&self.host);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let result = host.send_e2ee_text(conv_id, text, client_id, quote).await;
+                        let result = host
+                            .send_e2ee_text(conv_id, text, client_id, quote, link)
+                            .await;
                         sink.send(Input::SendTextDone { send_id, result });
                         drop(guard);
                     });
@@ -4440,6 +4450,16 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                             result,
                             op_id,
                         });
+                        drop(guard);
+                    });
+                }
+                Effect::RemoveFriendApi { uid, op_id } => {
+                    let api = Arc::clone(&self.api);
+                    let sink = sink.clone();
+                    let guard = sink.track();
+                    self.spawn_cancellable(async move {
+                        let ok = api.remove_friend(&uid).await.is_ok();
+                        sink.send(Input::FriendRemoved { uid, ok, op_id });
                         drop(guard);
                     });
                 }

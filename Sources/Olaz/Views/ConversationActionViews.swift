@@ -32,8 +32,10 @@ struct ConversationActionsMenu: View {
             if plan.mute != nil || plan.hide != nil, plan.pin != nil || plan.canEditAlias || plan.archive != nil || plan.showsLabel || plan.read != nil { Divider() }
             muteItems(plan.mute)
             hideItem(plan.hide)
+            if plan.canEditAlias || plan.canDelete { Divider() }
+            // Same people as the nickname item: 1-1 friends, not yourself or an official account.
+            if plan.canEditAlias { UnfriendButton(uid: conversationId) }
             if plan.canDelete {
-                Divider()
                 Button("Xóa hội thoại", systemImage: "trash", role: .destructive) { engine.requestDeleteConversation(conversationId) }
             }
         } else {
@@ -100,6 +102,17 @@ struct ConversationActionsMenu: View {
     }
 }
 
+/// "Xóa bạn": asks first (`ConversationPromptModifier`).
+struct UnfriendButton: View {
+    @Environment(ZaloEngine.self) private var engine
+    @Environment(ShellModel.self) private var shell
+    let uid: String
+
+    var body: some View {
+        Button("Xóa bạn", systemImage: "person.badge.minus", role: .destructive) { shell.unfriend = engine.unfriendRequest(uid) }
+    }
+}
+
 /// "⋯" menu of the chat header (official `ChatBox` preset).
 struct ConversationHeaderMenu: View {
     @Environment(ZaloEngine.self) private var engine
@@ -155,6 +168,7 @@ extension View {
 }
 
 private struct ConversationPromptModifier: ViewModifier {
+    @Environment(ShellModel.self) private var shell
     let engine: ZaloEngine
     let onUnlocked: (String) -> Void
 
@@ -177,6 +191,14 @@ private struct ConversationPromptModifier: ViewModifier {
                 Button(ConversationActionText.deleteCancel, role: .cancel) { engine.conversationPrompt = nil }
             } message: { _ in
                 Text(ConversationActionText.deleteLine2)
+            }
+            .alert(shell.unfriend?.question ?? "", isPresented: Binding(get: { shell.unfriend != nil }, set: { _ in }),
+                   presenting: shell.unfriend) { friend in
+                Button("Xóa", role: .destructive) {
+                    shell.unfriend = nil
+                    Task { await engine.removeFriend(friend.uid) }
+                }
+                Button("Không", role: .cancel) { shell.unfriend = nil }
             }
             .sheet(item: Binding(
                 get: { deleting == nil ? engine.conversationPrompt : nil },

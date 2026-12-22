@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use olaz_api::{PollState, SendMessageResult};
+use olaz_api::{LinkCard, PollState, SendMessageResult};
 use olaz_core::changes::{DirtyKey, snapshot_message_meta};
 use olaz_core::cloud::{
     CloudActionResult, CloudBreakdown, CloudConversation, CloudFetch, CloudFile, CloudItem,
@@ -52,6 +52,7 @@ use crate::groups::{
     GroupAvatarUploadRecord, GroupBoolResultRecord, GroupCreateResultRecord, GroupLinkResultRecord,
     GroupMembersResultRecord, GroupPendingResultRecord, GroupsStateRecord,
 };
+use crate::links::{E2eeLinkRecord, LinkCardRecord};
 use crate::media_core::{
     DownloadedFilePathEntryRecord, FileFetchOutcomeRecord, ImageDimensionsRecord,
     LocalFileCheckRecord, MediaCacheHitRecord, MediaFetchOutcomeRecord, OutgoingFileProbeRecord,
@@ -2668,6 +2669,7 @@ pub trait CoreHost: Send + Sync {
         text: String,
         client_id: String,
         quote: Option<E2eeQuoteArgRecord>,
+        link: Option<E2eeLinkRecord>,
     ) -> E2eeSendOutcomeRecord;
 
     // --- Forward & Cloud domain callbacks (U6/U8/U11) ---
@@ -3187,10 +3189,17 @@ impl Host for FfiHostBridge {
         text: String,
         client_id: String,
         quote: Option<E2eeQuoteArg>,
+        link: Option<LinkCard>,
     ) -> Result<SendMessageResult, String> {
         match self
             .0
-            .send_e2ee_text(conv_id, text, client_id, quote.map(Into::into))
+            .send_e2ee_text(
+                conv_id,
+                text,
+                client_id,
+                quote.map(Into::into),
+                link.map(Into::into),
+            )
             .await
         {
             E2eeSendOutcomeRecord::Sent {
@@ -4380,6 +4389,7 @@ impl CoreEngine {
         now_ms: i64,
         is_e2ee: Option<bool>,
         ttl_ms: Option<i64>,
+        link: Option<LinkCardRecord>,
     ) -> Result<SendTextOutcomeRecord, CoreError> {
         let wire_mentions: Vec<olaz_wire::Mention> = mentions
             .into_iter()
@@ -4414,6 +4424,7 @@ impl CoreEngine {
                         now_ms,
                         is_e2ee,
                         ttl_ms,
+                        link: link.map(Into::into),
                     })
                     .await,
                 Some(olaz_core::OpResult::Bool(true))
@@ -6592,6 +6603,19 @@ impl CoreEngine {
         .await
     }
 
+    /// "Xóa bạn": the person becomes a stranger and the shell shows the official toast.
+    pub async fn remove_friend(&self, uid: String) -> Result<u64, CoreError> {
+        let handle = Arc::clone(&self.handle);
+        run(async move {
+            let _ = handle.request(Command::RemoveFriend { uid }).await;
+            handle
+                .settle()
+                .await
+                .unwrap_or_else(|| handle.current_version())
+        })
+        .await
+    }
+
     pub async fn set_blocked(
         &self,
         uid: String,
@@ -7277,6 +7301,7 @@ mod tests {
             _text: String,
             _client_id: String,
             _quote: Option<E2eeQuoteArgRecord>,
+            _link: Option<E2eeLinkRecord>,
         ) -> E2eeSendOutcomeRecord {
             E2eeSendOutcomeRecord::Aborted
         }
