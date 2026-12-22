@@ -9,3 +9,6 @@
 | cmd | WebSocket command number | `olaz_ws::Frame::cmd` |
 | JSONLossless | JSON parse that keeps 64-bit ids exact | `serde_json` + `arbitrary_precision` |
 | SERVICE_MAP_V3 | Per-service host list used for failover | `olaz_net::ServiceMap` (wave 2) |
+| Call relay | VNG's UDP server that passes a call's media between both sides; a call opens a stream on it with a hello | `olaz_call` `link::Link` |
+| Direct path | Call media sent straight between both machines, next to the relay | `olaz_call` `link::Link` |
+| Call short id | 32-bit id of a user inside one call, not the 19-digit account id | `own_short`, `peer_short` |

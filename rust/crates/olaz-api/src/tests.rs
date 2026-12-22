@@ -2645,3 +2645,159 @@ async fn fetch_full_avatar_empty_and_invalid_uid() {
     assert_eq!(api.fetch_full_avatar("").await.unwrap(), None);
     assert_eq!(sent(&api).len(), 1);
 }
+
+// ---------------------------------------------------------------- call signalling
+
+fn object(v: Value) -> Map<String, Value> {
+    v.as_object().unwrap().clone()
+}
+
+#[test]
+fn call_signals_match_the_swift_table() {
+    // (command, input, path, payload, activate_app): Swift ZaloVoiceCallProtocol.buildSignalRequest.
+    let cases = [
+        (
+            401,
+            json!({"calleeId": "99", "callId": 42, "type": 1, "extra": 1}),
+            "requestcall",
+            json!({"calleeId": "99", "callId": 42, "codec": "[]", "typeRequest": 1, "imei": "I"}),
+            false,
+        ),
+        (
+            416,
+            json!({"calleeId": "99", "callId": 42, "rtpAddress": "1.2.3.4:5", "rtcpAddress": null,
+                   "codec": "c", "session": "s", "extendData": ""}),
+            "request",
+            json!({"calleeId": "99", "rtpAddress": "1.2.3.4:5", "codec": "c", "session": "s",
+                   "callId": 42, "imei": "I"}),
+            false,
+        ),
+        (
+            402,
+            json!({"callerId": "99", "callId": 42, "status": 0, "session": "s", "extendData": "{}",
+                   "answerExtra": {"protocol": 3, "status": 9}}),
+            "answer",
+            json!({"callerId": "99", "callId": 42, "status": 0, "session_id": "s", "codec": "",
+                   "extendData": "{}", "subCommand": 3, "protocol": 3}),
+            true,
+        ),
+        (
+            405,
+            json!({"toId": "99", "callId": 42, "callType": 1}),
+            "cancel",
+            json!({"callerId": "99", "callId": 42, "callType": 1, "status": 0, "imei": "I"}),
+            false,
+        ),
+        (
+            406,
+            json!({"callId": 42, "partnerId": "99", "status": 50, "data": "{}", "duration": 7, "role": 1}),
+            "logendcall",
+            json!({"call_id": 42, "partner_id": "99", "status": 50, "logdata": "{}", "duration": 7,
+                   "role": 1, "imei": "I"}),
+            false,
+        ),
+        (
+            409,
+            json!({"toId": "99", "callId": 42}),
+            "endcall",
+            json!({"uidTo": "99", "callId": 42, "status": 3, "imei": "I"}),
+            false,
+        ),
+        (
+            12097,
+            json!({"callId": 1, "callState": 2, "audioState": 3, "videoState": 4}),
+            "group/ping",
+            json!({"callId": 1, "callstate": 2, "audiostate": 3, "videostate": 4}),
+            false,
+        ),
+        (
+            12436,
+            json!({"callId": 1, "partners": ["9"]}),
+            "group/answer",
+            json!({"callId": 1, "partners": ["9"]}),
+            true,
+        ),
+    ];
+    for (command, input, path, payload, activate) in cases {
+        let spec = build_call_signal(command, &object(input), "I").unwrap();
+        assert_eq!(spec.path, path);
+        assert_eq!(Value::Object(spec.payload), payload, "command {command}");
+        assert_eq!(spec.activate_app, activate, "command {command}");
+    }
+    assert!(build_call_signal(1, &Map::new(), "I").is_none());
+}
+
+#[test]
+fn call_signal_debug_hides_the_payload() {
+    let params = object(json!({"session": "very-secret-key", "callId": 42}));
+    let text = format!("{:?}", build_call_signal(416, &params, "I").unwrap());
+    assert!(!text.contains("very-secret-key"), "{text}");
+}
+
+#[tokio::test]
+async fn call_signal_goes_to_the_voice_call_service() {
+    let api = api_ok();
+    let params = object(json!({"toId": "99", "callId": 42}));
+    api.send_call_signal(409, &params).await.unwrap();
+    let req = last(&api);
+    assert_service(&api, &req, "voice_call");
+    assert_eq!(req.path(), "/api/voicecall/endcall");
+    assert_eq!(params_of(&req)["imei"], "imei-1");
+
+    let unknown = api.send_call_signal(1, &params).await.unwrap();
+    assert_eq!(unknown["error_message"], "unsupported_call_command_1");
+    assert_eq!(sent(&api).len(), 1);
+}
+
+#[test]
+fn noised_call_ids_parse_arrays_and_maps() {
+    // Swift FeatureFixesTests.parseNoisedCallIdsHandlesPositionalArraysAndDicts
+    let map = |pairs: &[(&str, &str)]| -> std::collections::HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    };
+    let resp = object(json!({"data": {"fids": [1001, "0", 1003], "gids": ["g2001", ""]}}));
+    let out = parse_noised_call_ids(&resp, &strs(&["n1", "n2", "n3"]), &strs(&["gn1", "gn2"]));
+    assert_eq!(out.friends, map(&[("n1", "1001"), ("n3", "1003")]));
+    assert_eq!(out.groups, map(&[("gn1", "g2001")]));
+
+    let resp = object(json!({"data": {"fids": {"a": "8801", "b": "0"}, "gids": {"g": "9901"}}}));
+    let out = parse_noised_call_ids(&resp, &[], &[]);
+    assert_eq!(out.friends, map(&[("a", "8801")]));
+    assert_eq!(out.groups, map(&[("g", "9901")]));
+}
+
+#[tokio::test]
+async fn noised_call_ids_fall_back_to_the_profile_service() {
+    let mut calls = 0;
+    let api = api_with(move |_| {
+        calls += 1;
+        if calls == 1 {
+            ok(json!({}))
+        } else {
+            ok(json!({"fids": ["7"]}))
+        }
+    });
+    let out = api.resolve_noised_call_ids(&strs(&[" 12 ", ""]), &[]).await;
+    assert_eq!(out.friends["12"], "7");
+    let reqs = sent(&api);
+    assert_service(&api, &reqs[0], "znoise");
+    assert_eq!(params_of(&reqs[0]), json!({"fids": [12]}));
+    assert_service(&api, &reqs[1], "profile");
+    assert_eq!(params_of(&reqs[1]), json!({"fids": ["12"], "gids": []}));
+}
+
+#[tokio::test]
+async fn own_call_id_is_the_short_one() {
+    for (user_id, expected) in [
+        (json!("123456789"), Some(123_456_789)),
+        (json!("3000000000000000001"), None),
+        (json!(0), None),
+    ] {
+        let api = api_with(move |_| ok(json!({"profile": {"userId": user_id.clone()}})));
+        assert_eq!(api.own_call_id().await, expected);
+        assert_service(&api, &sent(&api)[0], "profile");
+    }
+}

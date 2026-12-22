@@ -1042,3 +1042,20 @@ Decision:
 6. `catch_up` returns at once when `PRAGMA store.data_version` says nothing was committed since the last one.
 
 Measured (same synthetic store, one chat of 40,000 messages, page of 200): a word nobody wrote 0.6 ms against 399 ms for the scan; common words 44 to 51 ms against 23 to 55 ms; the worst case of ADR-037 261 ms against 399 ms.
+
+## ADR-039: Calls in Rust, next to `ZaloCall`
+Status: accepted 2026-12-23, built, not switched on. The macOS app still calls through VNG's `ZaloCall` (`CallBridge`, `ZaloVoiceCallProtocol.swift`).
+
+Context: calls need VNG's signed `ZaloCall`, which exists for macOS and Windows only, so a Linux version of Olaz cannot call. zalux-r (GPL-3.0-only) has a call engine in Rust that talks to Zalo's relay itself.
+
+Decision:
+1. **A crate of its own, `olaz-call`**, over `olaz-api` for the signals. `olaz-core` and `olaz-ffi` do not depend on it, so nothing changes for macOS. An app connects it with two calls: `CallEngine::new` and `CallEngine::handle_event` from `CoreHost::voip_control`.
+2. **The protocol is ported from zalux-r**, file by file (headers and `NOTICE.md` name the source). The signal table is checked against `ZaloVoiceCallProtocol.swift`; signal 12056 (voice to video) and the extra answer fields are known only from zalux-r.
+3. **The platform keeps the devices.** `CallHost` supplies the microphone and loudspeaker (16 kHz mono samples), echo cancellation, the camera, and an H.264 encoder and decoder. Portable Rust has no good version of these; macOS has VideoToolbox and voice processing, Linux has PipeWire and VA-API or ffmpeg.
+4. **Opus is `opus-rs`**, a Rust port of libopus, so no C library has to be built for each target. Its packets and libopus's were decoded by each other with the same quality.
+5. **One task owns a call.** The app, the realtime events and the media threads reach it through one queue. Three threads carry the media: receiving, the microphone, and the upkeep.
+6. **Strangers cannot steer a call.** Media and direct addresses count only after SRTP authentication or when the peer announced them through the server. No public STUN server is asked: the relay already tells our address.
+
+Not done: group call media (the signals exist), sharing this screen, answering "busy" to a second caller (it rings out).
+
+Before macOS switches: a real call each way with a phone, voice and video, on Wi-Fi and mobile data; then an FFI layer and Swift `CallHost`, with `ZaloCall` kept as the fallback.
