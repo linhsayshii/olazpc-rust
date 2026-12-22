@@ -28,20 +28,55 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 1. `GET https://wpa.chat.zalo.me/api/login/reqqr` (`signkey` tag `"reqqr"`) -> `token_id`, `qr_cnt`, `chk_wait_scan`, `chk_wait_cfirm`.
 2. Long-poll `chk_wait_scan` (HTTP `408` = retry) -> user profile preview.
 3. Long-poll `chk_wait_cfirm` (HTTP `408` / `error_code=18012` = waiting confirmation) -> `zpw_sek` cookie.
-4. `GET /api/login/getLoginInfo` (`signkey` tag `"getlogininfo"`, `zpw_ver=694`, `zpw_type=30`) -> decrypt AES response for `zpw_enk`, `dkey`, `send2me_id`, `zpw_service_map_v3`, and `zpw_ws`.
+4. `GET /api/login/getLoginInfo` (`signkey` tag `"getlogininfo"`, `zpw_ver=695`, `zpw_type=23`) -> decrypt AES response for `zpw_enk`, `dkey`, `send2me_id`, `zpw_service_map_v3`, and `zpw_ws`.
 
 ### 3.3 Realtime WebSocket (`ZaloWebSocket.swift`)
-- URL must include `/` before query string (`wss://ws*-msg.chat.zalo.me/?zpw_ver=694&zpw_type=30&t=<ms>`).
+- URL must include `/` before query string (`wss://ws*-msg.chat.zalo.me/?zpw_ver=695&zpw_type=23&t=<ms>`).
 - Binary frame header: `u8 version | u16 LE cmd | u8 subCmd | UTF-8 JSON envelope`.
 - Key commands: `1` (`AUTHEN` -> returns `cipherKey`, `ctrl_qCmds`, `qCmds`), `2`/`4` (ping keep-alive every 15s; the server answers each `2` with a `2` carrying the same `eventId`, and the official client reconnects when the answer stays out: 5s timeout, then `PING_PONG` retries), `501` / `521` (1-1 / group push), `510` / `511` / `513..518` (pull queues, paginated via `more == 1`), `533` -> `570` (`GET_MSG`), `601..604` (control/typing/seen/VoIP).
 - Payload encryption (`encrypt`): `0` = plain JSON, `1` = AES-GCM-16 (`iv(16)|aad(16)|ct||tag(16)`), `2`/`3` = AES-GCM-16 + gzip/zlib inflate (after URL percent-decode + Base64 decode).
 
 ### 3.4 Multi-Host Failover (`ZaloDomains.swift`)
-- Routes per logical service (`chat`, `group`, `friend`, `profile`, `file`, `sticker`, `reaction`, `conversation`, `group_board`, `group_poll`, `group_cloud_message`, `alias`) across `SERVICE_MAP_V3` candidates; promotes winning host and fails over only on HTTP `404`/`5xx` or network errors (never on `ZaloSessionError`).
+- Routes per logical service (`chat`, `group`, `friend`, `profile`, `file`, `sticker`, `reaction`, `conversation`, `group_board`, `group_poll`, `group_cloud_message`, `alias`) across `SERVICE_MAP_V3` candidates; promotes the winning host. A GET fails over on HTTP `404`/`5xx` or network errors; a POST only on `404` or when no connection was made, because the first host may already have posted the message (never on `ZaloSessionError`).
+- The official client repeats a send only for `ERR_NO_NETWORK` and `ERR_CONNECTION_TIMED_OUT` (request not sent), never for `ERR_CONNECTION_TIMED_OUT_SENT` or an HTTP error (`_shouldRetry`); after an HTTP error the next request uses another host (`switchNextDomain`).
 
-### 3.5 On-Demand Native Call Helper (`CallBridge.swift`, `ZaloEngine+CallHook.swift`)
+### 3.5 Native Call Helper (`CallBridge.swift`, `ZaloEngine+CallHook.swift`)
 - VNG's signed `ZaloCall` (`ZaloHelper.app`) communicates over encrypted UNIX domain sockets (`AES-128-CBC` `$`-framed chunks).
-- Olaz launches `ZaloCall` **only** when placing or receiving a call and calls `reset()` to terminate it as soon as `callState` returns to `"free"`.
+- Olaz starts `ZaloCall` once the session is ready, like the official `launch_native_in_startup` (default 1), keeps it running between calls, and kills it on quit or account change: it does not exit when its sockets close.
+
+### 3.6 Folder messages (`olaz-media/src/folder_zip.rs`, `reduce/media.rs`)
+- The client zips the folder itself: no compression, the folder at the top, hidden files included, named `<folder>.zip`.
+- The message is the normal `asyncfile/msg` with `fType` 2 (a file is 1), `fileCount`, and `fdata` = `{type, cntImg, total, ver: 2, suffix: "[ZaloPC_Folder]"}` as a JSON string; `type` 2 is a photo album (over 50 photos, or over 80 %), else 1. E2EE chats carry the same fields inside the encrypted file params.
+- The size limit applies to the total raw size of the files. Shown as "[Thư mục] <name>" in the chat list, quotes and notifications.
+- macOS `zip` and `ditto` do not set the UTF-8 name flag, so Olaz writes the zip itself.
+
+### 3.7 Link card (`olaz-api/src/links.rs`, `olaz-core/src/links.rs`)
+- Read: `GET file /api/message/parselink {link, version: 1, imei}`. A card needs a thumbnail, or both a title and a description. E2EE chats use the same call, so Zalo's server sees the link.
+- Rules (`_checkInputLink`): exactly one link in the draft, at most 500 characters, not while quoting. While typing, the link counts once a space follows it; a pasted one counts at once. A message waits at most 2 s for its card, then goes as plain text.
+- Send: `POST group /api/group/sendlink`, `POST chat /api/message/link`, or endpoint `link` for 1-1 E2EE (ciphers in the order msg, href, src, title, desc, thumb, prmE2EE).
+
+### 3.8 Remove friend
+- `POST friend /api/friend/remove {fid, imei}`. The conversation stays and the person becomes a stranger.
+
+### 3.9 Group invite links
+- `zalo.me/g/…` and `zaloapp.com/g/…` open the group sheet (`GROUP_PREVIEW`): `GET /api/group/link/ginfo` (members from `admins` + `currentMems`, `type == 2` is a community; codes 227 / 228 = missing / expired link), then `/api/group/link/join` with `clientLang`. `/api/group/link/detail` is only for the link of one's own group.
+
+### 3.10 Delete for me, delete conversation
+- `ownerId` is my own uid for my messages, never the wire's `"0"`. In a 1-1 chat `destId` is my uid when the other person sent the message.
+- E2EE messages use `/api/e2ee/pc/message/delete` and `/api/e2ee/pc/group/deleteMsg`; deleting an E2EE 1-1 chat uses `/api/e2ee/pc/message/deleteconver`.
+- Deleting a conversation names its newest message the server knows in `conver` (`ownerId`, `cliMsgId`, `globalMsgId`); without one there is no call.
+- The official client queues a failed delete and sends it again; Olaz does not.
+
+### 3.11 Other calls matched to the official client (PR #95, read from 26.12.10)
+- GIF: `POST` with the params in the URL; in a 1-1 E2EE chat, encrypted to `/api/e2ee/pc/message/gif`. Auto-delete setting: also `POST` with the params in the URL.
+- Unread mark: rows `{id, cliMsgId, fromUid, ts}` to add (`"-1"` for the two ids when no message is named), `{id, ts}` to remove.
+- Reply: `qmsgCliId` is the quoted message's client id, the owner of my own message is my uid, and `qmsgType` / `qmsgAttach` / `qmsgTTL` describe a quoted photo, file or voice message.
+- `ttl` (self-delete time) goes with every kind of message, not only text.
+- "Báo xấu": a person goes to `/api/report/abuse-v2`, a group to `/api/social/profile/reportabuse`.
+
+### 3.12 App lock (`AppLock.swift`)
+- Local only, no server call. Official: `⌘L`, a 4-character code, PBKDF2-SHA256 with 210,000 rounds, locked at every start, no idle lock; six wrong tries block for 3 minutes, then 6, 9…
+- Olaz: 4 digits, kept in the Keychain; the block survives a restart (the official one does not). "Đăng xuất" on the lock screen is the way out of a forgotten code.
 
 ## 4. Sao lưu tin nhắn từ máy tính (PC → mobile backup)
 
