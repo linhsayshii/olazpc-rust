@@ -810,7 +810,7 @@ fn preview_label_for_message(msg: &ChatMessage) -> String {
 /// Resolves a person's display name matching `ZaloEngine.lookupPersonInfo(_:)?.name`,
 /// checking `IdentitySnapshot` (self, aliases, identity friends, conversations, cached profiles)
 /// and falling back to `state.contacts.friends`.
-fn lookup_person_name(state: &CoreState, uid: &str) -> Option<String> {
+pub(super) fn lookup_person_name(state: &CoreState, uid: &str) -> Option<String> {
     if let Some(found) = state.identity_snapshot().lookup_person(uid)
         && !found.name.is_empty()
     {

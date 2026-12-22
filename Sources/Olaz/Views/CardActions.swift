@@ -85,6 +85,19 @@ final class CardActionCenter {
         guard !uid.isEmpty else { return }
         profile = ProfileRequest(uid: uid, conversationId: conversationId, name: name, avatar: avatar)
     }
+
+    /// A group invite link shows the group sheet and returns true (official GROUP_PREVIEW); any other link is left alone.
+    func openInvite(_ url: URL?, in conversationId: String) -> Bool {
+        guard let url, GroupInviteLink.isInvite(url) else { return false }
+        groupInvite = GroupInviteRequest(url: url, conversationId: conversationId)
+        return true
+    }
+
+    /// Opens a clicked link: the group sheet for an invite, otherwise the browser (http/https only, through `WebLink`).
+    func openLink(_ url: URL?, in conversationId: String) {
+        if !openInvite(url, in: conversationId) { WebLink.open(url) }
+    }
+
     var reminder: ReminderRequest?
     var alias: AliasRequest?
     var groupInvite: GroupInviteRequest?
@@ -207,15 +220,8 @@ struct CardActions {
 
     func showProfile(_ request: ProfileRequest) { center?.profile = request }
 
-    /// Opens a link from a card: a group invite link shows the group sheet (official GROUP_PREVIEW), anything else goes to the browser
-    /// (http/https only, through `WebLink`).
-    func openLink(_ url: URL?) {
-        if let url = WebLink.sanitized(url), GroupInviteLink.isInvite(url), let center {
-            center.groupInvite = GroupInviteRequest(url: url, conversationId: conversationId)
-        } else {
-            WebLink.open(url)
-        }
-    }
+    func openLink(_ url: URL?) { (center ?? .shared).openLink(url, in: conversationId) }
+
     /// `reminderId` opens a reminder by its own id instead of this message's: the core uses an id it cannot match to a
     /// pinned reminder as the reminder id itself (`resolve_reminder_id`).
     func showReminder(openList: Bool = false, reminderId: String? = nil) {

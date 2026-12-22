@@ -4010,8 +4010,8 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let resp = api.fetch_group_link_detail(&url).await.ok();
-                        sink.send(Input::GroupInvitePreviewDone { op_id, url, resp });
+                        let result = api.fetch_group_info_by_link(&url).await;
+                        sink.send(Input::GroupInvitePreviewDone { op_id, url, result });
                         drop(guard);
                     });
                 }

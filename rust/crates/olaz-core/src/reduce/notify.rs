@@ -22,8 +22,9 @@ use crate::notify::{
     ContactProfileResult, FriendRequestPrepResult, IncomingBatchInFlight, MUTE_ERROR_TOAST_TEXT,
     MuteInFlight, MuteInfo, NotifAuthorization, NotifyBannerPayload, ReminderSnapshotData,
     ReminderWatchWaiter, RespondReminderResult, SubmitFriendRequestResult,
-    build_reminder_responders, extract_responder_buckets, map_join_group_outcome,
-    map_suggested_stickers, normalize_reminder_snapshot, parse_group_invite_preview,
+    build_reminder_responders, extract_responder_buckets, group_invite_preview_error,
+    map_join_group_outcome, map_suggested_stickers, normalize_reminder_snapshot,
+    parse_group_invite_preview,
 };
 use crate::reduce::ReduceOutput;
 use crate::state::CoreState;
@@ -710,18 +711,20 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
             }
         }
 
-        Input::GroupInvitePreviewDone { op_id, url, resp } => {
-            let preview = match resp {
-                Some(r) => {
+        Input::GroupInvitePreviewDone { op_id, url, result } => {
+            let preview = match result {
+                Ok(r) => {
                     let member_ids: HashSet<&str> = state
                         .contacts
                         .groups
                         .iter()
                         .map(|g| g.id.as_str())
                         .collect();
-                    parse_group_invite_preview(&r, &member_ids)
+                    parse_group_invite_preview(&r, &member_ids, &|uid| {
+                        super::pins::lookup_person_name(state, uid)
+                    })
                 }
-                None => crate::notify::GroupInvitePreviewResult::default(),
+                Err(err) => group_invite_preview_error(&err),
             };
             if !preview.group_id.is_empty() {
                 state

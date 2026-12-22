@@ -19,6 +19,17 @@ import Foundation
         #expect(!GroupInviteLink.isInvite(nil))
     }
 
+    /// A clicked invite opens the group sheet of its conversation; any other link is left to the browser.
+    @MainActor @Test func clickedInviteOpensTheGroupSheet() throws {
+        let center = CardActionCenter()
+        #expect(!center.openInvite(URL(string: "https://example.com/g/abc"), in: "u1"))
+        #expect(center.groupInvite == nil)
+        let invite = try #require(URL(string: "https://zalo.me/g/abc123"))
+        #expect(center.openInvite(invite, in: "u1"))
+        #expect(center.groupInvite?.url == invite)
+        #expect(center.groupInvite?.conversationId == "u1")
+    }
+
     @Test func sheetEffectsAreValidated() throws {
         func outcome(_ effect: String) throws -> CardActionOutcome { CardActionOutcome(json: try json(#"{"status":"effect","effect":\#(effect)}"#)) }
         #expect(try outcome(#"{"type":"groupInvite","url":"https://zalo.me/g/abc"}"#) == .present(.groupInvite(URL(string: "https://zalo.me/g/abc")!)))
