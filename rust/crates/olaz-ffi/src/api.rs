@@ -519,6 +519,7 @@ impl CoreApi {
         Ok(())
     }
 
+    // Plain (not E2EE) messages only: the engine probe's Cloud clean-up is its one caller.
     pub async fn delete_message_for_me(
         &self,
         conv_id: String,
@@ -528,7 +529,7 @@ impl CoreApi {
     ) -> Result<(), CoreError> {
         let api = Arc::clone(&self.api);
         run(async move {
-            api.delete_message_for_me(&conv_id, &msg_id, &cli_msg_id, &sender_id)
+            api.delete_message_for_me(&conv_id, &msg_id, &cli_msg_id, &sender_id, false)
                 .await
         })
         .await??;

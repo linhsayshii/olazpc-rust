@@ -1236,7 +1236,7 @@ pub struct SessionEffectRunner<T: Transport + 'static> {
     shared_store: SharedStoreSlot,
     host_tx: mpsc::UnboundedSender<HostJob>,
     store_tx: mpsc::UnboundedSender<StoreJob>,
-    host_dispatched: AtomicU64,
+    host_dispatched: Arc<AtomicU64>,
     store_dispatched: AtomicU64,
     active_tasks: Arc<Mutex<Vec<AbortHandle>>>,
     bootstrap_tasks: Arc<Mutex<Vec<AbortHandle>>>,
@@ -1345,7 +1345,7 @@ impl<T: Transport + 'static> SessionEffectRunner<T> {
             shared_store,
             host_tx,
             store_tx,
-            host_dispatched: AtomicU64::new(0),
+            host_dispatched: Arc::new(AtomicU64::new(0)),
             store_dispatched: AtomicU64::new(0),
             active_tasks,
             bootstrap_tasks,
@@ -3881,6 +3881,8 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 Effect::CommitDeleteBatch { items } => {
                     let client = Arc::clone(&self.client);
                     let store_tx = self.store_tx.clone();
+                    let host_tx = self.host_tx.clone();
+                    let host_dispatched = Arc::clone(&self.host_dispatched);
                     let sink_inner = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
@@ -3891,14 +3893,25 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                             } else {
                                 item.cli_msg_id.as_str()
                             };
-                            let _ = api
+                            let deleted = api
                                 .delete_message_for_me(
                                     &item.conv_id,
                                     &item.msg_id,
                                     resolved_cli,
                                     &item.sender_id,
+                                    item.message.as_ref().is_some_and(|m| m.is_e2ee),
                                 )
                                 .await;
+                            if let Err(err) = deleted {
+                                host_dispatched.fetch_add(1, Ordering::AcqRel);
+                                let _ = host_tx.send(HostJob::EngineLog {
+                                    message: format!(
+                                        "delete for me failed, other devices keep the message: {}",
+                                        err.display_without_url()
+                                    ),
+                                    _guard: sink_inner.track(),
+                                });
+                            }
                             let store_guard = sink_inner.track();
                             let _ = store_tx.send(StoreJob::Op {
                                 op: StoreOp::DeleteMessage {
@@ -4429,13 +4442,20 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     msg_id,
                     cli_msg_id,
                     sender_id,
+                    is_e2ee,
                 } => {
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
                         let error = api
-                            .delete_message_for_me(&conv_id, &msg_id, &cli_msg_id, &sender_id)
+                            .delete_message_for_me(
+                                &conv_id,
+                                &msg_id,
+                                &cli_msg_id,
+                                &sender_id,
+                                is_e2ee,
+                            )
                             .await
                             .err()
                             .map(|err| err.display_without_url());

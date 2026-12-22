@@ -1604,6 +1604,7 @@ pub enum Effect {
         msg_id: String,
         cli_msg_id: String,
         sender_id: String,
+        is_e2ee: bool,
     },
     /// Clears cached zCloud viewer key/enk credentials on `ResetCloud`.
     ClearCloudViewerKey,
