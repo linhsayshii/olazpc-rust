@@ -10,6 +10,7 @@ use olaz_core::conversations::{ConversationSummary, message_preview_label};
 use olaz_wire::{ChatMessage, Kind, Status};
 
 use super::bubble::{Bubble, Shape};
+use super::hug::Hug;
 use super::images::Images;
 use super::style::Look;
 use crate::model::{MessageRow, is_bubble};
@@ -22,7 +23,11 @@ pub struct Paint {
 }
 
 pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
-    gtk::Label::builder().label(text).css_classes(classes.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>()).xalign(0.0).build()
+    gtk::Label::builder()
+        .label(text)
+        .css_classes(classes.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>())
+        .xalign(0.0)
+        .build()
 }
 
 fn row(spacing: i32) -> gtk::Box {
@@ -63,7 +68,8 @@ fn clock(ms: i64) -> String {
 
 /// Whole days from the day of `ms` to today; negative for the future.
 fn days_ago(d: &glib::DateTime, now: &glib::DateTime) -> i64 {
-    let midnight = |t: &glib::DateTime| glib::DateTime::from_local(t.year(), t.month(), t.day_of_month(), 12, 0, 0.0).ok();
+    let midnight =
+        |t: &glib::DateTime| glib::DateTime::from_local(t.year(), t.month(), t.day_of_month(), 12, 0, 0.0).ok();
     match (midnight(d), midnight(now)) {
         (Some(a), Some(b)) => (b.to_unix() - a.to_unix() + 43_200).div_euclid(86_400),
         _ => 0,
@@ -230,7 +236,8 @@ pub fn tile(c: &ConversationSummary, paint: &Paint) -> gtk::Widget {
 /// shortcut: rich-text styles (bold, colours, lists) are shown as plain text.
 pub fn markup(m: &ChatMessage, link: &str) -> String {
     let mut out = String::with_capacity(m.text.len() + 32);
-    let mut mentions: Vec<(i64, i64)> = m.mentions.iter().map(|x| (x.pos, x.pos + x.len)).filter(|(a, b)| b > a).collect();
+    let mut mentions: Vec<(i64, i64)> =
+        m.mentions.iter().map(|x| (x.pos, x.pos + x.len)).filter(|(a, b)| b > a).collect();
     mentions.sort_unstable();
     let (mut at, mut next, mut open_until) = (0_i64, mentions.into_iter().peekable(), None);
     let mut rest = m.text.as_str();
@@ -250,7 +257,9 @@ pub fn markup(m: &ChatMessage, link: &str) -> String {
                 let len = rest.find(char::is_whitespace).unwrap_or(rest.len());
                 let url = rest[..len].trim_end_matches(['.', ',', ')', '!', '?', ';', ':']);
                 let safe = glib::markup_escape_text(url);
-                out.push_str(&format!("<a href=\"{safe}\"><span foreground=\"{link}\" underline=\"single\">{safe}</span></a>"));
+                out.push_str(&format!(
+                    "<a href=\"{safe}\"><span foreground=\"{link}\" underline=\"single\">{safe}</span></a>"
+                ));
                 at += i64::try_from(url.encode_utf16().count()).unwrap_or(0);
                 rest = &rest[url.len()..];
                 continue;
@@ -277,6 +286,9 @@ fn text_label(m: &ChatMessage, paint: &Paint) -> gtk::Label {
         .xalign(0.0)
         .selectable(true)
         .build();
+    // Without a floor GTK lays the text out one letter per line to find the smallest width, ten times the cost of all
+    // the rest of a row. Half the letters, so a short text gets no wider.
+    view.set_width_chars(i32::try_from(m.text.chars().count() / 2).map_or(16, |n| n.min(16)));
     // A label that can be selected takes the keyboard focus on click and would steal it from the composer's Tab order.
     view.set_focusable(false);
     view
@@ -287,7 +299,8 @@ pub fn size_text(bytes: i64) -> String {
 }
 
 fn picture(url: &str, width: i64, height: i64, limit: i32, paint: &Paint) -> gtk::Widget {
-    let (w, h) = (f64::from(i32::try_from(width).unwrap_or(0)).max(1.0), f64::from(i32::try_from(height).unwrap_or(0)).max(1.0));
+    let (w, h) =
+        (f64::from(i32::try_from(width).unwrap_or(0)).max(1.0), f64::from(i32::try_from(height).unwrap_or(0)).max(1.0));
     let (w, h) = if width > 0 && height > 0 { (w, h) } else { (4.0, 3.0) };
     let scale = (f64::from(limit) / w).min(f64::from(limit) / h);
     let view = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
@@ -417,7 +430,9 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
 pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     let m = &r.message;
     let out = column(0);
-    if r.new_day && let Ok(now) = glib::DateTime::now_local() {
+    if r.new_day
+        && let Ok(now) = glib::DateTime::now_local()
+    {
         let day = label(&format!("{}  {}", day_title(m.date_ms, &now), clock(m.date_ms)), &["day"]);
         day.set_halign(gtk::Align::Center);
         day.set_margin_top(14);
@@ -429,10 +444,9 @@ pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
         notice.set_wrap(true);
         notice.set_max_width_chars(60);
         notice.set_justify(gtk::Justification::Center);
-        notice.set_halign(gtk::Align::Center);
         notice.set_margin_top(6);
         notice.set_margin_bottom(6);
-        out.append(&notice);
+        out.append(&Hug::new(&notice, 0.5));
         return out.upcast();
     }
 
@@ -441,10 +455,8 @@ pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     line.set_margin_start(14);
     line.set_margin_end(14);
     if m.is_mine {
-        line.set_halign(gtk::Align::End);
         line.set_margin_start(100);
     } else {
-        line.set_halign(gtk::Align::Start);
         line.set_margin_end(100);
         if r.is_group {
             if r.last {
@@ -462,15 +474,14 @@ pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
         }
     }
     let stack = column(2);
-    let side = if m.is_mine { gtk::Align::End } else { gtk::Align::Start };
+    let (side, at) = if m.is_mine { (gtk::Align::End, 1.0) } else { (gtk::Align::Start, 0.0) };
     if r.is_group && !m.is_mine && r.first {
         let sender = label(&m.sender_name, &["sender", "dim"]);
         sender.set_margin_start(17);
         stack.append(&sender);
     }
     let body = body(r, paint);
-    body.set_halign(side);
-    stack.append(&body);
+    stack.append(&Hug::new(&body, at));
     if !m.reactions.is_empty() {
         let chips = row(4);
         chips.set_halign(side);
@@ -495,8 +506,8 @@ pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
         }
         stack.append(&status);
     }
-    line.append(&stack);
-    out.append(&line);
+    line.append(&Hug::new(&stack, at));
+    out.append(&Hug::new(&line, at));
     out.upcast()
 }
 
@@ -518,7 +529,13 @@ mod tests {
         m.text = "xem https://x.example/?a=1&b=\"2\". nhé".into();
         let out = markup(&m, "#00f");
         assert!(out.contains("<a href=\"https://x.example/?a=1&amp;b=&quot;2&quot;\">"), "{out}");
-        assert!(gtk::pango::parse_markup(&out.replace("<a ", "<span ").replace("href=", "font_features=").replace("</a>", "</span>"), '\0').is_ok());
+        assert!(
+            gtk::pango::parse_markup(
+                &out.replace("<a ", "<span ").replace("href=", "font_features=").replace("</a>", "</span>"),
+                '\0'
+            )
+            .is_ok()
+        );
     }
 
     /// Offsets are UTF-16: the emoji counts two.

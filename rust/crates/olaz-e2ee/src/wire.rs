@@ -39,7 +39,10 @@ pub fn uid(v: Option<&Value>) -> String {
 /// The answer's `data` and `data.data`; each falls back to the level above.
 fn layers(answer: &JsonObject) -> (Option<&JsonObject>, Option<&JsonObject>) {
     let outer = answer.get("data").and_then(Value::as_object);
-    let inner = outer.and_then(|d| d.get("data")).and_then(Value::as_object).or(outer);
+    let inner = outer
+        .and_then(|d| d.get("data"))
+        .and_then(Value::as_object)
+        .or(outer);
     (outer, inner)
 }
 
@@ -80,22 +83,39 @@ pub struct PeerList {
 pub fn parse_peer_list(answer: &JsonObject, me: &str) -> PeerList {
     let (outer, inner) = layers(answer);
     let page = inner.unwrap_or(answer);
-    let rows = [Some(page), outer, Some(answer)].into_iter().flatten().find_map(|d| d.get("threads"));
+    let rows = [Some(page), outer, Some(answer)]
+        .into_iter()
+        .flatten()
+        .find_map(|d| d.get("threads"));
     let mut out = PeerList::default();
     for row in rows.and_then(Value::as_array).into_iter().flatten() {
         let fields = row.as_object();
         let id = match fields {
-            Some(r) => uid(r.get("uid").or_else(|| r.get("userId")).or_else(|| r.get("id"))),
+            Some(r) => uid(r
+                .get("uid")
+                .or_else(|| r.get("userId"))
+                .or_else(|| r.get("id"))),
             None => uid(Some(row)),
         };
         if !is_peer(&id, me) {
             continue;
         }
         let mut devices = Devices::new();
-        for d in fields.and_then(|r| r.get("devices")).and_then(Value::as_array).into_iter().flatten() {
-            let device = int64(d.get("di").or_else(|| d.get("deviceId"))).and_then(|n| u32::try_from(n).ok());
+        for d in fields
+            .and_then(|r| r.get("devices"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let device = int64(d.get("di").or_else(|| d.get("deviceId")))
+                .and_then(|n| u32::try_from(n).ok());
             let Some(device) = device else { continue };
-            let key = int64(d.get("iid").or_else(|| d.get("sessionKey")).or_else(|| d.get("keyId"))).unwrap_or(0);
+            let key = int64(
+                d.get("iid")
+                    .or_else(|| d.get("sessionKey"))
+                    .or_else(|| d.get("keyId")),
+            )
+            .unwrap_or(0);
             remember_device(&mut devices, device, key);
         }
         if !devices.is_empty() {
@@ -105,7 +125,10 @@ pub fn parse_peer_list(answer: &JsonObject, me: &str) -> PeerList {
     }
     let more = page.get("hasMore").or_else(|| page.get("more"));
     if int64(more) == Some(1) || more == Some(&Value::Bool(true)) {
-        let next = page.get("nextReqIid").or_else(|| page.get("reqIid")).or_else(|| page.get("lastIid"));
+        let next = page
+            .get("nextReqIid")
+            .or_else(|| page.get("reqIid"))
+            .or_else(|| page.get("lastIid"));
         out.next = int64(next);
     }
     out
@@ -123,13 +146,18 @@ pub fn get_bundle_body(peer: &str, me: Option<&str>, reinit: bool) -> JsonObject
     if let Some(me) = me.filter(|me| !me.is_empty() && *me != peer) {
         uids.push(json!({"uid": me, "deviceId": -1}));
     }
-    object(json!({"uids": uids, "isReInit": i32::from(reinit), "msgInfoNoti": 0, "isAutoUpgrade": 0}))
+    object(
+        json!({"uids": uids, "isReInit": i32::from(reinit), "msgInfoNoti": 0, "isAutoUpgrade": 0}),
+    )
 }
 
 /// GET_BUNDLE (541): `(uid, one bundle per device)`.
 pub fn parse_bundles(answer: &JsonObject) -> Vec<(String, Vec<Value>)> {
     let (outer, inner) = layers(answer);
-    let rows = [inner, outer, Some(answer)].into_iter().flatten().find_map(|d| d.get("keys").and_then(Value::as_array));
+    let rows = [inner, outer, Some(answer)]
+        .into_iter()
+        .flatten()
+        .find_map(|d| d.get("keys").and_then(Value::as_array));
     rows.into_iter()
         .flatten()
         .filter_map(|entry| {
@@ -155,7 +183,13 @@ pub fn bundle_registration(bundle: &Value) -> i64 {
 
 /// Official `sendAckSession`: on success the entry carries `data`, the encrypted `{"subDevice":[…]}` the initiator
 /// decrypts to finish the session (until then it keeps sending PreKey messages); on failure `iid`, our registration id.
-pub fn ack_session_body(to: &str, device: u32, ts: i64, cipher: Option<&str>, registration_id: u32) -> JsonObject {
+pub fn ack_session_body(
+    to: &str,
+    device: u32,
+    ts: i64,
+    cipher: Option<&str>,
+    registration_id: u32,
+) -> JsonObject {
     let mut entry = json!({"deviceId": device, "ts": ts});
     match cipher {
         Some(c) => entry["data"] = Value::from(c),
@@ -185,7 +219,10 @@ pub struct InitSession {
 }
 
 pub fn parse_init_sessions(payload: &JsonObject) -> Vec<InitSession> {
-    let node = payload.get("data").and_then(Value::as_object).unwrap_or(payload);
+    let node = payload
+        .get("data")
+        .and_then(Value::as_object)
+        .unwrap_or(payload);
     let rows: Vec<&JsonObject> = match node.get("eesession").and_then(Value::as_array) {
         Some(list) => list.iter().filter_map(Value::as_object).collect(),
         None if node.contains_key("sessionData") => vec![node],
@@ -195,13 +232,17 @@ pub fn parse_init_sessions(payload: &JsonObject) -> Vec<InitSession> {
         .map(|item| {
             let parsed = match item.get("sessionData") {
                 Some(Value::Object(d)) => Some(d.clone()),
-                Some(Value::String(s)) => olaz_json::parse_any(s.as_bytes()).map(object).filter(|d| !d.is_empty()),
+                Some(Value::String(s)) => olaz_json::parse_any(s.as_bytes())
+                    .map(object)
+                    .filter(|d| !d.is_empty()),
                 _ => None,
             };
             let d = parsed.as_ref().unwrap_or(item);
             InitSession {
                 from: uid(d.get("uidFrom")),
-                device: int64(d.get("deviceId")).and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+                device: int64(d.get("deviceId"))
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(0),
                 cipher: string(d.get("data")),
                 msg_id: string(item.get("msgId").or_else(|| d.get("msgId"))),
                 ts: int64(d.get("reqServerTs").or_else(|| d.get("ts"))),
@@ -212,9 +253,16 @@ pub fn parse_init_sessions(payload: &JsonObject) -> Vec<InitSession> {
 
 /// The reports of a deliver frame (official `handleAckMessage`).
 pub fn deliver_reports(payload: &JsonObject) -> Vec<JsonObject> {
-    let node = payload.get("data").and_then(Value::as_object).unwrap_or(payload);
+    let node = payload
+        .get("data")
+        .and_then(Value::as_object)
+        .unwrap_or(payload);
     let rows = node.get("delivereds").and_then(Value::as_array);
-    rows.into_iter().flatten().filter_map(Value::as_object).cloned().collect()
+    rows.into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .cloned()
+        .collect()
 }
 
 pub fn report_failed(report: &JsonObject) -> bool {
@@ -224,7 +272,14 @@ pub fn report_failed(report: &JsonObject) -> bool {
 /// Shape only: device, error codes and retry count, never ids or uids.
 pub fn report_summary(report: &JsonObject) -> String {
     let n = |key: &str| int64(report.get(key)).map_or_else(|| "-".to_owned(), |v| v.to_string());
-    format!("dev={} err={} errC={} retry={} fromDI={}", n("deviceId"), n("err"), n("errC"), n("retry"), n("fromDI"))
+    format!(
+        "dev={} err={} errC={} retry={} fromDI={}",
+        n("deviceId"),
+        n("err"),
+        n("errC"),
+        n("retry"),
+        n("fromDI")
+    )
 }
 
 /// A message one device could not open, to encrypt again for that device alone.
@@ -246,10 +301,19 @@ pub fn resend_request(report: &JsonObject) -> Option<Resend> {
     if int64(report.get("fromDI")).is_some_and(|d| d != i64::from(PC_DEVICE)) {
         return None;
     }
-    let delivered = report.get("deliveredUids").and_then(Value::as_array).and_then(|a| a.first());
-    let peer = Some(uid(delivered)).filter(|p| !p.is_empty()).unwrap_or_else(|| uid(report.get("threadId")));
+    let delivered = report
+        .get("deliveredUids")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first());
+    let peer = Some(uid(delivered))
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| uid(report.get("threadId")));
     let client_id = string(report.get("cliMsgId"));
     let device = int64(report.get("deviceId")).and_then(|n| u32::try_from(n).ok())?;
-    (!peer.is_empty() && !client_id.is_empty())
-        .then(|| Resend { peer, device, client_id, msg_id: string(report.get("msgId")) })
+    (!peer.is_empty() && !client_id.is_empty()).then(|| Resend {
+        peer,
+        device,
+        client_id,
+        msg_id: string(report.get("msgId")),
+    })
 }

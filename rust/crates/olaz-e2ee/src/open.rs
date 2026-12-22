@@ -8,7 +8,9 @@ use serde_json::{Map, Value};
 use crate::wire::{JsonObject, uid};
 
 /// First four base64 characters of `[type 1..3][0x33][protobuf tag]`.
-const PREFIXES: [&str; 10] = ["AzM", "AjM", "ATMI", "ATMK", "ATMQ", "ATMS", "ATMY", "ATMi", "ATMo", "ATMw"];
+const PREFIXES: [&str; 10] = [
+    "AzM", "AjM", "ATMI", "ATMK", "ATMQ", "ATMS", "ATMY", "ATMi", "ATMo", "ATMw",
+];
 
 /// A cheap look for something that may be a cipher, so ordinary messages never wait for the Signal store.
 pub fn may_hold_cipher(node: &Value) -> bool {
@@ -21,12 +23,19 @@ pub fn may_hold_cipher(node: &Value) -> bool {
 }
 
 pub fn is_message(m: &JsonObject) -> bool {
-    m.contains_key("content") && ["msgId", "cliMsgId", "msgType"].iter().any(|k| m.contains_key(*k))
+    m.contains_key("content")
+        && ["msgId", "cliMsgId", "msgType"]
+            .iter()
+            .any(|k| m.contains_key(*k))
 }
 
 /// Devices to try: the one the message names, then phone (0), PC (2), web (1).
 pub fn candidate_devices(preferred: Option<i64>) -> Vec<u32> {
-    let mut list: Vec<u32> = preferred.and_then(|p| u32::try_from(p).ok()).filter(|p| *p <= 3).into_iter().collect();
+    let mut list: Vec<u32> = preferred
+        .and_then(|p| u32::try_from(p).ok())
+        .filter(|p| *p <= 3)
+        .into_iter()
+        .collect();
     for d in [0, 2, 1] {
         if !list.contains(&d) {
             list.push(d);
@@ -49,15 +58,18 @@ pub struct Opened {
     pub quote_owner: Option<String>,
 }
 
+/// `(sender uid, preferred device, cipher)` -> plaintext.
+pub type Open<'a> = dyn FnMut(&str, Option<i64>, &str) -> Option<Vec<u8>> + 'a;
+
 /// Replaces every cipher `open(sender, preferred device, cipher)` can read. What it cannot read stays as it came, and
 /// the wire parser shows it locked.
-pub fn open_message(
-    raw: JsonObject,
-    me: &str,
-    open: &mut dyn FnMut(&str, Option<i64>, &str) -> Option<Vec<u8>>,
-) -> Opened {
+pub fn open_message(raw: JsonObject, me: &str, open: &mut Open<'_>) -> Opened {
     let from = uid(raw.get("uidFrom").or_else(|| raw.get("fromUid")));
-    let sender = if from.is_empty() || from == "0" { me.to_owned() } else { from };
+    let sender = if from.is_empty() || from == "0" {
+        me.to_owned()
+    } else {
+        from
+    };
     let device = int64(raw.get("paramsExt").and_then(|p| p.get("platformType")));
     let mut bytes = |cipher: &str| open(&sender, device, cipher);
     let mut text = |cipher: &str| bytes(cipher).map(|b| String::from_utf8_lossy(&b).into_owned());
@@ -114,7 +126,14 @@ pub fn open_message(
             }
             for key in ["params", "title", "description", "type"] {
                 if let Some(plain) = cipher_in(&string(content.get(key))).and_then(|c| text(&c)) {
-                    content.insert(key.to_owned(), if plain == "null" { "".into() } else { plain.into() });
+                    content.insert(
+                        key.to_owned(),
+                        if plain == "null" {
+                            "".into()
+                        } else {
+                            plain.into()
+                        },
+                    );
                     opened = true;
                 }
             }
@@ -124,16 +143,28 @@ pub fn open_message(
     if opened {
         message.insert("isE2EE".to_owned(), true.into());
     }
-    Opened { message, quote_owner }
+    Opened {
+        message,
+        quote_owner,
+    }
 }
 
-fn open_sticker(content: &mut Map<String, Value>, open: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> bool {
+fn open_sticker(
+    content: &mut Map<String, Value>,
+    open: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+) -> bool {
     let mut number = |content: &Map<String, Value>, key: &str| {
         let value = string(content.get(key));
-        let bytes = if is_signal_ciphertext(&value) { open(&value)? } else { return None };
+        let bytes = if is_signal_ciphertext(&value) {
+            open(&value)?
+        } else {
+            return None;
+        };
         Some(u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?))
     };
-    let Some(id) = number(content, "id") else { return false };
+    let Some(id) = number(content, "id") else {
+        return false;
+    };
     content.insert("id".to_owned(), id.into());
     content.insert("stickerId".to_owned(), id.into());
     if let Some(category) = number(content, "catId") {
@@ -149,7 +180,9 @@ fn open_sticker(content: &mut Map<String, Value>, open: &mut dyn FnMut(&str) -> 
 /// A media link carries its file key as an encrypted `e2esession` query item.
 fn open_session_url(url: &str, open: &mut dyn FnMut(&str) -> Option<String>) -> Option<String> {
     let (head, query) = url.split_once('?')?;
-    let (query, fragment) = query.split_once('#').map_or((query, None), |(q, f)| (q, Some(f)));
+    let (query, fragment) = query
+        .split_once('#')
+        .map_or((query, None), |(q, f)| (q, Some(f)));
     let mut items: Vec<String> = query.split('&').map(str::to_owned).collect();
     let item = items.iter_mut().find(|i| i.starts_with("e2esession="))?;
     let cipher = removing_percent_encoding(item.strip_prefix("e2esession=")?)?;
@@ -157,7 +190,11 @@ fn open_session_url(url: &str, open: &mut dyn FnMut(&str) -> Option<String>) -> 
         return None;
     }
     // Only what would end or split the item is escaped, as `URLComponents` does.
-    let key = open(&cipher)?.replace('%', "%25").replace('&', "%26").replace('=', "%3D").replace('#', "%23");
+    let key = open(&cipher)?
+        .replace('%', "%25")
+        .replace('&', "%26")
+        .replace('=', "%3D")
+        .replace('#', "%23");
     *item = format!("e2esession={key}");
     let fragment = fragment.map(|f| format!("#{f}")).unwrap_or_default();
     Some(format!("{head}?{}{fragment}", items.join("&")))

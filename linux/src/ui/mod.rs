@@ -1,6 +1,7 @@
 //! The window: sidebar, conversation list, chat, and the login page.
 
 mod bubble;
+mod hug;
 mod images;
 mod rows;
 mod style;
@@ -195,8 +196,18 @@ impl Ui {
             nav.append(&nav_section("Danh bạ"));
         }
         nav.append(&nav_soon(nav_row(look, "avatar-default-symbolic", "Bạn bè", None)));
-        nav.append(&nav_soon(nav_row(look, "system-users-symbolic", if look.has_rail() { "Nhóm" } else { "Nhóm và cộng đồng" }, None)));
-        nav.append(&nav_soon(nav_row(look, "contact-new-symbolic", if look.has_rail() { "Lời mời" } else { "Lời mời kết bạn" }, None)));
+        nav.append(&nav_soon(nav_row(
+            look,
+            "system-users-symbolic",
+            if look.has_rail() { "Nhóm" } else { "Nhóm và cộng đồng" },
+            None,
+        )));
+        nav.append(&nav_soon(nav_row(
+            look,
+            "contact-new-symbolic",
+            if look.has_rail() { "Lời mời" } else { "Lời mời kết bạn" },
+            None,
+        )));
         let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 0);
         sidebar.add_css_class("sidebar-pane");
         sidebar.set_size_request(if look.has_rail() { 76 } else { 212 }, -1);
@@ -204,14 +215,18 @@ impl Ui {
         top.append(&gtk::WindowControls::new(gtk::PackType::Start));
         top.set_size_request(-1, if look.has_rail() { 10 } else { 46 });
         sidebar.append(&gtk::WindowHandle::builder().child(&top).build());
-        sidebar.append(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&nav).vexpand(true).build());
+        sidebar.append(
+            &gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&nav).vexpand(true).build(),
+        );
         let account = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         account.add_css_class("account");
         sidebar.append(&account);
 
         // Conversation list
-        let list_title = gtk::Label::builder().label("Tin nhắn").css_classes(["column-title"]).xalign(0.0).hexpand(true).build();
-        let search = gtk::SearchEntry::builder().placeholder_text("Tìm kiếm").css_classes(["search"]).hexpand(true).build();
+        let list_title =
+            gtk::Label::builder().label("Tin nhắn").css_classes(["column-title"]).xalign(0.0).hexpand(true).build();
+        let search =
+            gtk::SearchEntry::builder().placeholder_text("Tìm kiếm").css_classes(["search"]).hexpand(true).build();
         let tiles = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .min_children_per_line(4)
@@ -222,8 +237,10 @@ impl Ui {
             .margin_bottom(4)
             .build();
         let conversations = gio::ListStore::new::<glib::BoxedAnyObject>();
-        let selection = gtk::SingleSelection::builder().model(&conversations).autoselect(false).can_unselect(true).build();
-        let conversation_view = gtk::ListView::builder().model(&selection).css_classes(["conversations"]).vexpand(true).build();
+        let selection =
+            gtk::SingleSelection::builder().model(&conversations).autoselect(false).can_unselect(true).build();
+        let conversation_view =
+            gtk::ListView::builder().model(&selection).css_classes(["conversations"]).vexpand(true).build();
         conversation_view.update_property(&[gtk::accessible::Property::Label("Cuộc trò chuyện")]);
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list.add_css_class("list-pane");
@@ -237,11 +254,22 @@ impl Ui {
             title_row.set_size_request(-1, 46);
         }
         list.append(&gtk::WindowHandle::builder().child(&title_row).build());
-        let search_row = gtk::Box::builder().margin_start(12).margin_end(12).margin_top(if look.has_rail() { 9 } else { 0 }).margin_bottom(9).build();
+        let search_row = gtk::Box::builder()
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(if look.has_rail() { 9 } else { 0 })
+            .margin_bottom(9)
+            .build();
         search_row.append(&search);
         list.append(&search_row);
         list.append(&tiles);
-        list.append(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&conversation_view).vexpand(true).build());
+        list.append(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .child(&conversation_view)
+                .vexpand(true)
+                .build(),
+        );
 
         // Chat
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -384,7 +412,8 @@ impl Ui {
         }));
 
         conversation_view.set_factory(Some(&self.factory(|ui, row: &ConversationRow| {
-            let extra = rows::ConversationExtrasOfRow { pinned: row.pinned, muted: row.muted, typing: row.typing.clone() };
+            let extra =
+                rows::ConversationExtrasOfRow { pinned: row.pinned, muted: row.muted, typing: row.typing.clone() };
             rows::conversation(&row.conversation, &extra, &ui.paint())
         })));
         self.message_view.set_factory(Some(&self.factory(|ui, row: &MessageRow| rows::message(row, &ui.paint()))));
@@ -574,7 +603,8 @@ impl Ui {
         let query = self.search.text();
         let searching = !query.trim().is_empty();
         let mailbox = self.mailbox.get();
-        let title = if searching { "Tìm kiếm" } else { NAV.iter().find(|n| n.2 == Some(mailbox)).map_or("", |n| n.1) };
+        let title =
+            if searching { "Tìm kiếm" } else { NAV.iter().find(|n| n.2 == Some(mailbox)).map_or("", |n| n.1) };
         self.list_title.set_label(title);
 
         let muted = |id: &str| model.is_muted(id, crate::now_ms());
@@ -605,7 +635,8 @@ impl Ui {
             self.tiles.append(&child);
         }
         splice(&self.conversations, &mut self.shown_conversations.borrow_mut(), rows);
-        let position = selected.and_then(|id| self.shown_conversations.borrow().iter().position(|r| r.conversation.id == id));
+        let position =
+            selected.and_then(|id| self.shown_conversations.borrow().iter().position(|r| r.conversation.id == id));
         self.selection.set_selected(position.and_then(|p| u32::try_from(p).ok()).unwrap_or(gtk::INVALID_LIST_POSITION));
         self.syncing.set(false);
     }
@@ -620,7 +651,11 @@ impl Ui {
         self.shown_messages.borrow_mut().clear();
         self.composer.buffer().set_text("");
         if let Some(engine) = &self.engine {
-            engine.core.send(Command::OpenConversation { id: id.to_owned(), preloaded: Vec::new(), skip_local_read: false });
+            engine.core.send(Command::OpenConversation {
+                id: id.to_owned(),
+                preloaded: Vec::new(),
+                skip_local_read: false,
+            });
         }
         self.refresh_list();
         self.refresh_chat();
@@ -679,7 +714,11 @@ impl Ui {
             self.header.remove(&child);
         }
         self.header.append(&rows::avatar(c.avatar.as_deref(), &c.name, 32, &self.images));
-        let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).hexpand(true).build();
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .build();
         let title = rows::label(&c.name, &["title"]);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         text.append(&title);
@@ -748,9 +787,14 @@ impl Ui {
             let bar = ui.message_scroll.vadjustment();
             let times = RefCell::new(Vec::<i64>::new());
             ui.message_view.add_tick_callback(move |_, clock| {
+                // Not laid out yet.
+                if times.borrow().is_empty() && bar.value() == 0.0 {
+                    return glib::ControlFlow::Continue;
+                }
                 times.borrow_mut().push(clock.frame_time());
                 bar.set_value((bar.value() - 240.0).max(0.0));
-                if bar.value() > 0.0 && times.borrow().len() < 900 {
+                let ran = times.borrow().last().zip(times.borrow().first()).map_or(0, |(b, a)| b - a);
+                if bar.value() > 0.0 && ran < 10_000_000 {
                     return glib::ControlFlow::Continue;
                 }
                 let stamps = times.borrow();
@@ -837,7 +881,10 @@ fn composer_row(look: Look, composer: &gtk::TextView, placeholder: &gtk::Label, 
     let sticker = pending(icon_button("face-smile-symbolic", "Gửi Sticker"));
     sticker.set_valign(gtk::Align::End);
     let out = gtk::Box::builder().css_classes(["composer"]).spacing(8).build();
-    let plus = pending(icon_button(if look == Look::Telegram { "mail-attachment-symbolic" } else { "list-add-symbolic" }, "Đính kèm"));
+    let plus = pending(icon_button(
+        if look == Look::Telegram { "mail-attachment-symbolic" } else { "list-add-symbolic" },
+        "Đính kèm",
+    ));
     plus.add_css_class("round");
     plus.set_valign(gtk::Align::End);
     out.append(&plus);
@@ -867,7 +914,14 @@ impl Login {
         icon.set_paintable(demo::picture("icon").as_ref());
         icon.set_size_request(84, 84);
         icon.set_can_shrink(true);
-        let icon_box = gtk::ScrolledWindow::builder().child(&icon).min_content_height(84).max_content_height(84).halign(gtk::Align::Center).min_content_width(84).max_content_width(84).build();
+        let icon_box = gtk::ScrolledWindow::builder()
+            .child(&icon)
+            .min_content_height(84)
+            .max_content_height(84)
+            .halign(gtk::Align::Center)
+            .min_content_width(84)
+            .max_content_width(84)
+            .build();
         icon_box.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Never);
         let title = gtk::Label::builder().css_classes(["title-2"]).build();
         let text = gtk::Label::builder()
@@ -876,7 +930,12 @@ impl Login {
             .max_width_chars(44)
             .justify(gtk::Justification::Center)
             .build();
-        let qr = gtk::Picture::builder().css_classes(["qr"]).halign(gtk::Align::Center).can_shrink(false).visible(false).build();
+        let qr = gtk::Picture::builder()
+            .css_classes(["qr"])
+            .halign(gtk::Align::Center)
+            .can_shrink(false)
+            .visible(false)
+            .build();
         qr.set_alternative_text(Some("Mã QR đăng nhập"));
         let spinner = gtk::Spinner::builder().spinning(true).height_request(32).build();
         let button = gtk::Button::builder().css_classes(["pill"]).halign(gtk::Align::Center).visible(false).build();
@@ -911,7 +970,9 @@ impl Login {
                 LoginStep::Failed(reason) => {
                     text = match reason {
                         olaz_core::state::FailReason::Text(t) => t.clone(),
-                        olaz_core::state::FailReason::Core(_) => "Không kết nối được tới Zalo. Kiểm tra mạng rồi thử lại.".to_owned(),
+                        olaz_core::state::FailReason::Core(_) => {
+                            "Không kết nối được tới Zalo. Kiểm tra mạng rồi thử lại.".to_owned()
+                        }
                     };
                     button = Some("Thử lại");
                 }
@@ -950,6 +1011,7 @@ fn qr_texture(payload: &str) -> Option<gdk::Texture> {
         }
     }
     let width = i32::try_from(side).ok()?;
-    let texture = gdk::MemoryTexture::new(width, width, gdk::MemoryFormat::R8g8b8, &glib::Bytes::from_owned(pixels), side * 3);
+    let texture =
+        gdk::MemoryTexture::new(width, width, gdk::MemoryFormat::R8g8b8, &glib::Bytes::from_owned(pixels), side * 3);
     Some(texture.upcast())
 }

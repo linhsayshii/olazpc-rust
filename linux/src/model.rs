@@ -161,7 +161,11 @@ impl Model {
     pub fn typing_text(&self, c: &ConversationSummary) -> Option<String> {
         let who = self.typing.get(&c.id)?;
         let device = if who.on_pc { " trên máy tính" } else { "" };
-        Some(if c.is_group { format!("{} đang soạn tin{device}", who.name) } else { format!("Đang soạn tin{device}") })
+        Some(if c.is_group {
+            format!("{} đang soạn tin{device}", who.name)
+        } else {
+            format!("Đang soạn tin{device}")
+        })
     }
 
     /// `day_of` maps a time in ms to its local day; injected so the rule is testable.

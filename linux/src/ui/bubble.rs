@@ -3,8 +3,8 @@
 
 use std::cell::{Cell, RefCell};
 
-use gtk::subclass::prelude::*;
-use gtk::{gdk, glib, graphene, gsk, prelude::*};
+use adw::{prelude::*, subclass::prelude::*};
+use gtk::{gdk, glib, graphene, gsk};
 
 /// Room kept on the sender's side for the tail, which overhangs the bubble.
 pub const OVERHANG: f32 = 5.0;
@@ -33,11 +33,11 @@ mod imp {
     impl ObjectSubclass for Bubble {
         const NAME: &'static str = "OlazBubble";
         type Type = super::Bubble;
-        type ParentType = gtk::Box;
+        type ParentType = adw::Bin;
     }
 
     impl ObjectImpl for Bubble {}
-    impl BoxImpl for Bubble {}
+    impl BinImpl for Bubble {}
 
     impl WidgetImpl for Bubble {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
@@ -92,8 +92,8 @@ mod imp {
 
 glib::wrapper! {
     pub struct Bubble(ObjectSubclass<imp::Bubble>)
-        @extends gtk::Box, gtk::Widget,
-        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
+        @extends adw::Bin, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 impl Bubble {
@@ -103,8 +103,7 @@ impl Bubble {
         let bubble: Self = glib::Object::new();
         content.add_css_class("bubble");
         content.add_css_class(if shape.mine { "mine" } else { "theirs" });
-        content.set_hexpand(true);
-        bubble.append(content);
+        bubble.set_child(Some(content));
         bubble.imp().shape.set(shape);
         bubble.imp().fill.replace(fill);
         bubble

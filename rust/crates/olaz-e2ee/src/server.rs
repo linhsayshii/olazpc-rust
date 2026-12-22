@@ -47,7 +47,9 @@ impl<T: Transport + 'static> Server for LiveServer<T> {
     }
 
     async fn request(&self, cmd: u16, body: JsonObject, seconds: u64) -> Option<JsonObject> {
-        self.ws.send_request(cmd, 0, 1, None, body, Duration::from_secs(seconds)).await
+        self.ws
+            .send_request(cmd, 0, 1, None, body, Duration::from_secs(seconds))
+            .await
     }
 
     async fn send(
@@ -60,17 +62,27 @@ impl<T: Transport + 'static> Server for LiveServer<T> {
         msg_type: Option<i64>,
     ) -> Result<SendMessageResult, String> {
         self.api
-            .send_e2ee_message(endpoint, peer, false, client_id, &entries, dest_type, msg_type)
+            .send_e2ee_message(
+                endpoint, peer, false, client_id, &entries, dest_type, msg_type,
+            )
             .await
             .map_err(|e| e.display_without_url())
     }
 
     async fn global_id(&self, uid: &str) -> Option<String> {
-        self.api.encrypt_global_ids(&[uid.to_owned()]).await.ok()?.remove(uid)
+        self.api
+            .encrypt_global_ids(&[uid.to_owned()])
+            .await
+            .ok()?
+            .remove(uid)
     }
 
     async fn uid_of_global(&self, gid: &str) -> Option<String> {
-        self.api.decrypt_global_ids(&[gid.to_owned()]).await.ok()?.remove(gid)
+        self.api
+            .decrypt_global_ids(&[gid.to_owned()])
+            .await
+            .ok()?
+            .remove(gid)
     }
 
     fn imei(&self) -> String {

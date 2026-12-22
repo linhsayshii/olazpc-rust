@@ -1042,3 +1042,17 @@ Decision:
 6. `catch_up` returns at once when `PRAGMA store.data_version` says nothing was committed since the last one.
 
 Measured (same synthetic store, one chat of 40,000 messages, page of 200): a word nobody wrote 0.6 ms against 399 ms for the scan; common words 44 to 51 ms against 23 to 55 ms; the worst case of ADR-037 261 ms against 399 ms.
+
+## ADR-041: Olaz for Linux is a GTK 4 app over `olaz-core`; 1-1 E2EE gets a Rust crate
+Status: proposed (2026-12-23), on branch `claude/project-thread-nars8a`, not in main. The macOS app does not change.
+
+Context: `olaz-core` builds and passes its tests on Linux. Missing there were a host, a window, and what still lives only in Swift.
+
+Decision:
+1. **GTK 4 with libadwaita, through gtk4-rs.** The deciding test was typing Vietnamese. The same Telex text went through fcitx5 and ibus into a small GTK app and a small GPUI app (the toolkit of zalux-r). GTK gave the right text with both. GPUI lost letters with ibus. With fcitx5 it received the raw keys, which may be the test setup.
+2. **`linux/` is its own Cargo workspace.** `rust/` is built on macOS runners, which have no GTK. The lock file carries the same versions as `rust/Cargo.lock`.
+3. **`linux/src/host.rs` implements `Host`**, `model.rs` turns `CoreChanges` into rows with the Mac's window rules, and only `ui/` knows GTK.
+4. **`olaz-e2ee` does what `ZaloE2EEManager.swift` does** around `olaz-signal`, with the same preference keys and JSON, so one store works in both. Two rules differ from Swift. A store that cannot be read or parsed turns encryption off; it never makes a new identity, which would replace the account's key on the server. Building sessions and encrypting run one send at a time.
+5. The Mac keeps JavaScript as the authority (ADR-015). It can move to this crate after the shadow evidence is in; `e2ee_signal`, `e2ee_deliver_reports`, `e2ee_connected` and `send_e2ee_*` are the calls to replace.
+
+Not checked yet: a login with a real account, an encrypted chat with a real phone, a real GPU.

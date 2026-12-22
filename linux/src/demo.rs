@@ -108,8 +108,7 @@ fn team_chat() -> Vec<ChatMessage> {
     m.reactions = vec![reaction("3", "/-strong", "👍", 2, false), reaction("5", "/-heart", "❤️", 1, false)];
     let m = c.add(HUY, 44, "@Phạm Thanh Mai nhớ mang thêm ít hoa quả nhé, hôm trước hết sớm quá 😅");
     m.mentions = vec![Mention { uid: "13".to_owned(), pos: 0, len: 15, is_all: false }];
-    c.add(LAN, 31, "").kind =
-        Kind::Photo { url: Some("demo:wallpaper-lotus".to_owned()), width: 1600, height: 1000 };
+    c.add(LAN, 31, "").kind = Kind::Photo { url: Some("demo:wallpaper-lotus".to_owned()), width: 1600, height: 1000 };
     c.add(LAN, 30, "Homestay này view đẹp mà giá ổn, mọi người xem thử.");
     let m = c.add(ME_NAME, 22, "Chốt chỗ này nhé, mình vừa gọi, còn đúng 2 phòng.");
     m.quote = Some(Quote {
@@ -154,26 +153,115 @@ pub fn model(bulk: usize) -> Model {
         old.append(&mut team);
         team = old;
     }
-    // (id, name, group members, pinned, unread, messages)
+    #[expect(clippy::type_complexity, reason = "one table: id, name, group members, pinned, unread, messages")]
     let mut chats: Vec<(&str, &str, i64, bool, i64, Vec<ChatMessage>)> = vec![
         (TEAM, "Hội phượt cuối tuần", 6, true, 0, team),
-        ("11", LAN.1, 0, true, 2, person_chat("11", LAN, &[(true, 130, "Lan ơi, gửi mình bảng chi phí nhé"), (false, 12, "Đây nha, xem giúp mình phần ăn uống"), (false, 11, "Có gì cứ sửa thẳng vào file")])),
+        (
+            "11",
+            LAN.1,
+            0,
+            true,
+            2,
+            person_chat(
+                "11",
+                LAN,
+                &[
+                    (true, 130, "Lan ơi, gửi mình bảng chi phí nhé"),
+                    (false, 12, "Đây nha, xem giúp mình phần ăn uống"),
+                    (false, 11, "Có gì cứ sửa thẳng vào file"),
+                ],
+            ),
+        ),
         ("21", "Mẹ", 0, true, 1, person_chat("21", ("21", "Mẹ"), &[(false, 25, "Tối nay con về ăn cơm không?")])),
-        ("22", "Lê Hoàng Nam", 0, true, 0, person_chat("22", ("22", "Lê Hoàng Nam"), &[(false, 300, "Ok bạn"), (true, 298, "Cảm ơn Nam nhiều nha 🙏")])),
-        ("g200", "Thiết kế sản phẩm", 14, false, 5, person_chat("g200", ("31", "Đỗ Khánh Vy"), &[(false, 3, "Bản mới của màn hình đăng nhập đã lên, mọi người góp ý giúp mình")])),
+        (
+            "22",
+            "Lê Hoàng Nam",
+            0,
+            true,
+            0,
+            person_chat(
+                "22",
+                ("22", "Lê Hoàng Nam"),
+                &[(false, 300, "Ok bạn"), (true, 298, "Cảm ơn Nam nhiều nha 🙏")],
+            ),
+        ),
+        (
+            "g200",
+            "Thiết kế sản phẩm",
+            14,
+            false,
+            5,
+            person_chat(
+                "g200",
+                ("31", "Đỗ Khánh Vy"),
+                &[(false, 3, "Bản mới của màn hình đăng nhập đã lên, mọi người góp ý giúp mình")],
+            ),
+        ),
         ("12", HUY.1, 0, false, 0, person_chat("12", HUY, &[(false, 18, "Xe đặt xong rồi nhé"), (true, 17, "Ngon!")])),
-        ("23", "Bùi Thảo Nguyên", 0, false, 1, person_chat("23", ("23", "Bùi Thảo Nguyên"), &[(false, 40, "Bạn xem giúp mình hợp đồng với, mai phải ký rồi")])),
-        ("g300", "Lớp 12A1 niên khóa 2012", 41, false, 128, person_chat("g300", ("32", "Vũ Đức Long"), &[(false, 52, "Họp lớp mùng 4 Tết nhé cả lớp!")])),
-        ("24", "Hoàng Gia Bảo", 0, false, 0, person_chat("24", ("24", "Hoàng Gia Bảo"), &[(true, 200, "Mình gửi lại địa chỉ ở trên nhé")])),
+        (
+            "23",
+            "Bùi Thảo Nguyên",
+            0,
+            false,
+            1,
+            person_chat(
+                "23",
+                ("23", "Bùi Thảo Nguyên"),
+                &[(false, 40, "Bạn xem giúp mình hợp đồng với, mai phải ký rồi")],
+            ),
+        ),
+        (
+            "g300",
+            "Lớp 12A1 niên khóa 2012",
+            41,
+            false,
+            128,
+            person_chat("g300", ("32", "Vũ Đức Long"), &[(false, 52, "Họp lớp mùng 4 Tết nhé cả lớp!")]),
+        ),
+        (
+            "24",
+            "Hoàng Gia Bảo",
+            0,
+            false,
+            0,
+            person_chat("24", ("24", "Hoàng Gia Bảo"), &[(true, 200, "Mình gửi lại địa chỉ ở trên nhé")]),
+        ),
         ("13", MAI.1, 0, false, 0, person_chat("13", MAI, &[(false, 60 * 26, "Hẹn gặp cuối tuần nha!")])),
-        ("25", "Ngô Phương Linh", 0, false, 0, person_chat("25", ("25", "Ngô Phương Linh"), &[(false, 60 * 50, "👍👍👍")])),
-        ("g400", "Chung cư tầng 8", 23, false, 0, person_chat("g400", ("33", "Ban quản lý"), &[(false, 60 * 75, "Thông báo cắt nước từ 9 giờ đến 11 giờ sáng mai")])),
-        ("26", "Đặng Tuấn Kiệt", 0, false, 0, person_chat("26", ("26", "Đặng Tuấn Kiệt"), &[(true, 60 * 24 * 9, "Chúc mừng sinh nhật ông bạn 🎂")])),
+        (
+            "25",
+            "Ngô Phương Linh",
+            0,
+            false,
+            0,
+            person_chat("25", ("25", "Ngô Phương Linh"), &[(false, 60 * 50, "👍👍👍")]),
+        ),
+        (
+            "g400",
+            "Chung cư tầng 8",
+            23,
+            false,
+            0,
+            person_chat(
+                "g400",
+                ("33", "Ban quản lý"),
+                &[(false, 60 * 75, "Thông báo cắt nước từ 9 giờ đến 11 giờ sáng mai")],
+            ),
+        ),
+        (
+            "26",
+            "Đặng Tuấn Kiệt",
+            0,
+            false,
+            0,
+            person_chat("26", ("26", "Đặng Tuấn Kiệt"), &[(true, 60 * 24 * 9, "Chúc mừng sinh nhật ông bạn 🎂")]),
+        ),
     ];
     let mut model = Model::default();
     model.session.phase = Phase::Ready;
     model.session.profile =
-        Some(Profile { user_id: ME.to_owned(), display_name: "Tài khoản thử".to_owned(), avatar: None, phone: None });
+        Some(Profile {
+            user_id: ME.to_owned(), display_name: "Tài khoản thử".to_owned(), avatar: None, phone: None
+        });
     for (id, name, members, pinned, unread, messages) in chats.drain(..) {
         let preview = messages.last().map(|m| ConversationPreview {
             text: if members > 0 && !m.is_mine {

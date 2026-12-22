@@ -8,14 +8,13 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use async_trait::async_trait;
 use olaz_api::PollState;
+use olaz_core::StickerSendError;
+use olaz_core::input::E2eeQuoteArg;
 use olaz_core::notify::{NotifAuthorization, NotifyBannerPayload};
 use olaz_core::runner::{BatchHookOutcome, Host, ParsedEventsHookOutcome, SharedStoreSlot};
 use olaz_core::{
-    BatchApplyDelta, Command, CoreHandle, LegacyCookie, MobileSyncEvent, PersistedTransportState,
-    TypedChatEnvelope,
+    BatchApplyDelta, Command, CoreHandle, LegacyCookie, MobileSyncEvent, PersistedTransportState, TypedChatEnvelope,
 };
-use olaz_core::StickerSendError;
-use olaz_core::input::E2eeQuoteArg;
 use olaz_e2ee::E2ee;
 use olaz_net::LoginAccount;
 use olaz_store::Store;
@@ -47,7 +46,14 @@ type SendResult = Result<olaz_api::SendMessageResult, String>;
 impl LinuxHost {
     pub fn new(dir: PathBuf, events: UnboundedSender<HostEvent>) -> io::Result<Self> {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-        Ok(Self { dir, events, slot: OnceLock::new(), core: OnceLock::new(), e2ee: OnceLock::new(), account: Mutex::default() })
+        Ok(Self {
+            dir,
+            events,
+            slot: OnceLock::new(),
+            core: OnceLock::new(),
+            e2ee: OnceLock::new(),
+            account: Mutex::default(),
+        })
     }
 
     /// Called once, after the runner and the core exist (they need the host first).
@@ -162,11 +168,14 @@ impl Host for LinuxHost {
         if let Some(slot) = self.slot.get() {
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Mutex::new(store)));
         }
-        *self.account.lock().unwrap_or_else(PoisonError::into_inner) = LoginAccount { user_id: user_id.clone(), ..account };
+        *self.account.lock().unwrap_or_else(PoisonError::into_inner) =
+            LoginAccount { user_id: user_id.clone(), ..account };
         if let Some((e2ee, ..)) = self.e2ee()
             && !e2ee.prepare(&user_id).await
         {
-            self.card("Không đọc được khóa mã hóa đầu cuối. Các cuộc trò chuyện mã hóa tạm thời không gửi được.".to_owned());
+            self.card(
+                "Không đọc được khóa mã hóa đầu cuối. Các cuộc trò chuyện mã hóa tạm thời không gửi được.".to_owned(),
+            );
         }
     }
 
@@ -314,7 +323,8 @@ impl Host for LinuxHost {
     ) -> SendResult {
         let (e2ee, uid, _) = self.e2ee().ok_or_else(String::new)?;
         let ttl = self.ttl(&conv_id).await;
-        e2ee.send_contact_card(&uid, &conv_id, &client_id, ttl, &contact_uid, &title, &phone, &avatar, &qr_code_url).await
+        e2ee.send_contact_card(&uid, &conv_id, &client_id, ttl, &contact_uid, &title, &phone, &avatar, &qr_code_url)
+            .await
     }
 
     async fn mark_read_boundary(&self, conv_id: String, seen_target: Option<olaz_core::SeenTarget>) {
@@ -373,7 +383,15 @@ mod tests {
         async fn request(&self, _: u16, _: Map<String, Value>, _: u64) -> Option<Map<String, Value>> {
             None
         }
-        async fn send(&self, _: &str, _: &str, _: i64, _: Vec<Map<String, Value>>, _: i64, _: Option<i64>) -> SendResult {
+        async fn send(
+            &self,
+            _: &str,
+            _: &str,
+            _: i64,
+            _: Vec<Map<String, Value>>,
+            _: i64,
+            _: Option<i64>,
+        ) -> SendResult {
             panic!("sent without a session");
         }
         async fn global_id(&self, _: &str) -> Option<String> {
