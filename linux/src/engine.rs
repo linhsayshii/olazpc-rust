@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use olaz_core::composer::ComposerOutcome;
+use olaz_core::media::FileResolution;
 use olaz_core::{Command, CoreChanges, CoreHandle, EffectRunner, SessionEffectRunner};
 use olaz_e2ee::LiveServer;
 use olaz_media::{MediaConfig, MediaCore, MediaOptions};
@@ -40,7 +41,9 @@ impl Engine {
             Arc::new(SessionEffectRunner::new(Arc::clone(&client), Arc::clone(&host) as _, runtime.handle().clone()));
         let core = Arc::new(CoreHandle::start(Arc::clone(&runner) as Arc<dyn EffectRunner>, runtime.handle().clone()));
         let server = LiveServer { ws: Arc::clone(runner.ws_driver()), api: Arc::clone(runner.api()) };
-        host.attach_uploader(Uploader { api: Arc::clone(runner.api()), ws: Arc::clone(runner.ws_driver()) });
+        let media = MediaCore::new(MediaConfig::default(), MediaOptions::new(dir.join("files")), None);
+        let uploader = Uploader { api: Arc::clone(runner.api()), ws: Arc::clone(runner.ws_driver()) };
+        host.attach_transfers(uploader, Arc::clone(&media));
         host.attach(runner.shared_store_slot(), Arc::downgrade(&core), Arc::new(server));
 
         let (tx, rx) = unbounded_channel();
@@ -59,7 +62,6 @@ impl Engine {
                 }
             }
         });
-        let media = MediaCore::new(MediaConfig::default(), MediaOptions::new(dir.join("files")), None);
         core.send(Command::Start);
         Ok((Self { core, media, client, runtime }, rx))
     }
@@ -96,5 +98,10 @@ impl Engine {
                 Command::SendFiles { conv_id, paths, now_ms }
             })
             .await
+    }
+    /// Downloads the file of a message into the cache.
+    pub async fn fetch_file(&self, conv_id: String, msg_id: String, url: Option<String>) -> FileResolution {
+        let (name, force, request_token) = (String::new(), false, 0);
+        self.core.request_resolve_file(Command::ResolveFile { conv_id, msg_id, name, url, force, request_token }).await
     }
 }

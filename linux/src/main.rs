@@ -1,6 +1,7 @@
 //! Olaz for Linux: a GTK4 window over `olaz-core`. See `README.md` for what works and how to run it.
 
 mod demo;
+mod download;
 mod engine;
 mod host;
 mod model;

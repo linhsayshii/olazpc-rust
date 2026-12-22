@@ -31,8 +31,9 @@ impl Images {
 
     /// Calls `done` with the picture: at once when it is known, later when it has to be fetched, never when it fails.
     pub fn load(self: &Rc<Self>, url: &str, done: impl FnOnce(&gdk::Texture) + 'static) {
-        if let Some(name) = url.strip_prefix("demo:") {
-            if let Some(texture) = crate::demo::picture(name) {
+        // Never for a link a server sent: these name files on this computer.
+        if self.live.is_none() {
+            if let Some(texture) = url.strip_prefix("demo:").and_then(crate::demo::picture) {
                 done(&texture);
             }
             return;
@@ -47,9 +48,6 @@ impl Images {
                 }
                 Some(Slot::Loading(waiters)) => return waiters.push(Box::new(done)),
                 None => {
-                    if self.live.is_none() {
-                        return;
-                    }
                     slots.insert(url.to_owned(), Slot::Loading(vec![Box::new(done)]));
                 }
             }

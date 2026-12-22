@@ -29,6 +29,8 @@
 .olaz .bubble label selection { background: alpha(@o_accent,0.35); }
 .olaz .bubble.mine label selection { background: rgba(255,255,255,0.35); }
 .olaz .photo-frame { border-radius: 16px; }
+.olaz button.bare { all: unset; }
+.olaz button.bare:focus-visible { outline: 2px solid @o_accent; outline-offset: 2px; border-radius: 16px; }
 .olaz .sender { font-size: 8.6pt; font-weight: 500; }
 .olaz .status { font-size: 7.9pt; }
 .olaz .quote { border-left: 3px solid @o_accent; border-radius: 3px; padding: 1px 8px; }

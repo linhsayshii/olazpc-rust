@@ -13,6 +13,7 @@ use super::bubble::{Bubble, Shape};
 use super::hug::Hug;
 use super::images::Images;
 use super::style::Look;
+use crate::download::Received;
 use crate::model::{MessageRow, is_bubble};
 
 #[derive(Clone)]
@@ -305,7 +306,8 @@ fn picture(url: &str, width: i64, height: i64, limit: i32, paint: &Paint) -> gtk
     let scale = (f64::from(limit) / w).min(f64::from(limit) / h);
     let view = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
     #[expect(clippy::cast_possible_truncation, reason = "bounded by `limit`")]
-    view.set_size_request((w * scale).max(60.0) as i32, (h * scale).max(60.0) as i32);
+    let (w, h) = ((w * scale).max(60.0) as i32, (h * scale).max(60.0) as i32);
+    view.set_size_request(w, h);
     view.set_overflow(gtk::Overflow::Hidden);
     view.add_css_class("photo-frame");
     let weak = view.downgrade();
@@ -314,7 +316,8 @@ fn picture(url: &str, width: i64, height: i64, limit: i32, paint: &Paint) -> gtk
             view.set_paintable(Some(texture));
         }
     });
-    view.upcast()
+    // The size asked for above is only a floor: a loaded picture wants its own size.
+    adw::Clamp::builder().maximum_size(w).tightening_threshold(w).child(&view).build().upcast()
 }
 
 /// Icon tile, title and a line under it: files, calls, links.
@@ -336,6 +339,15 @@ fn card(icon: &str, title: &str, detail: &str) -> gtk::Widget {
         }
     }
     out.append(&text);
+    out.upcast()
+}
+
+/// Makes `content` a button that opens this message.
+fn opens(m: &ChatMessage, content: &gtk::Widget, tip: &str) -> gtk::Widget {
+    let out =
+        gtk::Button::builder().child(content).css_classes(["bare"]).tooltip_text(tip).focus_on_click(false).build();
+    out.set_action_target_value(Some(&m.id.to_variant()));
+    out.set_action_name(Some("win.open-message"));
     out.upcast()
 }
 
@@ -375,6 +387,7 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     let content: gtk::Widget = match &m.kind {
         Kind::Photo { url: Some(url), width, height } => {
             let photo = picture(url, *width, *height, 300, paint);
+            let photo = opens(m, &photo, "Xem ảnh");
             if m.text.trim().is_empty() {
                 photo.set_margin_start(5);
                 photo.set_margin_end(5);
@@ -383,9 +396,24 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
             photo
         }
         Kind::Sticker { url: Some(url) } | Kind::Gif { url: Some(url) } => return picture(url, 1, 1, 130, paint),
-        Kind::File { name, size, .. } => card("text-x-generic-symbolic", name, &size_text(*size)),
-        Kind::Voice { duration: d, .. } => card("media-playback-start-symbolic", "Tin nhắn thoại", &duration(*d)),
-        Kind::Video { duration: d, .. } => card("video-x-generic-symbolic", "Video", &duration(*d)),
+        Kind::File { name, size, .. } => {
+            let (icon, state, tip) = match &r.received {
+                None => ("folder-download-symbolic", None, "Tải về"),
+                Some(Received::Loading) => ("folder-download-symbolic", Some("Đang tải…"), "Đang tải…"),
+                Some(Received::Saved(_)) => ("text-x-generic-symbolic", Some("Đã tải về"), "Mở thư mục chứa tệp"),
+            };
+            let size = size_text(*size);
+            let detail = state.map_or_else(|| size.clone(), |s| format!("{size} · {s}"));
+            opens(m, &card(icon, name, &detail), tip)
+        }
+        Kind::Voice { duration: d, .. } => {
+            let detail = if r.received.is_some() { "Đang tải…".to_owned() } else { duration(*d) };
+            opens(m, &card("media-playback-start-symbolic", "Tin nhắn thoại", &detail), "Nghe")
+        }
+        Kind::Video { duration: d, .. } => {
+            let detail = if r.received.is_some() { "Đang tải…".to_owned() } else { duration(*d) };
+            opens(m, &card("video-x-generic-symbolic", "Video", &detail), "Xem video")
+        }
         Kind::Link { title, source, .. } => card("insert-link-symbolic", title, source),
         Kind::Call { title, detail, missed, .. } => {
             card(if *missed { "call-missed-symbolic" } else { "call-start-symbolic" }, title, detail)

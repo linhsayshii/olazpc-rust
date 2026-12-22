@@ -61,7 +61,11 @@ pub fn attachment(path: &std::path::Path, photo: bool) -> Kind {
         return Kind::Photo { url: Some(format!("demo:{}", path.display())), width, height };
     }
     let size = path.metadata().map_or(0, |m| i64::try_from(m.len()).unwrap_or(0));
-    Kind::File { name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(), size, url: None }
+    Kind::File {
+        name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        size,
+        url: Some(format!("demo:{}", path.display())),
+    }
 }
 
 pub fn message(conv: &str, id: &str, from: (&str, &str), date_ms: i64, text: &str) -> ChatMessage {

@@ -11,13 +11,17 @@ use async_trait::async_trait;
 use olaz_api::PollState;
 use olaz_core::StickerSendError;
 use olaz_core::input::E2eeQuoteArg;
-use olaz_core::media::{OutgoingFileMode, OutgoingFileProbe, UploadFileError, UploadedFileResult, UploadedPhotoResult};
+use olaz_core::media::{
+    FileFetchOutcome, FileLoadError, OutgoingFileMode, OutgoingFileProbe, UploadFileError, UploadedFileResult,
+    UploadedPhotoResult,
+};
 use olaz_core::notify::{NotifAuthorization, NotifyBannerPayload};
 use olaz_core::runner::{BatchHookOutcome, Host, ParsedEventsHookOutcome, SharedStoreSlot};
 use olaz_core::{
     BatchApplyDelta, Command, CoreHandle, LegacyCookie, MobileSyncEvent, PersistedTransportState, TypedChatEnvelope,
 };
 use olaz_e2ee::E2ee;
+use olaz_media::MediaCore;
 use olaz_net::{LoginAccount, ReqwestTransport};
 use olaz_store::Store;
 use olaz_ws::transport::CursorMap;
@@ -44,6 +48,7 @@ pub struct LinuxHost {
     e2ee: OnceLock<E2ee>,
     account: Mutex<LoginAccount>,
     uploader: OnceLock<Uploader<ReqwestTransport>>,
+    media: OnceLock<Arc<MediaCore>>,
     /// The files of the sends in progress, by operation.
     outgoing: Mutex<HashMap<u64, PathBuf>>,
 }
@@ -63,12 +68,14 @@ impl LinuxHost {
             e2ee: OnceLock::new(),
             account: Mutex::default(),
             uploader: OnceLock::new(),
+            media: OnceLock::new(),
             outgoing: Mutex::default(),
         })
     }
 
-    pub fn attach_uploader(&self, uploader: Uploader<ReqwestTransport>) {
+    pub fn attach_transfers(&self, uploader: Uploader<ReqwestTransport>, media: Arc<MediaCore>) {
         let _ = self.uploader.set(uploader);
+        let _ = self.media.set(media);
     }
 
     /// Called once, after the runner and the core exist (they need the host first).
@@ -479,6 +486,13 @@ impl Host for LinuxHost {
             (file.size, file.folder) = (size, Some((info.fdata(), info.files)));
         }
         uploader.file(file, account.as_ref().map(|(e, uid)| (*e, uid.as_str()))).await
+    }
+
+    async fn media_loader_fetch_file(&self, url: String, force: bool, _request_token: u64) -> FileFetchOutcome {
+        match self.media.get() {
+            Some(media) => crate::download::fetch(media, &url, force).await,
+            None => FileFetchOutcome::Error(FileLoadError::Other),
+        }
     }
 
     async fn mark_read_boundary(&self, conv_id: String, seen_target: Option<olaz_core::SeenTarget>) {

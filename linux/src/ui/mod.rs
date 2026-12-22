@@ -3,11 +3,13 @@
 mod bubble;
 mod hug;
 mod images;
+mod received;
 mod rows;
 mod style;
 mod tray;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -47,6 +49,8 @@ struct Ui {
     selected: RefCell<Option<String>>,
     /// The chat stays on its newest message until the user scrolls away from it.
     at_end: Cell<bool>,
+    /// How to draw each row on the screen again.
+    bound: RefCell<HashMap<glib::BoxedAnyObject, Rc<dyn Fn()>>>,
     /// True while the program itself changes the list, so that is not taken for a click.
     syncing: Cell<bool>,
 
@@ -377,6 +381,7 @@ impl Ui {
             mailbox: Cell::new(Mailbox::Inbox),
             selected: RefCell::default(),
             at_end: Cell::new(true),
+            bound: RefCell::default(),
             syncing: Cell::new(false),
             pages,
             login,
@@ -432,7 +437,14 @@ impl Ui {
                 rows::ConversationExtrasOfRow { pinned: row.pinned, muted: row.muted, typing: row.typing.clone() };
             rows::conversation(&row.conversation, &extra, &ui.paint())
         })));
-        self.message_view.set_factory(Some(&self.factory(|ui, row: &MessageRow| rows::message(row, &ui.paint()))));
+        let messages = self.factory(|ui, row: &MessageRow| rows::message(row, &ui.paint()));
+        // A click must not focus the row: the list scrolls to its start when a focused row goes away.
+        messages.connect_setup(|_, item| {
+            if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+                item.set_focusable(false);
+            }
+        });
+        self.message_view.set_factory(Some(&messages));
 
         self.selection.connect_selected_item_notify(on!(|ui, selection| {
             if ui.syncing.get() {
@@ -462,6 +474,13 @@ impl Ui {
         let soon = gio::SimpleAction::new("soon", None);
         soon.connect_activate(on!(|ui, _, _| ui.show_toast(SOON)));
         self.window.add_action(&soon);
+        let open = gio::SimpleAction::new("open-message", Some(glib::VariantTy::STRING));
+        open.connect_activate(on!(|ui, _, id| {
+            if let Some(id) = id.and_then(glib::Variant::str) {
+                ui.open_message(id);
+            }
+        }));
+        self.window.add_action(&open);
         self.nav.select_row(self.nav.row_at_index(0).as_ref());
         self.search.connect_search_changed(on!(|ui, _| ui.refresh_list()));
 
@@ -556,18 +575,62 @@ impl Ui {
     ) -> gtk::SignalListItemFactory {
         let factory = gtk::SignalListItemFactory::new();
         let weak = Rc::downgrade(self);
+        let draw = Rc::new(draw);
         factory.connect_bind(move |_, item| {
             let (Some(ui), Some(item)) = (weak.upgrade(), item.downcast_ref::<gtk::ListItem>()) else { return };
-            if let Some(data) = item.item().and_downcast::<glib::BoxedAnyObject>() {
-                item.set_child(Some(&draw(&ui, &data.borrow::<T>())));
-            }
+            let Some(data) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
+            let redraw = {
+                let (weak, draw, item, data) = (weak.clone(), Rc::clone(&draw), item.clone(), data.clone());
+                move || {
+                    if let Some(ui) = weak.upgrade() {
+                        item.set_child(Some(&draw(&ui, &data.borrow::<T>())));
+                    }
+                }
+            };
+            redraw();
+            ui.bound.borrow_mut().insert(data, Rc::new(redraw));
         });
-        factory.connect_unbind(|_, item| {
-            if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
-                item.set_child(gtk::Widget::NONE);
+        let weak = Rc::downgrade(self);
+        factory.connect_unbind(move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            item.set_child(gtk::Widget::NONE);
+            if let (Some(ui), Some(data)) = (weak.upgrade(), item.item().and_downcast::<glib::BoxedAnyObject>()) {
+                ui.bound.borrow_mut().remove(&data);
             }
         });
         factory
+    }
+
+    /// Shows `new` with the smallest change. Returns whether anything changed.
+    fn splice<T: Clone + PartialEq + 'static>(
+        &self,
+        store: &gio::ListStore,
+        shown: &RefCell<Vec<T>>,
+        new: Vec<T>,
+        id: impl Fn(&T) -> &str,
+    ) -> bool {
+        let old = shown.replace(new);
+        let new = shown.borrow();
+        let Some((at, removed, added)) = diff(&old, &new) else { return false };
+        // Rows that only look different stay in the list: a replaced one loses the scroll position and the focus.
+        if old.len() == new.len() && old.iter().zip(new.iter()).all(|(a, b)| id(a) == id(b)) {
+            for i in added {
+                let item = u32::try_from(i).ok().and_then(|i| store.item(i)).and_downcast::<glib::BoxedAnyObject>();
+                let Some(item) = item else { continue };
+                item.replace(new[i].clone());
+                let redraw = self.bound.borrow().get(&item).cloned();
+                if let Some(redraw) = redraw {
+                    redraw();
+                }
+            }
+            return true;
+        }
+        let items: Vec<glib::BoxedAnyObject> = new[added].iter().cloned().map(glib::BoxedAnyObject::new).collect();
+        drop(new);
+        if let (Ok(at), Ok(removed)) = (u32::try_from(at), u32::try_from(removed)) {
+            store.splice(at, removed, &items);
+        }
+        true
     }
 
     fn paint(&self) -> Paint {
@@ -672,7 +735,7 @@ impl Ui {
             let child = gtk::FlowBoxChild::builder().child(&tile).name(&pin.conversation.id).build();
             self.tiles.append(&child);
         }
-        splice(&self.conversations, &mut self.shown_conversations.borrow_mut(), rows);
+        self.splice(&self.conversations, &self.shown_conversations, rows, |r| &r.conversation.id);
         let position =
             selected.and_then(|id| self.shown_conversations.borrow().iter().position(|r| r.conversation.id == id));
         self.selection.set_selected(position.and_then(|p| u32::try_from(p).ok()).unwrap_or(gtk::INVALID_LIST_POSITION));
@@ -723,7 +786,7 @@ impl Ui {
         if newest_is_new_and_mine {
             self.at_end.set(true);
         }
-        if splice(&self.messages, &mut self.shown_messages.borrow_mut(), rows) && self.at_end.get() {
+        if self.splice(&self.messages, &self.shown_messages, rows, |r| &r.message.id) && self.at_end.get() {
             self.scroll_to_end();
         }
     }
@@ -948,17 +1011,6 @@ impl Ui {
             });
         });
     }
-}
-
-/// Puts `new` into the store with the smallest splice. Returns whether anything changed.
-fn splice<T: Clone + PartialEq + 'static>(store: &gio::ListStore, shown: &mut Vec<T>, new: Vec<T>) -> bool {
-    let Some((at, removed, added)) = diff(shown, &new) else { return false };
-    let items: Vec<glib::BoxedAnyObject> = new[added].iter().cloned().map(glib::BoxedAnyObject::new).collect();
-    *shown = new;
-    if let (Ok(at), Ok(removed)) = (u32::try_from(at), u32::try_from(removed)) {
-        store.splice(at, removed, &items);
-    }
-    true
 }
 
 fn nav_row(look: Look, icon: &str, title: &str, count: Option<&gtk::Label>) -> gtk::ListBoxRow {

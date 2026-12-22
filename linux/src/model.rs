@@ -9,6 +9,8 @@ use olaz_core::typing::TypingStatus;
 use olaz_core::{CoreChanges, SessionSnapshot};
 use olaz_wire::ChatMessage;
 
+use crate::download::Received;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mailbox {
     Inbox,
@@ -28,6 +30,7 @@ pub struct MessageRow {
     pub is_group: bool,
     /// Only the newest message of mine shows "Đã gửi" / "Đã xem".
     pub shows_status: bool,
+    pub received: Option<Received>,
 }
 
 #[derive(Default)]
@@ -40,6 +43,8 @@ pub struct Model {
     pub has_more: BTreeMap<String, bool>,
     pub typing: BTreeMap<String, TypingStatus>,
     pub notifications: NotificationSettingsSnapshot,
+    /// Files downloaded since the program started, by message id.
+    pub received: HashMap<String, Received>,
 }
 
 impl Model {
@@ -191,6 +196,7 @@ impl Model {
                 last: i + 1 == messages.len() || !joins(m, &messages[i + 1]),
                 is_group,
                 shows_status: Some(i) == last_mine,
+                received: self.received.get(&m.id).cloned(),
             })
             .collect()
     }
