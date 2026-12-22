@@ -655,6 +655,21 @@ impl<T: Transport> ZaloApi<T> {
         Ok(())
     }
 
+    fn my_uid(&self) -> String {
+        self.client()
+            .account()
+            .map(|a| a.user_id)
+            .unwrap_or_default()
+    }
+
+    /// `ownerId` of a message: the wire writes "0" for my own, the official client sends my real uid.
+    pub(crate) fn owner_uid(&self, sender_id: &str) -> String {
+        match strip_user_prefix(sender_id) {
+            s if s.is_empty() || s == "0" => self.my_uid(),
+            s => s,
+        }
+    }
+
     /// Swift `deleteMessageForMeAPI`; `is_e2ee` picks the E2EE endpoint, as for a recall.
     pub async fn delete_message_for_me(
         &self,
@@ -665,16 +680,8 @@ impl<T: Transport> ZaloApi<T> {
         is_e2ee: bool,
     ) -> Result<(), ApiError> {
         let (is_group, clean_id) = conv_target(conv_id);
-        let my_uid = self
-            .client()
-            .account()
-            .map(|a| a.user_id)
-            .unwrap_or_default();
-        // The wire writes "0" for my own messages; the official client sends my real uid as the owner.
-        let owner = match strip_user_prefix(sender_id) {
-            s if s.is_empty() || s == "0" => my_uid.clone(),
-            s => s,
-        };
+        let my_uid = self.my_uid();
+        let owner = self.owner_uid(sender_id);
         // Official `syncDeleteMessage`: a 1-1 message somebody else sent was addressed to me.
         let dest = if is_group || owner == my_uid {
             clean_id.clone()

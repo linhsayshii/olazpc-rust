@@ -1112,6 +1112,15 @@ impl MessagesState {
     ) -> WindowChange {
         let mut msg = snap.with_known_sender(raw_msg);
         let conv_id = msg.conversation_id.clone();
+        // A recall is final: an older copy of the message (history page, sync, backup) must not undo it.
+        if msg.kind != Kind::Recalled
+            && self.windows.get(&conv_id).is_some_and(|list| {
+                list.iter()
+                    .any(|m| m.id == msg.id && m.kind == Kind::Recalled)
+            })
+        {
+            return WindowChange::NoChange;
+        }
         let had_window = self.windows.contains_key(&conv_id);
         let mut list = self.windows.remove(&conv_id).unwrap_or_default();
         let original_count = list.len();
@@ -2897,6 +2906,20 @@ mod tests {
                 list.sort_by(|a, b| a.date_ms.cmp(&b.date_ms).then_with(|| a.id.cmp(&b.id)));
             }
         }
+    }
+
+    #[test]
+    fn an_older_copy_does_not_undo_a_recall() {
+        let conv = "3000818";
+        let snap = IdentitySnapshot::default();
+        let mut ms = MessagesState::default();
+        ms.merge_message(sample_msg("50", conv, 50, "a"), None, &snap);
+        ms.apply_recall_in_window(conv, "50", "");
+        assert_eq!(
+            ms.merge_message(sample_msg("50", conv, 50, "a"), None, &snap),
+            WindowChange::NoChange
+        );
+        assert_eq!(ms.windows[conv][0].kind, Kind::Recalled);
     }
 
     #[test]

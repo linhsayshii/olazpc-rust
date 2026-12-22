@@ -1584,6 +1584,44 @@ impl<T: Transport + 'static> SessionEffectRunner<T> {
     }
 }
 
+/// The newest message of `conv_id` the server knows: not a local notice, nor one still being sent.
+async fn newest_server_message(
+    shared_store: SharedStoreSlot,
+    conv_id: String,
+) -> Option<olaz_store::StoredMessage> {
+    let store = shared_store
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()?;
+    tokio::task::spawn_blocking(move || {
+        let store = store.lock().unwrap_or_else(PoisonError::into_inner);
+        let newest = store.messages(&conv_id, None, 50).ok()?;
+        newest
+            .into_iter()
+            .rev()
+            .find(|m| !m.client_id.is_empty() && !matches!(m.status.as_str(), "sending" | "failed"))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn log_delete_failure(
+    host_tx: &mpsc::UnboundedSender<HostJob>,
+    host_dispatched: &AtomicU64,
+    sink: &ActorSink,
+    err: &olaz_api::ApiError,
+) {
+    host_dispatched.fetch_add(1, Ordering::AcqRel);
+    let _ = host_tx.send(HostJob::EngineLog {
+        message: format!(
+            "delete on the server failed, other devices keep the messages: {}",
+            err.display_without_url()
+        ),
+        _guard: sink.track(),
+    });
+}
+
 impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
     fn dispatch(&self, effects: Vec<Effect>, sink: ActorSink) {
         let mut pending_banners: Vec<NotifyBannerPayload> = Vec::new();
@@ -2019,17 +2057,34 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                         drop(guard);
                     });
                 }
-                Effect::DeleteConversationApi {
-                    id,
-                    last_cli_msg_id,
-                    op_id,
-                } => {
-                    let _client = Arc::clone(&self.client);
+                Effect::DeleteConversationApi { id, is_e2ee, op_id } => {
                     let api = Arc::clone(&self.api);
+                    let store_tx = self.store_tx.clone();
+                    let shared_store = Arc::clone(&self.shared_store);
+                    let host_tx = self.host_tx.clone();
+                    let host_dispatched = Arc::clone(&self.host_dispatched);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let _ = api.delete_conversation(&id, &last_cli_msg_id).await;
+                        // A message received just now may still wait in the store queue.
+                        let (tx, rx) = oneshot::channel();
+                        if store_tx.send(StoreJob::Drain(tx)).is_ok() {
+                            let _ = rx.await;
+                        }
+                        // As the official client: without a message to name, nothing is sent.
+                        if let Some(last) = newest_server_message(shared_store, id.clone()).await
+                            && let Err(err) = api
+                                .delete_conversation(
+                                    &id,
+                                    &last.id,
+                                    &last.client_id,
+                                    &last.sender_id,
+                                    is_e2ee,
+                                )
+                                .await
+                        {
+                            log_delete_failure(&host_tx, &host_dispatched, &sink, &err);
+                        }
                         sink.send(Input::DeleteApiDone { id, op_id });
                         drop(guard);
                     });
@@ -3903,14 +3958,7 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                                 )
                                 .await;
                             if let Err(err) = deleted {
-                                host_dispatched.fetch_add(1, Ordering::AcqRel);
-                                let _ = host_tx.send(HostJob::EngineLog {
-                                    message: format!(
-                                        "delete for me failed, other devices keep the message: {}",
-                                        err.display_without_url()
-                                    ),
-                                    _guard: sink_inner.track(),
-                                });
+                                log_delete_failure(&host_tx, &host_dispatched, &sink_inner, &err);
                             }
                             let store_guard = sink_inner.track();
                             let _ = store_tx.send(StoreJob::Op {
@@ -8579,6 +8627,42 @@ mod tests {
             "/api/message/delete"
         );
         core3.stop();
+    }
+
+    #[tokio::test]
+    async fn conversation_delete_names_the_newest_message_the_server_knows() {
+        let row = |id: &str, client_id: &str, ts_ms: i64, status: &str| olaz_store::StoredMessage {
+            id: id.to_owned(),
+            conv_id: "c".to_owned(),
+            client_id: client_id.to_owned(),
+            sender_id: "0".to_owned(),
+            sender_name: String::new(),
+            sender_avatar: String::new(),
+            is_mine: true,
+            text: "x".to_owned(),
+            kind_tag: "text".to_owned(),
+            ts_ms,
+            status: status.to_owned(),
+            raw_json_data: Vec::new(),
+        };
+        let mut store = Store::open_in_memory().unwrap_or_else(|e| panic!("{e}"));
+        store
+            .save_messages(&[
+                row("1", "11", 1, "sent"),
+                row("2", "12", 2, "sent"),
+                row("ttl-c-3", "", 3, "sent"),
+                row("14", "14", 4, "sending"),
+                row("15", "15", 5, "failed"),
+            ])
+            .unwrap_or_else(|e| panic!("{e}"));
+        let slot: SharedStoreSlot = Arc::new(Mutex::new(Some(Arc::new(Mutex::new(store)))));
+        let last = newest_server_message(Arc::clone(&slot), "c".to_owned()).await;
+        assert_eq!(last.map(|m| m.id).as_deref(), Some("2"));
+        assert!(
+            newest_server_message(slot, "empty".to_owned())
+                .await
+                .is_none()
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -699,13 +699,10 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             complete_op(op_id, OpResult::Unit, false, out);
         }
 
-        Command::ConfirmDeleteConversation {
-            id,
-            last_cli_msg_id,
-        } => {
+        Command::ConfirmDeleteConversation { id } => {
             out.effects.push(Effect::DeleteConversationApi {
+                is_e2ee: state.send.e2ee_threads.contains(&id),
                 id,
-                last_cli_msg_id,
                 op_id,
             });
         }

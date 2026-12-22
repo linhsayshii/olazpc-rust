@@ -1599,9 +1599,9 @@ async fn update_conversation_labels_tracks_version_across_calls() {
 }
 
 #[tokio::test]
-async fn delete_conversation_routes_dm_and_group_and_generates_fallback_cli_id() {
+async fn delete_conversation_names_the_last_message() {
     let api = api_ok();
-    api.delete_conversation("3000281", "m281_last")
+    api.delete_conversation("3000281", "9001", "7001", "3000281", false)
         .await
         .unwrap();
     let req = last(&api);
@@ -1611,22 +1611,31 @@ async fn delete_conversation_routes_dm_and_group_and_generates_fallback_cli_id()
         params_of(&req),
         json!({
             "toid": "3000281",
-            "cliMsgId": "m281_last",
-            "conver": {},
+            "cliMsgId": NOW_MS.to_string(),
+            "conver": {"ownerId": "3000281", "cliMsgId": "7001", "globalMsgId": "9001"},
             "onlyMe": 1,
             "imei": "imei-1",
         })
     );
 
-    api.delete_conversation("g888", "").await.unwrap();
+    // My own last message, "0" on the wire.
+    api.delete_conversation("g888", "9002", "7002", "0", false)
+        .await
+        .unwrap();
     let req = last(&api);
     assert_service(&api, &req, "group");
     assert_eq!(req.path(), "/api/group/deleteconver");
     let p = params_of(&req);
     assert_eq!(p["grid"], json!("888"));
-    assert_eq!(p["conver"], json!({}));
-    assert_eq!(p["onlyMe"], json!(1));
-    assert!(!p["cliMsgId"].as_str().unwrap().is_empty());
+    assert_eq!(p["conver"]["ownerId"], json!("100"));
+
+    api.delete_conversation("200", "9003", "7003", "200", true)
+        .await
+        .unwrap();
+    let req = last(&api);
+    assert_service(&api, &req, "chat_e2e");
+    assert_eq!(req.path(), "/api/e2ee/pc/message/deleteconver");
+    assert_eq!(params_of(&req)["destType"], 3);
 }
 
 #[tokio::test]

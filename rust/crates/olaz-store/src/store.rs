@@ -1730,7 +1730,8 @@ ON CONFLICT(conv_id, id) DO UPDATE SET
     ts_ms = CASE WHEN excluded.ts_ms > 0 THEN excluded.ts_ms ELSE messages.ts_ms END,
     status = excluded.status,
     raw_json = {raw_json_update_expr}
-WHERE excluded.status != 'e2ee_locked' OR messages.status = 'e2ee_locked';"
+WHERE (excluded.status != 'e2ee_locked' OR messages.status = 'e2ee_locked')
+  AND (messages.kind_tag != 'recalled' OR excluded.kind_tag = 'recalled');"
     );
     let check_plain_twin_sql = "SELECT id FROM (
     SELECT id FROM messages WHERE conv_id = ?1 AND id = ?2 AND status != 'e2ee_locked'
