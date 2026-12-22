@@ -267,54 +267,6 @@ fn continue_load_group_members(
     finish_load_group_members_fallback(state, gid, op_id, after_store, out);
 }
 
-/// Drops a group I am no longer in, with its chat (official `_deleteGroupConversation`).
-fn forget_left_group(state: &mut CoreState, gid: &str, out: &mut ReduceOutput) {
-    let clean_grid = clean_group_id(gid);
-    state.contacts.groups.retain(|g| g.id != gid);
-    state.groups.details_json.remove(&clean_grid);
-    state.groups.member_cache.remove(gid);
-    state.groups.cached_groups.remove(gid);
-
-    let (win_removed, meta_removed) = state.messages.remove_conversation_window(gid);
-    if win_removed {
-        out.dirty.insert(DirtyKey::Messages);
-    }
-    if meta_removed {
-        out.dirty.insert(DirtyKey::MessageMeta);
-    }
-    if state.typing.active.remove(gid).is_some() {
-        out.dirty.insert(DirtyKey::Typing);
-    }
-    // Both maps are cleared; `||` would skip `raw_topics` when `lists` had the group.
-    let removed_list = state.pins.lists.remove(gid).is_some();
-    let removed_topics = state.pins.raw_topics.remove(gid).is_some();
-    if removed_list || removed_topics {
-        out.dirty.insert(DirtyKey::Pins);
-    }
-
-    if state.conversations.open_conversation_id.as_deref() == Some(gid) {
-        state.conversations.open_conversation_id = None;
-        if state.forward.clear_request() {
-            out.dirty.insert(DirtyKey::ForwardRequest);
-        }
-        if state.actions.message_confirm.take().is_some() {
-            out.dirty.insert(DirtyKey::MessageConfirm);
-        }
-    }
-
-    // Same local removal as `Command::RemoveLocalConversation` (U3).
-    conversations::remove_local_conversation(state, gid, out);
-
-    if let Some(bytes) = serialize_cached_groups_json(&state.groups.cached_groups) {
-        out.effects.push(Effect::Store(StoreOp::SetPreferenceData {
-            key: "cachedGroups".to_owned(),
-            data: bytes,
-        }));
-    }
-
-    mark_group_metadata_dirty(out);
-}
-
 /// Applies a group control notice (`ZaloEngine+GroupEvents.swift: handleGroupEventNotice`).
 ///
 /// Called both from `Command::HandleGroupEventNotice` (explicit/test path) and directly from
@@ -350,31 +302,21 @@ pub(crate) fn handle_group_event_notice(
         }
     }
 
-    let ms = if ts > 100_000_000_000 {
-        ts
-    } else if ts > 0 {
-        ts.saturating_mul(1_000)
-    } else {
-        now_ms
-    };
-
     let (my_uid_raw, my_avatar) = my_profile_info(state);
     let my_uid = my_uid_raw.to_owned();
     let my_avatar_owned = my_avatar.map(str::to_owned);
 
-    if is_own_group_exit(act, data, &my_uid) {
-        // A replayed exit from before I joined again must not delete the chat.
-        let rejoined = state
+    // Leaving from Olaz removed the chat already: the event for it must not bring the row back.
+    // Out of the group any other way, the chat and its history stay (the user's choice; Zalo PC
+    // deletes them).
+    if is_own_group_exit(act, data, &my_uid)
+        && !state
             .conversations
             .conversations
             .iter()
-            .find(|c| c.id == conv_id)
-            .and_then(|c| c.preview.as_ref()?.date_ms)
-            .is_some_and(|last| last > ms);
-        if !rejoined {
-            forget_left_group(state, &conv_id, out);
-        }
-        return !rejoined;
+            .any(|c| c.id == conv_id)
+    {
+        return false;
     }
     if is_own_group_join(act, data, &my_uid)
         && !state.contacts.groups.iter().any(|g| g.id == conv_id)
@@ -398,6 +340,13 @@ pub(crate) fn handle_group_event_notice(
         return false;
     };
 
+    let ms = if ts > 100_000_000_000 {
+        ts
+    } else if ts > 0 {
+        ts.saturating_mul(1_000)
+    } else {
+        now_ms
+    };
     let members = data
         .get("updateMembers")
         .and_then(Value::as_array)
@@ -874,7 +823,50 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                 complete_op(out, op_id, OpResult::Bool(false), false);
             }
             Ok(()) => {
-                forget_left_group(state, &gid, out);
+                let clean_grid = clean_group_id(&gid);
+                state.contacts.groups.retain(|g| g.id != gid);
+                state.groups.details_json.remove(&clean_grid);
+                state.groups.member_cache.remove(&gid);
+                state.groups.cached_groups.remove(&gid);
+
+                let (win_removed, meta_removed) = state.messages.remove_conversation_window(&gid);
+                if win_removed {
+                    out.dirty.insert(DirtyKey::Messages);
+                }
+                if meta_removed {
+                    out.dirty.insert(DirtyKey::MessageMeta);
+                }
+                if state.typing.active.remove(&gid).is_some() {
+                    out.dirty.insert(DirtyKey::Typing);
+                }
+                // Both maps are cleared; `||` would skip `raw_topics` when `lists` had the group.
+                let removed_list = state.pins.lists.remove(&gid).is_some();
+                let removed_topics = state.pins.raw_topics.remove(&gid).is_some();
+                if removed_list || removed_topics {
+                    out.dirty.insert(DirtyKey::Pins);
+                }
+
+                if state.conversations.open_conversation_id.as_deref() == Some(gid.as_str()) {
+                    state.conversations.open_conversation_id = None;
+                    if state.forward.clear_request() {
+                        out.dirty.insert(DirtyKey::ForwardRequest);
+                    }
+                    if state.actions.message_confirm.take().is_some() {
+                        out.dirty.insert(DirtyKey::MessageConfirm);
+                    }
+                }
+
+                // Same local removal as `Command::RemoveLocalConversation` (U3).
+                conversations::remove_local_conversation(state, &gid, out);
+
+                if let Some(bytes) = serialize_cached_groups_json(&state.groups.cached_groups) {
+                    out.effects.push(Effect::Store(StoreOp::SetPreferenceData {
+                        key: "cachedGroups".to_owned(),
+                        data: bytes,
+                    }));
+                }
+
+                mark_group_metadata_dirty(out);
                 show_toast(state, ToastKind::Success, "Đã rời nhóm", out);
                 complete_op(out, op_id, OpResult::Bool(true), true);
             }
@@ -1842,36 +1834,66 @@ mod tests {
             .find(|c| c.id == id)
     }
 
+    fn my_exit(gid: &str) -> serde_json::Value {
+        json!({ "groupId": gid, "sourceId": "2001001",
+            "updateMembers": [{ "id": "2001001", "dName": "Me" }] })
+    }
+
+    fn state_in_group(gid: &str) -> CoreState {
+        let mut state = state_with_profile("2001001");
+        state.conversations.conversations.push(ConversationSummary {
+            id: gid.to_owned(),
+            is_group: true,
+            name: "test".to_owned(),
+            avatar: None,
+            pinned: false,
+            members: 3,
+            unread: 0,
+            preview: None,
+        });
+        state
+    }
+
     #[test]
-    fn own_exit_event_removes_the_chat_and_does_not_bring_it_back() {
-        let me = json!({ "groupId": "500890", "sourceId": "2001001",
-            "updateMembers": [{ "id": "2001001", "dName": "Me" }] });
+    fn exit_event_after_leaving_from_olaz_does_not_bring_the_chat_back() {
+        let mut state = state_in_group("g500890");
+        reduce(
+            &mut state,
+            Input::GroupLeftApi {
+                op_id: Some(5),
+                gid: "g500890".to_owned(),
+                disperse: false,
+                result: Ok(()),
+            },
+        );
+        let out = notice(&mut state, "leave", my_exit("500890"), 1_700_000_000_000);
+        assert!(row(&state, "g500890").is_none());
+        assert!(!state.messages.windows.contains_key("g500890"));
+        assert!(out.effects.is_empty());
+    }
+
+    #[test]
+    fn exit_from_elsewhere_keeps_the_chat_and_its_name() {
         for act in ["leave", "remove_member", "block_member"] {
-            let mut state = state_with_profile("2001001");
-            notice(
-                &mut state,
-                "new_link",
-                json!({ "groupId": "500890", "info": { "group_link": "https://zalo.me/g/abc" } }),
-                1_700_000_000_000,
+            let mut state = state_in_group("g500890");
+            let out = notice(&mut state, act, my_exit("500890"), 1_700_000_000_000);
+            assert_eq!(row(&state, "g500890").unwrap().name, "test");
+            assert_eq!(saved_message_ids(&out).len(), 1);
+            assert!(
+                !out.effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::Store(StoreOp::DeleteConversation { .. })))
             );
-            assert!(row(&state, "g500890").is_some());
 
-            // A replayed exit older than the chat's last line changes nothing.
-            let out = notice(&mut state, act, me.clone(), 1_699_999_999_000);
-            assert!(row(&state, "g500890").is_some());
-            assert!(out.effects.is_empty());
-
-            // The event itself, then its echo after the row is gone (leaving from Olaz).
-            for ts in [1_700_000_001_000, 1_700_000_002_000] {
-                let out = notice(&mut state, act, me.clone(), ts);
-                assert!(row(&state, "g500890").is_none());
-                assert!(!state.messages.windows.contains_key("g500890"));
-                assert!(saved_message_ids(&out).is_empty());
-                assert!(out.effects.iter().any(|e| matches!(
-                    e,
-                    Effect::Store(StoreOp::DeleteConversation { id }) if id == "g500890"
-                )));
-            }
+            // The next contacts sync no longer lists the group.
+            let CoreState {
+                conversations,
+                contacts,
+                groups,
+                ..
+            } = &mut state;
+            conversations.ensure_known_contacts(contacts, groups, None);
+            assert_eq!(row(&state, "g500890").unwrap().name, "test");
         }
     }
 
