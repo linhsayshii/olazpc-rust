@@ -763,11 +763,58 @@ fn clamped_int64(val: f64) -> i64 {
     val.clamp(-9e15, 9e15) as i64
 }
 
-/// Parses `fetchGroupLinkDetail` response into [`GroupInvitePreviewResult`].
+/// Official GROUP_PREVIEW error texts of `getGroupInfoByLink`; no code (no network) keeps the default.
+#[must_use]
+pub(crate) fn group_invite_preview_error(err: &ApiError) -> GroupInvitePreviewResult {
+    let text = match err.session_error().map(|e| e.code) {
+        Some(227) => "Link tham gia không tồn tại.".to_owned(),
+        Some(228) => "Link tham gia đã hết hạn.".to_owned(),
+        Some(code) => format!("Đã có lỗi xảy ra. Vui lòng thử lại ({code})"),
+        None => String::new(),
+    };
+    GroupInvitePreviewResult {
+        text,
+        ..GroupInvitePreviewResult::default()
+    }
+}
+
+/// The people the invite sheet lists: `admins`, then `currentMems` (official order), each once.
+/// shortcut: first page of `ginfo` only, read `mpage` 2+ if the sheet ever lists every member.
+fn invite_members(
+    d: &Map<String, Value>,
+    creator_id: &str,
+    lookup_name: &dyn Fn(&str) -> Option<String>,
+) -> Vec<GroupInviteMember> {
+    let rows = |key: &str| d.get(key).and_then(Value::as_array).into_iter().flatten();
+    let admin_ids: HashSet<String> = rows("adminIds")
+        .map(|v| string(Some(v)))
+        .chain(rows("admins").map(|m| string(m.get("id"))))
+        .chain([creator_id.to_owned()])
+        .collect();
+    let mut seen = HashSet::new();
+    rows("admins")
+        .chain(rows("currentMems"))
+        .filter_map(|m| {
+            let id = string(m.get("id"));
+            if id.is_empty() || !seen.insert(id.clone()) {
+                return None;
+            }
+            Some(GroupInviteMember {
+                name: lookup_name(&id).unwrap_or_else(|| clip_chars(&string(m.get("dName")), 200)),
+                avatar: web_link_sanitized(Some(string(m.get("avatar")))),
+                admin: admin_ids.contains(&id),
+                id,
+            })
+        })
+        .collect()
+}
+
+/// Parses the `getGroupInfoByLink` response into [`GroupInvitePreviewResult`].
 #[must_use]
 pub fn parse_group_invite_preview(
     resp: &Map<String, Value>,
     member_group_ids: &HashSet<&str>,
+    lookup_name: &dyn Fn(&str) -> Option<String>,
 ) -> GroupInvitePreviewResult {
     let Some(d) = resp.get("data").and_then(Value::as_object) else {
         return GroupInvitePreviewResult::default();
@@ -790,6 +837,8 @@ pub fn parse_group_invite_preview(
             text: String::new(),
         };
     }
+    let creator_id = string(d.get("creatorId"));
+    let members = invite_members(d, &creator_id, lookup_name);
     let raw_avt = string(d.get("avt"));
     let avatar = web_link_sanitized(Some(raw_avt));
     let total_member = int64(d.get("totalMember"))
@@ -802,9 +851,13 @@ pub fn parse_group_invite_preview(
         avatar,
         total_member,
         desc: clip_chars(&string(d.get("desc")), 2000),
-        community: bool_val(d.get("community")).unwrap_or(false),
-        creator_name: clip_chars(&string(d.get("creatorName")), 200),
-        members: Vec::new(),
+        community: int64(d.get("type")) == Some(2),
+        creator_name: members
+            .iter()
+            .find(|m| m.id == creator_id)
+            .map(|m| m.name.clone())
+            .unwrap_or_default(),
+        members,
         text: String::new(),
     }
 }
@@ -1432,6 +1485,53 @@ mod tests {
     use olaz_net::{NetError, ZaloSessionError};
 
     use super::*;
+
+    #[test]
+    fn invite_preview_reads_the_official_ginfo_shape() {
+        let resp = json!({"error_code": 0, "data": {
+            "groupId": "1661", "name": "Nhóm Mới", "avt": "https://cdn.example.invalid/g.jpg",
+            "totalMember": 12, "desc": "Mô tả", "type": 2, "creatorId": "11", "adminIds": ["12"],
+            "admins": [{"id": "11", "dName": "Lan", "avatar": "https://cdn.example.invalid/11.jpg"}],
+            "currentMems": [{"id": "11", "dName": "Lan"}, {"id": "12", "dName": "Bình"}, {"id": "13", "dName": "Chi"}],
+            "hasMoreMember": 1
+        }});
+        let resp = resp.as_object().expect("object");
+        let named = |uid: &str| (uid == "13").then(|| "Chị Chi".to_owned());
+        let p = parse_group_invite_preview(resp, &HashSet::new(), &named);
+        assert_eq!(
+            (p.state.as_str(), p.group_id.as_str()),
+            ("preview", "g1661")
+        );
+        assert!(p.community);
+        assert_eq!(p.creator_name, "Lan");
+        let rows: Vec<_> = p
+            .members
+            .iter()
+            .map(|m| (m.name.as_str(), m.admin))
+            .collect();
+        assert_eq!(rows, [("Lan", true), ("Bình", true), ("Chị Chi", false)]);
+
+        let mine = HashSet::from(["g1661"]);
+        assert_eq!(
+            parse_group_invite_preview(resp, &mine, &named).state,
+            "member"
+        );
+    }
+
+    #[test]
+    fn invite_preview_errors_use_the_official_texts() {
+        let text = |code: i64| {
+            group_invite_preview_error(&ApiError::Net(NetError::Session(ZaloSessionError {
+                code,
+                message: "server msg".to_owned(),
+                url: "/api/group/link/ginfo".to_owned(),
+            })))
+            .text
+        };
+        assert_eq!(text(227), "Link tham gia không tồn tại.");
+        assert_eq!(text(228), "Link tham gia đã hết hạn.");
+        assert_eq!(text(999), "Đã có lỗi xảy ra. Vui lòng thử lại (999)");
+    }
 
     #[test]
     fn join_group_error_codes_match_official_lang_vi() {

@@ -161,7 +161,7 @@ struct SharedFileRow: View {
     }
 }
 
-/// A link as a row of an inspector list: its title and site, opened in the browser.
+/// A link as a row of an inspector list: its title and site, opened like the link in the chat.
 struct SharedLinkRow: View {
     let message: ChatMessage
 
@@ -170,7 +170,7 @@ struct SharedLinkRow: View {
             let site = source.isEmpty ? ChatFormat.host(url) : source
             let shown = LinkParts.cardTitle(title, caption: message.text, url: url)
             InspectorRow(symbol: "link", title: shown.isEmpty ? "Liên kết" : shown, subtitle: site, lines: 2) {
-                WebLink.open(url)
+                CardActionCenter.shared.openLink(url, in: message.conversationId)
             }
             .disabled(WebLink.sanitized(url) == nil)
         }

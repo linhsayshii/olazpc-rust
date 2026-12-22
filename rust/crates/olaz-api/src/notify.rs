@@ -3,7 +3,7 @@
 //! Mirrors the U16 subset of `ZaloAPIService.swift`:
 //! - `setMuteAPI` (`POST /api/social/profile/setmute`)
 //! - `suggestStickersAPI` (`GET /api/message/sticker/suggest/stickers`)
-//! - `fetchGroupLinkDetail` (`GET /api/group/link/detail`)
+//! - `getGroupInfoByLink` (`GET /api/group/link/ginfo`)
 //! - `joinGroupByLink` (`GET /api/group/link/join`)
 //! - `fetchReminderDetail` (`GET /api/board/topic/getReminder`)
 //! - `respondReminderAPI` (`POST /api/board/topic/updateEventResponse`)
@@ -91,10 +91,10 @@ impl<T: Transport> ZaloApi<T> {
         Ok(())
     }
 
-    /// Swift `fetchGroupLinkDetail`: `GET /api/group/link/detail`.
-    pub async fn fetch_group_link_detail(&self, link: &str) -> Result<JsonObject, ApiError> {
+    /// Official `getGroupInfoByLink`: `GET /api/group/link/ginfo` (`link/detail` reads one's own group's link by `grid`).
+    pub async fn fetch_group_info_by_link(&self, link: &str) -> Result<JsonObject, ApiError> {
         self.get(
-            ApiRequest::new("group", "/api/group/link/detail").payload(json!({
+            ApiRequest::new("group", "/api/group/link/ginfo").payload(json!({
                 "link": link,
                 "avatar_size": 120,
                 "member_avatar_size": 120,
@@ -107,10 +107,9 @@ impl<T: Transport> ZaloApi<T> {
     /// Swift `joinGroupByLink`: `GET /api/group/link/join`.
     /// Preserves non-zero `error_code` + `data` so `178` can read `data.groupId` when present.
     pub async fn join_group_by_link(&self, link: &str) -> Result<JsonObject, ApiError> {
-        let client_id = self.client().next_client_id();
         let req = ApiRequest::new("group", "/api/group/link/join").payload(json!({
             "link": link,
-            "clientId": client_id,
+            "clientLang": "vi",
         }));
         Ok(self.client().get_unchecked(&req).await?)
     }
