@@ -21,7 +21,7 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
 - Cài đặt: tải file DMG mới nhất ở [Releases](https://github.com/linhsayshii/olazpc-rust/releases/latest), kéo Olaz vào Applications. Bản phát hành được ký bằng chứng chỉ cố định của Olaz (giữ quyền Keychain, micro, camera qua các lần cập nhật) nhưng chưa notarize, nên lần mở đầu sẽ bị Gatekeeper chặn. Chạy `xattr -dr com.apple.quarantine /Applications/Olaz.app`, hoặc mở app một lần rồi vào System Settings → Privacy & Security → Open Anyway. Mỗi file DMG/ZIP tải mới cần làm lại bước này.
 - Zalo chỉ cho một phiên PC trên mỗi tài khoản: hãy tắt Zalo PC chính thức khi dùng Olaz.
 - Tính năng chính: chat, nhóm và cộng đồng, mã hóa đầu cuối 1-1, gọi thoại và video, sticker, GIF, bình chọn, nhắc hẹn, thẻ phân loại, trò chuyện ẩn, zCloud, đồng bộ tin nhắn từ điện thoại.
-- Mới từ sau bản 0.1.0-beta.12.1 (có trên `main` cho beta 13, chưa phát hành):
+- Mới từ sau bản 0.1.0-beta.12.1 (có trên `main` cho beta 13, chưa phát hành, phần lớn chưa thử trên tài khoản thật):
   - Tìm tin nhắn trên mọi cuộc trò chuyện, gõ không dấu cũng được. Tìm trong một đoạn chat cũng vậy. Cả hai dùng chung một chỉ mục cho cả tài khoản, không lập riêng cho từng đoạn chat nên không tốn thêm dung lượng.
   - Bấm link nhóm thì hiện bảng tham gia nhóm ngay trong Olaz, không mở trình duyệt.
   - Gửi thư mục không cần tự nén.
@@ -31,7 +31,16 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
   - Khóa màn hình bằng mã 4 số (`⌘L`), hỏi mã mỗi lần mở app. Mã chỉ che ứng dụng, không mã hóa dữ liệu trên máy. "Đăng xuất" không còn phím tắt `⇧⌘L`.
   - Thẻ ngân hàng kèm mã QR giống Zalo PC.
   - Tự nối lại sau khi máy ngủ, đổi mạng hoặc mất kết nối ngầm.
-  - Sửa lỗi: xóa tin và xóa hội thoại (kể cả ở Cloud của tôi) không đồng bộ sang điện thoại; trả lời tin, đánh dấu chưa đọc và tin nhắn tự xóa gửi thiếu hoặc sai thông tin; gửi trùng tin hoặc GIF khi mạng chậm, tin mã hóa đang đọc được bị khóa lại sau khi mở app, cuộn lên không tải tin cũ.
+  - Sửa lỗi:
+    - Xóa tin và xóa hội thoại (kể cả ở Cloud của tôi) không đồng bộ sang điện thoại.
+    - Tin đã thu hồi hiện lại nội dung.
+    - Trả lời ảnh hoặc file mà người nhận không thấy ảnh thu nhỏ.
+    - Ảnh, file, sticker, GIF không mang thời gian tự xóa.
+    - GIF trong chat mã hóa gửi không mã hóa.
+    - "Báo xấu" và đánh dấu chưa đọc gọi sai cách.
+    - Gửi trùng tin hoặc GIF khi mạng chậm.
+    - Tin mã hóa đang đọc được bị khóa lại sau khi mở app.
+    - Cuộn lên không tải tin cũ.
   - Bỏ menu "Nhà phát triển".
 - Giấy phép GPL-3.0. Mã gốc và phần nghiên cứu giao thức do Quan Nguyen ([zalo-swift-re](https://github.com/qnguyen3/zalo-swift-re)); xem mục Credits.
 
@@ -101,7 +110,7 @@ Releases list SHA-256 sums for every artifact.
 
 ### New since 0.1.0-beta.12.1
 
-On `main` for 0.1.0-beta.13, not in a published release yet:
+On `main` for 0.1.0-beta.13, not in a published release yet. Most of it follows the official client's code and is covered by tests, but has not been tried on a real account:
 
 - Search messages across every conversation; the search inside a chat now also works without accents
 - A group invite link opens the group sheet with "Tham gia" in Olaz, not the browser
@@ -112,7 +121,16 @@ On `main` for 0.1.0-beta.13, not in a published release yet:
 - App lock (`⌘L`); "Đăng xuất" no longer has the `⇧⌘L` shortcut
 - Bank card drawn like Zalo PC, with the bank's QR code
 - Reconnect after sleep, a network change or a silent disconnect
-- Fixed: "Xóa ở phía bạn" and "Xóa hội thoại" (Cloud của tôi included) not reaching the phone; replies, the unread mark and self-deleting messages sent with missing or wrong details; a message or GIF posted twice on a slow network; readable E2EE messages and link cards replaced by locked ones after a relaunch; older messages not loading while scrolling up
+- Fixed:
+  - "Xóa ở phía bạn" and "Xóa hội thoại" (Cloud của tôi included) not reaching the phone
+  - An old copy of a recalled message bringing its content back
+  - A reply to a photo or file without its thumbnail
+  - The self-delete time missing on everything but text and links
+  - A GIF sent unencrypted in an end-to-end encrypted chat
+  - "Báo xấu" and the unread mark sent the old way
+  - A message or GIF posted twice on a slow network
+  - Readable E2EE messages and link cards replaced by locked ones after a relaunch
+  - Older messages not loading while scrolling up
 - Removed: the "Nhà phát triển" menu
 
 The first launch checks every stored message once to repair E2EE rows written by older builds (about 2 seconds on a 500 MB store).
@@ -123,6 +141,7 @@ The first launch checks every stored message once to repair E2EE rows written by
 - A received folder is saved as its `.zip`, and a forwarded folder goes out as a plain `.zip` file. A folder of 4 GB or more is refused.
 - As in Zalo PC, a link typed in an end-to-end encrypted chat is sent to Zalo's server to read the page for its card.
 - The app lock has no Touch ID and does not lock when idle.
+- A delete that fails (no network) is not sent again, so the message can stay on the phone.
 - Search matches the start of words, not the middle, and leaves hidden chats out of the search across conversations.
 
 ## Build from source
@@ -181,12 +200,12 @@ Rust port status and units: [rust/MAP.md](rust/MAP.md); decisions: [rust/DECISIO
 
 One FTS5 index serves the whole account, in its own file (`history.sqlite3.search-v1`) next to the message store:
 
-- It holds only the words of each message, without accents (đ as d), not a copy of the text. About 32 MB for 404,270 messages.
-- It only reads the store, and catches up with new messages before each search. It is first built in the background after launch (7.7 s for that store); deleting the file only costs a rebuild.
+- It holds only the words of each message, without accents (đ as d), not a copy of the text. About 32 MB for 404,270 messages (a 527 MB store).
+- It only reads the store, and catches up with new messages before each search. It is first built in the background after launch (11 s for that store on the maintainer's Mac); deleting the file only costs a rebuild.
 - The search inside a chat asks the same index and keeps the messages of that chat, which the store already knows, so there is no index per chat. While the index is being built it scans the chat instead.
 - Every match is checked against the stored message, so recalled or deleted messages never show.
 
-Measured on a synthetic store, not a real account: 0.6 to 40 ms per search across conversations, 2.7 s in the worst case found; about 50 ms or less in a chat of 40,000 messages, 261 ms in the worst case. Details: ADR-037 and ADR-038 in [rust/DECISIONS.md](rust/DECISIONS.md).
+Search times, measured on a synthetic store of the same size: 0.6 to 40 ms per search across conversations, 2.7 s in the worst case found; about 50 ms or less in a chat of 40,000 messages, 261 ms in the worst case. Details: ADR-037 and ADR-038 in [rust/DECISIONS.md](rust/DECISIONS.md).
 
 ## Credits / Origin
 

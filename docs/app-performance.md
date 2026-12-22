@@ -66,6 +66,7 @@ take about 50 ms either way. A newer search ends an older one.
 The sidebar search finds messages in every conversation through an FTS5 index in its own file next to the store
 (ADR-037). On a synthetic store of 404,270 messages: 7.7 s for the first build (in the background, once), then 0.6 to
 40 ms per search. `cargo test --release -p olaz-store global_search_timing -- --ignored --nocapture` repeats it.
+On the real account (a 527 MB store) the first build took 11 s and the file is 31.8 MB; search times were not measured there.
 
 ## Lists, search fields, media
 

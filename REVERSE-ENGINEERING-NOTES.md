@@ -59,7 +59,7 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 - `POST friend /api/friend/remove {fid, imei}`. The conversation stays and the person becomes a stranger.
 
 ### 3.9 Group invite links
-- `zalo.me/g/…` and `zaloapp.com/g/…` open the group sheet (`GROUP_PREVIEW`): `GET /api/group/link/ginfo` (members from `admins` + `currentMems`, `type == 2` is a community; codes 227 / 228 = expired / missing link), then `/api/group/link/join` with `clientLang`. `/api/group/link/detail` is only for the link of one's own group.
+- `zalo.me/g/…` and `zaloapp.com/g/…` open the group sheet (`GROUP_PREVIEW`): `GET /api/group/link/ginfo` (members from `admins` + `currentMems`, `type == 2` is a community; codes 227 / 228 = missing / expired link), then `/api/group/link/join` with `clientLang`. `/api/group/link/detail` is only for the link of one's own group.
 
 ### 3.10 Delete for me, delete conversation
 - `ownerId` is my own uid for my messages, never the wire's `"0"`. In a 1-1 chat `destId` is my uid when the other person sent the message.
@@ -67,7 +67,14 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 - Deleting a conversation names its newest message the server knows in `conver` (`ownerId`, `cliMsgId`, `globalMsgId`); without one there is no call.
 - The official client queues a failed delete and sends it again; Olaz does not.
 
-### 3.11 App lock (`AppLock.swift`)
+### 3.11 Other calls matched to the official client (PR #95, read from 26.12.10)
+- GIF: `POST` with the params in the URL; in a 1-1 E2EE chat, encrypted to `/api/e2ee/pc/message/gif`. Auto-delete setting: also `POST` with the params in the URL.
+- Unread mark: rows `{id, cliMsgId, fromUid, ts}` to add (`"-1"` for the two ids when no message is named), `{id, ts}` to remove.
+- Reply: `qmsgCliId` is the quoted message's client id, the owner of my own message is my uid, and `qmsgType` / `qmsgAttach` / `qmsgTTL` describe a quoted photo, file or voice message.
+- `ttl` (self-delete time) goes with every kind of message, not only text.
+- "Báo xấu": a person goes to `/api/report/abuse-v2`, a group to `/api/social/profile/reportabuse`.
+
+### 3.12 App lock (`AppLock.swift`)
 - Local only, no server call. Official: `⌘L`, a 4-character code, PBKDF2-SHA256 with 210,000 rounds, locked at every start, no idle lock; six wrong tries block for 3 minutes, then 6, 9…
 - Olaz: 4 digits, kept in the Keychain; the block survives a restart (the official one does not). "Đăng xuất" on the lock screen is the way out of a forgotten code.
 
