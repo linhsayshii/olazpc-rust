@@ -1294,6 +1294,7 @@ private struct VoiceView: View {
         }
         .frame(minWidth: 130, alignment: .leading)
         .onDisappear { player.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: AppLock.didLock)) { _ in player.stop() }
     }
 }
 

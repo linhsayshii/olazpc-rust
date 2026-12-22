@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 import UserNotifications
 @testable import Olaz
@@ -99,10 +99,57 @@ import UserNotifications
         engine.lockApp()
         #expect(engine.appLock.isLocked)
         #expect(engine.openConversationId == nil)
+        // The shell may still be there and ask for a chat (a clicked banner).
+        engine.openConversation("300")
+        #expect(engine.openConversationId == nil)
         #expect(engine.unlockApp("0000") == .wrong)
         #expect(engine.openConversationId == nil)
         #expect(engine.unlockApp("1234") == .ok)
         #expect(engine.openConversationId == "200")
+    }
+
+    @Test func theLockScreenHidesTheWindowAndGivesItBack() async throws {
+        defer { done() }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let engine = ZaloEngine(dataDirectory: folder, useKeychain: false, userDefaultsSuiteName: suite)
+        let lock = engine.appLock
+        try lock.setCode("1234", uid: "me")
+        engine.applySessionMirror(phase: .ready, profile: .init(userId: "me", displayName: "Bạn", avatar: nil, phone: nil),
+                                  signOutNotice: nil, selfConversationId: nil, clientVersion: nil)
+        // On screen and with a toolbar, like the window the shell stays in: AppKit adds some of the frame's views only then.
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 620),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.toolbarStyle = .unified
+        window.toolbar = NSToolbar(identifier: "test")
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let content = try #require(window.contentView)
+        let anchor = AppLockAnchor(engine: engine, shell: ShellModel())
+        content.addSubview(anchor)
+        #expect(anchor.cover == nil)
+
+        lock.lock(keepingShell: true)
+        #expect(await becomesTrue { content.isHidden })
+        let cover = try #require(anchor.cover)
+        let frameView = try #require(content.superview)
+        #expect(cover.superview === frameView && !cover.isHidden)
+        #expect(frameView.subviews.allSatisfy { $0 === cover || $0.isHidden })
+        #expect(frameView.hitTest(NSPoint(x: 450, y: frameView.bounds.height - 20))?.isDescendant(of: cover) == true)
+        #expect(lock.keepsShell)
+        // A sheet would show what is under the cover: the shell goes, the cover stays.
+        NotificationCenter.default.post(name: NSWindow.willBeginSheetNotification, object: window)
+        #expect(!lock.keepsShell && cover.superview != nil)
+
+        #expect(lock.unlock("1234") == .ok)
+        #expect(await becomesTrue { !content.isHidden && cover.superview == nil })
+        #expect(anchor.cover == nil)
+    }
+
+    private func becomesTrue(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        return condition()
     }
 
     @Test func aBannerOfALockedAppNamesNobody() {

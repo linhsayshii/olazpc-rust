@@ -8,6 +8,8 @@ struct RootView: View {
     @Environment(ShellModel.self) private var shell
     @AppStorage(OlazPrefs.didFinishSetup) private var didFinishSetup = false
     @AppStorage(OlazPrefs.setupPending) private var setupPending = false
+    /// The shell built under the lock screen after unlocking appears without its own fade.
+    @State private var wasLocked = false
 
     private enum Route: Equatable {
         case splash(String)
@@ -22,8 +24,9 @@ struct RootView: View {
         case .starting: .splash("Đang khởi động \(AppBrand.name)…")
         case .preparing(let setup): .preparing(setup)
         case .login: .setup
-        case .signingIn where engine.appLock.isLocked, .ready where engine.appLock.isLocked: .locked
+        case .signingIn where engine.appLock.isLocked: .locked
         case .signingIn: setupPending ? .setup : .splash("Đang đăng nhập và đồng bộ dữ liệu…")
+        case .ready where engine.appLock.isLocked && !engine.appLock.keepsShell: .locked
         case .ready: setupPending ? .setup : .main
         }
     }
@@ -44,8 +47,7 @@ struct RootView: View {
                     .composerPrompts()
                     .transition(.opacity)
             case .locked:
-                // No fade: what is locked must leave the screen at once.
-                AppLockScreen().transition(.identity).fullBleedWindow()
+                Color.clear.transition(.identity).fullBleedWindow()
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -53,12 +55,16 @@ struct RootView: View {
                 AttestEnforcedBanner()
             }
         }
-        .animation(route == .locked ? nil : .smooth(duration: 0.4), value: route)
+        .animation(route == .locked || wasLocked ? nil : .smooth(duration: 0.4), value: route)
+        .onChange(of: route) { _, route in wasLocked = route == .locked }
+        .background(AppLockPresenter())
+        // A window that opens again builds its shell anew, under the lock screen.
+        .onDisappear { engine.appLock.dropShell() }
         // Incoming calls also ring during the first-run setup, so the banner / alerts sit around every route.
         .callOverlay()
         // ⌘L without a code yet: creating one locks at once, like the official client.
-        .sheet(isPresented: Bindable(shell).showAppLockSetup) {
-            AppLockSheet { engine.lockApp() }
+        .sheet(isPresented: Bindable(shell).showAppLockSetup, onDismiss: { engine.lockApp(keepingShell: shell.canStayUnderLock) }) {
+            AppLockSheet {}
         }
         .onChange(of: engine.phase, initial: true) { _, phase in
             switch phase {

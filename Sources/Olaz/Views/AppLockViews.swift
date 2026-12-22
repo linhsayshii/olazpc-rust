@@ -18,7 +18,8 @@ private struct AppLockCodeEntry: View {
                 } else {
                     PINEntryField { code in
                         verdict = submit(code)
-                        entries += 1
+                        // Not after the right code: a new field would take the focus back from the chat.
+                        if verdict != .ok { entries += 1 }
                     }
                     .id(entries)
                     .accessibilityLabel("Nhập mã khóa")
@@ -44,7 +45,7 @@ private struct AppLockCodeEntry: View {
     }
 }
 
-/// The locked window. It replaces the shell instead of covering it, so nothing behind it can be read, focused or clicked.
+/// What `AppLockCover` shows over the whole window.
 struct AppLockScreen: View {
     @Environment(ZaloEngine.self) private var engine
     @State private var confirmsSignOut = false
