@@ -237,11 +237,11 @@ echo "check 4 PASS: build-rust and OlazCore.swift bindings"
 
 # 5. Swift build + Swift test suite.
 # `swift test` can exit 0 on a run that stopped early (the swift-testing helper vanished mid-run and printed no
-# summary; seen with parallel runs on `main` 4ec4d10 and later). So the swift-testing tests run serially, and the log
-# must carry both summaries with at least the floor counts below (the counts of the last full run with this skip list;
-# lower a floor on purpose, in the same commit, when tests are deleted). scripts/check-test-summary.py --self-test
-# shows what it accepts.
-SWIFT_TESTING_FLOOR=637
+# summary: something stopped its main run loop, see `trackMouse` in SelectableMessageTextTests). So the swift-testing
+# tests run serially, and the log must carry both summaries with at least the floor counts below (the counts of the
+# last full run with this skip list; lower a floor on purpose, in the same commit, when tests are deleted). CI reads
+# the floors from here. scripts/check-test-summary.py --self-test shows what it accepts.
+SWIFT_TESTING_FLOOR=711
 XCTEST_FLOOR=19
 run_quiet 5 "swift build && swift test" zsh -c '
     set -euo pipefail

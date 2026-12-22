@@ -8,10 +8,11 @@ enum PerfSignposts {
 }
 
 /// Body evaluations of the chat frame. Tests read it: a new preview or unread count of the open chat changes on every
-/// message and must not re-run the frame (its toolbar, bars and composer).
+/// message and must not re-run the frame (its toolbar, bars and composer). Keyed by conversation id, so suites that
+/// host a chat at the same time do not count each other's.
 @MainActor
 enum ChatFrameBodyCounter {
-    static var chatView = 0
+    static var chatView: [String: Int] = [:]
 }
 
 /// `--perf-probe <outdir>`: a scripted, repeatable measurement of the chat UI on the live session.

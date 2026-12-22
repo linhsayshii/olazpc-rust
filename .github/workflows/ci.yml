@@ -17,7 +17,7 @@ jobs:
   build-test:
     name: Rust + Swift build and test
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -53,8 +53,18 @@ jobs:
 
       # Wall-clock budget tests need a quiet host: gate-core.sh runs them alone in check 7. A shared runner
       # only adds noise, so CI skips the same list (user-decisions item 20.4).
+      # `swift test` can exit 0 on a run that stopped early, so the log must also carry both summaries, with the
+      # floors of gate-core.sh check 5. The swift-testing part (minutes) runs before the XCTest recorders (about
+      # 26 min) so a broken test shows early.
       - name: Swift tests
         run: |
-          timing=$(sed -n "s/^TIMING_SWIFT='\(.*\)'$/\1/p" scripts/gate-core.sh)
-          test -n "$timing"
-          swift test --skip "$timing"
+          set -o pipefail
+          gate() { sed -n "s/^$1='\{0,1\}\([^']*\)'\{0,1\}$/\1/p" scripts/gate-core.sh; }
+          timing=$(gate TIMING_SWIFT); floor=$(gate SWIFT_TESTING_FLOOR); xctest_floor=$(gate XCTEST_FLOOR)
+          test -n "$timing" && test -n "$floor" && test -n "$xctest_floor"
+          log="$RUNNER_TEMP/swift-test.log"
+          python3 scripts/check-test-summary.py --self-test
+          swift test --no-parallel --disable-xctest --skip "$timing" 2>&1 | tee "$log"
+          python3 scripts/check-test-summary.py "$log" --min-swift-testing "$floor"
+          swift test --skip-build --disable-swift-testing --skip "$timing" 2>&1 | tee -a "$log"
+          python3 scripts/check-test-summary.py "$log" --min-swift-testing "$floor" --min-xctest "$xctest_floor"

@@ -57,7 +57,7 @@ struct ChatView: View {
 
     var body: some View {
         @Bindable var shell = shell
-        let _ = ChatFrameBodyCounter.chatView += 1
+        let _ = ChatFrameBodyCounter.chatView[conversation.id, default: 0] += 1
         messagesPane
         .background {
             ChatWallpaperBackground()

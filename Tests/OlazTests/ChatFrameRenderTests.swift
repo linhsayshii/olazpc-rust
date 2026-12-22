@@ -8,6 +8,8 @@ import Testing
 /// (mark-read) still follows the unread count.
 @MainActor
 @Suite(.serialized) struct ChatFrameRenderTests {
+    private var bodyRuns: Int { ChatFrameBodyCounter.chatView["3000201", default: 0] }
+
     private func summary(_ id: String, unread: Int = 0, preview: String? = nil) -> ZaloEngine.ConversationSummary {
         .init(id: id, isGroup: false, name: "Chị Tư", avatar: nil, pinned: false, members: 0, unread: unread,
               preview: preview.map { .init(text: $0, date: Date(timeIntervalSince1970: 1_700_000_000), fromMe: false) })
@@ -21,11 +23,11 @@ import Testing
         }
     }
 
-    /// The detail column of conversation "3000101", hosted in an off-screen window.
+    /// The detail column of conversation "3000201", hosted in an off-screen window.
     private func host(engine: ZaloEngine) -> (NSWindow, NSView) {
         let shell = ShellModel()
-        shell.selection = "3000101"
-        let root = ConversationDetail(conversationId: "3000101")
+        shell.selection = "3000201"
+        let root = ConversationDetail(conversationId: "3000201")
             .environment(engine)
             .environment(shell)
             // The test process is not the active app; reading a chat requires an active scene.
@@ -44,8 +46,8 @@ import Testing
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let engine = ZaloEngine(dataDirectory: dir, useKeychain: false)
         engine.conversationActions.hiddenKnown = true
-        engine.conversations = [summary("3000101"), summary("3000102")]
-        engine.openConversationId = "3000101"
+        engine.conversations = [summary("3000201"), summary("3000202")]
+        engine.openConversationId = "3000201"
         return (engine, dir)
     }
 
@@ -55,25 +57,25 @@ import Testing
         let (window, view) = host(engine: engine)
         defer { window.close() }
         await settle(view)
-        #expect(ChatFrameBodyCounter.chatView > 0)
+        #expect(bodyRuns > 0)
 
         // A message arrives in the open chat: its preview and unread count change, then it is read.
-        let before = ChatFrameBodyCounter.chatView
-        engine.conversations[0] = summary("3000101", unread: 1, preview: "Tin mới")
+        let before = bodyRuns
+        engine.conversations[0] = summary("3000201", unread: 1, preview: "Tin mới")
         await settle(view)
-        engine.conversations[0] = summary("3000101", unread: 0, preview: "Tin mới")
+        engine.conversations[0] = summary("3000201", unread: 0, preview: "Tin mới")
         await settle(view)
         // Another chat changes too.
-        engine.conversations[1] = summary("3000102", unread: 4, preview: "Chuyện khác")
+        engine.conversations[1] = summary("3000202", unread: 4, preview: "Chuyện khác")
         await settle(view)
-        #expect(ChatFrameBodyCounter.chatView == before)
+        #expect(bodyRuns == before)
 
         // What the frame does show still updates it.
-        var renamed = summary("3000101", unread: 0, preview: "Tin mới")
+        var renamed = summary("3000201", unread: 0, preview: "Tin mới")
         renamed.name = "Chị Tư (mới)"
         engine.conversations[0] = renamed
         await settle(view)
-        #expect(ChatFrameBodyCounter.chatView > before)
+        #expect(bodyRuns > before)
     }
 
     @Test func anUnreadCountOnTheOpenChatStillMarksItRead() async throws {
@@ -87,19 +89,19 @@ import Testing
         #expect(marked.isEmpty)
 
         // Unread goes 0 -> 1 on the open chat: one request.
-        engine.conversations[0] = summary("3000101", unread: 1, preview: "Tin mới")
+        engine.conversations[0] = summary("3000201", unread: 1, preview: "Tin mới")
         await settle(view)
-        #expect(marked == ["3000101"], "\(marked)")
+        #expect(marked == ["3000201"], "\(marked)")
 
         // Read (the core clears the count itself when it is running), a new preview, a change in another chat: no request.
-        engine.conversations[0] = summary("3000101", unread: 0, preview: "Tin mới hơn")
-        engine.conversations[1] = summary("3000102", unread: 2, preview: "Chuyện khác")
+        engine.conversations[0] = summary("3000201", unread: 0, preview: "Tin mới hơn")
+        engine.conversations[1] = summary("3000202", unread: 2, preview: "Chuyện khác")
         await settle(view)
-        #expect(marked == ["3000101"], "\(marked)")
+        #expect(marked == ["3000201"], "\(marked)")
 
         // Unread again: one more.
-        engine.conversations[0] = summary("3000101", unread: 2, preview: "Tin nữa")
+        engine.conversations[0] = summary("3000201", unread: 2, preview: "Tin nữa")
         await settle(view)
-        #expect(marked == ["3000101", "3000101"], "\(marked)")
+        #expect(marked == ["3000201", "3000201"], "\(marked)")
     }
 }

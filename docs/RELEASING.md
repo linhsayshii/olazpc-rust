@@ -6,7 +6,7 @@ Releases are built by GitHub Actions on a `macos-26` runner. Workflows live in `
 
 | File | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | push, pull request | Rust build and `cargo test`, `swift build`, `swift test` |
+| `ci.yml` | push, pull request | Rust build and `cargo test`, `swift build`, `swift test` (fails if a run stops early or a test count drops below the floors in `scripts/gate-core.sh`) |
 | `release.yml` | tag `v*` pushed, or manual run | builds a universal (arm64 + x86_64) `Olaz.app`, makes DMG and ZIP, publishes a GitHub Release with SHA-256 sums |
 
 ## Cutting a release
