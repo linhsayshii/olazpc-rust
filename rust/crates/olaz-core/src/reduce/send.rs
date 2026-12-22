@@ -372,7 +372,7 @@ pub(crate) fn start_send_text(state: &mut CoreState, req: SendTextRequest, out: 
             text: req.text,
             cli_msg_id: cli_id,
             quote_msg_id: quote.as_ref().map(|q| q.id.clone()),
-            quote_cli_msg_id: quote.as_ref().map(|q| q.id.clone()),
+            quote_cli_msg_id: quote.as_ref().map(|q| q.client_id.clone()),
             quote_owner_id: quote.as_ref().map(|q| q.sender_id.clone()),
             quote_text: quote.as_ref().map(|q| q.text.clone()),
             quote_ts_ms: quote.as_ref().map(|q| q.date_ms),
@@ -1169,6 +1169,41 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn a_reply_names_the_client_id_of_the_quoted_message() {
+        let mut state = ready_state();
+        let text = |op_id, quote_id: Option<&str>, client_id| Input::OpRequest {
+            op_id,
+            cmd: Command::SendText {
+                conv_id: "3000001".to_owned(),
+                text: "t".to_owned(),
+                quote_id: quote_id.map(str::to_owned),
+                mentions: Vec::new(),
+                styles: Vec::new(),
+                urgency: 0,
+                client_id,
+                now_ms: 1_700_000_090_000,
+                is_e2ee: None,
+                ttl_ms: None,
+                link: None,
+            },
+        };
+        reduce(&mut state, text(1, None, 5_000_000_000_001));
+        let mut echoed = state.messages.windows["3000001"][0].clone();
+        echoed.id = "9009001".to_owned();
+        let snap = state.identity_snapshot();
+        state
+            .messages
+            .merge_message(echoed, Some("5000000000001"), &snap);
+
+        let out = reduce(&mut state, text(2, Some("9009001"), 5_000_000_000_002));
+        let Some(Effect::SendTextApi { params, .. }) = out.effects.first() else {
+            panic!("no send")
+        };
+        assert_eq!(params.quote_msg_id.as_deref(), Some("9009001"));
+        assert_eq!(params.quote_cli_msg_id.as_deref(), Some("5000000000001"));
     }
 
     #[test]

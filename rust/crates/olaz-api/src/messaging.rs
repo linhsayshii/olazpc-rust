@@ -360,16 +360,15 @@ impl<T: Transport> ZaloApi<T> {
 
         let mut resp: Option<Map<String, Value>> = None;
         if let Some(q_msg) = q_msg_int {
-            let owner = match a.quote_owner_id {
-                Some(o) => strip_user_prefix(o),
-                None => strip_user_prefix(
-                    &self
-                        .client()
-                        .account()
-                        .map(|acc| acc.user_id)
-                        .unwrap_or_default(),
-                ),
-            };
+            // The wire names my own messages "0".
+            let owner = a
+                .quote_owner_id
+                .map(strip_user_prefix)
+                .filter(|o| !matches!(o.as_str(), "" | "0"))
+                .unwrap_or_else(|| {
+                    let account = self.client().account();
+                    strip_user_prefix(&account.map(|acc| acc.user_id).unwrap_or_default())
+                });
             let q_cli = a.quote_cli_msg_id.and_then(parse_i64).unwrap_or(q_msg);
             let q_ts = a.quote_ts_ms.unwrap_or_else(|| self.now_ms());
             let mut payload = json!({

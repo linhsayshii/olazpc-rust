@@ -397,7 +397,8 @@ impl<T: Transport> ZaloApi<T> {
         self.get(req).await
     }
 
-    /// Swift `sendGifAPI`: `GET file /api/message/gif` · `/api/group/gif`.
+    /// Official `sendGif`: `POST file /api/message/gif` · `/api/group/gif`, params in the URL. Not a GET: a
+    /// GET is repeated on the next host after a timeout and would post the GIF twice.
     pub async fn send_gif(
         &self,
         conv_id: &str,
@@ -405,7 +406,7 @@ impl<T: Transport> ZaloApi<T> {
         client_id: i64,
     ) -> Result<(), ApiError> {
         let (path, payload) = gif_send_request(conv_id, gif, client_id, &self.imei());
-        self.get(ApiRequest::new("file", path).payload(payload))
+        self.post_in_url(ApiRequest::new("file", path).payload(payload))
             .await?;
         Ok(())
     }

@@ -1170,6 +1170,7 @@ async fn send_text_quote_one_to_one_and_group_payloads() {
         text: "reply",
         cli_msg_id: "11",
         quote_msg_id: Some("9002"),
+        quote_owner_id: Some("0"),
         mentions: &mentions,
         ..SendTextArgs::default()
     })
@@ -1178,7 +1179,7 @@ async fn send_text_quote_one_to_one_and_group_payloads() {
     let req = last(&api);
     assert_eq!(req.path(), "/api/group/quote");
     let p = params_of(&req);
-    // Defaults: owner = own uid, cli id = quote msg id, empty text, ts = now.
+    // Owner "0" is me. Defaults: cli id = quote msg id, empty text, ts = now.
     assert_eq!(p["qmsgOwner"], "100");
     assert_eq!(p["qmsgCliId"], 9002);
     assert_eq!(p["qmsg"], "");
@@ -1339,20 +1340,22 @@ async fn unread_mark_payloads() {
     assert_eq!(p.as_object().unwrap().len(), 1);
     assert_eq!(
         parsed_json_string(&p["param"]),
-        json!({"convsGroup": [], "convsUser": ["200"], "imei": "imei-1"})
+        json!({"convsGroup": [], "convsUser": [{"id": "200", "cliMsgId": "-1", "fromUid": "-1", "ts": NOW_MS}],
+               "imei": "imei-1"})
     );
     api.set_unread_mark("g555", false).await.unwrap();
     let req = last(&api);
     assert_eq!(req.path(), "/api/conv/removeUnreadMark");
     assert_eq!(
         parsed_json_string(&params_of(&req)["param"]),
-        json!({"convsGroup": ["555"], "convsUser": [], "convsGroupData": [], "convsUserData": []})
+        json!({"convsGroup": ["555"], "convsUser": [], "convsGroupData": [{"id": "555", "ts": NOW_MS}],
+               "convsUserData": []})
     );
-    // Golden from Swift JSONSerialization(.sortedKeys) for the 1-1 remove variant.
     api.set_unread_mark("200", false).await.unwrap();
     assert_eq!(
-        params_of(&last(&api))["param"].as_str().unwrap(),
-        r#"{"convsGroup":[],"convsGroupData":[],"convsUser":["200"],"convsUserData":[]}"#
+        parsed_json_string(&params_of(&last(&api))["param"]),
+        json!({"convsGroup": [], "convsUser": ["200"], "convsGroupData": [],
+               "convsUserData": [{"id": "200", "ts": NOW_MS}]})
     );
     let failing = api_with(|_| err(5));
     assert!(failing.set_unread_mark("200", true).await.is_err());
@@ -2409,7 +2412,8 @@ async fn gif_parse_and_wire() {
     let gif = rows[0].clone();
     api.send_gif("g500", &gif, 77).await.unwrap();
     let req = last(&api);
-    assert_eq!(req.method, olaz_net::Method::Get);
+    assert_eq!(req.method, olaz_net::Method::Post);
+    assert!(req.query_value("params").is_some());
     assert_service(&api, &req, "file");
     assert_eq!(req.path(), "/api/group/gif");
     assert_eq!(

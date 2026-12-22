@@ -1344,6 +1344,9 @@ final class FakeZaloServer: @unchecked Sendable {
         for (k, v) in obj {
             if Self.volatileParamKeys.contains(k) {
                 out[k] = .string("<volatile>")
+            } else if k == "param", case .string(let nested) = v {
+                // `param` is JSON in a string (`add/removeUnreadMark`).
+                out[k] = .string(nested.replacing(/"ts":\d+/, with: #""ts":"<volatile>""#))
             } else {
                 out[k] = v
             }

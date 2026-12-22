@@ -93,6 +93,10 @@ impl<T: Transport> ZaloApi<T> {
         Ok(self.client.post(&req).await?)
     }
 
+    pub(crate) async fn post_in_url(&self, req: ApiRequest) -> Result<JsonObject, ApiError> {
+        Ok(self.client.post_in_url(&req).await?)
+    }
+
     pub(crate) async fn post_multipart(
         &self,
         req: ApiRequest,

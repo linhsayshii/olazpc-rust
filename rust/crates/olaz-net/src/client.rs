@@ -374,6 +374,21 @@ impl<T: Transport> SessionClient<T> {
         .await
     }
 
+    /// `post` with `params` in the URL and an empty body, as the official client sends a few calls.
+    pub async fn post_in_url(&self, req: &ApiRequest) -> Result<Map<String, Value>, NetError> {
+        let suffix = get_suffix(req, self.secret_key().as_deref())?;
+        self.request_with_failover(
+            &req.service,
+            &suffix,
+            Method::Post,
+            Some(Vec::new()),
+            Some("application/x-www-form-urlencoded"),
+            &req.headers,
+            req.decrypt_response,
+        )
+        .await
+    }
+
     /// Swift `postMultipart` (always decrypts the response, sends no extra headers).
     pub async fn post_multipart(
         &self,

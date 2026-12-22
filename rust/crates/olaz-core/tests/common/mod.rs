@@ -637,6 +637,16 @@ fn is_volatile_key(key: &str) -> bool {
     VOLATILE_KEYS.contains(&key)
 }
 
+fn scrub_nested_ts(json: &str) -> String {
+    let mut parts = json.split("\"ts\":");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        out.push_str("\"ts\":\"<volatile>\"");
+        out.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+    }
+    out
+}
+
 fn scrub_volatile_params(val: Value) -> Value {
     match val {
         Value::Object(map) => {
@@ -644,6 +654,9 @@ fn scrub_volatile_params(val: Value) -> Value {
             for (k, v) in map {
                 if VOLATILE_PARAM_KEYS.contains(&k.as_str()) {
                     out.insert(k, Value::String("<volatile>".to_owned()));
+                } else if let ("param", Value::String(nested)) = (k.as_str(), &v) {
+                    // `param` is JSON in a string (`add/removeUnreadMark`).
+                    out.insert(k, Value::String(scrub_nested_ts(nested)));
                 } else {
                     out.insert(k, v);
                 }
