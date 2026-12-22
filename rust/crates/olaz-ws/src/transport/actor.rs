@@ -19,7 +19,7 @@ use tokio_tungstenite::{
 };
 
 use super::{CursorMap, CursorObserver, WsTimings, tls};
-use crate::consts::CMD_PING;
+use crate::consts::{CMD_PING, MAX_SILENT_PINGS};
 use crate::core::{CloseRequest, FrameDecryptor, FrameOutcome, WsCore};
 use crate::event::WsEvent;
 use crate::files::{FileWait, WaiterToken};
@@ -58,6 +58,7 @@ pub(crate) enum Cmd {
     SeedCursors(CursorMap),
     Cursors(oneshot::Sender<CursorMap>),
     IsAuthed(oneshot::Sender<bool>),
+    Reconnect,
     Stop {
         reset_cursors: bool,
         reply: oneshot::Sender<CursorMap>,
@@ -72,6 +73,8 @@ enum Timer {
 #[derive(PartialEq, Eq)]
 enum Flow {
     Continue,
+    /// Connect again at once, without backoff.
+    Reconnect,
     Stop,
 }
 
@@ -141,11 +144,17 @@ impl Actor {
             let started = Instant::now();
             match self.run_session(&endpoint).await {
                 Flow::Stop => return,
+                Flow::Reconnect => {
+                    self.p.policy.reset_backoff();
+                    continue;
+                }
                 Flow::Continue => {}
             }
             let delay = self.p.policy.on_session_ended(started.elapsed());
-            if self.backoff(delay).await == Flow::Stop {
-                return;
+            match self.backoff(delay).await {
+                Flow::Stop => return,
+                Flow::Reconnect => self.p.policy.reset_backoff(),
+                Flow::Continue => {}
             }
         }
     }
@@ -158,8 +167,9 @@ impl Actor {
                 () = &mut nap => return Flow::Continue,
                 cmd = self.p.cmds.recv() => {
                     let Some(cmd) = cmd else { return Flow::Stop };
-                    if self.handle_cmd(cmd, None).await == Flow::Stop {
-                        return Flow::Stop;
+                    let flow = self.handle_cmd(cmd, None).await;
+                    if flow != Flow::Continue {
+                        return flow;
                     }
                 }
                 () = first_deadline(&self.timers) => self.fire_timers(),
@@ -196,8 +206,9 @@ impl Actor {
                 },
                 cmd = self.p.cmds.recv() => {
                     let Some(cmd) = cmd else { return Flow::Stop };
-                    if self.handle_cmd(cmd, None).await == Flow::Stop {
-                        return Flow::Stop;
+                    let flow = self.handle_cmd(cmd, None).await;
+                    if flow != Flow::Continue {
+                        return flow;
                     }
                 }
                 () = first_deadline(&self.timers) => self.fire_timers(),
@@ -209,11 +220,14 @@ impl Actor {
             self.p.timings.ping_interval,
         );
         ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // Counted in ticks, not time: a tick that App Nap delays must not look like a silent server.
+        let mut silent_pings = 0;
 
         let flow = loop {
             tokio::select! {
                 msg = ws.next() => match msg {
                     Some(Ok(Message::Binary(bytes))) => {
+                        silent_pings = 0;
                         if self.on_binary(&bytes, &mut ws).await {
                             break Flow::Continue;
                         }
@@ -235,11 +249,17 @@ impl Actor {
                 },
                 cmd = self.p.cmds.recv() => {
                     let Some(cmd) = cmd else { break Flow::Stop };
-                    if self.handle_cmd(cmd, Some(&mut ws)).await == Flow::Stop {
-                        break Flow::Stop;
+                    let flow = self.handle_cmd(cmd, Some(&mut ws)).await;
+                    if flow != Flow::Continue {
+                        break flow;
                     }
                 }
                 _ = ping.tick() => {
+                    if silent_pings >= MAX_SILENT_PINGS {
+                        tracing::info!(host = %label, "ws: no answer to pings, reconnecting");
+                        break Flow::Continue;
+                    }
+                    silent_pings += 1;
                     if let Some(frame) = self.p.core.ping_frame_if_authed(now_ms()) {
                         tracing::trace!(cmd = CMD_PING, len = frame.len(), "ws: ping");
                         send_bin(&mut ws, frame).await;
@@ -523,6 +543,7 @@ impl Actor {
             Cmd::IsAuthed(reply) => {
                 let _ = reply.send(self.p.core.is_authed());
             }
+            Cmd::Reconnect => return Flow::Reconnect,
             Cmd::Stop {
                 reset_cursors,
                 reply,
