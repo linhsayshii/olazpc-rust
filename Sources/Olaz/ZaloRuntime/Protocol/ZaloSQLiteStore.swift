@@ -820,6 +820,18 @@ actor ZaloSQLiteStore {
         catch { throw RustCore.mapError(error) }
     }
 
+    /// Brings the index of `searchAllMessages` up to date; the first run reads the whole store.
+    func prepareMessageSearch() async throws {
+        do { try await core.prepareMessageSearch() } catch { throw RustCore.mapError(error) }
+    }
+
+    /// Newest messages holding every word of `query`, in all conversations but `excluded`. A newer call cuts this one short:
+    /// drop the result of a cancelled search.
+    func searchAllMessages(query: String, excluded: [String], limit: Int) async throws -> [MessageSearchHit] {
+        do { return try await core.searchAllMessages(query: query, excluded: excluded, limit: UInt32(limit)) }
+        catch { throw RustCore.mapError(error) }
+    }
+
     /// "Nhắc bạn": newest incoming messages that mention `myUid` or "@All", or were sent as important / urgent.
     func mentionedMessages(myUid: String, limit: Int = 200) async throws -> [ChatMessage] {
         do { return Self.decoded(try await core.mentionedMessagesChat(myUid: myUid, limit: Int64(limit))).map(\.message) }

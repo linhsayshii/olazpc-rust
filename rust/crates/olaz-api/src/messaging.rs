@@ -94,7 +94,7 @@ impl std::fmt::Debug for SendTextParams {
     }
 }
 
-fn mention_info(mentions: &[Mention]) -> Value {
+pub(crate) fn mention_info(mentions: &[Mention]) -> Value {
     let objs: Vec<Value> = mentions
         .iter()
         .map(|m| {
@@ -109,9 +109,28 @@ fn mention_info(mentions: &[Mention]) -> Value {
     Value::String(swift_json(&Value::Array(objs)))
 }
 
-fn insert(payload: &mut Value, key: &str, value: Value) {
+pub(crate) fn insert(payload: &mut Value, key: &str, value: Value) {
     if let Some(obj) = payload.as_object_mut() {
         obj.insert(key.to_owned(), value);
+    }
+}
+
+/// The server's `msgId` of a send answer; the client id stands in until the echo brings it.
+pub(crate) fn sent_result(
+    resp: &Map<String, Value>,
+    client_id: i64,
+    ts_ms: i64,
+) -> SendMessageResult {
+    let cli_msg_id = client_id.to_string();
+    let msg_id = string(resp.get("data").and_then(|d| d.get("msgId")));
+    SendMessageResult {
+        msg_id: if msg_id.is_empty() {
+            cli_msg_id.clone()
+        } else {
+            msg_id
+        },
+        cli_msg_id,
+        ts_ms,
     }
 }
 
@@ -331,7 +350,6 @@ impl<T: Transport> ZaloApi<T> {
     pub async fn send_text(&self, a: &SendTextArgs<'_>) -> Result<SendMessageResult, ApiError> {
         let (is_group, clean_id) = conv_target(a.conv_id);
         let cli_int = parse_i64(a.cli_msg_id).unwrap_or_else(|| self.client().next_client_id());
-        let cli_str = cli_int.to_string();
         let q_msg_int = a
             .quote_msg_id
             .and_then(|q| parse_i64(q.trim()))
@@ -461,20 +479,7 @@ impl<T: Transport> ZaloApi<T> {
             }
         };
 
-        let server_msg_id = resp
-            .get("data")
-            .and_then(Value::as_object)
-            .map(|d| string(d.get("msgId")))
-            .unwrap_or_default();
-        Ok(SendMessageResult {
-            msg_id: if server_msg_id.is_empty() {
-                cli_str.clone()
-            } else {
-                server_msg_id
-            },
-            cli_msg_id: cli_str,
-            ts_ms: self.now_ms(),
-        })
+        Ok(sent_result(&resp, cli_int, self.now_ms()))
     }
 
     /// Swift `sendTypingAPI` (errors are ignored, like Swift's `try?`). `destType` is the official
@@ -699,7 +704,6 @@ impl<T: Transport> ZaloApi<T> {
         let cli_id = params
             .client_id
             .unwrap_or_else(|| self.client().next_client_id());
-        let cli_str = cli_id.to_string();
         let imei = self.imei();
         let spec = build_send_contact_card_request(
             &params.conv_id,
@@ -711,17 +715,7 @@ impl<T: Transport> ZaloApi<T> {
         let resp = self
             .post(ApiRequest::new(spec.service, spec.path).payload(spec.payload))
             .await?;
-        let d = resp.get("data");
-        let msg_id = string(d.and_then(|v| v.get("msgId")));
-        Ok(SendMessageResult {
-            msg_id: if msg_id.is_empty() {
-                cli_str.clone()
-            } else {
-                msg_id
-            },
-            cli_msg_id: cli_str,
-            ts_ms: self.now_ms(),
-        })
+        Ok(sent_result(&resp, cli_id, self.now_ms()))
     }
 }
 

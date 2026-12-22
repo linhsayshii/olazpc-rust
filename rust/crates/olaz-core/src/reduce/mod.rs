@@ -93,6 +93,7 @@ fn is_contacts_command(cmd: &Command) -> bool {
             | Command::FindFriendByPhone { .. }
             | Command::ResetFriendSearch
             | Command::HandleContactsState { .. }
+            | Command::RemoveFriend { .. }
             | Command::LoadBlockedUsers
             | Command::SetBlocked { .. }
             | Command::SaveAlias { .. }
@@ -478,6 +479,7 @@ pub fn reduce(state: &mut CoreState, input: Input) -> ReduceOutput {
         | Input::FriendRequestCancelled { .. }
         | Input::FriendRequestSent { .. }
         | Input::FriendFoundByPhone { .. }
+        | Input::FriendRemoved { .. }
         | Input::BlockedUsersLoaded { .. }
         | Input::BlockedUserUpdated { .. }
         | Input::AliasSaved { .. } => {

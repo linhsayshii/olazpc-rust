@@ -201,6 +201,16 @@ impl<T: Transport> ZaloApi<T> {
         .await
     }
 
+    /// "Xóa bạn" (official cmd 11423): `POST friend /api/friend/remove`.
+    pub async fn remove_friend(&self, uid: &str) -> Result<JsonObject, ApiError> {
+        let imei = self.client().imei().to_owned();
+        self.post(
+            ApiRequest::new("friend", "/api/friend/remove")
+                .payload(build_fid_imei_payload(uid, &imei)),
+        )
+        .await
+    }
+
     /// Swift `setAliasAPI`: `GET alias /api/alias/update` or `/api/alias/remove`.
     pub async fn set_alias(&self, uid: &str, alias: &str) -> Result<JsonObject, ApiError> {
         let imei = self.client().imei().to_owned();
@@ -364,6 +374,7 @@ mod tests {
             | "/api/friend/accept"
             | "/api/friend/reject"
             | "/api/friend/undo"
+            | "/api/friend/remove"
             | "/api/alias/update"
             | "/api/alias/remove"
             | "/api/friend/profile/get" => Ok(RawResponse::new(
@@ -389,6 +400,7 @@ mod tests {
         let _ = api.accept_friend_request("3004").await.unwrap();
         let _ = api.reject_friend_request("3005").await.unwrap();
         let _ = api.cancel_friend_request("3006").await.unwrap();
+        let _ = api.remove_friend("u3007").await.unwrap();
         let _ = api.set_alias("3001", "Alias").await.unwrap();
         let _ = api.set_alias("3001", "").await.unwrap();
         let _ = api.search_friend_by_phone("0901234567").await.unwrap();

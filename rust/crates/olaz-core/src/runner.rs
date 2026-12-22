@@ -12,7 +12,7 @@ use olaz_api::{PollState, ZaloApi};
 use olaz_net::{
     LoginAccount, SessionClient, SessionSnapshot as NetSessionSnapshot, Transport, ZaloDomains,
 };
-use olaz_store::{CloudMediaQuery, ReadOnlyStore, SaveOptions, Store};
+use olaz_store::{CloudMediaQuery, ReadOnlyStore, SaveOptions, SharedSearchIndex, Store};
 use olaz_wire::{ChatMessage, decode_stored_message, extract_profiles_map};
 use olaz_ws::{CryptoDecryptor, CursorMap, WsClient, WsConfig, WsHandle};
 use serde_json::{Map, Value};
@@ -529,6 +529,7 @@ pub trait Host: Send + Sync {
         _text: String,
         _client_id: String,
         _quote: Option<E2eeQuoteArg>,
+        _link: Option<olaz_api::LinkCard>,
     ) -> Result<olaz_api::SendMessageResult, String> {
         Err("send_e2ee_text not implemented by host".to_owned())
     }
@@ -2602,15 +2603,21 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     self.cancel_typing_expiry(Some(&conv_id));
                 }
                 // U5-send
-                Effect::SendTextApi { send_id, params } => {
+                Effect::SendTextApi {
+                    send_id,
+                    params,
+                    link,
+                } => {
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let result = api
-                            .send_text(&params.as_args())
-                            .await
-                            .map_err(|err| err.display_without_url());
+                        let args = params.as_args();
+                        let result = match &link {
+                            Some(card) => api.send_link(card, &args).await,
+                            None => api.send_text(&args).await,
+                        }
+                        .map_err(|err| err.display_without_url());
                         sink.send(Input::SendTextDone { send_id, result });
                         drop(guard);
                     });
@@ -2919,12 +2926,15 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     text,
                     client_id,
                     quote,
+                    link,
                 }) => {
                     let host = Arc::clone(&self.host);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let result = host.send_e2ee_text(conv_id, text, client_id, quote).await;
+                        let result = host
+                            .send_e2ee_text(conv_id, text, client_id, quote, link)
+                            .await;
                         sink.send(Input::SendTextDone { send_id, result });
                         drop(guard);
                     });
@@ -4457,6 +4467,16 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                         drop(guard);
                     });
                 }
+                Effect::RemoveFriendApi { uid, op_id } => {
+                    let api = Arc::clone(&self.api);
+                    let sink = sink.clone();
+                    let guard = sink.track();
+                    self.spawn_cancellable(async move {
+                        let ok = api.remove_friend(&uid).await.is_ok();
+                        sink.send(Input::FriendRemoved { uid, ok, op_id });
+                        drop(guard);
+                    });
+                }
                 Effect::LoadBlockedUsersApi { op_id } => {
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
@@ -5205,14 +5225,21 @@ fn unix_now_ms() -> i64 {
 /// Test hook run on the blocking pool right before a detached search read scans.
 type SearchReadGate = Arc<dyn Fn() + Send + Sync>;
 
-/// The store worker's own read-only connection for in-chat search, opened from the attached
-/// store's path. It belongs to one attached [`Store`] (compared by identity, so an account switch
-/// or a detach drops it at the next store job) and is never exported over FFI.
+/// What the store worker reads for in-chat search, opened from the attached store. It belongs to
+/// one attached [`Store`] (compared by identity, so an account switch or a detach drops it at the
+/// next store job) and is never exported over FFI.
 struct SearchReader {
     store: Weak<Mutex<Store>>,
     /// `None` when the store has no file to read (in-memory) or the open failed: search then
     /// keeps the awaited path through the store mutex.
-    reader: Option<Arc<Mutex<ReadOnlyStore>>>,
+    reader: Option<SearchSource>,
+}
+
+/// Where a detached in-chat search reads: the store's index, or a scan while that cannot answer.
+#[derive(Clone)]
+struct SearchSource {
+    index: SharedSearchIndex,
+    scan: Arc<Mutex<ReadOnlyStore>>,
 }
 
 impl SearchReader {
@@ -5224,20 +5251,19 @@ impl SearchReader {
         let store_arc = Arc::clone(store);
         let reader = runtime
             .spawn_blocking(move || {
-                let path = store_arc
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .path()
-                    .to_owned();
+                let (path, index) = {
+                    let store = store_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                    (store.path().to_owned(), store.search_index())
+                };
                 if path.is_empty() {
                     return None;
                 }
-                ReadOnlyStore::open(&path)
+                let scan = Arc::new(Mutex::new(ReadOnlyStore::open(&path)?));
+                Some(SearchSource { index, scan })
             })
             .await
             .ok()
-            .flatten()
-            .map(|r| Arc::new(Mutex::new(r)));
+            .flatten();
         Self {
             store: Arc::downgrade(store),
             reader,
@@ -5260,6 +5286,8 @@ async fn run_store_worker_with(
     search_gate: Option<SearchReadGate>,
 ) {
     let mut search_reader: Option<SearchReader> = None;
+    // Op id of the newest in-chat search; older ones stop, their caller has moved on.
+    let newest_search = Arc::new(AtomicU64::new(0));
     // Search reads running on the dedicated reader; `Drain` waits for them.
     let mut detached_reads: JoinSet<()> = JoinSet::new();
     while let Some(job) = rx.recv().await {
@@ -5401,6 +5429,8 @@ async fn run_store_worker_with(
                             // and in the reader's snapshot; later store jobs run while it scans.
                             let gate = search_gate.clone();
                             let blocking = runtime.clone();
+                            newest_search.fetch_max(op_id, Ordering::Relaxed);
+                            let newest = Arc::clone(&newest_search);
                             detached_reads.spawn_on(
                                 async move {
                                     let rows = blocking
@@ -5408,16 +5438,23 @@ async fn run_store_worker_with(
                                             if let Some(gate) = gate {
                                                 gate();
                                             }
-                                            let reader = reader
-                                                .lock()
-                                                .unwrap_or_else(PoisonError::into_inner);
+                                            let superseded =
+                                                || newest.load(Ordering::Relaxed) > op_id;
                                             let cursor =
                                                 before.as_ref().map(|(ts, id)| (*ts, id.as_str()));
-                                            reader
-                                                .search_messages_page(
-                                                    &conv_id, &query, cursor, limit,
-                                                )
-                                                .unwrap_or_default()
+                                            let indexed = reader.index.search_chat(
+                                                &conv_id, &query, cursor, page_limit, superseded,
+                                            );
+                                            indexed.unwrap_or_else(|| {
+                                                reader
+                                                    .scan
+                                                    .lock()
+                                                    .unwrap_or_else(PoisonError::into_inner)
+                                                    .search_messages_page(
+                                                        &conv_id, &query, cursor, limit, superseded,
+                                                    )
+                                                    .unwrap_or_default()
+                                            })
                                         })
                                         .await
                                         .unwrap_or_default();
@@ -8871,6 +8908,57 @@ mod tests {
                 rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
                 ["m001999"]
             );
+            worker.abort();
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_newer_search_ends_an_older_one_and_sees_the_last_save() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let store = big_conversation_store(dir.path(), 2_000);
+            let index = store.lock().expect("store").search_index();
+            index
+                .with(olaz_store::SearchIndex::catch_up)
+                .expect("build index");
+            let slot: SharedStoreSlot = Arc::new(Mutex::new(Some(Arc::clone(&store))));
+            let (open_gate, gate, _) = search_gate();
+            let (tx, rx) = mpsc::unbounded_channel();
+            let worker = tokio::spawn(run_store_worker_with(
+                rx,
+                slot,
+                Handle::current(),
+                Some(gate),
+            ));
+            let (sink, mut inputs) = CoreHandle::detached_test_sink();
+            let save = StoreOp::SaveMessages {
+                rows: vec![search_row("big", "fresh", "Vừa tới", 1_800_000_000_000)],
+                preserve_existing_reactions: false,
+            };
+            for op in [
+                search_op(1, "big", "tin nhan", 50),
+                save,
+                search_op(2, "big", "vua toi", 50),
+            ] {
+                tx.send(store_op(&sink, op)).expect("queue op");
+            }
+            // Acked once both searches, held until the second one was queued, have answered.
+            let (drained_tx, drained_rx) = oneshot::channel();
+            tx.send(StoreJob::Drain(drained_tx)).expect("queue drain");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            for _ in 0..2 {
+                open_gate.send(()).expect("open gate");
+            }
+            tokio::time::timeout(SEARCH_WAIT, drained_rx)
+                .await
+                .expect("drain in time")
+                .expect("drain ack");
+            let mut pages = BTreeMap::new();
+            while let Some(input) = inputs.try_recv() {
+                if let Input::SearchMessagesPageLoaded { op_id, rows, .. } = input {
+                    pages.insert(op_id, rows.into_iter().map(|r| r.id).collect::<Vec<_>>());
+                }
+            }
+            assert_eq!(pages[&1], Vec::<String>::new());
+            assert_eq!(pages[&2], ["fresh"]);
             worker.abort();
         }
 

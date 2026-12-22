@@ -76,6 +76,15 @@ enum TourStep: Int, CaseIterable, Identifiable {
     var previous: TourStep? { TourStep(rawValue: rawValue - 1) }
 }
 
+/// "Xóa bạn" waiting for the user's yes.
+struct UnfriendRequest: Equatable {
+    let uid: String
+    let name: String
+
+    /// Official confirm text.
+    var question: String { "Xóa \(name) khỏi danh sách bạn bè?" }
+}
+
 /// shortcut: bold/italic runs are not kept, as with a restored failed draft; add them when `ComposerTextView.setContent` takes styles.
 struct HeldComposer {
     var conversationId: String
@@ -131,6 +140,11 @@ final class ShellModel {
     @ObservationIgnored var heldComposer: HeldComposer?
     /// The "Đặt tên gợi nhớ" sheet opened from menus or contact info, nil when not shown.
     var aliasEdit: AliasRequest?
+    /// The friend "Xóa bạn" asks about, nil when it does not.
+    var unfriend: UnfriendRequest?
+    /// Link card of the open chat's message box. Not a `@State` of `ChatView`: a new default object on each update of
+    /// its parent makes SwiftUI run the whole chat frame again (`ChatFrameRenderTests`).
+    let linkPreview = LinkPreview()
 
     // Ticks: a view observing one of these performs the action when it changes.
     /// Focus the list search field (⌘F in the list, ⌥⌘F).
@@ -172,6 +186,7 @@ final class ShellModel {
         hideInspector()
         groupCompose = nil
         broadcastCompose = false
+        unfriend = nil
         showAppLockSetup = false
         heldComposer = nil
     }

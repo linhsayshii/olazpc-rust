@@ -21,6 +21,35 @@ extension ZaloEngine {
         return res.messages.map(ChatMessage.init(record:))
     }
 
+    /// Searches every conversation (official global search, "Tin nhắn"), newest first. Hidden chats are left out: they only
+    /// show up by their PIN. nil when the search failed.
+    func searchAllMessages(query: String, limit: Int) async -> GlobalMessageSearch? {
+        guard let store = sqliteStore else { return nil }
+        let excluded = conversationActions.hiddenIds
+            .union(conversations.lazy.map(\.id).filter { self.conversationActions.isHidden($0) })
+        guard let hits = try? await store.searchAllMessages(query: query, excluded: Array(excluded), limit: limit) else { return nil }
+        let chats = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return GlobalMessageSearch(query: query, hits: hits.map { hit in
+            let message = ChatMessage(record: hit.message)
+            return MessageSearchRowModel(message: message, conversation: chats[message.conversationId]?.withoutActivity,
+                                         isSelf: message.conversationId == selfConversationId, snippet: hit.snippet)
+        }, hasMore: hits.count == limit)
+    }
+
+    /// Builds the index of `searchAllMessages` ahead of the first search, once the launch work is over.
+    func prepareMessageSearch(in store: ZaloSQLiteStore) {
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .seconds(5))
+            let start = ContinuousClock.now
+            do {
+                try await store.prepareMessageSearch()
+                await EngineLog.shared.write("search index ready in \(ContinuousClock.now - start)")
+            } catch {
+                await EngineLog.shared.write("search index error: \(error.localizedDescription)")
+            }
+        }
+    }
+
     /// Ensures an older search match is loaded into `messages[convId]` so `MessageList` can scroll to it.
     @discardableResult
     func ensureMessageLoaded(_ message: ChatMessage, in convId: String) async -> Bool {
@@ -49,4 +78,22 @@ extension ZaloEngine {
         await waitForMirrorVersion(res.settledVersion)
         return res.messageId
     }
+}
+
+/// The messages found in every conversation for one search text.
+struct GlobalMessageSearch: Equatable {
+    var query: String
+    var hits: [MessageSearchRowModel]
+    /// Older matches were left out.
+    var hasMore: Bool
+}
+
+/// One found message, as its line in the conversation list shows it.
+struct MessageSearchRowModel: Equatable {
+    var message: ChatMessage
+    /// Without its activity; nil when the chat is not in the list.
+    var conversation: ZaloEngine.ConversationSummary?
+    var isSelf: Bool
+    /// The text around the match; empty when only the preview label can be shown.
+    var snippet: [SearchSnippetPart]
 }

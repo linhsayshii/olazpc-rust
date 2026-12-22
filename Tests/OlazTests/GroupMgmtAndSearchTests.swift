@@ -85,9 +85,11 @@ import Testing
         let vnMatches = try await store.searchMessages(conversationId: "c1", query: "đà nẵng", limit: 50)
         #expect(vnMatches.map(\.id) == ["m2"])
 
-        // 4. Escapes `%`, `_`, `\`
+        #expect(try await store.searchMessages(conversationId: "c1", query: "da nang", limit: 50).map(\.id) == ["m2"])
+
+        // 4. `%`, `_`, `\` are no wildcards; like all punctuation they only separate words
         let pctMatches = try await store.searchMessages(conversationId: "c1", query: "50%", limit: 50)
-        #expect(pctMatches.map(\.id) == ["m3"])
+        #expect(pctMatches.map(\.id) == ["m4", "m3"])
 
         let underscoreMatches = try await store.searchMessages(conversationId: "c1", query: "file_name", limit: 50)
         #expect(underscoreMatches.map(\.id) == ["m5"])
@@ -157,6 +159,8 @@ import Testing
         }
 
         #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .text, text: "Họp nhóm 15h"), query: "họp nhóm"))
+        #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .text, text: "Họp nhóm 15h"), query: "nhom hop"))
+        #expect(!ZaloEngine.messageMatchesSearchQuery(msg(kind: .text, text: "Hộp quà"), query: "họp"))
         #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .file(name: "BaoCao_Q4.pdf", size: 1024, url: nil)), query: "baocao_q4"))
         #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .link(title: "Docs", url: nil, thumbnail: nil, description: "API Reference", source: "")), query: "reference"))
         #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .location(.init(title: "Cafe", address: "Nguyễn Huệ", coordinate: nil, thumbnail: nil))), query: "nguyễn huệ"))

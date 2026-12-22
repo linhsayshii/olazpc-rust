@@ -16,9 +16,11 @@ use crate::model::{
     StoredCloudMediaItem, StoredConversation, StoredMessage,
 };
 use crate::schema::{CLOUD_ITEM_SIZE_SQL, PRAGMAS_SQL, SCHEMA_SQL};
+use crate::search_index::{SharedSearchIndex, row_search_text};
+use crate::search_text::SearchQuery;
 
-const MESSAGE_COLS: &str = "id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json";
-const MEMORY_PATH: &str = ":memory:";
+pub(crate) const MESSAGE_COLS: &str = "id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json";
+pub(crate) const MEMORY_PATH: &str = ":memory:";
 const E2EE_PREVIEW: &str = "🔒 Tin nhắn mã hóa đầu cuối";
 /// Preference holding the highest `messages.rowid` already scanned by
 /// [`Store::repair_undecrypted_e2ee_messages`] (decimal `i64` string; shared with the Swift twin).
@@ -26,7 +28,7 @@ const E2EE_REPAIR_ROWID_KEY: &str = "e2eeRepairRowid2";
 /// Per-connection tuning run after every open (not stored in the database file, so kept out of
 /// [`PRAGMAS_SQL`], which is pinned to the Swift DDL): a 16 MB page cache instead of the 2 MB
 /// default, and in-memory temp storage for sorter spills.
-const CONNECTION_TUNING_SQL: &str = "PRAGMA cache_size=-16384;
+pub(crate) const CONNECTION_TUNING_SQL: &str = "PRAGMA cache_size=-16384;
 PRAGMA temp_store=MEMORY;
 ";
 
@@ -53,7 +55,7 @@ fn col_i64(row: &Row<'_>, i: usize) -> rusqlite::Result<i64> {
     })
 }
 
-fn read_stored_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
+pub(crate) fn read_stored_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
     Ok(StoredMessage {
         id: col_text(row, 0)?,
         conv_id: col_text(row, 1)?,
@@ -75,59 +77,6 @@ fn placeholders(n: usize) -> String {
 }
 
 fn register_search_functions(conn: &Connection) -> rusqlite::Result<()> {
-    conn.create_scalar_function(
-        "olaz_fold",
-        1,
-        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-        |ctx| {
-            Ok(match ctx.get_raw(0) {
-                ValueRef::Null => String::new(),
-                ValueRef::Integer(n) => n.to_string(),
-                ValueRef::Real(f) => f.to_string(),
-                ValueRef::Text(b) | ValueRef::Blob(b) => {
-                    crate::search_text::fold_search_text(&String::from_utf8_lossy(b))
-                }
-            })
-        },
-    )?;
-    conn.create_scalar_function(
-        "olaz_contains",
-        2,
-        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-        |ctx| {
-            let needle_owned;
-            let needle: &str = match ctx.get_raw(1) {
-                ValueRef::Text(b) | ValueRef::Blob(b) => match std::str::from_utf8(b) {
-                    Ok(s) => s,
-                    Err(_) => {
-                        needle_owned = String::from_utf8_lossy(b).into_owned();
-                        &needle_owned
-                    }
-                },
-                _ => return Ok(0_i64),
-            };
-            if needle.is_empty() {
-                return Ok(0_i64);
-            }
-            let matched = match ctx.get_raw(0) {
-                ValueRef::Null => false,
-                ValueRef::Integer(n) => {
-                    crate::search_text::search_text_contains_folded(&n.to_string(), needle)
-                }
-                ValueRef::Real(f) => {
-                    crate::search_text::search_text_contains_folded(&f.to_string(), needle)
-                }
-                ValueRef::Text(b) | ValueRef::Blob(b) => match std::str::from_utf8(b) {
-                    Ok(hay) => crate::search_text::search_text_contains_folded(hay, needle),
-                    Err(_) => crate::search_text::search_text_contains_folded(
-                        &String::from_utf8_lossy(b),
-                        needle,
-                    ),
-                },
-            };
-            Ok(i64::from(matched))
-        },
-    )?;
     conn.create_scalar_function(
         "olaz_trim",
         1,
@@ -157,6 +106,7 @@ pub struct Store {
     /// Every other write to a `conversations` row drops its entry, so a cached item means
     /// re-applying it would change nothing but `updated_at`.
     saved_conversations: HashMap<String, StoredConversation>,
+    search_index: SharedSearchIndex,
 }
 
 // Shape-only: the skip cache holds conversation names and previews.
@@ -212,6 +162,7 @@ impl Store {
             })
         };
         Ok(Self {
+            search_index: SharedSearchIndex::new(&path_str),
             path: path_str,
             conn: Some(conn),
             read_conn,
@@ -228,6 +179,12 @@ impl Store {
     #[must_use]
     pub fn path(&self) -> &str {
         &self.path
+    }
+
+    /// The full-text index of this store, shared by every search over it.
+    #[must_use]
+    pub fn search_index(&self) -> SharedSearchIndex {
+        self.search_index.clone()
     }
 
     /// Closes both connections; later calls fail with [`StoreError::Closed`].
@@ -479,9 +436,8 @@ LIMIT ?2;"
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Case-insensitive (via shared `fold_search_text` / `olaz_contains`) search in one
-    /// conversation, newest first. Skips recalled and E2EE-locked rows; searches `raw_json`
-    /// caption/title/detail/reminderTitle/etc.
+    /// Messages of one conversation matching `query` ([`SearchQuery`]), newest first. Skips recalled
+    /// and E2EE-locked rows.
     pub fn search_messages(
         &self,
         conversation_id: &str,
@@ -506,10 +462,7 @@ LIMIT ?2;"
         before: Option<(i64, &str)>,
         limit: i64,
     ) -> Result<Vec<StoredMessage>> {
-        let Some((folded_needle, clamped)) = search_page_args(conversation_id, query, limit) else {
-            return Ok(Vec::new());
-        };
-        search_messages_page_in(self.db()?, conversation_id, &folded_needle, before, clamped)
+        search_messages_page_in(self.db()?, conversation_id, query, before, limit, || false)
     }
 
     /// Finds newest earlier non-recalled messages matching `trimmed_text` (exact after Swift
@@ -1428,19 +1381,25 @@ impl ReadOnlyStore {
         query_messages(&self.conn, conv_id, before_ts_ms, limit).ok()
     }
 
-    /// Same query and rows as [`Store::search_messages_page`], read from this connection's WAL
-    /// snapshot (the in-chat search runs here so a long scan never holds the writer's lock).
+    /// Same rows as [`Store::search_messages_page`], read from this connection's WAL snapshot (the
+    /// in-chat search runs here so a long scan never holds the writer's lock). Stops early, with
+    /// what it has, once `superseded` returns true.
     pub fn search_messages_page(
         &self,
         conversation_id: &str,
         query: &str,
         before: Option<(i64, &str)>,
         limit: i64,
+        superseded: impl Fn() -> bool,
     ) -> Result<Vec<StoredMessage>> {
-        let Some((folded_needle, clamped)) = search_page_args(conversation_id, query, limit) else {
-            return Ok(Vec::new());
-        };
-        search_messages_page_in(&self.conn, conversation_id, &folded_needle, before, clamped)
+        search_messages_page_in(
+            &self.conn,
+            conversation_id,
+            query,
+            before,
+            limit,
+            superseded,
+        )
     }
 }
 
@@ -1512,135 +1471,37 @@ fn conversation_eq_ignoring_updated_at(a: &StoredConversation, b: &StoredConvers
         && *preview_from_me == b.preview_from_me
 }
 
-/// The guards of [`Store::search_messages_page`]: `None` when nothing can match (empty
-/// conversation id, blank query or folded needle, non-positive limit), otherwise the folded
-/// needle and the limit clamped to `1..=1000`.
-fn search_page_args(conversation_id: &str, query: &str, limit: i64) -> Option<(String, i64)> {
-    let trimmed = trim_ws(query);
-    if conversation_id.is_empty() || trimmed.is_empty() || limit <= 0 {
-        return None;
-    }
-    let clamped = limit.clamp(1, 1000);
-    let folded_needle = crate::search_text::fold_search_text(trimmed);
-    if folded_needle.is_empty() {
-        return None;
-    }
-    Some((folded_needle, clamped))
-}
-
 /// The [`Store::search_messages_page`] scan over any connection, shared with
 /// [`ReadOnlyStore::search_messages_page`] so the two can never drift.
 fn search_messages_page_in(
     conn: &Connection,
     conversation_id: &str,
-    folded_needle: &str,
+    query: &str,
     before: Option<(i64, &str)>,
-    clamped: i64,
+    limit: i64,
+    superseded: impl Fn() -> bool,
 ) -> Result<Vec<StoredMessage>> {
-    if let Some((before_ts, before_id)) = before {
-        let mut stmt = conn.prepare_cached(
-            r"SELECT id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json
-FROM messages
-WHERE conv_id = ?1
-  AND kind_tag != 'recalled'
-  AND status != 'e2ee_locked'
-  AND (ts_ms < ?4 OR (ts_ms = ?4 AND id < ?5))
-  AND (
-      olaz_contains(text, ?2)
-      OR (
-          json_valid(raw_json)
-          AND (
-              olaz_contains(COALESCE(json_extract(raw_json, '$.text'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.caption'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.body'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.caption'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.title'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.description'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.name'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.address'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.detail'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.reminderTitle'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.question'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.header'), ''), ?2)
-              OR (
-                  kind_tag IN ('zinstant', 'notice')
-                  AND olaz_contains(COALESCE(json_extract(raw_json, '$.kind.text'), ''), ?2)
-              )
-              OR (
-                  kind_tag = 'oaMessage'
-                  AND json_type(raw_json, '$.kind.parts') = 'array'
-                  AND EXISTS (
-                      SELECT 1 FROM json_each(raw_json, '$.kind.parts')
-                      WHERE olaz_contains(COALESCE(json_extract(value, '$.title'), ''), ?2)
-                         OR olaz_contains(COALESCE(json_extract(value, '$.description'), ''), ?2)
-                  )
-              )
-          )
-      )
-  )
-ORDER BY ts_ms DESC, id DESC
-LIMIT ?3;",
-        )?;
-        let rows = stmt.query_map(
-            params![
-                conversation_id,
-                folded_needle,
-                clamped,
-                before_ts,
-                before_id
-            ],
-            read_stored_message,
-        )?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    } else {
-        let mut stmt = conn.prepare_cached(
-            r"SELECT id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json
-FROM messages
-WHERE conv_id = ?1
-  AND kind_tag != 'recalled'
-  AND status != 'e2ee_locked'
-  AND (
-      olaz_contains(text, ?2)
-      OR (
-          json_valid(raw_json)
-          AND (
-              olaz_contains(COALESCE(json_extract(raw_json, '$.text'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.caption'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.body'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.caption'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.title'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.description'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.name'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.address'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.detail'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.reminderTitle'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.question'), ''), ?2)
-              OR olaz_contains(COALESCE(json_extract(raw_json, '$.kind.header'), ''), ?2)
-              OR (
-                  kind_tag IN ('zinstant', 'notice')
-                  AND olaz_contains(COALESCE(json_extract(raw_json, '$.kind.text'), ''), ?2)
-              )
-              OR (
-                  kind_tag = 'oaMessage'
-                  AND json_type(raw_json, '$.kind.parts') = 'array'
-                  AND EXISTS (
-                      SELECT 1 FROM json_each(raw_json, '$.kind.parts')
-                      WHERE olaz_contains(COALESCE(json_extract(value, '$.title'), ''), ?2)
-                         OR olaz_contains(COALESCE(json_extract(value, '$.description'), ''), ?2)
-                  )
-              )
-          )
-      )
-  )
-ORDER BY ts_ms DESC, id DESC
-LIMIT ?3;",
-        )?;
-        let rows = stmt.query_map(
-            params![conversation_id, folded_needle, clamped],
-            read_stored_message,
-        )?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    let mut found = Vec::new();
+    let Some(query) = SearchQuery::new(query).filter(|_| limit > 0) else {
+        return Ok(found);
+    };
+    let limit = usize::try_from(limit.min(1000)).unwrap_or(1000);
+    let (before_ts, before_id) = before.unwrap_or((i64::MAX, ""));
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {MESSAGE_COLS} FROM messages
+         WHERE conv_id = ?1 AND kind_tag != 'recalled' AND status != 'e2ee_locked'
+           AND ts_ms <= ?2 AND (ts_ms < ?2 OR id < ?3)
+         ORDER BY ts_ms DESC, id DESC"
+    ))?;
+    let mut rows = stmt.query(params![conversation_id, before_ts, before_id])?;
+    while found.len() < limit && !superseded() {
+        let Some(row) = rows.next()? else { break };
+        let message = read_stored_message(row)?;
+        if row_search_text(&message).is_some_and(|text| query.matches(&text)) {
+            found.push(message);
+        }
     }
+    Ok(found)
 }
 
 fn query_messages(

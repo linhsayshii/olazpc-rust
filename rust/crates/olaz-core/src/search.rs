@@ -1,102 +1,32 @@
 //! U14 Search domain types and pure message-matching helpers.
 //!
-//! Uses `olaz_store::search_text` as the single shared fold/trim/contains implementation so
-//! in-memory matching and SQLite search cannot drift apart.
+//! Uses `olaz_store::SearchQuery` as the single shared matching rule so in-memory matching and
+//! SQLite search cannot drift apart.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use olaz_store::{fold_search_text, search_text_contains_folded, trim_search_query};
-use olaz_wire::{ChatMessage, Kind};
+use olaz_store::{SearchQuery, message_search_fields};
+use olaz_wire::ChatMessage;
 
 use crate::effect::{Effect, OpResult};
 use crate::reduce::ReduceOutput;
 
-/// Returns `true` when `message` matches `query` under the exact Swift `ZaloEngine+Search.swift`
-/// rule (`trimmingCharacters(in: .whitespacesAndNewlines)` + `lowercased().contains`).
+/// Whether `message` is found by `query` ([`SearchQuery`]).
 #[must_use]
 pub fn message_matches_search_query(message: &ChatMessage, query: &str) -> bool {
-    let trimmed = trim_search_query(query);
-    if trimmed.is_empty() {
-        return false;
-    }
-    let folded_needle = fold_search_text(trimmed);
-    message_matches_folded_needle(message, &folded_needle)
+    SearchQuery::new(query).is_some_and(|query| message_matches(message, &query))
 }
 
-/// Returns `true` when `message` matches pre-folded `folded_needle` (produced by
-/// [`olaz_store::fold_search_text`]).
-#[must_use]
-pub fn message_matches_folded_needle(message: &ChatMessage, folded_needle: &str) -> bool {
-    if folded_needle.is_empty() {
-        return false;
-    }
-    if matches!(message.kind, Kind::Recalled) {
-        return false;
-    }
-    if matches!(message.kind, Kind::Placeholder { .. }) && message.is_e2ee {
-        return false;
-    }
-
-    if search_text_contains_folded(&message.text, folded_needle) {
-        return true;
-    }
-
-    match &message.kind {
-        Kind::File { name, .. } => search_text_contains_folded(name, folded_needle),
-        Kind::Link {
-            title, description, ..
-        } => {
-            search_text_contains_folded(title, folded_needle)
-                || search_text_contains_folded(description, folded_needle)
-        }
-        Kind::ContactCard(card) => search_text_contains_folded(&card.name, folded_needle),
-        Kind::Location(info) => {
-            search_text_contains_folded(&info.title, folded_needle)
-                || search_text_contains_folded(&info.address, folded_needle)
-        }
-        Kind::Call { title, detail, .. } => {
-            search_text_contains_folded(title, folded_needle)
-                || search_text_contains_folded(detail, folded_needle)
-        }
-        Kind::Ecard(card) => {
-            search_text_contains_folded(&card.title, folded_needle)
-                || search_text_contains_folded(&card.description, folded_needle)
-                || search_text_contains_folded(&card.reminder_title, folded_needle)
-        }
-        Kind::OaMessage(parts) => parts.iter().any(|part| {
-            search_text_contains_folded(&part.title, folded_needle)
-                || search_text_contains_folded(&part.description, folded_needle)
-        }),
-        Kind::Poll(poll) => {
-            search_text_contains_folded(&poll.question, folded_needle)
-                || search_text_contains_folded(&poll.header, folded_needle)
-        }
-        Kind::StickerSet { title, .. } => search_text_contains_folded(title, folded_needle),
-        Kind::Zinstant { title, text, .. } => {
-            search_text_contains_folded(title, folded_needle)
-                || search_text_contains_folded(text, folded_needle)
-        }
-        Kind::Notice { text, .. } => search_text_contains_folded(text, folded_needle),
-        Kind::Text
-        | Kind::Photo { .. }
-        | Kind::Sticker { .. }
-        | Kind::Gif { .. }
-        | Kind::Video { .. }
-        | Kind::Voice { .. }
-        | Kind::BankCard { .. }
-        | Kind::Placeholder { .. }
-        | Kind::System
-        | Kind::Recalled
-        | Kind::Unsupported { .. } => false,
-    }
+pub(crate) fn message_matches(message: &ChatMessage, query: &SearchQuery) -> bool {
+    message_search_fields(message).is_some_and(|fields| query.matches(&fields.join(" ")))
 }
 
 /// Active state for an in-flight cursor-paged `SearchMessages` request.
 #[derive(Clone, Debug)]
 pub(crate) struct PendingSearch {
     pub conv_id: String,
-    pub trimmed_query: String,
-    pub folded_needle: String,
+    pub query: String,
+    pub matcher: SearchQuery,
     pub limit: usize,
     pub page_size: usize,
     pub pending_deleted_keys: HashSet<String>,
@@ -550,9 +480,14 @@ mod tests {
             &base_msg("2", "c", 2, "a\u{0302}\u{0301}", Kind::Text),
             "\u{1EA5}"
         ));
-        assert!(!message_matches_search_query(
+        // Typed without accents, any will do; typed with them, they count.
+        assert!(message_matches_search_query(
             &base_msg("3", "c", 3, "a\u{0302}\u{0301}", Kind::Text),
             "a"
+        ));
+        assert!(!message_matches_search_query(
+            &base_msg("3", "c", 3, "hộp", Kind::Text),
+            "họp"
         ));
         // Đ / đ
         assert!(message_matches_search_query(
@@ -560,10 +495,6 @@ mod tests {
             "đà"
         ));
         // Turkish İ
-        assert!(!message_matches_search_query(
-            &base_msg("5", "c", 5, "\u{0130}stanbul", Kind::Text),
-            "i"
-        ));
         assert!(message_matches_search_query(
             &base_msg("6", "c", 6, "\u{0130}stanbul", Kind::Text),
             "i\u{0307}"
@@ -575,11 +506,11 @@ mod tests {
         // Kelvin sign K (U+212A)
         assert!(message_matches_search_query(
             &base_msg("8", "c", 8, "300\u{212A}", Kind::Text),
-            "k"
+            "300k"
         ));
         assert!(message_matches_search_query(
             &base_msg("9", "c", 9, "300k", Kind::Text),
-            "\u{212A}"
+            "300\u{212A}"
         ));
         // ß and ẞ
         assert!(!message_matches_search_query(
@@ -588,7 +519,16 @@ mod tests {
         ));
         assert!(message_matches_search_query(
             &base_msg("11", "c", 11, "STRA\u{1E9E}E", Kind::Text),
-            "ß"
+            "straß"
+        ));
+        // A query without a word is looked for as it is.
+        assert!(message_matches_search_query(
+            &base_msg("13", "c", 13, "vui quá😂", Kind::Text),
+            " 😂 "
+        ));
+        assert!(!message_matches_search_query(
+            &base_msg("14", "c", 14, "vui quá", Kind::Text),
+            "😂"
         ));
         // Whitespace trim (incl. U+200B)
         assert!(message_matches_search_query(

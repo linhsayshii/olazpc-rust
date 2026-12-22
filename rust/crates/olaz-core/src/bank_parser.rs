@@ -654,31 +654,10 @@ pub fn parse(text: &str) -> Option<BankMatch> {
     found.into_iter().next().map(|(m, _)| m)
 }
 
-/// Official `isMessageParsable` minus the type / E2EE checks: no link in the text (`findFirstUrl`: a scheme or `www.`
-/// with something after it, or a bare domain under one of the client's own short list of endings).
+/// Official `isMessageParsable` minus the type / E2EE checks: no link in the text (`findFirstUrl`).
 #[must_use]
 pub fn has_link(text: &str) -> bool {
-    const TLDS: [&str; 14] = [
-        "vn", "com", "net", "info", "io", "ai", "org", "uk", "in", "jp", "my", "edu", "me", "sg",
-    ];
-    let text = text.to_lowercase();
-    let opens = |marker: &str| {
-        text.match_indices(marker).any(|(at, _)| {
-            let rest = text[at + marker.len()..]
-                .split(|c: char| c.is_whitespace() || c == '"')
-                .next()
-                .unwrap_or("");
-            // shortcut: any scheme name counts, the official list has 267; add it if an unknown one ever matters.
-            !rest.trim_end_matches([',', '.']).is_empty()
-                && (marker == "www." || text[..at].ends_with(|c: char| c.is_ascii_alphanumeric()))
-        })
-    };
-    opens("www.")
-        || opens("://")
-        || text
-            .split(|c: char| !(c.is_ascii_alphanumeric() || ".-_".contains(c)))
-            .filter_map(|run| run.rsplit_once('.'))
-            .any(|(head, tld)| TLDS.contains(&tld) && !head.is_empty() && !head.ends_with('.'))
+    crate::links::first_url(text, true, true).is_some()
 }
 
 /// Official `formatMessageContent`: the text without its @mentions (UTF-16 `pos` / `len`).

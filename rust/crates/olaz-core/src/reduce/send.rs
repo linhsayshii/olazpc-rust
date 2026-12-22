@@ -3,10 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use olaz_api::{SendStickerParams, SendTextParams};
+use olaz_api::{LinkCard, SendStickerParams, SendTextParams};
 use olaz_wire::{
     Availability, ChatMessage, DeleteMode, Kind, Mention, MessageMenu, Quote, StarMode, Status,
-    TextStyle, encode_chat_message, is_group_id, text_properties_json,
+    TextStyle, encode_chat_message, is_group_id, text_properties_json, web_link_sanitized,
 };
 
 use crate::changes::DirtyKey;
@@ -132,6 +132,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             now_ms,
             is_e2ee,
             ttl_ms,
+            link,
         } => start_send_text(
             state,
             SendTextRequest {
@@ -145,6 +146,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 now_ms,
                 is_e2ee_override: is_e2ee,
                 ttl_ms_override: ttl_ms,
+                link,
                 completion: op_id.map_or(SendCompletion::None, SendCompletion::Op),
             },
             out,
@@ -222,11 +224,12 @@ pub(crate) struct SendTextRequest {
     pub now_ms: i64,
     pub is_e2ee_override: Option<bool>,
     pub ttl_ms_override: Option<i64>,
+    pub link: Option<LinkCard>,
     pub completion: SendCompletion,
 }
 
 pub(crate) fn start_send_text(state: &mut CoreState, req: SendTextRequest, out: &mut ReduceOutput) {
-    if req.text.trim().is_empty() || req.conv_id.is_empty() {
+    if (req.text.trim().is_empty() && req.link.is_none()) || req.conv_id.is_empty() {
         finish_send_completion(state, req.completion, false, false, out);
         return;
     }
@@ -301,8 +304,12 @@ pub(crate) fn start_send_text(state: &mut CoreState, req: SendTextRequest, out: 
         sender_name: my_name,
         sender_avatar: my_avatar,
         is_mine: true,
-        kind: Kind::Text,
-        text: req.text.clone(),
+        kind: req.link.as_ref().map_or(Kind::Text, link_kind),
+        // The server sends the link back as the text when nothing was typed.
+        text: match &req.link {
+            Some(card) if req.text.trim().is_empty() => card.href.clone(),
+            _ => req.text.clone(),
+        },
         date_ms: req.now_ms,
         status: Status::Sending,
         quote: quote_block,
@@ -357,6 +364,7 @@ pub(crate) fn start_send_text(state: &mut CoreState, req: SendTextRequest, out: 
             text: req.text,
             client_id: cli_id,
             quote: quote_arg,
+            link: req.link,
         }));
     } else {
         let params = SendTextParams {
@@ -373,7 +381,26 @@ pub(crate) fn start_send_text(state: &mut CoreState, req: SendTextRequest, out: 
             ttl: ttl_ms,
             urgency: effective_urgency,
         };
-        out.effects.push(Effect::SendTextApi { send_id, params });
+        out.effects.push(Effect::SendTextApi {
+            send_id,
+            params,
+            link: req.link,
+        });
+    }
+}
+
+fn link_kind(card: &LinkCard) -> Kind {
+    let url = |s: &str| Some(s.to_owned()).filter(|s| is_valid_url_str(s));
+    Kind::Link {
+        title: if card.title.is_empty() {
+            card.href.clone()
+        } else {
+            card.title.clone()
+        },
+        url: web_link_sanitized(url(&card.href)),
+        thumbnail: url(&card.thumb),
+        description: card.desc.clone(),
+        source: card.src.clone(),
     }
 }
 
@@ -596,7 +623,7 @@ fn finish_send(
                 SendCompletion::Forward(id) => state.forward.parses_bank_account(id),
                 _ => true,
             };
-            if parsed && matches!(pending.kind, SendKind::Text) {
+            if parsed && matches!(pending.optimistic.kind, Kind::Text) {
                 let ts_ms = if res.ts_ms > 0 {
                     res.ts_ms
                 } else {
@@ -863,6 +890,7 @@ mod tests {
                     now_ms: 1_700_000_010_000,
                     is_e2ee: None,
                     ttl_ms: None,
+                    link: None,
                 },
             },
         );
@@ -901,6 +929,7 @@ mod tests {
                     now_ms: 1_700_000_010_000,
                     is_e2ee: None,
                     ttl_ms: None,
+                    link: None,
                 },
             },
         );
@@ -912,7 +941,9 @@ mod tests {
         assert_eq!(win[0].urgency, 1);
         assert_eq!(win[0].text_styles.len(), 1);
         let send_id = match &out.effects[0] {
-            Effect::SendTextApi { send_id, params } => {
+            Effect::SendTextApi {
+                send_id, params, ..
+            } => {
                 assert_eq!(params.cli_msg_id, "5000000000001");
                 assert_eq!(params.urgency, 1);
                 assert!(params.text_properties.is_some());
@@ -980,6 +1011,7 @@ mod tests {
                         now_ms: 1_700_000_010_000,
                         is_e2ee: None,
                         ttl_ms: None,
+                        link: None,
                     },
                 },
             );
@@ -1053,6 +1085,7 @@ mod tests {
                     now_ms: 1_700_000_020_000,
                     is_e2ee: None,
                     ttl_ms: None,
+                    link: None,
                 },
             },
         );
@@ -1102,6 +1135,7 @@ mod tests {
                     now_ms: 1_700_000_090_000,
                     is_e2ee: None,
                     ttl_ms: None,
+                    link: None,
                 },
             },
         );
@@ -1155,6 +1189,7 @@ mod tests {
                     now_ms: 1_700_000_080_000,
                     is_e2ee: None,
                     ttl_ms: None,
+                    link: None,
                 },
             },
         );
@@ -1230,6 +1265,7 @@ mod tests {
                 now_ms: 1_700_000_100_000,
                 is_e2ee: None,
                 ttl_ms: None,
+                link: None,
             }),
         );
         let win = &state.messages.windows["3000001"];
@@ -1241,6 +1277,57 @@ mod tests {
             &out.effects[0],
             Effect::Host(HostCall::SendE2eeText { conv_id, client_id, quote: None, .. })
                 if conv_id == "3000001" && client_id == "5000000000010"
+        ));
+    }
+
+    #[test]
+    fn link_card_goes_out_with_or_without_text() {
+        let send = |state: &mut CoreState, text: &str, client_id: i64| {
+            reduce(
+                state,
+                Input::Command(Command::SendText {
+                    conv_id: "3000001".to_owned(),
+                    text: text.to_owned(),
+                    quote_id: None,
+                    mentions: Vec::new(),
+                    styles: Vec::new(),
+                    urgency: 0,
+                    client_id,
+                    now_ms: 1_700_000_100_000,
+                    is_e2ee: None,
+                    ttl_ms: None,
+                    link: Some(LinkCard {
+                        href: "https://a.vn/x".to_owned(),
+                        title: "Trang A".to_owned(),
+                        ..LinkCard::default()
+                    }),
+                }),
+            )
+        };
+        let mut state = ready_state();
+        let out = send(&mut state, "xem https://a.vn/x nhé", 1);
+        assert!(matches!(
+            &out.effects[0],
+            Effect::SendTextApi { params, link: Some(_), .. } if params.text == "xem https://a.vn/x nhé"
+        ));
+        let out = send(&mut state, "", 2);
+        assert!(matches!(
+            &out.effects[0],
+            Effect::SendTextApi { params, link: Some(_), .. } if params.text.is_empty()
+        ));
+        let win = &state.messages.windows["3000001"];
+        assert_eq!(win[0].text, "xem https://a.vn/x nhé");
+        assert_eq!(win[1].text, "https://a.vn/x");
+        assert!(matches!(
+            &win[1].kind,
+            Kind::Link { title, url: Some(url), thumbnail: None, .. } if title == "Trang A" && url == "https://a.vn/x"
+        ));
+
+        state.send.e2ee_threads.insert("3000001".to_owned());
+        let out = send(&mut state, "", 3);
+        assert!(matches!(
+            &out.effects[0],
+            Effect::Host(HostCall::SendE2eeText { link: Some(_), .. })
         ));
     }
 

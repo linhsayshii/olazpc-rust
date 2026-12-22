@@ -9,6 +9,7 @@ use olaz_wire::{lossless, normalize_contact_uid, sanitize_profile_uid};
 use serde_json::{Map, Value};
 
 use crate::changes::DirtyKey;
+use crate::conversations::ToastKind;
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::input::{Command, Input, SessionFailure};
 use crate::messages::{
@@ -18,6 +19,7 @@ use crate::messages::{
 };
 use crate::reduce::ReduceOutput;
 use crate::reduce::conversations;
+use crate::reduce::groups::show_toast;
 use crate::state::CoreState;
 use crate::state::{CoreFailKind, FailReason};
 use olaz_wire::UNKNOWN_NAME;
@@ -497,6 +499,15 @@ pub(crate) fn reduce_contacts_command(
             complete_op(out, op_id, OpResult::Unit, false);
         }
 
+        Command::RemoveFriend { uid } => {
+            let uid = normalize_contact_uid(&uid);
+            if uid.is_empty() {
+                complete_op(out, op_id, OpResult::Unit, false);
+                return;
+            }
+            out.effects.push(Effect::RemoveFriendApi { uid, op_id });
+        }
+
         Command::LoadBlockedUsers => {
             out.effects.push(Effect::LoadBlockedUsersApi { op_id });
         }
@@ -708,6 +719,27 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
             complete_op(out, op_id, OpResult::Unit, false);
         }
 
+        Input::FriendRemoved { uid, ok, op_id } => {
+            if ok {
+                // The conversation stays: the person is a stranger from now on, as in the official client.
+                state
+                    .contacts
+                    .friends
+                    .retain(|f| !candidate_uids_equal(&f.id, &uid));
+                out.dirty.insert(DirtyKey::Contacts);
+                conversations::rebuild_flags_and_extras(state, out);
+                show_toast(state, ToastKind::Success, "Xóa bạn thành công", out);
+            } else {
+                show_toast(
+                    state,
+                    ToastKind::Failure,
+                    "Xoá bạn không thành công. Vui lòng thử lại sau",
+                    out,
+                );
+            }
+            complete_op(out, op_id, OpResult::Unit, false);
+        }
+
         Input::BlockedUsersLoaded { users, op_id } => {
             match users {
                 Some(entries) => {
@@ -887,6 +919,59 @@ mod tests {
             phone_search_error_text(&session(9999, "raw"))
                 .starts_with("Số điện thoại chưa đăng ký")
         );
+    }
+
+    #[test]
+    fn removed_friend_leaves_the_list_only_when_the_server_agreed() {
+        let mut state = CoreState::default();
+        let contacts = json!({"contacts": {"friends": [
+            { "id": "301", "name": "Đào Anh", "zaloName": "Đào", "online": true },
+            { "id": "302", "name": "Bình", "zaloName": "Bình", "online": false }
+        ]}});
+        reduce(
+            &mut state,
+            Input::Command(Command::HandleContactsState {
+                state_json: contacts.to_string(),
+            }),
+        );
+        let out = reduce(
+            &mut state,
+            Input::Command(Command::RemoveFriend {
+                uid: "301".to_owned(),
+            }),
+        );
+        assert!(matches!(&out.effects[0], Effect::RemoveFriendApi { uid, .. } if uid == "301"));
+        assert_eq!(state.contacts.friends.len(), 2);
+
+        let mut done = |ok| {
+            reduce(
+                &mut state,
+                Input::FriendRemoved {
+                    uid: "301".to_owned(),
+                    ok,
+                    op_id: None,
+                },
+            );
+            let ids: Vec<String> = state
+                .contacts
+                .friends
+                .iter()
+                .map(|f| f.id.clone())
+                .collect();
+            let toast = state
+                .conversations
+                .ui
+                .toast
+                .clone()
+                .map(|t| (t.kind, t.text));
+            (ids, toast)
+        };
+        let (ids, toast) = done(false);
+        assert_eq!(ids, ["301", "302"]);
+        assert_eq!(toast.map(|t| t.0), Some(ToastKind::Failure));
+        let (ids, toast) = done(true);
+        assert_eq!(ids, ["302"]);
+        assert_eq!(toast.map(|t| t.1).as_deref(), Some("Xóa bạn thành công"));
     }
 
     #[test]

@@ -92,7 +92,7 @@ fn failure_code(failure: &crate::input::SessionFailure) -> Option<i64> {
     }
 }
 
-fn show_toast(
+pub(crate) fn show_toast(
     state: &mut CoreState,
     kind: ToastKind,
     text: impl Into<String>,

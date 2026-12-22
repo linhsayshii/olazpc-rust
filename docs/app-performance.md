@@ -57,6 +57,16 @@ list rebuild and the second scroll.
 `Drain` (`flush_store`, `settle`, detach) still waits for running scans, so entry points that flush the store, such
 as opening a chat, still wait for a scan in progress, as they did before.
 
+Since beta 13 this search reads the index of the next section, filtered by conversation (ADR-038), and scans only while
+that index cannot answer. In a chat of 40,000 messages a word nobody wrote takes 0.6 ms instead of 399 ms; common words
+take about 50 ms either way. A newer search ends an older one.
+
+## Search across conversations
+
+The sidebar search finds messages in every conversation through an FTS5 index in its own file next to the store
+(ADR-037). On a synthetic store of 404,270 messages: 7.7 s for the first build (in the background, once), then 0.6 to
+40 ms per search. `cargo test --release -p olaz-store global_search_timing -- --ignored --nocapture` repeats it.
+
 ## Lists, search fields, media
 
 - Mention suggestions and the inspector's full member list build rows lazily (a 1000-member group built ~1000 rows).
@@ -94,10 +104,6 @@ way `scripts/gate-core.sh` and CI do: `swift test --no-parallel --skip "$TIMING_
 
 ## Not done
 
-- **Cancelling a superseded search.** A cancelled Swift task does not reach Rust: the generated UniFFI binding never
-  cancels the Rust future, and `olaz-ffi`'s `run` spawns a task that outlives it. A stale search scans to its end. It
-  needs a cancellation handler on the Swift side, an abort guard around `run`, an input that drops the pending search,
-  and an interrupt on the reader.
 - **Per-frame rebuilds in the core actor.** The identity snapshot is rebuilt two to four times per frame and the
   conversation list is re-sorted and cloned per frame. Off the main thread; a missed invalidation would show stale
   sender names.

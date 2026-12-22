@@ -444,6 +444,10 @@ struct ChatInspector: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(blockBusy || engine.blockedUsers == nil)
+                if engine.canEditAlias(for: id, isGroup: conversation.isGroup) {
+                    Divider().padding(.leading, 40)
+                    row(symbol: "trash", title: "Xóa khỏi danh sách bạn bè") { shell.unfriend = engine.unfriendRequest(id) }
+                }
             }
         }
     }

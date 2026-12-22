@@ -23,6 +23,7 @@ pub mod features;
 pub mod forward;
 pub mod groups;
 pub mod input;
+pub mod links;
 pub mod media;
 pub mod messages;
 pub mod notify;
@@ -158,7 +159,7 @@ pub use reduce::{ReduceOutput, reduce};
 pub use runner::{
     EffectRunner, Host, LiveWsDriver, SessionEffectRunner, SharedStoreSlot, WsDriver, WsStartParams,
 };
-pub use search::{SearchState, message_matches_folded_needle, message_matches_search_query};
+pub use search::{SearchState, message_matches_search_query};
 pub use state::{
     AttestFlags, CoreFailKind, CoreSnapshot, CoreState, FailReason, LoginState, LoginStep,
     PersistedTransportState, Phase, Profile, SessionSnapshot, SessionState, TransportState,
