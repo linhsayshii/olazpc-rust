@@ -442,8 +442,13 @@ pub struct E2eeQuoteArgRecord {
     pub cli_msg_id: String,
     pub sender_id: String,
     pub sender_name: String,
+    /// `qmsg`: empty for anything but a text message or a captioned photo.
     pub text: String,
     pub ts_ms: i64,
+    pub msg_type: i64,
+    /// `qmsgAttach`, absent for a text message.
+    pub attach: Option<String>,
+    pub ttl_ms: i64,
 }
 
 impl fmt::Debug for E2eeQuoteArgRecord {
@@ -464,6 +469,9 @@ impl From<E2eeQuoteArg> for E2eeQuoteArgRecord {
             sender_name: q.sender_name,
             text: q.text,
             ts_ms: q.ts_ms,
+            msg_type: q.msg_type,
+            attach: q.attach,
+            ttl_ms: q.ttl_ms,
         }
     }
 }

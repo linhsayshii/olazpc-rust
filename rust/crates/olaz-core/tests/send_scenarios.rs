@@ -738,7 +738,7 @@ async fn s04_e2ee_host_boundary_quote_stripping_and_failure_removal() {
     })
     .await;
 
-    // 1. E2EE send succeeds with quote, strips styles/TTL/urgency, never touches plain HTTP.
+    // 1. E2EE send succeeds with quote, strips styles/urgency, keeps the TTL, never touches plain HTTP.
     let ok = core
         .request_bool(Command::SendText {
             conv_id: "3000001".to_owned(),
@@ -767,7 +767,7 @@ async fn s04_e2ee_host_boundary_quote_stripping_and_failure_removal() {
     assert_eq!(win[1].id, "9010001");
     assert!(win[1].is_e2ee);
     assert!(win[1].text_styles.is_empty());
-    assert_eq!(win[1].ttl_ms, 0);
+    assert_eq!(win[1].ttl_ms, 86_400_000);
     assert_eq!(win[1].urgency, 0);
     assert_eq!(
         win[1].quote.as_ref().map(|q| q.msg_id.as_str()),

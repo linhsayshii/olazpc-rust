@@ -598,27 +598,36 @@ impl<T: Transport> ZaloApi<T> {
         .await
     }
 
-    /// Swift `setUnreadMarkAPI`.
+    /// Official `addMarkAsUnread` / `removeMarkAsUnread`. `"-1"` is what the official client sends when it names
+    /// no message.
     pub async fn set_unread_mark(&self, conv_id: &str, unread: bool) -> Result<(), ApiError> {
-        let (is_group, clean) = crate::util::conv_target(conv_id);
-        let (convs_group, convs_user) = if is_group {
-            (vec![clean], Vec::new())
-        } else {
-            (Vec::new(), vec![clean])
+        let (is_group, id) = crate::util::conv_target(conv_id);
+        let ts = self.now_ms();
+        // (group rows, user rows)
+        let split = |row: Value| {
+            if is_group {
+                (json!([row]), json!([]))
+            } else {
+                (json!([]), json!([row]))
+            }
         };
         let (path, inner) = if unread {
+            let (groups, users) =
+                split(json!({"id": id, "cliMsgId": "-1", "fromUid": "-1", "ts": ts}));
             (
                 "/api/conv/addUnreadMark",
-                json!({"convsGroup": convs_group, "convsUser": convs_user, "imei": self.imei()}),
+                json!({"convsGroup": groups, "convsUser": users, "imei": self.imei()}),
             )
         } else {
+            let (groups, users) = split(json!(id));
+            let (groups_data, users_data) = split(json!({"id": id, "ts": ts}));
             (
                 "/api/conv/removeUnreadMark",
                 json!({
-                    "convsGroup": convs_group,
-                    "convsUser": convs_user,
-                    "convsGroupData": [],
-                    "convsUserData": [],
+                    "convsGroup": groups,
+                    "convsUser": users,
+                    "convsGroupData": groups_data,
+                    "convsUserData": users_data,
                 }),
             )
         };

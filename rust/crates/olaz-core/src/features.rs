@@ -221,9 +221,10 @@ pub async fn send_gif<T: Transport>(
     api: &ZaloApi<T>,
     conv_id: &str,
     gif: &GifRow,
+    ttl_ms: i64,
 ) -> ActionOutcome {
     let client_id = api.client().next_client_id();
-    gif_send_outcome(&api.send_gif(conv_id, gif, client_id).await)
+    gif_send_outcome(&api.send_gif(conv_id, gif, client_id, ttl_ms).await)
 }
 
 /// Loads the account privacy settings.

@@ -148,9 +148,10 @@ impl<T: Transport> ZaloApi<T> {
         })
     }
 
-    /// Swift `updateAutoDeleteAPI`: `POST conversation /api/conv/autodelete/updateConvers`.
+    /// Official `updateAutoDeleteConvers`: `POST conversation /api/conv/autodelete/updateConvers`, params in
+    /// the URL.
     pub async fn update_auto_delete(&self, conv_id: &str, ttl: i64) -> Result<(), ApiError> {
-        self.post(
+        self.post_in_url(
             ApiRequest::new("conversation", "/api/conv/autodelete/updateConvers")
                 .payload(build_update_auto_delete_payload(conv_id, ttl)),
         )
@@ -319,6 +320,8 @@ mod tests {
         assert_eq!(reqs.len(), 2);
         assert_eq!(reqs[1].method, olaz_net::Method::Post);
         assert_eq!(reqs[1].path(), "/api/conv/autodelete/updateConvers");
+        assert!(reqs[1].query_value("params").is_some());
+        assert_eq!(reqs[1].body.as_deref(), Some(&[][..]));
         assert_eq!(
             params_of(&reqs[1]),
             json!({

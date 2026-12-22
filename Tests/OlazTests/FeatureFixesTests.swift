@@ -435,8 +435,10 @@ import Testing
             fileSize: 2048,
             checksum: "abcd",
             clientId: 9001,
-            imei: "imei-x"
+            imei: "imei-x",
+            ttl: 86_400_000
         )
+        #expect(spec11.payload["ttl"] as? Int64 == 86_400_000)
         #expect(spec11.path == "/api/message/asyncfile/msg")
         #expect(spec11.payload["fType"] as? Int == 1)
         #expect(spec11.payload["toid"] as? String == "200")

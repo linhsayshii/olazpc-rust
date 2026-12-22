@@ -974,6 +974,20 @@ actor ZaloE2EEManager {
             formats: values.map { _ in "string" }, store: store)
     }
 
+    /// Official `sendGif` (endpoint `gif`, cmd 16011): `[href, {width, height}, thumb]`.
+    func encryptGifMessage(
+        peerUid: String,
+        myUid: String,
+        url: String,
+        paramsJSON: String,
+        thumb: String,
+        store: ZaloSQLiteStore?
+    ) async -> [(toId: String, platform: Int, registrationId: Int, ciphers: [String])] {
+        await encryptBatch(
+            peerUid: peerUid, myUid: myUid, values: [.string(url), .string(paramsJSON), .string(thumb)],
+            formats: ["string", "string", "string"], store: store)
+    }
+
     func encryptFileMessage(
         peerUid: String,
         myUid: String,

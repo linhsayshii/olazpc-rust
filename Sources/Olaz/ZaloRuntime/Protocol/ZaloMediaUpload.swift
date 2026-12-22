@@ -254,7 +254,8 @@ extension ZaloSessionClient {
         checksum: String,
         clientId: Int64,
         imei: String,
-        folder: FolderInfoRecord? = nil
+        folder: FolderInfoRecord? = nil,
+        ttl: Int64 = 0
     ) -> (path: String, payload: [String: Any]) {
         let fidVal: Any = Int64(fileId) ?? fileId
         var sendPayload: [String: Any] = [
@@ -268,7 +269,7 @@ extension ZaloSessionClient {
             "fType": folder == nil ? 1 : 2,
             "fileCount": folder?.files ?? 0,
             "fdata": folder?.fdata ?? "{}",
-            "ttl": 0,
+            "ttl": ttl,
             "imei": imei,
         ]
         if !fileUrl.isEmpty {
@@ -331,6 +332,7 @@ extension ZaloSessionClient {
         width: Int,
         height: Int,
         desc: String = "",
+        ttl: Int64 = 0,
         e2eeManager: ZaloE2EEManager,
         store: ZaloSQLiteStore?,
         webSocket: ZaloWebSocket
@@ -541,7 +543,8 @@ extension ZaloSessionClient {
                 cipherNormalKey: target.ciphers[3],
                 cipherHdKey: target.ciphers[4],
                 cipherRawKey: target.ciphers[5],
-                cipherOriKey: target.ciphers[6]
+                cipherOriKey: target.ciphers[6],
+                ttl: Int(ttl)
             )
         }
         guard !listParams.isEmpty else {
@@ -577,7 +580,8 @@ extension ZaloSessionClient {
         data: Data,
         width: Int,
         height: Int,
-        desc: String = ""
+        desc: String = "",
+        ttl: Int64 = 0
     ) async throws -> UploadedMediaResult {
         let isGroup = ZaloWireParser.isGroupId(convId)
         let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
@@ -631,7 +635,7 @@ extension ZaloSessionClient {
                 "normalUrl": normalUrl,
                 "hdSize": data.count,
                 "zsource": -1,
-                "ttl": 0,
+                "ttl": ttl,
                 "jcp": "{\"convertible\":true}",
                 "imei": imei
             ]
@@ -651,6 +655,7 @@ extension ZaloSessionClient {
                 "desc": desc,
                 "width": w,
                 "height": h,
+                "ttl": ttl,
                 "imei": imei
             ]
             if isGroup {
@@ -776,6 +781,7 @@ extension ZaloSessionClient {
         size: Int64,
         folder: FolderInfoRecord? = nil,
         clientId: Int64? = nil,
+        ttl: Int64 = 0,
         chunkSize: Int64 = ZaloSessionClient.defaultChunkSize,
         progress: MediaProgress? = nil,
         cancel: MediaCancel = MediaCancel(),
@@ -832,7 +838,8 @@ extension ZaloSessionClient {
                 checksum: checksum,
                 clientId: cliInt,
                 imei: imei,
-                folder: folder
+                folder: folder,
+                ttl: ttl
             )
             do {
                 sendResp = try await post(service: "file", path: msgSpec.path, encryptedPayload: msgSpec.payload)
@@ -895,6 +902,7 @@ extension ZaloSessionClient {
         size: Int64,
         folder: FolderInfoRecord? = nil,
         clientId: Int64? = nil,
+        ttl: Int64 = 0,
         chunkSize: Int64 = ZaloSessionClient.defaultChunkSize,
         progress: MediaProgress? = nil,
         cancel: MediaCancel = MediaCancel(),
@@ -970,7 +978,8 @@ extension ZaloSessionClient {
                 cipherSession: dev.ciphers[0],
                 cipherParams: dev.ciphers[2],
                 cipherFileName: dev.ciphers[3],
-                cipherThumb: dev.ciphers[4]
+                cipherThumb: dev.ciphers[4],
+                ttl: Int(ttl)
             )
         }
         guard !listParams.isEmpty else {

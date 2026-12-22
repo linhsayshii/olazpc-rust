@@ -69,6 +69,8 @@ pub struct SendStickerParams {
     pub sticker_type: i64,
     /// Client id; when `None`, [`ZaloApi::send_sticker`] allocates a fresh `next_client_id`.
     pub client_id: Option<i64>,
+    /// The conversation's auto-delete lifetime (0 = off).
+    pub ttl_ms: i64,
 }
 
 impl fmt::Debug for SendStickerParams {
@@ -116,6 +118,7 @@ pub fn build_send_sticker_request(
     sticker_id: i64,
     sticker_type: i64,
     client_id: i64,
+    ttl_ms: i64,
     imei: &str,
 ) -> CallSpec {
     let is_group = is_group_id(conv_id);
@@ -131,7 +134,7 @@ pub fn build_send_sticker_request(
     payload.insert("clientId".to_owned(), Value::from(client_id));
     payload.insert("zsource".to_owned(), Value::from(101_i64));
     payload.insert("imei".to_owned(), Value::from(imei));
-    payload.insert("ttl".to_owned(), Value::from(0_i64));
+    payload.insert("ttl".to_owned(), Value::from(ttl_ms));
     let (service, path) = if is_group {
         payload.insert("grid".to_owned(), Value::from(clean_id));
         ("group", "/api/group/sticker")
@@ -361,6 +364,7 @@ impl<T: Transport> ZaloApi<T> {
             params.sticker_id,
             params.sticker_type,
             cli_id,
+            params.ttl_ms,
             &imei,
         );
         let resp = self
