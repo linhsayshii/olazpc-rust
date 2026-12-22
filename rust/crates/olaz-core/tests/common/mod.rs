@@ -2073,16 +2073,6 @@ impl RecordingHost {
             .remove(conv_id);
     }
 
-    pub fn last_message_id(&self, conv_id: &str) -> String {
-        self.messages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(conv_id)
-            .and_then(|list| list.last())
-            .map(|m| m.id.clone())
-            .unwrap_or_default()
-    }
-
     pub fn seen_target_for(&self, conv_id: &str) -> Option<SeenTarget> {
         let msgs = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
         let list = msgs.get(conv_id)?;
@@ -8793,12 +8783,8 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                 }
                 "confirm_delete" => {
                     let id = str_arg(args, "id");
-                    let last_cli_msg_id = host.last_message_id(&id);
-                    core.request_unit(Command::ConfirmDeleteConversation {
-                        id: id.clone(),
-                        last_cli_msg_id,
-                    })
-                    .await;
+                    core.request_unit(Command::ConfirmDeleteConversation { id: id.clone() })
+                        .await;
                     host.remove_messages(&id);
                 }
                 "mark_read" => {

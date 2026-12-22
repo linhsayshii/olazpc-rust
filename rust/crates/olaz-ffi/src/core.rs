@@ -3852,11 +3852,8 @@ impl CoreEngine {
     }
 
     /// Deletes a conversation on the server, in SQLite, and in memory.
-    pub fn confirm_delete_conversation(&self, id: String, last_cli_msg_id: String) {
-        self.handle.send(Command::ConfirmDeleteConversation {
-            id,
-            last_cli_msg_id,
-        });
+    pub fn confirm_delete_conversation(&self, id: String) {
+        self.handle.send(Command::ConfirmDeleteConversation { id });
     }
 
     /// Clears the active conversation prompt.

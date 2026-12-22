@@ -1063,6 +1063,13 @@ fn mark_recalled_menu_quote_and_reaction_update() {
         r["menu"],
         json!({"recall": false, "forward": "", "pin": false, "star": "", "starred": false, "keep": 1})
     );
+
+    // An older copy of the message (history page, sync, backup) does not undo the recall.
+    store
+        .save_messages(&[msg("srv", "c", "cli", "hello", 1, "text", "sent")])
+        .unwrap();
+    let row = store.message("c", "srv").unwrap().unwrap();
+    assert_eq!((row.kind_tag.as_str(), row.text.as_str()), ("recalled", ""));
 }
 
 #[test]

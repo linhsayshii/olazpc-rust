@@ -183,7 +183,6 @@ pub enum Command {
     },
     ConfirmDeleteConversation {
         id: String,
-        last_cli_msg_id: String,
     },
     DismissConversationPrompt,
     SetConversationPrompt(Option<crate::conversations::ConversationPrompt>),

@@ -655,28 +655,44 @@ impl<T: Transport> ZaloApi<T> {
         Ok(())
     }
 
-    /// Swift `deleteMessageForMeAPI`.
+    fn my_uid(&self) -> String {
+        self.client()
+            .account()
+            .map(|a| a.user_id)
+            .unwrap_or_default()
+    }
+
+    /// `ownerId` of a message: the wire writes "0" for my own, the official client sends my real uid.
+    pub(crate) fn owner_uid(&self, sender_id: &str) -> String {
+        match strip_user_prefix(sender_id) {
+            s if s.is_empty() || s == "0" => self.my_uid(),
+            s => s,
+        }
+    }
+
+    /// Swift `deleteMessageForMeAPI`; `is_e2ee` picks the E2EE endpoint, as for a recall.
     pub async fn delete_message_for_me(
         &self,
         conv_id: &str,
         msg_id: &str,
         cli_msg_id: &str,
         sender_id: &str,
+        is_e2ee: bool,
     ) -> Result<(), ApiError> {
         let (is_group, clean_id) = conv_target(conv_id);
-        let owner = if sender_id.is_empty() {
-            self.client()
-                .account()
-                .map(|a| a.user_id)
-                .unwrap_or_default()
+        let my_uid = self.my_uid();
+        let owner = self.owner_uid(sender_id);
+        // Official `syncDeleteMessage`: a 1-1 message somebody else sent was addressed to me.
+        let dest = if is_group || owner == my_uid {
+            clean_id.clone()
         } else {
-            sender_id.to_owned()
+            my_uid
         };
         let msg_del = json!({
             "cliMsgId": if cli_msg_id.is_empty() { msg_id } else { cli_msg_id },
             "globalMsgId": msg_id,
-            "ownerId": strip_user_prefix(&owner),
-            "destId": clean_id,
+            "ownerId": owner,
+            "destId": dest,
         });
         let mut payload = json!({
             "cliMsgId": self.client().next_client_id(),
@@ -686,10 +702,19 @@ impl<T: Transport> ZaloApi<T> {
         });
         let (service, path) = if is_group {
             insert(&mut payload, "grid", Value::from(clean_id));
-            ("group", "/api/group/deletemsg")
+            if is_e2ee {
+                ("group_e2e", "/api/e2ee/pc/group/deleteMsg")
+            } else {
+                ("group", "/api/group/deletemsg")
+            }
         } else {
             insert(&mut payload, "toid", Value::from(clean_id));
-            ("chat", "/api/message/delete")
+            if is_e2ee {
+                insert(&mut payload, "destType", Value::from(3));
+                ("chat_e2e", "/api/e2ee/pc/message/delete")
+            } else {
+                ("chat", "/api/message/delete")
+            }
         };
         self.post(ApiRequest::new(service, path).payload(payload))
             .await?;

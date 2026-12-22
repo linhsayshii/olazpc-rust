@@ -439,41 +439,41 @@ impl<T: Transport> ZaloApi<T> {
         Ok(())
     }
 
-    /// Swift `deleteConversationAPI`.
+    /// Official `syncDeleteConversation`: `last_*` name the newest message, the server deletes up to it on
+    /// every device.
     pub async fn delete_conversation(
         &self,
         conv_id: &str,
+        last_msg_id: &str,
         last_cli_msg_id: &str,
+        last_sender_id: &str,
+        is_e2ee: bool,
     ) -> Result<(), ApiError> {
         let (is_group, clean_id) = crate::util::conv_target(conv_id);
-        let cli_id = if last_cli_msg_id.is_empty() {
-            self.client().next_client_id().to_string()
+        let mut payload = json!({
+            "cliMsgId": self.client().next_client_id().to_string(),
+            "conver": {
+                "ownerId": self.owner_uid(last_sender_id),
+                "cliMsgId": last_cli_msg_id,
+                "globalMsgId": last_msg_id,
+            },
+            "onlyMe": 1,
+            "imei": self.imei(),
+        });
+        let (service, path) = if is_group {
+            payload["grid"] = Value::from(clean_id);
+            ("group", "/api/group/deleteconver")
         } else {
-            last_cli_msg_id.to_owned()
+            payload["toid"] = Value::from(clean_id);
+            if is_e2ee {
+                payload["destType"] = Value::from(3);
+                ("chat_e2e", "/api/e2ee/pc/message/deleteconver")
+            } else {
+                ("chat", "/api/message/deleteconver")
+            }
         };
-        if is_group {
-            self.post(
-                ApiRequest::new("group", "/api/group/deleteconver").payload(json!({
-                    "grid": clean_id,
-                    "cliMsgId": cli_id,
-                    "conver": {},
-                    "onlyMe": 1,
-                    "imei": self.imei(),
-                })),
-            )
+        self.post(ApiRequest::new(service, path).payload(payload))
             .await?;
-        } else {
-            self.post(
-                ApiRequest::new("chat", "/api/message/deleteconver").payload(json!({
-                    "toid": clean_id,
-                    "cliMsgId": cli_id,
-                    "conver": {},
-                    "onlyMe": 1,
-                    "imei": self.imei(),
-                })),
-            )
-            .await?;
-        }
         Ok(())
     }
 
