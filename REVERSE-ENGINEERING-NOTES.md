@@ -58,7 +58,16 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 ### 3.8 Remove friend
 - `POST friend /api/friend/remove {fid, imei}`. The conversation stays and the person becomes a stranger.
 
-### 3.9 App lock (`AppLock.swift`)
+### 3.9 Group invite links
+- `zalo.me/g/…` and `zaloapp.com/g/…` open the group sheet (`GROUP_PREVIEW`): `GET /api/group/link/ginfo` (members from `admins` + `currentMems`, `type == 2` is a community; codes 227 / 228 = expired / missing link), then `/api/group/link/join` with `clientLang`. `/api/group/link/detail` is only for the link of one's own group.
+
+### 3.10 Delete for me, delete conversation
+- `ownerId` is my own uid for my messages, never the wire's `"0"`. In a 1-1 chat `destId` is my uid when the other person sent the message.
+- E2EE messages use `/api/e2ee/pc/message/delete` and `/api/e2ee/pc/group/deleteMsg`; deleting an E2EE 1-1 chat uses `/api/e2ee/pc/message/deleteconver`.
+- Deleting a conversation names its newest message the server knows in `conver` (`ownerId`, `cliMsgId`, `globalMsgId`); without one there is no call.
+- The official client queues a failed delete and sends it again; Olaz does not.
+
+### 3.11 App lock (`AppLock.swift`)
 - Local only, no server call. Official: `⌘L`, a 4-character code, PBKDF2-SHA256 with 210,000 rounds, locked at every start, no idle lock; six wrong tries block for 3 minutes, then 6, 9…
 - Olaz: 4 digits, kept in the Keychain; the block survives a restart (the official one does not). "Đăng xuất" on the lock screen is the way out of a forgotten code.
 
