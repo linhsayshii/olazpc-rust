@@ -18,6 +18,8 @@ const FRAME: Duration = Duration::from_millis(20);
 /// Without a sample from the microphone for this long, silence is sent instead: the phone takes
 /// a stream that stops for a bad network.
 const MICROPHONE_GAP: Duration = Duration::from_millis(60);
+/// A silent stream that is later than this starts its pace anew.
+const MAX_LATE: Duration = Duration::from_millis(500);
 /// Microphone samples kept while the sender is late (200 ms).
 const MAX_CAPTURED: usize = 10 * FRAME_SAMPLES;
 
@@ -107,8 +109,10 @@ impl CallAudio {
             let frame = self.next_frame(deadline);
             deadline = match frame {
                 Some(_) => Instant::now() + MICROPHONE_GAP,
-                // Counted from the last deadline, so that silence keeps the pace too.
-                None => (deadline + FRAME).max(Instant::now()),
+                // Counted from the last deadline, so that silence keeps the pace too. A thread
+                // that woke late catches up, but not on a whole pause of the machine.
+                None if deadline.elapsed() < MAX_LATE => deadline + FRAME,
+                None => Instant::now(),
             };
             let frame = frame
                 .filter(|_| !self.muted.load(Ordering::Relaxed))
@@ -437,15 +441,28 @@ mod tests {
     fn the_sender_keeps_its_pace_without_a_microphone() {
         let audio = CallAudio::new().unwrap();
         let stop = AtomicBool::new(false);
-        let mut sent = Vec::new();
+        let mut sent = 0;
+        let started = Instant::now();
         std::thread::scope(|s| {
             s.spawn(|| {
-                audio.run_sender(&stop, |p| sent.push(p.to_vec())).unwrap();
+                audio
+                    .run_sender(&stop, |_| {
+                        sent += 1;
+                        // The machine is busy with something else for a moment.
+                        if sent == 5 {
+                            std::thread::sleep(Duration::from_millis(150));
+                        }
+                    })
+                    .unwrap();
             });
-            std::thread::sleep(Duration::from_millis(400));
+            std::thread::sleep(Duration::from_millis(600));
             stop.store(true, Ordering::Relaxed);
         });
-        assert!((15..=22).contains(&sent.len()), "{} packets", sent.len());
+        let due = started.elapsed().as_millis() / FRAME.as_millis();
+        assert!(
+            (due - 5..=due + 1).contains(&sent),
+            "{sent} packets, not {due}"
+        );
     }
 
     #[test]
@@ -469,7 +486,9 @@ mod tests {
                     audio.capture(&frame);
                     std::thread::sleep(Duration::from_millis(5));
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                while lock(&audio.captured).len() >= FRAME_SAMPLES {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
                 stop.store(true, Ordering::Relaxed);
             });
             loudness(&play(&mut p, 10))
