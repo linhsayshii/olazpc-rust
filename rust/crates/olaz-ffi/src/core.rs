@@ -5794,6 +5794,11 @@ impl CoreEngine {
         run(async move { ws.wait_for_file_done(file_id, timeout).await }).await
     }
 
+    /// Replaces the core's WebSocket connection at once: the Mac woke up or the network came back.
+    pub fn ws_reconnect(&self) {
+        self.ws_driver.reconnect();
+    }
+
     /// Records a `file_done` completion discovered outside the core's WS frame loop.
     pub fn ws_record_file_done(&self, file_id: String, url: String) {
         self.ws_driver.record_file_done(file_id, url);

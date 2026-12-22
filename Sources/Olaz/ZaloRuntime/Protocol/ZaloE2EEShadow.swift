@@ -315,6 +315,18 @@ enum E2EEShadow {
         }
     }
 
+    /// Value-free class of a `libsignal-protocol.js` decrypt error. The text itself can carry the peer address, so an
+    /// unknown one is only `other`. `duplicate`: the key for that counter was already used (a repeated message).
+    static func jsErrorKind(_ message: String?) -> String {
+        guard let message else { return "js_call" }
+        let classes = [
+            ("Message key not found", "duplicate"), ("No record for", "no_session"), ("No session found", "no_session"),
+            ("Bad MAC", "bad_mac"), ("Over messages into the future", "too_far_ahead"),
+            ("Missing Signed PreKey", "no_signed_prekey"), ("Unknown identity key", "identity"), ("Identity key changed", "identity"),
+        ]
+        return classes.first { message.hasPrefix($0.0) }?.1 ?? "other"
+    }
+
     /// Compares the JS outcome with Rust's. `format` is the JS decrypt format (`string` / `uint32`);
     /// JS returned decoded text or a number, so Rust's raw bytes are normalised the same way.
     static func classify(js: E2EEShadowJS, rust: Result<Data, Error>, format: String) -> E2EEShadowVerdict {

@@ -358,7 +358,7 @@ actor ZaloSQLiteStore {
     ///
     /// Each row is scanned once. The scan reads every row's `raw_json` (2 s for a 500 MB store, on every launch), yet
     /// only rows written by old builds can match: the wire parser turns undecrypted ciphertext into lock placeholders
-    /// before it is saved. The `e2eeRepairRowid` preference (shared with `olaz-store`, same contract) holds the highest
+    /// before it is saved. The `e2eeRepairRowid2` preference (shared with `olaz-store`, same contract) holds the highest
     /// rowid already scanned; only newer rows are looked at. A stored value above `MAX(rowid)` means the rowids were
     /// renumbered (VACUUM), and the whole table is scanned again.
     @discardableResult
@@ -372,7 +372,7 @@ actor ZaloSQLiteStore {
         return repaired
     }
 
-    private static let e2eeRepairRowidKey = "e2eeRepairRowid"
+    private static let e2eeRepairRowidKey = "e2eeRepairRowid2"
 
     private func maxMessageRowid() throws -> Int64 {
         let stmt = try prepare("SELECT COALESCE(MAX(rowid), 0) FROM messages;")
@@ -391,6 +391,7 @@ actor ZaloSQLiteStore {
               text LIKE 'AzM%' OR text LIKE 'AjM%'
               OR raw_json LIKE '%eid=AzM%' OR raw_json LIKE '%eid=AjM%'
               OR raw_json LIKE '%e2esession=AzM%' OR raw_json LIKE '%e2esession=AjM%'
+              OR raw_json LIKE '%"AzM%' OR raw_json LIKE '%"AjM%'
           );
         """
         let stmt = try prepare(querySQL)
@@ -447,10 +448,12 @@ actor ZaloSQLiteStore {
                     continue
                 }
                 let kindObj = jsonObj["kind"] as? [String: Any]
-                let kindURL = JSONLossless.string(kindObj?["url"])
-                let isPoisonedText = ZaloWireParser.isSignalCiphertext(c.text)
-                let isPoisonedMedia = ZaloWireParser.isSignalCiphertext(kindURL) || ZaloWireParser.urlHasUndecryptedSignalCipher(kindURL)
-                guard isPoisonedText || isPoisonedMedia else { continue }
+                // Same fields as `kind_has_undecrypted_signal_cipher` in `olaz-wire`.
+                let isPoisonedKind = ["url", "title", "name", "uid", "address"].contains { key in
+                    guard let value = kindObj?[key] as? String else { return false }
+                    return ZaloWireParser.isSignalCiphertext(value) || ZaloWireParser.urlHasUndecryptedSignalCipher(value)
+                }
+                guard ZaloWireParser.isSignalCiphertext(c.text) || isPoisonedKind else { continue }
 
                 // If a real decrypted twin already exists for the same `client_id`, drop the duplicate ciphertext row!
                 if !c.clientId.isEmpty {

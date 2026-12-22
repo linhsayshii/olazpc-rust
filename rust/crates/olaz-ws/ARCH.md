@@ -44,6 +44,8 @@ Actor loop (`run`): `policy.current_endpoint()` -> build URL/headers (`policy`) 
 `wss://` -> connect (60 s timeout, still serving commands) -> session `select!` over
 {socket read, command, ping tick, earliest timer} -> `core.on_disconnect()` (pending requests -> `None`)
 -> `policy.on_session_ended` -> back off (still serving commands) -> next endpoint.
+Two silent ping intervals (`MAX_SILENT_PINGS`) end the session like a disconnect; `WsHandle::reconnect` (wake from
+sleep, network back) replaces the connection, or cuts a backoff short, without waiting.
 Per inbound frame the outcome is applied in this order: resolve request, wake file waiters, send
 `outcome.sends`, forward event, publish cursors, close 1008 on `close`.
 Request/file timeouts live in the actor (a `BTreeMap<(Instant, seq), Timer>`), so a dropped caller

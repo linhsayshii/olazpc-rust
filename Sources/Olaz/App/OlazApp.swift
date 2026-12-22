@@ -56,7 +56,10 @@ struct OlazApp: App {
             let eng = engine
             appDelegate.openMainWindow = { open(id: "main") }
             NativeNotifier.shared.openMainWindow = { open(id: "main") }
-            appDelegate.onLaunch = { eng.start() }
+            appDelegate.onLaunch = {
+                eng.start()
+                eng.reconnectOnWakeAndNetworkReturn()
+            }
             appDelegate.onTerminate = { eng.stopCallHelper() }
         }()
         Window(AppBrand.name, id: "main") {

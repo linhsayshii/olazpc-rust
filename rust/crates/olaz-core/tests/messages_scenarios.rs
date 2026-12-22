@@ -8,10 +8,13 @@
 
 use std::collections::BTreeMap;
 
-use olaz_core::conversations::{CachedProfile, FriendIdentity, IdentityTable};
+use olaz_core::conversations::{
+    CachedProfile, ConversationPreview, ConversationSummary, FriendIdentity, IdentityTable,
+    load_local_account_from_store,
+};
 use olaz_core::effect::{Effect, HistoryFetchPurpose, HostCall, StoreOp};
 use olaz_core::input::{Command, Input};
-use olaz_core::messages::{HistoryFreshness, WindowDelta};
+use olaz_core::messages::{HistoryFreshness, WindowDelta, apply_batch_pass1, parse_batch_events};
 use olaz_core::reduce::reduce;
 use olaz_core::state::{CoreState, Phase, Profile};
 use olaz_wire::{ChatMessage, Kind, MessageMenu, Reaction, ReactionIcon, Status};
@@ -370,6 +373,142 @@ fn m05_apply_batch_direct_detects_signal_cipher_and_delegates_to_decrypt_envelop
             ..
         })
     )));
+}
+
+const LOCKED_PREVIEW: &str = "🔒 Tin nhắn mã hóa đầu cuối";
+
+/// The preview text of `peer_x` after a 1-1 message dated `ts` arrives that could not be decrypted.
+fn preview_after_locked_message(ts: i64, bootstrap: bool) -> String {
+    let mut state = ready_state();
+    state.conversations.conversations = vec![ConversationSummary {
+        id: "peer_x".to_owned(),
+        is_group: false,
+        name: "Peer".to_owned(),
+        avatar: None,
+        pinned: false,
+        members: 0,
+        unread: 0,
+        preview: Some(ConversationPreview {
+            text: "Chào bạn".to_owned(),
+            date_ms: Some(1_700_000_000_000),
+            from_me: false,
+        }),
+    }];
+    let payload = json!({"data": {"msgs": [{
+        "msgId": "777", "uidFrom": "peer_x", "idTo": "me_1", "msgType": "webchat",
+        "content": format!("AzMI{}", "A".repeat(56)), "ts": ts
+    }]}});
+    if bootstrap {
+        let snap = state.identity_snapshot();
+        let events = parse_batch_events(&payload, "me_1", None, 0, None, None, &snap);
+        assert_eq!(events.len(), 1);
+        apply_batch_pass1(
+            &mut state.messages,
+            &mut state.conversations,
+            &state.contacts,
+            &state.groups,
+            &events,
+            false,
+            None,
+            &snap,
+        );
+    } else {
+        reduce(
+            &mut state,
+            Input::DecryptedEnvelopeReady {
+                payload: serde_json::from_value(payload).expect("map"),
+                default_cmd: 535,
+                fallback_conv_id: None,
+                is_group_hint: None,
+                increment_unread: false,
+                notify_incoming: false,
+                persist_conversations: true,
+                probe_freshness: false,
+                poll_batch_done: None,
+                op_id: None,
+            },
+        );
+    }
+    let preview = state.conversations.conversations[0].preview.clone();
+    preview.expect("preview").text
+}
+
+#[test]
+fn m06_resent_message_that_no_longer_decrypts_keeps_the_readable_preview() {
+    for bootstrap in [false, true] {
+        let same = preview_after_locked_message(1_700_000_000_000, bootstrap);
+        assert_eq!(same, "Chào bạn", "bootstrap={bootstrap}");
+        // A newer message that cannot be read is still announced as locked.
+        let newer = preview_after_locked_message(1_700_000_000_001, bootstrap);
+        assert_eq!(newer, LOCKED_PREVIEW, "bootstrap={bootstrap}");
+    }
+}
+
+#[test]
+fn m07_launch_repairs_a_locked_preview_of_a_message_already_read() {
+    let mut store = olaz_store::Store::open_in_memory().unwrap();
+    for (peer, status) in [("peer_x", "sent"), ("peer_y", "e2ee_locked")] {
+        let msg = make_msg("777", peer, peer, 1_700_000_000_000, "Chào bạn");
+        let mut row = olaz_core::messages::to_db_stored(
+            &olaz_wire::encode_chat_message(&msg, "cli_777").unwrap(),
+        );
+        row.status = status.to_owned();
+        store.save_messages(&[row]).unwrap();
+        store
+            .upsert_conversation(&olaz_store::StoredConversation {
+                id: peer.to_owned(),
+                is_group: false,
+                name: "Peer".to_owned(),
+                avatar: String::new(),
+                pinned: false,
+                members: 0,
+                unread: 0,
+                preview_text: LOCKED_PREVIEW.to_owned(),
+                preview_ts_ms: 1_700_000_000_000,
+                preview_from_me: false,
+                updated_at_ms: 1_700_000_000_000,
+            })
+            .unwrap();
+    }
+    let loaded =
+        load_local_account_from_store(&mut store, "me_1", None, None, &IdentityTable::default());
+    let text = |id: &str| {
+        let conv = loaded.conversations.iter().find(|c| c.id == id);
+        conv.expect("conversation").preview_text.clone()
+    };
+    assert_eq!(text("peer_x"), "Chào bạn");
+    assert_eq!(text("peer_y"), LOCKED_PREVIEW);
+}
+
+/// A link sent again after a launch no longer decrypts; the copy already read stays in the store.
+#[test]
+fn m08_resent_link_that_no_longer_decrypts_keeps_the_readable_card() {
+    let mut store = olaz_store::Store::open_in_memory().unwrap();
+    let cipher = format!("AzMI{}", "A".repeat(56));
+    for (title, href) in [
+        ("Xem tại https://example.com/a", "https://example.com/a"),
+        (cipher.as_str(), cipher.as_str()),
+    ] {
+        let payload = json!({"data": {"msgs": [{
+            "msgId": "778", "cliMsgId": "c778", "uidFrom": "0", "idTo": "peer_x", "msgType": "chat.recommended",
+            "content": {"action": "recommened.link", "title": title, "description": title, "href": href, "thumb": ""},
+            "ts": 1_700_000_000_000_i64
+        }]}});
+        let snap = ready_state().identity_snapshot();
+        let events = parse_batch_events(&payload, "me_1", None, 0, None, None, &snap);
+        let [olaz_wire::ParsedWireEvent::Message(_, stored)] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        store
+            .save_messages(&[olaz_core::messages::to_db_stored(stored)])
+            .unwrap();
+    }
+    let row = store.message("peer_x", "778").unwrap().unwrap();
+    assert_eq!(
+        (row.kind_tag.as_str(), row.status.as_str()),
+        ("link", "sent")
+    );
+    assert_eq!(row.text, "Xem tại https://example.com/a");
 }
 
 #[test]

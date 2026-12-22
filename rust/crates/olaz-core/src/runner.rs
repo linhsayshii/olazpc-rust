@@ -79,6 +79,8 @@ pub struct WsStartParams {
 pub trait WsDriver: Send + Sync {
     fn start(&self, params: WsStartParams, sink: ActorSink, runtime: &Handle);
     fn stop(&self, reset_cursors: bool);
+    /// Replaces a running connection at once (wake from sleep, network back); no-op while stopped.
+    fn reconnect(&self);
     fn record_file_done(&self, file_id: String, url: String);
     async fn send_frame(&self, cmd: u16, sub_cmd: u8, payload_json: Option<Vec<u8>>) -> bool;
     async fn send_frame_versioned(
@@ -246,6 +248,18 @@ impl WsDriver for LiveWsDriver {
             old.runtime.spawn(async move {
                 let _ = old.handle.stop(reset_cursors).await;
             });
+        }
+    }
+
+    fn reconnect(&self) {
+        let info = self
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|s| (s.handle.clone(), s.runtime.clone()));
+        if let Some((handle, runtime)) = info {
+            runtime.spawn(async move { handle.reconnect().await });
         }
     }
 

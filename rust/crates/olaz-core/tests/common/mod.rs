@@ -1283,6 +1283,8 @@ impl WsDriver for ScriptedWsDriver {
             .stop(reset_cursors);
     }
 
+    fn reconnect(&self) {}
+
     fn record_file_done(&self, file_id: String, url: String) {
         let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = st
