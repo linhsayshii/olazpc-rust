@@ -22,6 +22,7 @@ final class AppLockAnchor: NSView {
         self.shell = shell
         super.init(frame: .zero)
         follow()
+        NotificationCenter.default.addObserver(self, selector: #selector(didLock), name: AppLock.didLock, object: nil)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -36,6 +37,9 @@ final class AppLockAnchor: NSView {
             }
         }
     }
+
+    /// Before the chat closes and SwiftUI redraws the shell: the fade is under way by then and hides that work.
+    @objc private func didLock() { refresh(fading: true) }
 
     /// A window that opens while the app is locked is covered at once.
     override func viewDidMoveToWindow() { refresh(fading: false) }
@@ -96,6 +100,7 @@ final class AppLockCover: NSView {
         for name in [NSWindow.willBeginSheetNotification, NSWindow.willEnterFullScreenNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(otherWindowOpens), name: name, object: window)
         }
+        // Only the frame view holds the toolbar too. AppKit logs one "unknown subview" warning for it.
         frameView.addSubview(self)
     }
 
@@ -106,8 +111,11 @@ final class AppLockCover: NSView {
 
     func enter(fading: Bool) {
         guard fading else { hideOthers(); return }
+        layoutSubtreeIfNeeded()
         animate(from: 0, to: 1)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fade) { [weak self] in self?.hideOthers() }
+        displayIfNeeded()
+        CATransaction.flush()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fade + 0.05) { [weak self] in self?.hideOthers() }
     }
 
     func leave(after delay: Double) {
