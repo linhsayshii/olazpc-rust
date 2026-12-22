@@ -1,8 +1,12 @@
 //! `CoreStore`: the SQLite store (`olaz-store`) as a Swift object.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use olaz_store::{ReadOnlyStore, SaveOptions, Store, StoredConversation, StoredMessage};
+use olaz_store::{
+    ReadOnlyStore, SaveOptions, SearchIndex, Store, StoreError, StoredConversation, StoredMessage,
+    message_search_fields, search_snippet,
+};
 
 use olaz_wire::{ChatMessage, decode_stored_message, encode_chat_message};
 
@@ -151,24 +155,25 @@ pub struct StoredChatAround {
     pub has_more_older: bool,
 }
 
+/// One piece of a search result's text; `matched` pieces are the words that were looked for.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SearchSnippetPart {
+    pub text: String,
+    pub matched: bool,
+}
+
+/// One message found by [`CoreStore::search_all_messages`].
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MessageSearchHit {
+    pub message: ChatMessageRecord,
+    pub snippet: Vec<SearchSnippetPart>,
+}
+
 /// `decodeStoredMessage` for a batch: rows whose JSON cannot be decoded are dropped (as Swift's `compactMap`).
 fn decode_rows(rows: Vec<StoredMessage>) -> Vec<StoredChat> {
     rows.into_iter()
         .filter_map(|m| {
-            let wire = olaz_wire::StoredMessage {
-                id: m.id,
-                conv_id: m.conv_id,
-                client_id: m.client_id,
-                sender_id: m.sender_id,
-                sender_name: m.sender_name,
-                sender_avatar: m.sender_avatar,
-                is_mine: m.is_mine,
-                text: m.text,
-                kind_tag: m.kind_tag,
-                ts_ms: m.ts_ms,
-                status: m.status,
-                raw_json_data: m.raw_json_data,
-            };
+            let wire = olaz_wire::StoredMessage::from(m);
             let message = decode_stored_message(&wire)?;
             Some(StoredChat {
                 message: message.into(),
@@ -193,12 +198,51 @@ pub struct CoreStore {
     inner: Arc<Mutex<Store>>,
     /// Separate read-only connection for the synchronous snapshot read (never waits on a writer).
     reader: Option<Mutex<ReadOnlyStore>>,
+    /// Index of the search across conversations, opened on first use.
+    index: Arc<Mutex<Option<SearchIndex>>>,
+    /// Number of the newest [`CoreStore::search_all_messages`] call; older ones give up.
+    search_turn: Arc<AtomicU64>,
 }
 
 impl CoreStore {
     /// Shares the underlying `Arc<Mutex<Store>>` handle with `CoreEngine` (U3).
     pub(crate) fn shared_store(&self) -> Arc<Mutex<Store>> {
         Arc::clone(&self.inner)
+    }
+
+    /// Runs `work` on the search index once it holds every stored message. `None` for an in-memory
+    /// store, which has no index.
+    async fn with_index<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut SearchIndex) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<Option<T>, CoreError> {
+        let db = Arc::clone(&self.inner);
+        let index = Arc::clone(&self.index);
+        Ok(blocking(move || {
+            let path = lock(&db).path().to_owned();
+            if path == ":memory:" {
+                return Ok(None);
+            }
+            let mut slot = index.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut open = match slot.take() {
+                Some(open) => open,
+                None => SearchIndex::open(&path)?,
+            };
+            match work(&mut open) {
+                Ok(value) => {
+                    *slot = Some(open);
+                    Ok(Some(value))
+                }
+                Err(e) => {
+                    drop(open);
+                    if e.is_corrupt() {
+                        SearchIndex::remove(&path);
+                    }
+                    Err(e)
+                }
+            }
+        })
+        .await??)
     }
 }
 
@@ -217,6 +261,8 @@ impl CoreStore {
         Ok(Arc::new(Self {
             inner: Arc::new(Mutex::new(store)),
             reader,
+            index: Arc::default(),
+            search_turn: Arc::default(),
         }))
     }
 
@@ -342,6 +388,52 @@ impl CoreStore {
             ))
         })
         .await??)
+    }
+
+    /// Brings the index of [`CoreStore::search_all_messages`] up to date. The first run reads
+    /// the whole store (seconds), so it is started ahead of the first search.
+    pub async fn prepare_message_search(&self) -> Result<(), CoreError> {
+        self.with_index(SearchIndex::catch_up).await?;
+        Ok(())
+    }
+
+    /// Newest messages of every conversation outside `excluded` that hold all the words of `query`
+    /// (word starts; accents optional). A newer call makes this one return early with a partial
+    /// list, which its caller must drop.
+    pub async fn search_all_messages(
+        &self,
+        query: String,
+        excluded: Vec<String>,
+        limit: u32,
+    ) -> Result<Vec<MessageSearchHit>, CoreError> {
+        let turn = Arc::clone(&self.search_turn);
+        let mine = turn.fetch_add(1, Ordering::Relaxed) + 1;
+        let hits = self
+            .with_index(move |index| {
+                let superseded = || turn.load(Ordering::Relaxed) != mine;
+                if superseded() {
+                    return Ok(Vec::new());
+                }
+                index.catch_up()?;
+                let rows = index.search(&query, &excluded, limit as usize, superseded)?;
+                Ok(rows
+                    .into_iter()
+                    .filter_map(|row| {
+                        let message = decode_stored_message(&row.into())?;
+                        let fields = message_search_fields(&message)?;
+                        let snippet = search_snippet(&fields, &query)
+                            .into_iter()
+                            .map(|(text, matched)| SearchSnippetPart { text, matched })
+                            .collect();
+                        Some(MessageSearchHit {
+                            message: message.into(),
+                            snippet,
+                        })
+                    })
+                    .collect())
+            })
+            .await?;
+        Ok(hits.unwrap_or_default())
     }
 
     /// "Nhắc bạn": newest incoming messages mentioning `my_uid` or "@All", or sent as important / urgent.

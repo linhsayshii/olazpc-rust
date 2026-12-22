@@ -45,6 +45,11 @@ struct ConversationListColumn: View {
     @State private var hiddenStateStalled = false
     /// The profile opened from the "Tìm bạn qua số điện thoại:" result.
     @State private var phoneProfile: ProfileRequest?
+    /// Messages found in every conversation; nil until the first search of this text field session is done.
+    @State private var found: GlobalMessageSearch?
+    /// How many of them to ask for; "Xem thêm" raises it.
+    @State private var foundLimit = Self.foundPage
+    private static let foundPage = 100
 
     private var extras: ConversationExtras { engine.conversationExtras }
     private var query: String { shell.search.trimmingCharacters(in: .whitespaces) }
@@ -130,6 +135,15 @@ struct ConversationListColumn: View {
                 if let lastSearch, lastSearch != shell.search, pinMatches.isEmpty, shell.unlockedHiddenIds == nil { engine.conversationUI.relock() }
                 lastSearch = shell.search
             }
+            .onChange(of: query) { foundLimit = Self.foundPage }
+            .task(id: MessageSearchRequest(query: query, limit: foundLimit)) {
+                guard isSearching else { found = nil; return }
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                let result = await engine.searchAllMessages(query: query, limit: foundLimit)
+                guard !Task.isCancelled else { return }
+                found = result ?? GlobalMessageSearch(query: query, hits: [], hasMore: false)
+            }
             // Official `_searchPhone` from the global search: a phone number is looked up on Zalo as it is typed.
             .task(id: phoneQuery) {
                 guard let phone = phoneQuery else {
@@ -184,7 +198,13 @@ struct ConversationListColumn: View {
             ConversationListLoading(stalled: hiddenStateStalled && !engine.conversationActions.hiddenKnown)
         } else if isLocked {
             ConversationListLocked()
-        } else if listing.isEmpty && phoneQuery == nil {
+        } else if isSearching && listing.isEmpty && phoneQuery == nil && found?.query != query && found?.hits.isEmpty != false {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("Đang tìm kiếm...").font(.system(size: 12.5)).foregroundStyle(.secondary)
+            }
+            .fillColumn()
+        } else if listing.isEmpty && phoneQuery == nil && found?.hits.isEmpty != false {
             VStack(spacing: 0) {
                 if destination == .hidden, shell.unlockedHiddenIds != nil { banner.padding(.horizontal, 12) }
                 ConversationListEmpty(destination: destination, searchText: isSearching ? query : nil)
@@ -237,6 +257,11 @@ struct ConversationListColumn: View {
                 out.append(.strangerBox)
             }
         }
+        if isSearching, let found, !found.hits.isEmpty {
+            out.append(.section("Tin nhắn (\(found.hits.count)\(found.hasMore ? "+" : ""))"))
+            out += found.hits.map(ConversationTableEntry.message)
+            if found.hasMore { out.append(.moreMessages) }
+        }
         return out
     }
 
@@ -262,6 +287,16 @@ struct ConversationListColumn: View {
                 phoneProfile = ProfileRequest(uid: user.id, conversationId: user.id, name: user.name,
                                               avatar: user.avatar, phone: phoneQuery ?? query)
             })
+        case .message(let model):
+            return AnyView(MessageSearchRow(model: model) {
+                shell.messageJump = model.message
+                shell.selection = model.message.conversationId
+            })
+        case .moreMessages:
+            return AnyView(Button("Xem thêm") { foundLimit += Self.foundPage }
+                .buttonStyle(.link)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8))
         case .strangerBox:
             return AnyView(StrangerBoxRow(box: extras.strangerBox,
                                           newest: extras.strangerBox.newestId.flatMap { id in engine.conversations.first { $0.id == id && !engine.conversationActions.isHidden(id) } }) {
@@ -367,6 +402,11 @@ struct ConversationListColumn: View {
         engine.conversationUI.relock()
         if let selected = shell.selection, engine.conversationActions.isHidden(selected) { shell.selection = nil }
     }
+}
+
+private struct MessageSearchRequest: Equatable {
+    let query: String
+    let limit: Int
 }
 
 /// "Tạo nhóm" beside the search field, where the official list header has its "Tạo nhóm chat" button. Same glass circle as the label filter.

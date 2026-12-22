@@ -647,6 +647,18 @@ async fn typed_store_reads_match_the_raw_rows() {
             .len(),
         1
     );
+    store.prepare_message_search().await.unwrap();
+    let hits = store
+        .search_all_messages("chao".into(), vec![], 10)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].snippet.iter().any(|p| p.matched));
+    let hidden = store
+        .search_all_messages("chao".into(), vec!["u1".into()], 10)
+        .await
+        .unwrap();
+    assert!(hidden.is_empty());
     // Typed save re-encodes the canonical row: a second store receives the same typed messages.
     let dir2 = tempfile::tempdir().unwrap();
     let store2 = CoreStore::open(dir2.path().join("t.db").to_string_lossy().into_owned()).unwrap();

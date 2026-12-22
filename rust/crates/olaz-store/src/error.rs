@@ -19,3 +19,12 @@ pub enum StoreError {
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 }
+
+impl StoreError {
+    /// The database file itself is damaged.
+    #[must_use]
+    pub fn is_corrupt(&self) -> bool {
+        use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+        matches!(self, Self::Sqlite(e) if matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase)))
+    }
+}
