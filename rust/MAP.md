@@ -81,7 +81,8 @@ SwiftUI views (`App/`, `Shell/`, `Views/`), `ShellModel`, Keychain glue, QR PNG 
 
 ## Open questions / debt
 
-- Plan decision D6 is not implemented: phone sync writes SQLite itself (`saveMessages`) and patches the core with the `writeThrough*` helpers instead of handing the batch to the core (`ingest_sync_batch`). Out of beta.9 (ADR-033).
+- Phone sync and phone backup exist in Rust (`olaz-sync`, `olaz-core` `phone_sync.rs` / `pc_backup.rs`, ADR-040) but Olaz macOS does not use them: no FFI, not yet tried with a real phone.
+- Plan decision D6 is not implemented on the Swift path: phone sync writes SQLite itself (`saveMessages`) and patches the core with the `writeThrough*` helpers instead of handing the batch to the core (`ingest_sync_batch`). Out of beta.9 (ADR-033).
 - U0b is open: Rust-authoritative E2EE by default and deleting `libsignal-protocol.js`, `zalo-e2ee.js` and `ZaloE2EEShadow` wait for the shadow counters (ADR-015). Out of beta.9.
 - ADR-033 follow-ups: the Swift `StoredMessage` codec (`encodeChatMessage` / `decodeStoredMessage`) still duplicates `olaz-wire` `codec` (phone-sync zinstant re-encode, `+Composer`, many tests); `ZaloWebSocket` / `ZaloPhoneSync` test-only frame and mobile-sync parsers and the `ZaloCrypto` test-only helpers (golden source for `olaz-crypto`) remain; the `ZaloWireParser` namespace keeps its name.
 - Request JSON that Swift serialises must reach the wire exactly: olaz-ffi reads it with serde_json (`arbitrary_precision`), not `olaz_json::parse_object_str`, which quotes every 15+ digit number (an E2EE quote reply sent `"qmsgId":"…"` until PR #52's review). Still on the lossless reader: the WebSocket request inner data (`CoreEngine.wsSendRequest`, `CoreSession.sendRequest*`). No current caller puts a 15+ digit number in it (E2EE bundle / session / key requests, phone-sync registration from JS); switch it to the exact reader before one does.

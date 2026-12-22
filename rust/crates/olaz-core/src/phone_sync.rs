@@ -5,7 +5,7 @@
 //! 3. Fetch what the servers still have: pending messages, "Cloud của tôi" and the groups.
 //!
 //! Port of `ZaloEngine+Transfer.swift`; the formats and waiting rules are in `olaz-sync`. It runs off the actor
-//! (ADR-033, ADR-039): nothing in [`crate::CoreState`] reads the transfer, which only sends
+//! (ADR-033, ADR-040): nothing in [`crate::CoreState`] reads the transfer, which only sends
 //! [`Command::PhoneSync`]. Olaz macOS still runs the Swift version.
 
 use std::collections::{HashMap, HashSet};
@@ -1034,7 +1034,7 @@ fn lock<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
 }
 
 /// Bare group id → global id, from the cached group details.
-fn group_global_ids<'a>(
+pub(crate) fn group_global_ids<'a>(
     details: impl IntoIterator<Item = (&'a String, &'a String)>,
 ) -> HashMap<String, String> {
     let global_id = |json: &str| {

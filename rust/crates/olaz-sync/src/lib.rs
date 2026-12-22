@@ -6,7 +6,7 @@
 //! - Computer → phone ("Sao lưu tin nhắn từ máy tính"): [`backup`] writes and encrypts the backup file.
 //!
 //! No I/O here: `olaz-core` drives the WebSocket, the downloads and the store. Port of
-//! `ZaloPhoneSync.swift` and `ZaloPCBackup.swift` (ADR-039).
+//! `ZaloPhoneSync.swift` and `ZaloPCBackup.swift` (ADR-040).
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 

@@ -6,10 +6,13 @@
 //! SHA-256 calls and is checked against its output (`tests/fixtures/backup_golden.json`).
 
 use std::collections::HashMap;
+use std::io::{self, Write};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use olaz_wire::{ChatMessage, Kind, Quote, Status, strip_user_prefix};
-use ring::hmac;
-use serde_json::json;
+use ring::{digest, hmac};
+use serde_json::{Map, Value, json};
 use url::Url;
 
 use crate::SyncError;
@@ -69,9 +72,72 @@ impl Cipher {
     }
 }
 
-/// Official `US.b()`: 32 random bytes.
-pub fn client_salt() -> Result<[u8; 32], SyncError> {
-    random()
+/// Writes the file of one backup and counts what its metadata (cmd 630) needs.
+pub struct BackupWriter<W> {
+    out: W,
+    cipher: Cipher,
+    client_salt: [u8; 32],
+    digest: digest::Context,
+    pub size: u64,
+    original_size: usize,
+    pub messages: usize,
+    pub conversations: usize,
+}
+
+impl<W: Write> BackupWriter<W> {
+    /// `server_nonce`: base64, from the backup session (cmd 631).
+    pub fn new(out: W, server_nonce: &str) -> Result<Self, SyncError> {
+        let nonce = STANDARD
+            .decode(server_nonce)
+            .map_err(|_| SyncError("bad backup nonce"))?;
+        let client_salt = random()?;
+        Ok(Self {
+            out,
+            cipher: Cipher::new(&nonce, &client_salt)?,
+            client_salt,
+            digest: digest::Context::new(&digest::SHA256),
+            size: 0,
+            original_size: 0,
+            messages: 0,
+            conversations: 0,
+        })
+    }
+
+    /// Appends one conversation, oldest message first.
+    pub fn add(&mut self, partition: &str, messages: &[SyncMessage]) -> io::Result<()> {
+        for block in messages.chunks(MESSAGES_PER_BLOCK) {
+            let sealed = self.cipher.record(partition, block);
+            let (record, original_size) = sealed.map_err(io::Error::other)?;
+            self.out.write_all(&record)?;
+            self.digest.update(&record);
+            self.size += record.len() as u64;
+            self.original_size += original_size;
+        }
+        self.messages += messages.len();
+        self.conversations += usize::from(!messages.is_empty());
+        Ok(())
+    }
+
+    /// Ends the file. Returns the body of cmd 630.
+    pub fn finish(mut self, bkid: &str, device_name: &str) -> io::Result<Map<String, Value>> {
+        self.out.flush()?;
+        let sha256 = self.digest.finish();
+        let checksum: String = sha256.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        let body = [
+            ("pc_device_name", json!(device_name)),
+            ("min_msg_ts", json!(0)),
+            ("size", json!(self.size)),
+            ("original_size", json!(self.original_size)),
+            ("msg_count", json!(self.messages)),
+            ("thread_count", json!(self.conversations)),
+            ("crypto_version", json!(1)),
+            ("db_format_version", json!(1)),
+            ("checksum", json!(checksum)),
+            ("bkid", json!(bkid)),
+            ("client_salt", json!(STANDARD.encode(self.client_salt))),
+        ];
+        Ok(body.map(|(k, v)| (k.to_owned(), v)).into_iter().collect())
+    }
 }
 
 /// Global ids of the people the messages mention.

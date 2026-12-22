@@ -1,36 +1,45 @@
-//! The whole phone sync against a fake server and a fake phone that encrypts like the real one.
+//! The whole phone sync and backup against a fake server and a fake phone that encrypts like the real one.
 
 #![expect(clippy::unwrap_used, reason = "integration tests")]
 
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use olaz_api::PollState;
+use olaz_api::{PollState, ZaloApi};
+use olaz_core::pc_backup::{BackupError, backup_status, create_backup};
 use olaz_core::phone_sync::{PhoneSyncRunner, TransferPhase, TransferState};
+use olaz_core::reduce::phone_sync::SyncWrite;
 use olaz_core::typed_chat::TypedChatEnvelope;
 use olaz_core::{
     ActorSink, BatchApplyDelta, Command, CoreHandle, CoreSnapshot, CoreState, Host, LegacyCookie,
-    MobileSyncEvent, Phase, Profile, SessionEffectRunner, WsDriver, WsStartParams,
+    MobileSyncEvent, Phase, Profile, SessionEffectRunner, SharedStoreSlot, WsDriver, WsStartParams,
+    to_db_stored,
 };
+use olaz_crypto::sha256_hex;
 use olaz_net::mock::MockTransport;
 use olaz_net::{LoginAccount, RawResponse, RequestSpec, SessionClient, ZaloDomains};
 use olaz_store::Store;
+use olaz_sync::backup::Cipher;
 use olaz_sync::proto::{
     SyncConversation, SyncMention, SyncMessage, SyncMeta, conversation_chunk, message_chunk,
+    parse_partitions,
 };
 use olaz_sync::zproto::KeyPair;
 use olaz_sync::zproto::phone::{encrypt_message, encrypt_metadata};
-use olaz_wire::ChatMessage;
+use olaz_wire::{ChatMessage, encode_chat_message};
 use olaz_ws::CursorMap;
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
 const NOW_MS: i64 = 1_790_000_000_000;
 const ME: &str = "100";
+/// Of the backup session.
+const NONCE: [u8; 32] = [9; 32];
 /// Global id → uid of everyone on the fake server.
 const PEOPLE: [(&str, &str); 4] = [
     ("G_ME", ME),
@@ -112,6 +121,8 @@ struct Phone {
     /// Bodies of cmd 590, and (id, reason) of cmd 591.
     requests: Mutex<Vec<Value>>,
     deleted: Mutex<Vec<(String, i64)>>,
+    /// Commands 630-633 of a backup, with their bodies.
+    backup: Mutex<Vec<(u16, Value)>>,
 }
 
 impl Phone {
@@ -176,6 +187,15 @@ impl WsDriver for Phone {
             self.deleted.lock().unwrap().push((id, reason));
             return json!({"error_code": 0}).as_object().cloned();
         }
+        if (630..=633).contains(&cmd) {
+            self.backup.lock().unwrap().push((cmd, body));
+            let data = match cmd {
+                631 => json!({"bkid": "B1", "server_nonce": STANDARD.encode(NONCE)}).to_string(),
+                632 => return json!({"error_code": 1001}).as_object().cloned(),
+                _ => String::new(),
+            };
+            return json!({"error_code": 0, "data": data}).as_object().cloned();
+        }
         assert_eq!(cmd, 590);
         self.requests.lock().unwrap().push(body.clone());
         let sync = self.sync.get().unwrap().upgrade().unwrap();
@@ -228,6 +248,13 @@ fn server(req: &RequestSpec, files: &Files, broken_downloads: usize) -> RawRespo
         _ => json!({}),
     };
     let mut files = files.lock().unwrap();
+    if req.path() == "/api/backuppc2mb/upload" {
+        // The server is busy at first.
+        let sent = files.insert(req.path(), req.body.clone().unwrap());
+        let code = if sent.is_none() { 112 } else { 0 };
+        let answer = json!({"error_code": code}).to_string();
+        return RawResponse::new(200, answer.into_bytes());
+    }
     if let Some(blob) = files.get(&req.url).cloned() {
         // The first tries of every batch fail.
         let tries = files.entry(format!("tries {}", req.url)).or_default();
@@ -247,6 +274,8 @@ fn server(req: &RequestSpec, files: &Files, broken_downloads: usize) -> RawRespo
 }
 
 struct World {
+    api: Arc<ZaloApi<MockTransport>>,
+    files: Files,
     core: Arc<CoreHandle>,
     store: Arc<Mutex<Store>>,
     phone: Arc<Phone>,
@@ -310,10 +339,12 @@ fn world(mood: Mood, broken_downloads: usize) -> World {
         sync: OnceLock::new(),
         requests: Mutex::default(),
         deleted: Mutex::default(),
+        backup: Mutex::default(),
     });
 
+    let served = Arc::clone(&files);
     let client = SessionClient::new(
-        MockTransport::from_fn(move |req| Ok(server(req, &files, broken_downloads))),
+        MockTransport::from_fn(move |req| Ok(server(req, &served, broken_downloads))),
         "imei".to_owned(),
         "Linux".to_owned(),
     )
@@ -368,6 +399,8 @@ fn world(mood: Mood, broken_downloads: usize) -> World {
     );
     phone.sync.set(Arc::downgrade(&sync)).unwrap();
     World {
+        api: Arc::clone(runner.api()),
+        files,
         core,
         store,
         phone,
@@ -505,4 +538,78 @@ async fn cancel_tells_the_phone() {
     assert_eq!(state.borrow().phase, TransferPhase::Idle);
     let deleted = w.phone.deleted.lock().unwrap();
     assert_eq!(deleted.iter().map(|d| d.1).collect::<Vec<_>>(), [2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn backs_the_messages_up_for_the_phone() {
+    let w = world(Mood::Confirms, 0);
+    let ws = Arc::clone(&w.phone);
+    assert_eq!(backup_status(&*ws).await, Ok(None));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("backup.bin");
+    let slot: SharedStoreSlot = Arc::new(Mutex::new(Some(Arc::clone(&w.store))));
+    // Boxed as a spawned task needs it.
+    let back_up = || -> Pin<Box<dyn Future<Output = _> + Send + '_>> {
+        Box::pin(create_backup(
+            &w.api,
+            &*ws,
+            &slot,
+            &w.core,
+            &file,
+            |_, _| {},
+        ))
+    };
+    // Nothing to back up: the one on the server must stay.
+    w.core.request_unit(Command::PerformContactsSync).await;
+    assert_eq!(back_up().await, Err(BackupError::Empty));
+    assert!(w.files.lock().unwrap().is_empty());
+
+    // More than one page of the store, three messages a millisecond.
+    let rows: Vec<_> = (0..1201)
+        .map(|i| {
+            let mine = i % 2 == 0;
+            let json = json!({"id": (700_000 + i).to_string(), "conversationId": "111", "isMine": mine,
+                "senderId": if mine { ME } else { "111" }, "text": format!("tin {i}"),
+                "date": 1_700_000_000_000_i64 + i / 3, "kind": {"type": "text"}, "status": "sent"});
+            let m = ChatMessage::from_json(json.as_object().unwrap(), "111").unwrap();
+            to_db_stored(&encode_chat_message(&m, "").unwrap())
+        })
+        .collect();
+    w.store.lock().unwrap().save_messages(&rows).unwrap();
+    let listed = SyncWrite::Conversations(vec![("111".to_owned(), 1_700_000_000_400)]);
+    w.core.request_unit(Command::PhoneSync(listed)).await;
+    let summary = back_up().await.unwrap();
+    assert_eq!((summary.conversations, summary.messages), (1, 1201));
+    assert!(!file.exists());
+
+    let asked = w.phone.backup.lock().unwrap();
+    let cmds: Vec<_> = asked.iter().map(|(cmd, _)| *cmd).collect();
+    assert_eq!(cmds, [632, 631, 631, 630, 633]);
+    let meta = &asked[3].1;
+    assert_eq!(
+        (&meta["bkid"], &meta["msg_count"]),
+        (&json!("B1"), &json!(1201))
+    );
+    // The phone opens what was uploaded.
+    let body = w.files.lock().unwrap()["/api/backuppc2mb/upload"].clone();
+    let size = usize::try_from(summary.size).unwrap();
+    let tail = b"\r\n------WebKitFormBoundary0123456789abcdef--\r\n".len();
+    let uploaded = &body[body.len() - tail - size..body.len() - tail];
+    assert_eq!(meta["checksum"], json!(sha256_hex(uploaded)));
+    let salt = STANDARD
+        .decode(meta["client_salt"].as_str().unwrap())
+        .unwrap();
+    let cipher = Cipher::new(&NONCE, &salt).unwrap();
+    let packed = cipher.open(&uploaded[4..]).unwrap();
+    let chats = parse_partitions(&zstd::decode_all(&packed[..]).unwrap());
+    assert_eq!(chats[0].id, "oneone/G_AN");
+    let messages = &chats[0].messages;
+    assert_eq!(messages.len(), 1201);
+    assert_eq!(
+        (
+            messages[1200].content.as_str(),
+            messages[1200].sender_id.as_str()
+        ),
+        ("tin 1200", "G_ME")
+    );
 }
