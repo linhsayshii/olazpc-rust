@@ -355,8 +355,12 @@ fn wire_file_extension_normalization_and_photo_group_array_parsing() {
     };
     assert_eq!(file_text("Báo cáo.zip", "2"), "[Thư mục] Báo cáo");
     assert_eq!(file_text("Báo cáo.zip", "\"2\""), "[Thư mục] Báo cáo");
+    assert_eq!(
+        file_text("Báo cáo[ZaloPC_Folder].zip", "2"),
+        "[Thư mục] Báo cáo"
+    );
     assert_eq!(file_text("Báo cáo.zip", "1"), "Báo cáo.zip");
-    // A video sent as a file has `fType` 2 as well.
+    // Olaz before beta 13 sent some videos with `fType` 2.
     assert_eq!(file_text("clip.mp4", "2"), "clip.mp4");
 
     assert_eq!(zdb_msg_type(11), "chat.photo");

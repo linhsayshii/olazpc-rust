@@ -217,7 +217,7 @@ private func makeTinyVideoClip(
         )
         #expect(asyncSpec.service == "file")
         #expect(asyncSpec.path == "/api/group/asyncfile/msg")
-        #expect(asyncSpec.encryptedPayload["fType"] as? Int == 2)
+        #expect(asyncSpec.encryptedPayload["fType"] as? Int == 1)
         #expect(asyncSpec.encryptedPayload["fileId"] as? Int64 == 445_566)
         #expect(asyncSpec.encryptedPayload["fileUrl"] as? String == "https://cdn.example/gv.mp4")
         #expect(asyncSpec.encryptedPayload["grid"] as? String == "998877")
