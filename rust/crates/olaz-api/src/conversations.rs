@@ -439,41 +439,41 @@ impl<T: Transport> ZaloApi<T> {
         Ok(())
     }
 
-    /// Swift `deleteConversationAPI`.
+    /// Official `syncDeleteConversation`: `last_*` name the newest message, the server deletes up to it on
+    /// every device.
     pub async fn delete_conversation(
         &self,
         conv_id: &str,
+        last_msg_id: &str,
         last_cli_msg_id: &str,
+        last_sender_id: &str,
+        is_e2ee: bool,
     ) -> Result<(), ApiError> {
         let (is_group, clean_id) = crate::util::conv_target(conv_id);
-        let cli_id = if last_cli_msg_id.is_empty() {
-            self.client().next_client_id().to_string()
+        let mut payload = json!({
+            "cliMsgId": self.client().next_client_id().to_string(),
+            "conver": {
+                "ownerId": self.owner_uid(last_sender_id),
+                "cliMsgId": last_cli_msg_id,
+                "globalMsgId": last_msg_id,
+            },
+            "onlyMe": 1,
+            "imei": self.imei(),
+        });
+        let (service, path) = if is_group {
+            payload["grid"] = Value::from(clean_id);
+            ("group", "/api/group/deleteconver")
         } else {
-            last_cli_msg_id.to_owned()
+            payload["toid"] = Value::from(clean_id);
+            if is_e2ee {
+                payload["destType"] = Value::from(3);
+                ("chat_e2e", "/api/e2ee/pc/message/deleteconver")
+            } else {
+                ("chat", "/api/message/deleteconver")
+            }
         };
-        if is_group {
-            self.post(
-                ApiRequest::new("group", "/api/group/deleteconver").payload(json!({
-                    "grid": clean_id,
-                    "cliMsgId": cli_id,
-                    "conver": {},
-                    "onlyMe": 1,
-                    "imei": self.imei(),
-                })),
-            )
+        self.post(ApiRequest::new(service, path).payload(payload))
             .await?;
-        } else {
-            self.post(
-                ApiRequest::new("chat", "/api/message/deleteconver").payload(json!({
-                    "toid": clean_id,
-                    "cliMsgId": cli_id,
-                    "conver": {},
-                    "onlyMe": 1,
-                    "imei": self.imei(),
-                })),
-            )
-            .await?;
-        }
         Ok(())
     }
 
@@ -598,27 +598,36 @@ impl<T: Transport> ZaloApi<T> {
         .await
     }
 
-    /// Swift `setUnreadMarkAPI`.
+    /// Official `addMarkAsUnread` / `removeMarkAsUnread`. `"-1"` is what the official client sends when it names
+    /// no message.
     pub async fn set_unread_mark(&self, conv_id: &str, unread: bool) -> Result<(), ApiError> {
-        let (is_group, clean) = crate::util::conv_target(conv_id);
-        let (convs_group, convs_user) = if is_group {
-            (vec![clean], Vec::new())
-        } else {
-            (Vec::new(), vec![clean])
+        let (is_group, id) = crate::util::conv_target(conv_id);
+        let ts = self.now_ms();
+        // (group rows, user rows)
+        let split = |row: Value| {
+            if is_group {
+                (json!([row]), json!([]))
+            } else {
+                (json!([]), json!([row]))
+            }
         };
         let (path, inner) = if unread {
+            let (groups, users) =
+                split(json!({"id": id, "cliMsgId": "-1", "fromUid": "-1", "ts": ts}));
             (
                 "/api/conv/addUnreadMark",
-                json!({"convsGroup": convs_group, "convsUser": convs_user, "imei": self.imei()}),
+                json!({"convsGroup": groups, "convsUser": users, "imei": self.imei()}),
             )
         } else {
+            let (groups, users) = split(json!(id));
+            let (groups_data, users_data) = split(json!({"id": id, "ts": ts}));
             (
                 "/api/conv/removeUnreadMark",
                 json!({
-                    "convsGroup": convs_group,
-                    "convsUser": convs_user,
-                    "convsGroupData": [],
-                    "convsUserData": [],
+                    "convsGroup": groups,
+                    "convsUser": users,
+                    "convsGroupData": groups_data,
+                    "convsUserData": users_data,
                 }),
             )
         };

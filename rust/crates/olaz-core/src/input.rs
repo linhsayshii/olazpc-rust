@@ -65,6 +65,10 @@ pub struct E2eeQuoteArg {
     pub sender_name: String,
     pub text: String,
     pub ts_ms: i64,
+    /// `qmsgType` and `qmsgAttach` ([`olaz_wire::quote_body`]).
+    pub msg_type: i64,
+    pub attach: Option<String>,
+    pub ttl_ms: i64,
 }
 
 impl fmt::Debug for E2eeQuoteArg {
@@ -183,7 +187,6 @@ pub enum Command {
     },
     ConfirmDeleteConversation {
         id: String,
-        last_cli_msg_id: String,
     },
     DismissConversationPrompt,
     SetConversationPrompt(Option<crate::conversations::ConversationPrompt>),
@@ -2331,7 +2334,7 @@ pub enum Input {
     GroupInvitePreviewDone {
         op_id: u64,
         url: String,
-        resp: Option<Map<String, Value>>,
+        result: Result<Map<String, Value>, olaz_api::ApiError>,
     },
     JoinGroupDone {
         op_id: u64,
@@ -3489,10 +3492,10 @@ impl fmt::Debug for Input {
                 .field("op_id", op_id)
                 .field("ok", ok)
                 .finish(),
-            Self::GroupInvitePreviewDone { op_id, resp, .. } => f
+            Self::GroupInvitePreviewDone { op_id, result, .. } => f
                 .debug_struct("GroupInvitePreviewDone")
                 .field("op_id", op_id)
-                .field("has_resp", &resp.is_some())
+                .field("ok", &result.is_ok())
                 .finish(),
             Self::JoinGroupDone { op_id, result, .. } => f
                 .debug_struct("JoinGroupDone")

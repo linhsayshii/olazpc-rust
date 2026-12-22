@@ -549,6 +549,7 @@ pub(crate) fn on_contact_card_done(
 
         let msg = ChatMessage {
             id: res.msg_id,
+            ttl_ms: state.send.auto_delete_ttl(&target),
             conversation_id: target,
             sender_id: my_uid,
             sender_name: my_name,
@@ -581,7 +582,6 @@ pub(crate) fn on_contact_card_done(
             fallback_urls: Vec::new(),
             client_id: res.cli_msg_id.clone(),
             text_styles: Vec::new(),
-            ttl_ms: 0,
             urgency: 0,
         };
 

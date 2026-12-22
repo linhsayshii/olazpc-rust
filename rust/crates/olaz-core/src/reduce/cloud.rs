@@ -620,6 +620,7 @@ fn handle_cloud_lookup_message_done(
                 msg_id: del.current_msg_id,
                 cli_msg_id,
                 sender_id: msg.sender_id,
+                is_e2ee: msg.is_e2ee,
             });
         } else {
             if let Some(entry) = state.cloud.pending_deletes.get_mut(&op_id) {
@@ -757,6 +758,7 @@ fn advance_cloud_delete(state: &mut CoreState, op_id: u64, out: &mut ReduceOutpu
                 msg_id: mid,
                 cli_msg_id,
                 sender_id: msg.sender_id,
+                is_e2ee: msg.is_e2ee,
             });
             return;
         }
@@ -783,6 +785,7 @@ fn advance_cloud_delete(state: &mut CoreState, op_id: u64, out: &mut ReduceOutpu
                 msg_id: mid,
                 cli_msg_id,
                 sender_id: msg.sender_id,
+                is_e2ee: msg.is_e2ee,
             });
             return;
         }

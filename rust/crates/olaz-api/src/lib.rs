@@ -71,7 +71,7 @@ pub use error::ApiError;
 pub use features::{
     GifRow, PRIVACY_KEYS, QuickMessageRow, gif_data_shape, gif_send_request, group_note_payload,
     parse_gif_row, parse_gif_rows, parse_privacy_settings, parse_quick_messages, privacy_value,
-    quick_message_payload, report_payload,
+    quick_message_payload,
 };
 pub use file_upload::{
     ChunkAck, NetworkWait, PartInfo, UploadError, UploadIo, UploadPlan, UploadStats, UploadTarget,

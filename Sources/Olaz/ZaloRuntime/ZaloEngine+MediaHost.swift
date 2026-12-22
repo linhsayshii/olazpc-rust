@@ -618,6 +618,7 @@ extension ZaloEngine {
                 res = hooked
             } else {
                 guard let data = try mediaHostIO.loadedData(for: opId) else { throw MediaHostError.stagedFileMissing }
+                let ttl = await MainActor.run { self.autoDeleteTTL(convId) }
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEPhoto(
@@ -627,6 +628,7 @@ extension ZaloEngine {
                         width: Int(width),
                         height: Int(height),
                         desc: desc,
+                        ttl: ttl,
                         e2eeManager: e2eeManager,
                         store: store,
                         webSocket: webSocket
@@ -638,7 +640,8 @@ extension ZaloEngine {
                         data: data,
                         width: Int(width),
                         height: Int(height),
-                        desc: desc
+                        desc: desc,
+                        ttl: ttl
                     )
                 }
             }
@@ -688,6 +691,7 @@ extension ZaloEngine {
                 guard let entry = mediaHostIO.entry(for: opId),
                       let data = try mediaHostIO.loadedData(for: opId) else { throw MediaHostError.stagedFileMissing }
                 let thumb = entry.videoThumbData
+                let ttl = await MainActor.run { self.autoDeleteTTL(convId) }
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEVideo(
@@ -699,6 +703,7 @@ extension ZaloEngine {
                         durationMs: Int(durationMs),
                         width: Int(width),
                         height: Int(height),
+                        ttl: ttl,
                         e2eeManager: e2eeManager,
                         store: store,
                         webSocket: webSocket
@@ -713,6 +718,7 @@ extension ZaloEngine {
                         durationMs: Int(durationMs),
                         width: Int(width),
                         height: Int(height),
+                        ttl: ttl,
                         webSocket: webSocket
                     )
                 }
@@ -765,6 +771,7 @@ extension ZaloEngine {
                 // staging entry until the op ends); no file bytes cross FFI.
                 guard let entry = mediaHostIO.entry(for: opId) else { throw MediaHostError.stagedFileMissing }
                 let cliInt = clientId.flatMap(Int64.init)
+                let ttl = await MainActor.run { self.autoDeleteTTL(convId) }
                 // ADR-035 D4: progress on the sending row and a cancel for its X button.
                 let cancel = MediaCancel()
                 let reporter = clientId.map { UploadProgressReporter(engine: self, clientId: $0) }
@@ -808,6 +815,7 @@ extension ZaloEngine {
                         size: fileSize,
                         folder: folder,
                         clientId: cliInt,
+                        ttl: ttl,
                         chunkSize: chunkSize,
                         progress: reporter,
                         cancel: cancel,
@@ -823,6 +831,7 @@ extension ZaloEngine {
                         size: fileSize,
                         folder: folder,
                         clientId: cliInt,
+                        ttl: ttl,
                         chunkSize: chunkSize,
                         progress: reporter,
                         cancel: cancel,

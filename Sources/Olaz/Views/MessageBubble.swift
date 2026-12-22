@@ -298,6 +298,16 @@ struct MessageRow: View {
     /// The bubble with its Tapback chips on the top corner and, while hovered, the time + react / reply bar beside it.
     private var bubbleStack: some View {
         content
+            // Every card opens its links through this (a group invite shows the group sheet, not the browser).
+            .cardActionHost(message)
+            // Links in text: a group invite as above; a @mention opened through the Text itself (accessibility), that member's profile.
+            .environment(\.openURL, OpenURLAction { url in
+                if url.scheme == ChatFormat.mentionScheme {
+                    showMentionProfile(String(url.absoluteString.dropFirst(ChatFormat.mentionScheme.count + 1)))
+                    return .handled
+                }
+                return CardActionCenter.shared.openInvite(url, in: message.conversationId) ? .handled : .systemAction
+            })
             .contextMenu { menu }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(accessibilityText)
@@ -634,7 +644,6 @@ struct MessageRow: View {
             }
         case .contactCard(let card):
             ContactCardView(card: card)
-                .cardActionHost(message)
         case .location(let info):
             LocationCard(info: info, mine: mine)
         case .call(let video, let missed, let duration, let title, let detail):
@@ -675,7 +684,6 @@ struct MessageRow: View {
                 bubble { textBody(message.text.isEmpty ? "Tin nhắn chưa hỗ trợ hiển thị trên phiên bản hiện tại" : message.text) }
             } else {
                 ZInstantCard(title: title, text: text, thumbnail: thumbnail, buttons: message.cardButtons)
-                    .cardActionHost(message)
             }
         case .bankCard(let url):
             // List rows are recycled with their view state: without its own identity a reused row keeps showing the
@@ -723,12 +731,6 @@ struct MessageRow: View {
         return Text(Emoticon.replacing(in: attributed))
             .font(.system(size: size))
             .fixedSize(horizontal: false, vertical: true)
-            .environment(\.openURL, OpenURLAction { url in
-                // Links opened through the Text itself (accessibility): a @mention opens that member's profile.
-                guard url.scheme == ChatFormat.mentionScheme else { return .systemAction }
-                showMentionProfile(String(url.absoluteString.dropFirst(ChatFormat.mentionScheme.count + 1)))
-                return .handled
-            })
             // Selectable (drag / double / triple click, ⌘C, "Copy" on the selection) and clickable links / @mentions;
             // "Chặn chia sẻ" blocks selecting. Nothing but an empty view until clicked (see MessageTextSelection).
             .overlay {

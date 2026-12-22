@@ -114,7 +114,7 @@ extension ZaloEngine {
             clientId: cliId
         )
         if !isE2EE { optimistic.textStyles = styles }
-        optimistic.ttlMs = isE2EE ? 0 : ttlMs
+        optimistic.ttlMs = ttlMs
         optimistic.urgency = isE2EE ? 0 : urgency
         // Mirror optimistic row immediately on MainActor so composer-to-row-visible
         // avoids the extra async FFI -> Tokio -> ChangeHub hop; Core's WindowDelta::Patch
@@ -521,9 +521,9 @@ private enum OutgoingTypingStore {
 extension ZaloEngine {
     /// Quote fields of one device's E2EE `/api/e2ee/pc/message/quote` entry, as the official `sendMsgQuote` builds them
     /// from the ciphers of [text, quote text, attach JSON, text styles, owner name, owner global id]. The attach cipher
-    /// is not sent for a text quote (official `transformQuoteMessage`), and `textProperties` only when there are
+    /// (`qmsgAttach`) is not sent for a text quote (official `transformQuoteMessage`), and `textProperties` only when there are
     /// text styles (official `_&&{textProperties:_}`: empty values are never encrypted). Nil when a cipher is missing.
-    nonisolated static func e2eeQuoteFields(ciphers: [String], msgId: Int64, cliMsgId: Int64, ts: Int64) -> [String: Any]? {
+    nonisolated static func e2eeQuoteFields(ciphers: [String], msgId: Int64, cliMsgId: Int64, msgType: Int64 = 1, ts: Int64, ttl: Int64 = 0) -> [String: Any]? {
         guard ciphers.count >= 6 else { return nil }
         var fields: [String: Any] = [
             "qmsg": ciphers[1],
@@ -531,9 +531,11 @@ extension ZaloEngine {
             "qmsgOwner": ciphers[5],
             "qmsgId": msgId,
             "qmsgCliId": cliMsgId,
-            "qmsgType": 1,
+            "qmsgType": msgType,
             "qmsgTs": ts,
+            "qmsgTTL": ttl,
         ]
+        if msgType != 1 { fields["qmsgAttach"] = ciphers[2] }
         if !ciphers[3].isEmpty { fields["textProperties"] = ciphers[3] }
         return fields
     }
@@ -587,6 +589,7 @@ extension ZaloEngine {
             imei: await sessionClient.imei,
             registrationId: device.registrationId,
             senderIid: await e2eeManager.localRegistrationId(),
+            ttl: Int(message.ttlMs),
             retry: 1,
             extraFields: ["message": cipher]
         ) else {

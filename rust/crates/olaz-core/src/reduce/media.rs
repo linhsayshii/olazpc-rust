@@ -1069,7 +1069,7 @@ fn on_client_id_allocated(
         fallback_urls: Vec::new(),
         client_id: cli_id.clone(),
         text_styles: Vec::new(),
-        ttl_ms: 0,
+        ttl_ms: state.send.auto_delete_ttl(&conv_id),
         urgency: 0,
     };
 
@@ -1301,7 +1301,7 @@ pub(crate) fn record_uploaded_message(
         fallback_urls: Vec::new(),
         client_id: cli_id.clone(),
         text_styles: Vec::new(),
-        ttl_ms: 0,
+        ttl_ms: state.send.auto_delete_ttl(conv_id),
         urgency: 0,
     };
 

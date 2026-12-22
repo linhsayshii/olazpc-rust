@@ -637,6 +637,16 @@ fn is_volatile_key(key: &str) -> bool {
     VOLATILE_KEYS.contains(&key)
 }
 
+fn scrub_nested_ts(json: &str) -> String {
+    let mut parts = json.split("\"ts\":");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        out.push_str("\"ts\":\"<volatile>\"");
+        out.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+    }
+    out
+}
+
 fn scrub_volatile_params(val: Value) -> Value {
     match val {
         Value::Object(map) => {
@@ -644,6 +654,9 @@ fn scrub_volatile_params(val: Value) -> Value {
             for (k, v) in map {
                 if VOLATILE_PARAM_KEYS.contains(&k.as_str()) {
                     out.insert(k, Value::String("<volatile>".to_owned()));
+                } else if let ("param", Value::String(nested)) = (k.as_str(), &v) {
+                    // `param` is JSON in a string (`add/removeUnreadMark`).
+                    out.insert(k, Value::String(scrub_nested_ts(nested)));
                 } else {
                     out.insert(k, v);
                 }
@@ -2071,16 +2084,6 @@ impl RecordingHost {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(conv_id);
-    }
-
-    pub fn last_message_id(&self, conv_id: &str) -> String {
-        self.messages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(conv_id)
-            .and_then(|list| list.last())
-            .map(|m| m.id.clone())
-            .unwrap_or_default()
     }
 
     pub fn seen_target_for(&self, conv_id: &str) -> Option<SeenTarget> {
@@ -3924,6 +3927,7 @@ impl Host for RecordingHost {
                 sticker_id: i64::from(sticker_id),
                 sticker_type: 7,
                 client_id: None,
+                ttl_ms: 0,
             })
             .await
         else {
@@ -8793,12 +8797,8 @@ pub async fn run_case(case: &Case) -> Result<CaseRunResult, String> {
                 }
                 "confirm_delete" => {
                     let id = str_arg(args, "id");
-                    let last_cli_msg_id = host.last_message_id(&id);
-                    core.request_unit(Command::ConfirmDeleteConversation {
-                        id: id.clone(),
-                        last_cli_msg_id,
-                    })
-                    .await;
+                    core.request_unit(Command::ConfirmDeleteConversation { id: id.clone() })
+                        .await;
                     host.remove_messages(&id);
                 }
                 "mark_read" => {

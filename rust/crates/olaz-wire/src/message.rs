@@ -121,6 +121,165 @@ pub fn reaction_client_msg_type(kind: &Kind) -> i64 {
     }
 }
 
+/// `qmsgType`, `qmsg` and `qmsgAttach` of a reply to `msg`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuoteBody {
+    pub msg_type: i64,
+    pub text: String,
+    /// The quoted `content` as JSON; `None` for a text message.
+    pub attach: Option<String>,
+}
+
+/// What the official `_addReplyToActualText` puts in a reply: the text of a text message or the caption of
+/// a photo goes in `qmsg`, anything else only in the attachment, rebuilt here in the shape of the wire `content`.
+/// Kinds without a client type (poll, card, call…) are quoted as text.
+#[must_use]
+pub fn quote_body(msg: &ChatMessage) -> QuoteBody {
+    let msg_type = reaction_client_msg_type(&msg.kind);
+    // A photo I just sent still has its local file.
+    let web = |u: Option<&str>| u.filter(|u| u.starts_with("http")).unwrap_or("").to_owned();
+    // The candidates of a media message go from the largest to the thumbnail.
+    let smallest = || web(msg.fallback_urls.last().map(String::as_str));
+    let content = |title: &str, desc: &str, href: String, thumb: String, params: Value| {
+        json!({
+            "title": title, "description": desc, "href": href, "thumb": thumb,
+            "childnumber": 0, "action": "", "params": params.to_string(),
+        })
+    };
+    let attach = match &msg.kind {
+        Kind::Photo { url, width, height } => {
+            let href = web(url.as_deref());
+            let thumb = Some(smallest())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| href.clone());
+            content(
+                &msg.text,
+                "",
+                href,
+                thumb,
+                json!({"width": width, "height": height}),
+            )
+        }
+        Kind::Gif { url } => {
+            let href = web(url.as_deref());
+            content("", "", href.clone(), href, json!({}))
+        }
+        Kind::Video {
+            thumbnail,
+            duration,
+            url,
+        } => content(
+            &msg.text,
+            "",
+            web(url.as_deref()),
+            web(thumbnail.as_deref()),
+            json!({"duration": duration.saturating_mul(1000)}),
+        ),
+        Kind::Voice { url, duration } => content(
+            "",
+            "",
+            web(url.as_deref()),
+            String::new(),
+            json!({"duration": duration.saturating_mul(1000)}),
+        ),
+        Kind::File { name, size, url } => {
+            let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+            // `fType` 2 is a folder.
+            let file_type = if msg.text == folder_text(name) { 2 } else { 1 };
+            let params = json!({"fileSize": size.to_string(), "fileExt": ext, "fType": file_type});
+            content(name, "", web(url.as_deref()), String::new(), params)
+        }
+        // shortcut: the category id is not kept with a message, so Zalo PC shows "[Sticker]" without the
+        // picture; keep `catId` in `Kind::Sticker` when that matters.
+        Kind::Sticker { url } => {
+            let id = url.as_deref().and_then(|u| u.split_once("eid="));
+            let id = id.and_then(|(_, rest)| rest.split('&').next()?.parse::<i64>().ok());
+            json!({"id": id, "type": 7})
+        }
+        Kind::Link {
+            title,
+            url,
+            thumbnail,
+            description,
+            source,
+        } => {
+            let params = json!({"mediaTitle": title, "src": source});
+            let href = web(url.as_deref());
+            let mut c = content(
+                &msg.text,
+                description,
+                href,
+                web(thumbnail.as_deref()),
+                params,
+            );
+            c["action"] = json!("recommened.link");
+            c
+        }
+        Kind::ContactCard(card) => {
+            let desc = json!({"phone": card.phone, "qrCodeUrl": card.qr.as_deref().unwrap_or("")});
+            let avatar = web(card.avatar.as_deref());
+            let mut c = content(
+                &card.name,
+                &desc.to_string(),
+                String::new(),
+                avatar,
+                json!({}),
+            );
+            c["params"] = json!(card.uid);
+            c["action"] = json!(if card.is_official_account {
+                "recommened.vip"
+            } else {
+                "recommened.user"
+            });
+            c
+        }
+        Kind::Location(place) => {
+            let params = place.coordinate.map_or_else(
+                || json!({}),
+                |(lat, lon)| json!({"latitude": lat, "longitude": lon}),
+            );
+            let thumb = web(place.thumbnail.as_deref());
+            content(&place.title, &place.address, String::new(), thumb, params)
+        }
+        _ => {
+            return QuoteBody {
+                msg_type: 1,
+                text: msg.text.clone(),
+                attach: None,
+            };
+        }
+    };
+    QuoteBody {
+        msg_type,
+        text: if msg_type == 32 {
+            msg.text.clone()
+        } else {
+            String::new()
+        },
+        attach: Some(attach.to_string()),
+    }
+}
+
+/// Label of a received quote without text (Zalo leaves `msg` empty for anything but a text message).
+fn quoted_label(quote: &Map<String, Value>) -> String {
+    let tag = match int64(quote.get("cliMsgType")).unwrap_or(0) {
+        31 => "voice",
+        32 => "photo",
+        36 => "sticker",
+        38 => "contactCard",
+        43 => "location",
+        44 => "video",
+        46 => "file",
+        49 => "gif",
+        _ => return preview_label("", ""),
+    };
+    let attach = match quote.get("attach") {
+        Some(Value::String(s)) => lossless::parse_any(s.as_bytes()),
+        other => other.cloned(),
+    };
+    preview_label(tag, &string(attach.as_ref().and_then(|a| a.get("title"))))
+}
+
 /// `stickerCDNURL(cateId:stickerId:)`.
 pub fn sticker_cdn_url(cate_id: i64, sticker_id: &str) -> String {
     let sid = sticker_id.trim();
@@ -1155,7 +1314,7 @@ pub fn parse_wire_message(
         } else {
             raw_q_name
         };
-        let raw_q_text = first_non_empty(&[&string(pick(q, &["msg", "text"])), "[Tin nhắn]"]);
+        let raw_q_text = first_non_empty(&[&string(pick(q, &["msg", "text"])), &quoted_label(q)]);
         let q_text = if is_signal_ciphertext(&raw_q_text) {
             "[Tin nhắn mã hóa đầu cuối]".to_string()
         } else {

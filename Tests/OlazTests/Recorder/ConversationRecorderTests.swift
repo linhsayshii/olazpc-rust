@@ -196,6 +196,9 @@ final class ConversationRecorderTests: XCTestCase {
             userDefaultsSuiteName: storage.userDefaultsSuiteName,
             cookieStorage: storage.cookieStorage
         )
+        if let nextClientId = scenario.seed["next_client_id"]?.int64Value {
+            await engine.sessionClient.seedNextClientId(nextClientId)
+        }
         if let prefsObj = scenario.seed["prefs"]?.objectValue {
             for (k, v) in prefsObj {
                 if let s = v.stringValue {
@@ -2119,6 +2122,7 @@ final class ConversationRecorderTests: XCTestCase {
                         "pinned_ids": .array([.string("3000281")]),
                         "archived_ids": .array([.string("3000281")]),
                         "unread_marks": .array([.string("3000281")]),
+                        "next_client_id": .int(6_000_000_000_300),
                     ]
                 ),
                 server: [
@@ -2130,7 +2134,7 @@ final class ConversationRecorderTests: XCTestCase {
                 steps: [
                     .object(["cmd": .string("start")]),
                     .object(["await": .object(["phase": .string("ready")]), "timeout_ms": .int(5000)]),
-                    // Seed in-memory engine.messages so deleteconver sends deterministic last msg id
+                    // The stored messages deleteconver names as the last ones
                     applyBatchCmd(
                         msgs: [
                             wireMsg(msgId: "m281_last", uidFrom: "3000281", idTo: "2000220", dName: "Delete Peer", content: .string("Bye 1-1"), ts: 1700000281000),

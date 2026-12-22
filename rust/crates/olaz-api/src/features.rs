@@ -1,5 +1,5 @@
 //! Small account and chat features that had no Rust twin before beta.9 (ADR-033): account privacy
-//! (`/api/setting/*`), quick messages (`/api/quickmessage/*`), "Báo xấu" (`reportabuse`), group notes
+//! (`/api/setting/*`), quick messages (`/api/quickmessage/*`), "Báo xấu" (`abuse-v2`, `reportabuse`), group notes
 //! (`/api/board/topic/createv2` type 0) and GIF search / send. Ported from Swift
 //! `ZaloAPIService+Privacy`, `+QuickMessage`, `+Report`, `+GroupNote` and `+Gif`; the decisions around
 //! them (defaults, Vietnamese texts, error mapping) live in `olaz-core` (`features.rs`).
@@ -110,19 +110,6 @@ fn item_id(id: &str) -> i64 {
 }
 
 // ----------------------------------------------------------------------------------------------- report
-
-/// Swift `ReportReason.payload` (official `reportUser` `_sendRequest`): a person is type 2, a group type 14.
-#[must_use]
-pub fn report_payload(conv_id: &str, reason: i64, content: &str, imei: &str) -> Value {
-    let (is_group, clean) = conv_target(conv_id);
-    json!({
-        "uidTo": clean,
-        "type": if is_group { 14 } else { 2 },
-        "reason": reason,
-        "content": content.trim(),
-        "imei": imei,
-    })
-}
 
 // ------------------------------------------------------------------------------------------- group note
 
@@ -253,12 +240,13 @@ pub fn gif_send_request(
     conv_id: &str,
     gif: &GifRow,
     client_id: i64,
+    ttl_ms: i64,
     imei: &str,
 ) -> (&'static str, Value) {
     let (is_group, clean) = conv_target(conv_id);
     let mut p = json!({
         "thumb": gif.thumb, "width": gif.width, "height": gif.height, "msg": "", "type": 0,
-        "href": gif.url, "contentId": gif.id, "clientId": client_id.to_string(), "imei": imei, "ttl": 0,
+        "href": gif.url, "contentId": gif.id, "clientId": client_id.to_string(), "imei": imei, "ttl": ttl_ms,
     });
     if let Some(obj) = p.as_object_mut() {
         if is_group {
@@ -343,22 +331,29 @@ impl<T: Transport> ZaloApi<T> {
         Ok(())
     }
 
-    /// Swift `reportAPI`: `POST profile /api/social/profile/reportabuse`.
+    /// "Báo xấu": a person goes to `POST profile /api/report/abuse-v2` (official `submitReport`, a form), a
+    /// group to the older `/api/social/profile/reportabuse` (official `_sendRequest`, type 14).
     pub async fn report_abuse(
         &self,
         conv_id: &str,
         reason: i64,
         content: &str,
     ) -> Result<(), ApiError> {
-        self.post(
-            ApiRequest::new("profile", "/api/social/profile/reportabuse").payload(report_payload(
-                conv_id,
-                reason,
-                content,
-                &self.imei(),
-            )),
-        )
-        .await?;
+        let (is_group, clean) = conv_target(conv_id);
+        let content = content.trim();
+        if is_group {
+            let payload = json!({
+                "uidTo": clean, "type": 14, "reason": reason, "content": content, "imei": self.imei(),
+            });
+            let req = ApiRequest::new("profile", "/api/social/profile/reportabuse");
+            self.post(req.payload(payload)).await?;
+        } else {
+            let payload = json!({
+                "idTo": clean, "objId": "person.profile", "reason": reason.to_string(), "content": content,
+            });
+            let req = ApiRequest::new("profile", "/api/report/abuse-v2");
+            self.post_form(req.payload(payload)).await?;
+        }
         Ok(())
     }
 
@@ -397,15 +392,17 @@ impl<T: Transport> ZaloApi<T> {
         self.get(req).await
     }
 
-    /// Swift `sendGifAPI`: `GET file /api/message/gif` · `/api/group/gif`.
+    /// Official `sendGif`: `POST file /api/message/gif` · `/api/group/gif`, params in the URL. Not a GET: a
+    /// GET is repeated on the next host after a timeout and would post the GIF twice.
     pub async fn send_gif(
         &self,
         conv_id: &str,
         gif: &GifRow,
         client_id: i64,
+        ttl_ms: i64,
     ) -> Result<(), ApiError> {
-        let (path, payload) = gif_send_request(conv_id, gif, client_id, &self.imei());
-        self.get(ApiRequest::new("file", path).payload(payload))
+        let (path, payload) = gif_send_request(conv_id, gif, client_id, ttl_ms, &self.imei());
+        self.post_in_url(ApiRequest::new("file", path).payload(payload))
             .await?;
         Ok(())
     }

@@ -450,13 +450,13 @@ final class NotifyRecorderTests: XCTestCase {
                     NotifyRecorderHarness.profileMeScript(uid: "2001601", displayName: "Notify User 5"),
                     // Preview 1: member
                     NotifyRecorderHarness.httpScript(
-                        path: "/api/group/link/detail",
+                        path: "/api/group/link/ginfo",
                         method: "GET",
                         json: .object(["error_code": .int(0), "data": .object(["groupId": .string("1660"), "name": .string("Existing Group")])])
                     ),
                     // Preview 2: non-member
                     NotifyRecorderHarness.httpScript(
-                        path: "/api/group/link/detail",
+                        path: "/api/group/link/ginfo",
                         method: "GET",
                         json: .object([
                             "error_code": .int(0),
@@ -471,7 +471,7 @@ final class NotifyRecorderTests: XCTestCase {
                     ),
                     // Preview 3: bad response (missing data/groupId)
                     NotifyRecorderHarness.httpScript(
-                        path: "/api/group/link/detail",
+                        path: "/api/group/link/ginfo",
                         method: "GET",
                         status: 500,
                         raw: "bad link"

@@ -1166,6 +1166,7 @@ Keys marked `"<volatile>"` by the recorder:
 | `query`, `params` | `computer_name` | Derived from `Host.current().localizedName` when unseeded (differs across local Macs and CI runners) |
 | `query`, `params` | `client_time` | Wall-clock epoch seconds at `requestQR` time |
 | `query`, `params` | `ts` | Wall-clock epoch milliseconds at `getLoginInfo` time (and epoch seconds on long-poll `GET /`) |
+| `params.param` (JSON in a string) | `ts` | Wall-clock epoch milliseconds of the unread mark (`add/removeUnreadMark`) |
 | `query` | `t` | Wall-clock epoch milliseconds appended to the WebSocket handshake URL (`olaz-ws/src/policy.rs`) |
 | `query` | `zcid` | `ParamCipher` encrypted `type,imei,firstLaunchTimeMs` (depends on wall clock and `imei`) |
 | `query` | `zcid_ext` | Random 10-hex-character nonce per `ParamCipher` |
