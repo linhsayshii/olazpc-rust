@@ -7,8 +7,8 @@ struct OlazCommands: Commands {
     let shell: ShellModel
     @AppStorage(OlazPrefs.setupPending) private var setupPending = false
 
-    /// The main window is on screen and usable: signed in, past the first-run setup, and not behind the transfer overlay.
-    private var isReady: Bool { engine.phase == .ready && !setupPending && engine.transfer == nil }
+    /// The main window is on screen and usable: signed in, past the first-run setup, not behind the transfer overlay, not locked.
+    private var isReady: Bool { engine.phase == .ready && !setupPending && engine.transfer == nil && !engine.appLock.isLocked }
 
     /// A conversation is open in a conversation-list destination (inspector, Hội thoại menu).
     private var hasConversation: Bool { isReady && shell.destination.showsChat && shell.selection != nil }

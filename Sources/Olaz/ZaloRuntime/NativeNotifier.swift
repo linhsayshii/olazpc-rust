@@ -96,6 +96,17 @@ enum NotificationPolicy {
     /// Official text for a message whose content must stay hidden (app lock: `STR_PASS_CODE_NOTIFY_MESSAGE`).
     static let hiddenPreviewBody = "Bạn có tin nhắn mới"
 
+    /// While the app is locked a banner says only that something arrived: no name, text, avatar or inline reply.
+    static func lockedContent(for request: NativeNotificationRequest, id: String) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = AppBrand.name
+        content.body = hiddenPreviewBody
+        content.threadIdentifier = request.tag.isEmpty ? "zalo" : request.tag
+        content.userInfo = ["convId": request.tag, "id": id]
+        if !request.silent { content.sound = .default }
+        return content
+    }
+
     static func body(_ body: String, showsPreview: Bool) -> String { OlazCore.notificationPolicyBody(rawBody: body, showsPreview: showsPreview) }
 
     /// Image type UNNotificationAttachment accepts, sniffed from the bytes (the CDN URLs have no extension).
@@ -394,6 +405,12 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
             return
         }
 
+        if engine?.appLock.isLocked == true {
+            do { try await center.add(UNNotificationRequest(identifier: id, content: NotificationPolicy.lockedContent(for: request, id: id), trigger: nil)) }
+            catch { notifierLog.error("add notification failed: \(error.localizedDescription, privacy: .public)") }
+            return
+        }
+
         let showsPreview = UserDefaults.standard.object(forKey: NotificationSettingsState.previewDefaultsKey) as? Bool ?? true
         let content = UNMutableNotificationContent()
         content.title = request.title
@@ -678,8 +695,8 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
         case Self.replyAction:
             if let text, !convId.isEmpty {
                 Task {
-                    // A locked hidden chat (or an unknown hidden state) is never written to from a banner: the text takes the failure path.
-                    let refused = engine.map { NotificationPolicy.refusesReply(hiddenStateKnown: $0.conversationActions.hiddenKnown,
+                    // A locked app or hidden chat (or an unknown hidden state) is never written to from a banner: the text takes the failure path.
+                    let refused = engine.map { $0.appLock.isLocked || NotificationPolicy.refusesReply(hiddenStateKnown: $0.conversationActions.hiddenKnown,
                                                                                conversationLocked: $0.isConversationLocked(convId)) } ?? true
                     if !refused, let engine, await engine.sendText(text, to: convId) { return }
                     let draft = ComposerDraft(text: text)

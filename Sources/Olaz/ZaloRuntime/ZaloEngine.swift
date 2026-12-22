@@ -203,6 +203,7 @@ final class ZaloEngine {
     @ObservationIgnored internal let webSocket = ZaloWebSocket()
     @ObservationIgnored internal let dataDirectory: URL
     @ObservationIgnored internal let userDefaults: UserDefaults
+    let appLock: AppLock
     @ObservationIgnored internal var sqliteStore: ZaloSQLiteStore? {
         didSet {
             if let core = coreLifecycle.core {
@@ -453,6 +454,7 @@ final class ZaloEngine {
         let resolvedDefaults = userDefaultsSuiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
         self.dataDirectory = storage.dataDirectory
         self.userDefaults = resolvedDefaults
+        self.appLock = AppLock(useKeychain: storage.useKeychain, defaults: resolvedDefaults)
         self.e2eeManager = ZaloE2EEManager(mode: E2EERustMode.resolve(defaults: resolvedDefaults))
         self.sessionClient = ZaloSessionClient(
             dataDirectory: storage.dataDirectory,
@@ -522,6 +524,7 @@ final class ZaloEngine {
             traceChanged = true
         }
         if self.clientVersion != clientVersion { self.clientVersion = clientVersion }
+        if case .login = phase { appLock.sessionEnded() } else if traceChanged, let uid = profile?.userId, !uid.isEmpty { appLock.signedIn(uid: uid) }
         if traceChanged {
             stateTrace?()
         }
@@ -540,6 +543,7 @@ final class ZaloEngine {
         }
         EngineLog.shared.write("engine: start native runtime core=rust (zpw_ver=\(ZaloDomains.zpwVer))")
         NativeNotifier.shared.attach(engine: self)
+        appLock.lock()
         ZaloRuntime.prepareForLaunch()
         call.helperInstalled = CallBridge.isHelperInstalled()
         call.rendererReady = true
@@ -584,6 +588,7 @@ final class ZaloEngine {
 
     func logOut() {
         EngineLog.shared.write("engine: logOut")
+        appLock.signOutStarted()
         dispatchCoreCommand(.logOut)
     }
 

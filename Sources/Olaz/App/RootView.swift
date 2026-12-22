@@ -14,6 +14,7 @@ struct RootView: View {
         case preparing(ZaloEngine.RuntimeSetup)
         case setup
         case main
+        case locked
     }
 
     private var route: Route {
@@ -21,6 +22,7 @@ struct RootView: View {
         case .starting: .splash("Đang khởi động \(AppBrand.name)…")
         case .preparing(let setup): .preparing(setup)
         case .login: .setup
+        case .signingIn where engine.appLock.isLocked, .ready where engine.appLock.isLocked: .locked
         case .signingIn: setupPending ? .setup : .splash("Đang đăng nhập và đồng bộ dữ liệu…")
         case .ready: setupPending ? .setup : .main
         }
@@ -41,6 +43,9 @@ struct RootView: View {
                     // Composer actions may still ask (official confirm) after their chat is left.
                     .composerPrompts()
                     .transition(.opacity)
+            case .locked:
+                // No fade: what is locked must leave the screen at once.
+                AppLockScreen().transition(.identity).fullBleedWindow()
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -48,9 +53,13 @@ struct RootView: View {
                 AttestEnforcedBanner()
             }
         }
-        .animation(.smooth(duration: 0.4), value: route)
+        .animation(route == .locked ? nil : .smooth(duration: 0.4), value: route)
         // Incoming calls also ring during the first-run setup, so the banner / alerts sit around every route.
         .callOverlay()
+        // ⌘L without a code yet: creating one locks at once, like the official client.
+        .sheet(isPresented: Bindable(shell).showAppLockSetup) {
+            AppLockSheet { engine.lockApp() }
+        }
         .onChange(of: engine.phase, initial: true) { _, phase in
             switch phase {
             case .login:

@@ -49,6 +49,7 @@ struct OlazApp: App {
     @Environment(\.openWindow) private var openWindow
     @State private var engine = ZaloEngine()
     @State private var shell = ShellModel()
+    @AppStorage(OlazPrefs.setupPending) private var setupPending = false
 
     var body: some Scene {
         let _ = {
@@ -88,8 +89,13 @@ struct OlazApp: App {
                 Button("Lấy mã QR mới") { engine.refreshQR() }
                     .keyboardShortcut("R", modifiers: [.command, .shift])
                     .disabled(!engine.phase.isLogin)
+                Button("Khóa màn hình") {
+                    if engine.appLock.hasCode { engine.lockApp() } else { openWindow(id: "main"); shell.showAppLockSetup = true }
+                }
+                .keyboardShortcut("l", modifiers: .command)
+                .disabled(engine.phase != .ready || setupPending || engine.appLock.isLocked)
+                // No shortcut: ⇧⌘L signed out at once, one key away from ⌘L.
                 Button("Đăng xuất") { engine.logOut() }
-                    .keyboardShortcut("L", modifiers: [.command, .shift])
                     .disabled(engine.profile == nil)
             }
         }

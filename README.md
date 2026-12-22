@@ -58,7 +58,7 @@ Releases list SHA-256 sums for every artifact.
 - **Composer**: `⌘V` image/file paste, photo/file chunked upload, folders (sent as a .zip), contact card, reminders
 - **Message actions**: copy, forward, recall, delete with undo, pin board, star
 - **Voice / video calls**: on-demand VNG `ZaloCall`, terminated when idle
-- **Contacts, groups, polls, stickers, labels, hidden chats (PIN), shared media, Cloud, native notifications**
+- **Contacts, groups, polls, stickers, labels, hidden chats (PIN), app lock (`⌘L`), shared media, Cloud, native notifications**
 - **Phone to Mac history sync**
 
 ## Build from source

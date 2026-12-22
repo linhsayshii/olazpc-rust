@@ -164,6 +164,7 @@ struct ChatView: View {
         .onDisappear {
             searchTask?.cancel()
             jumpTask?.cancel()
+            holdComposer()
         }
         .overlay {
             if isDropTargeted && !id.isEmpty {
@@ -213,7 +214,22 @@ struct ChatView: View {
 
     private func startConversation() {
         focusTick += 1
+        if let held = shell.heldComposer, held.conversationId == id {
+            shell.heldComposer = nil
+            draft = held.draft.text
+            draftMentions = held.draft.mentions
+            replyTo = held.draft.replyTo
+            draftUrgency = held.urgency
+            attachments = held.attachments
+        }
         restoreFailedDraft()
+    }
+
+    /// The app lock takes this view off the screen: what was being written waits in the shell until it is back.
+    private func holdComposer() {
+        guard engine.appLock.isLocked else { return }
+        shell.heldComposer = HeldComposer(conversationId: id, draft: ComposerDraft(text: draft, mentions: draftMentions, replyTo: replyTo),
+                                          urgency: draftUrgency, attachments: attachments)
     }
 
     /// What a freshly created chat view would start with (the view is reused for the next conversation).
