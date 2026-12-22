@@ -55,7 +55,7 @@ Releases list SHA-256 sums for every artifact.
 - **Real QR login** (`reqqr`, long-poll scan and confirm, `getLoginInfo`, Keychain-sealed session)
 - **Chat**: SQLite-backed offline history and load older, text / quotes / `@mentions`, reactions, typing, read receipts, real-time `zpw_ws` sync
 - **1-1 E2EE** (Signal, Zalo's variant)
-- **Composer**: `⌘V` image/file paste, photo/file chunked upload, contact card, reminders
+- **Composer**: `⌘V` image/file paste, click a waiting photo to preview it, photo/file chunked upload, contact card, reminders
 - **Message actions**: copy, forward, recall, delete with undo, pin board, star
 - **Voice / video calls**: on-demand VNG `ZaloCall`, terminated when idle
 - **Contacts, groups, polls, stickers, labels, hidden chats (PIN), shared media, Cloud, native notifications**

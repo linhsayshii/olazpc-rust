@@ -111,7 +111,7 @@ struct ChatComposer: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !attachments.isEmpty {
-                ComposerAttachmentTray(items: $attachments)
+                ComposerAttachmentTray(items: $attachments, conversationId: conversationId)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             // Container spacing below the stack spacing: the discs and the field stay separate shapes instead of melting together.

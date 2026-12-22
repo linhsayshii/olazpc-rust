@@ -17,6 +17,12 @@ struct PhotoGallery: Equatable {
         index = 0
     }
 
+    /// The composer's waiting photos, kept in tray order; nothing more is loaded.
+    init(staged: [MediaViewerItem], current: MediaViewerItem) {
+        items = staged
+        index = staged.firstIndex { Self.key($0) == Self.key(current) } ?? 0
+    }
+
     var current: MediaViewerItem { items[index] }
     /// 1-based position among the loaded photos, oldest = 1.
     var position: Int { index + 1 }
