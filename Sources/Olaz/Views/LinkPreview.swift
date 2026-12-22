@@ -1,3 +1,4 @@
+import OlazCore
 import SwiftUI
 
 /// The link card above the message box (official `_checkInputLink`). When a draft gets one is decided in
