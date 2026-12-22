@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 pub(crate) use olaz_wire::{
-    is_group_id, is_signal_ciphertext, sanitize_profile_uid, strip_user_prefix,
-    url_has_undecrypted_signal_cipher,
+    is_group_id, is_signal_ciphertext, kind_has_undecrypted_signal_cipher, sanitize_profile_uid,
+    strip_user_prefix,
 };
 
 /// Swift `trimmingCharacters(in: .whitespacesAndNewlines)`.

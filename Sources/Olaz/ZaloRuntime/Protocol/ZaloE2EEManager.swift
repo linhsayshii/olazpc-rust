@@ -678,7 +678,9 @@ actor ZaloE2EEManager {
 
                 if !fromUid.isEmpty && ZaloWireParser.isSignalCiphertext(cipher) {
                     var ackCipher: String?
-                    if let _ = await decryptString(uid: uid, senderUid: fromUid, preferredDeviceId: devId, cipher: cipher) {
+                    var failures: [String] = []
+                    if let _ = await decryptString(
+                        uid: uid, senderUid: fromUid, preferredDeviceId: devId, cipher: cipher, failures: &failures) {
                         storeDirty = true
                         if fromUid != uid {
                             await markE2EEConversation(fromUid, enabled: true, store: store)
@@ -688,7 +690,8 @@ actor ZaloE2EEManager {
                         ackCipher = await encryptOne(remoteUid: fromUid, device: devId, text: body)
                     }
                     if fromUid != uid {
-                        logSink("e2ee: init session dev=\(devId) cipher=\(E2EEShadow.cipherType(cipher)) ack=\(ackCipher == nil ? "failed" : "success")")
+                        logSink("e2ee: init session dev=\(devId) cipher=\(E2EEShadow.cipherType(cipher)) ack=\(ackCipher == nil ? "failed" : "success")"
+                            + (failures.isEmpty ? "" : " failed=[\(failures.joined(separator: ","))]"))
                         _ = await webSocket.sendRequestFrame(
                             cmd: Self.cmdAckInitSession,
                             subCmd: 0,
@@ -1186,7 +1189,7 @@ actor ZaloE2EEManager {
             return rootBox
         }
         await prepare(uid: myUid, store: store)
-        let transformed = await transformNode(rootBox.dict, myUid: myUid)
+        let transformed = await transformNode(rootBox.dict, myUid: myUid, store: store)
         await persistStoreIfNeeded(store: store)
         if let dict = transformed as? [String: Any] {
             return ZaloJSONBox(dict)
@@ -1194,21 +1197,21 @@ actor ZaloE2EEManager {
         return rootBox
     }
 
-    private func transformNode(_ node: Any, myUid: String) async -> Any {
+    private func transformNode(_ node: Any, myUid: String, store: ZaloSQLiteStore?) async -> Any {
         if let dict = node as? [String: Any] {
             if Self.looksLikeWireMessage(dict) {
-                return await decryptSingleWireMessage(dict, myUid: myUid)
+                return await decryptSingleWireMessage(dict, myUid: myUid, store: store)
             }
             var out = dict
             for (k, v) in dict {
                 if k == "msgs" || k == "groupMsgs" || k == "pageMsgs" || k == "data" || k == "items" {
-                    out[k] = await transformNode(v, myUid: myUid)
+                    out[k] = await transformNode(v, myUid: myUid, store: store)
                 } else if let str = v as? String,
                           (k == "data" || k == "msgs"),
                           str.first == "{" || str.first == "[",
                           let raw = str.data(using: .utf8),
                           let parsed = JSONLossless.parseAny(raw) {
-                    let dec = await transformNode(parsed, myUid: myUid)
+                    let dec = await transformNode(parsed, myUid: myUid, store: store)
                     if let reserialized = try? JSONSerialization.data(withJSONObject: dec),
                        let reStr = String(data: reserialized, encoding: .utf8) {
                         out[k] = reStr
@@ -1221,14 +1224,44 @@ actor ZaloE2EEManager {
             var out: [Any] = []
             out.reserveCapacity(arr.count)
             for item in arr {
-                out.append(await transformNode(item, myUid: myUid))
+                out.append(await transformNode(item, myUid: myUid, store: store))
             }
             return out
         }
         return node
     }
 
-    private func decryptSingleWireMessage(_ raw: [String: Any], myUid: String) async -> [String: Any] {
+    private func decryptSingleWireMessage(_ raw: [String: Any], myUid: String, store: ZaloSQLiteStore?) async -> [String: Any] {
+        var failures: [String] = []
+        let updated = await decryptFields(raw, myUid: myUid, failures: &failures)
+        if !failures.isEmpty {
+            let stored = await storedState(of: raw, myUid: myUid, store: store)
+            logSink("e2ee: undecryptable stored=\(stored) failed=[\(failures.joined(separator: ","))]")
+        }
+        return updated
+    }
+
+    /// What this Mac already holds for a message that would not decrypt: `readable` means a repeat of one read
+    /// before (Signal keys are single use), `no` / `locked` a message the user cannot read here.
+    private func storedState(of raw: [String: Any], myUid: String, store: ZaloSQLiteStore?) async -> String {
+        guard let store else { return "unknown" }
+        let from = ZaloWireParser.stripUserPrefix(JSONLossless.string(raw["uidFrom"] ?? raw["fromUid"]))
+        let to = ZaloWireParser.stripUserPrefix(JSONLossless.string(raw["idTo"] ?? raw["toId"]))
+        let mine = from.isEmpty || from == "0" || from == myUid
+        let convId = !mine ? from : (to.isEmpty || to == "0" ? myUid : to)
+        do {
+            for key in ["msgId", "cliMsgId"] {
+                let id = JSONLossless.string(raw[key])
+                guard !id.isEmpty, id != "0", let row = try await store.message(convId: convId, idOrClientId: id) else { continue }
+                return row.status == "e2ee_locked" ? "locked" : "readable"
+            }
+            return "no"
+        } catch {
+            return "unknown"
+        }
+    }
+
+    private func decryptFields(_ raw: [String: Any], myUid: String, failures: inout [String]) async -> [String: Any] {
         let rawUidFrom = ZaloWireParser.stripUserPrefix(JSONLossless.string(raw["uidFrom"] ?? raw["fromUid"]))
         let senderUid = (rawUidFrom.isEmpty || rawUidFrom == "0") ? myUid : rawUidFrom
         let paramsExt = raw["paramsExt"] as? [String: Any]
@@ -1244,7 +1277,7 @@ actor ZaloE2EEManager {
             for key in ["msg", "fromD", "attach"] {
                 let value = JSONLossless.string(quote[key])
                 if ZaloWireParser.isSignalCiphertext(value),
-                   let plain = await decryptString(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: value) {
+                   let plain = await decryptString(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: value, failures: &failures) {
                     quote[key] = plain
                     changed = true
                 }
@@ -1253,7 +1286,7 @@ actor ZaloE2EEManager {
             // becomes `ownerId` and the name shown is the local one for that uid, not the sender's `fromD`.
             let owner = JSONLossless.string(quote["gOwnerId"])
             if ZaloWireParser.isSignalCiphertext(owner),
-               let gid = await decryptString(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: owner) {
+               let gid = await decryptString(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: owner, failures: &failures) {
                 let found = gid.isEmpty ? nil : await globalIdResolver?(gid, [myUid, senderUid])
                 // Unresolved: drop the cipher so the name in `fromD` is shown.
                 quote["ownerId"] = found?.uid ?? ""
@@ -1271,7 +1304,7 @@ actor ZaloE2EEManager {
             let decoded = strContent.removingPercentEncoding ?? strContent
             if ZaloWireParser.isSignalCiphertext(strContent) || ZaloWireParser.isSignalCiphertext(decoded) {
                 let target = ZaloWireParser.isSignalCiphertext(strContent) ? strContent : decoded
-                if let plain = await decryptString(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: target) {
+                if let plain = await decryptString(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: target, failures: &failures) {
                     updated["content"] = plain
                     updated["isE2EE"] = true
                 }
@@ -1287,18 +1320,18 @@ actor ZaloE2EEManager {
         case "chat.sticker":
             let idCipher = JSONLossless.string(cDict["id"])
             if ZaloWireParser.isSignalCiphertext(idCipher),
-               let stickerId = await decryptUInt32(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: idCipher) {
+               let stickerId = await decryptUInt32(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: idCipher, failures: &failures) {
                 cDict["id"] = Int(stickerId)
                 cDict["stickerId"] = Int(stickerId)
                 let catCipher = JSONLossless.string(cDict["catId"])
                 if ZaloWireParser.isSignalCiphertext(catCipher),
-                   let catId = await decryptUInt32(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: catCipher) {
+                   let catId = await decryptUInt32(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: catCipher, failures: &failures) {
                     cDict["catId"] = Int(catId)
                     cDict["cateId"] = Int(catId)
                 }
                 let typeCipher = JSONLossless.string(cDict["type"])
                 if ZaloWireParser.isSignalCiphertext(typeCipher),
-                   let stType = await decryptUInt32(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: typeCipher) {
+                   let stType = await decryptUInt32(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: typeCipher, failures: &failures) {
                     cDict["type"] = Int(stType)
                 }
                 updated["content"] = cDict
@@ -1314,7 +1347,8 @@ actor ZaloE2EEManager {
                     rawVal,
                     uid: myUid,
                     senderUid: senderUid,
-                    preferredDeviceId: preferredDev
+                    preferredDeviceId: preferredDev,
+                    failures: &failures
                 ) {
                     cDict[urlKey] = replaced
                     changed = true
@@ -1326,7 +1360,7 @@ actor ZaloE2EEManager {
                 let unescaped = rawVal.removingPercentEncoding ?? rawVal
                 let candidate = ZaloWireParser.isSignalCiphertext(rawVal) ? rawVal : (ZaloWireParser.isSignalCiphertext(unescaped) ? unescaped : "")
                 guard !candidate.isEmpty else { continue }
-                if let plain = await decryptString(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: candidate) {
+                if let plain = await decryptString(uid: myUid, senderUid: senderUid, preferredDeviceId: preferredDev, cipher: candidate, failures: &failures) {
                     cDict[textKey] = (plain == "null") ? "" : plain
                     changed = true
                 }
@@ -1343,14 +1377,15 @@ actor ZaloE2EEManager {
         _ rawVal: String,
         uid: String,
         senderUid: String,
-        preferredDeviceId: Int?
+        preferredDeviceId: Int?,
+        failures: inout [String]
     ) async -> String? {
         let unescaped = rawVal.removingPercentEncoding ?? rawVal
         if ZaloWireParser.isSignalCiphertext(rawVal) {
-            return await decryptString(uid: uid, senderUid: senderUid, preferredDeviceId: preferredDeviceId, cipher: rawVal)
+            return await decryptString(uid: uid, senderUid: senderUid, preferredDeviceId: preferredDeviceId, cipher: rawVal, failures: &failures)
         }
         if ZaloWireParser.isSignalCiphertext(unescaped) {
-            return await decryptString(uid: uid, senderUid: senderUid, preferredDeviceId: preferredDeviceId, cipher: unescaped)
+            return await decryptString(uid: uid, senderUid: senderUid, preferredDeviceId: preferredDeviceId, cipher: unescaped, failures: &failures)
         }
         guard var comps = URLComponents(string: rawVal),
               let items = comps.queryItems,
@@ -1363,7 +1398,8 @@ actor ZaloE2EEManager {
             uid: uid,
             senderUid: senderUid,
             preferredDeviceId: preferredDeviceId,
-            cipher: sessionCipher
+            cipher: sessionCipher,
+            failures: &failures
         ) else {
             return nil
         }
@@ -1382,13 +1418,22 @@ actor ZaloE2EEManager {
         return list
     }
 
-    private func decryptString(uid: String, senderUid: String, preferredDeviceId: Int?, cipher: String) async -> String? {
+    /// Tries each candidate device. When none opens the cipher, one value-free entry goes to `failures`:
+    /// `peer.whisper 0:no_session 2:duplicate 1:no_session`.
+    private func decryptString(
+        uid: String, senderUid: String, preferredDeviceId: Int?, cipher: String, failures: inout [String]
+    ) async -> String? {
         guard runtime != nil || rust != nil else { return nil }
+        var tried = [E2EEShadow.bucket(own: senderUid == uid, cipher: cipher)]
         for dev in candidateDevices(preferred: preferredDeviceId) {
-            if case .text(let text)? = await decryptOnce(uid: uid, senderUid: senderUid, device: dev, cipher: cipher, format: "string") {
+            var reason = "other"
+            if case .text(let text)? = await decryptOnce(
+                uid: uid, senderUid: senderUid, device: dev, cipher: cipher, format: "string", failure: &reason) {
                 return text
             }
+            tried.append("\(dev):\(reason)")
         }
+        failures.append(tried.joined(separator: " "))
         return nil
     }
 
@@ -1399,9 +1444,16 @@ actor ZaloE2EEManager {
 
     /// One decrypt attempt against one candidate device, on the authoritative backend. In shadow mode a
     /// Rust decrypt of a copy of the pre-decrypt JS store runs off this actor and is only compared.
-    private func decryptOnce(uid: String, senderUid: String, device dev: Int, cipher: String, format: String) async -> Plain? {
+    /// `failure` gets the value-free error class when the result is nil.
+    private func decryptOnce(
+        uid: String, senderUid: String, device dev: Int, cipher: String, format: String, failure: inout String
+    ) async -> Plain? {
         if let rust {
-            guard let bytes = try? await rust.decryptCipher(senderUid: senderUid, device: UInt32(dev), cipherB64: cipher) else {
+            let bytes: Data
+            do {
+                bytes = try await rust.decryptCipher(senderUid: senderUid, device: UInt32(dev), cipherB64: cipher)
+            } catch {
+                failure = E2EEShadow.errorKind(error)
                 return nil
             }
             storeDirty = true
@@ -1432,6 +1484,8 @@ actor ZaloE2EEManager {
         if plain != nil {
             storeDirty = true
             jsSnapshotCache = nil
+        } else {
+            failure = E2EEShadow.jsErrorKind(res?["error"]?.stringValue)
         }
         if let shadow {
             let js: E2EEShadowJS
@@ -1488,13 +1542,20 @@ actor ZaloE2EEManager {
         }
     }
 
-    private func decryptUInt32(uid: String, senderUid: String, preferredDeviceId: Int?, cipher: String) async -> UInt32? {
+    private func decryptUInt32(
+        uid: String, senderUid: String, preferredDeviceId: Int?, cipher: String, failures: inout [String]
+    ) async -> UInt32? {
         guard runtime != nil || rust != nil else { return nil }
+        var tried = [E2EEShadow.bucket(own: senderUid == uid, cipher: cipher)]
         for dev in candidateDevices(preferred: preferredDeviceId) {
-            if case .number(let n)? = await decryptOnce(uid: uid, senderUid: senderUid, device: dev, cipher: cipher, format: "uint32") {
+            var reason = "other"
+            if case .number(let n)? = await decryptOnce(
+                uid: uid, senderUid: senderUid, device: dev, cipher: cipher, format: "uint32", failure: &reason) {
                 return n
             }
+            tried.append("\(dev):\(reason)")
         }
+        failures.append(tried.joined(separator: " "))
         return nil
     }
 
