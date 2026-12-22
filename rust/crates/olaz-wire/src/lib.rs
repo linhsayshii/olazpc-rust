@@ -31,7 +31,7 @@ pub use envelope::{
 };
 pub use group_events::{
     GROUP_EVENT_MEMBER_ACTS, GROUP_EVENT_NOTICE_ACTS, group_event_notice,
-    is_group_event_member_act, is_group_event_notice_act,
+    is_group_event_member_act, is_group_event_notice_act, is_own_group_exit, is_own_group_join,
 };
 pub use ids::{
     clean_group_id, group_conv_id, is_group_id, normalize_contact_uid,

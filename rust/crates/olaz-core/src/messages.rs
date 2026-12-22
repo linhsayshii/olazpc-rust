@@ -2024,7 +2024,7 @@ pub fn apply_batch_pass1(
             from_me: latest.is_mine,
         };
         let existing = by_id.get(&conv_id);
-        let best_name = if !info.0.is_empty() {
+        let best_name = if !info.0.is_empty() && info.0 != conv_id {
             info.0
         } else if !latest.is_mine && !is_grp {
             latest.sender_name.clone()
