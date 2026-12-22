@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gtk::{gdk, glib};
-use olaz_media::{DataRequest, MediaCore};
+use olaz_media::{DataRequest, MediaCore, MediaLink, SecureChoice};
 use tokio::runtime::Handle;
 
 type Waiter = Box<dyn FnOnce(&gdk::Texture)>;
@@ -57,16 +57,10 @@ impl Images {
         let Some((media, runtime)) = self.live.clone() else { return };
         let (this, key) = (Rc::clone(self), url.to_owned());
         glib::spawn_future_local(async move {
-            let request = DataRequest {
-                url: key.clone(),
-                fallback_url: jpg_twin(&key),
-                secure: None,
-                key_seed: key.clone(),
-                deadline: Duration::from_secs(60),
-            };
+            let seed = key.clone();
             let texture = runtime
                 .spawn(async move {
-                    let bytes = media.data(request).await.ok()?;
+                    let bytes = media.data(request(seed)?).await.ok()?;
                     let decode = move || gdk::Texture::from_bytes(&glib::Bytes::from(bytes.as_slice())).ok();
                     tokio::task::spawn_blocking(decode).await.ok()?
                 })
@@ -83,20 +77,37 @@ impl Images {
     }
 }
 
-/// The server keeps a `/jpg/` copy of every JPEG XL photo; GTK has no JPEG XL decoder of its own.
-pub fn jpg_twin(url: &str) -> Option<String> {
-    let (path, query) = url.split_once('?').map_or((url, None), |(p, q)| (p, Some(q)));
-    let stem = path.strip_suffix(".jxl")?;
-    let jpg = format!("{}.jpg", stem.replace("/jxl/", "/jpg/"));
-    Some(query.map_or(jpg.clone(), |q| format!("{jpg}?{q}")))
+/// `None` for a link that cannot be shown, an encrypted one with a damaged key among them.
+// shortcut: an encrypted JPEG XL photo has no `/jpg/` copy and stays blank; it needs a decoder (jxl-oxide) here.
+fn request(link: String) -> Option<DataRequest> {
+    let parsed = MediaLink::parse(&link)?;
+    let secure = match parsed.secure {
+        SecureChoice::None => None,
+        SecureChoice::Stream(cipher) => Some(cipher),
+        SecureChoice::Invalid => return None,
+    };
+    Some(DataRequest {
+        url: parsed.url,
+        fallback_url: parsed.jpg_twin,
+        secure,
+        key_seed: link,
+        deadline: Duration::from_secs(60),
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::request;
+
     #[test]
-    fn jxl_links_have_a_jpg_twin() {
-        let twin = super::jpg_twin;
-        assert_eq!(twin("https://h/jxl/a/b.jxl?k=1").as_deref(), Some("https://h/jpg/a/b.jpg?k=1"));
-        assert_eq!(twin("https://h/jpg/a.jpg"), None);
+    fn an_encrypted_photo_is_opened_and_its_key_stays_here() {
+        let key = olaz_media::session_text(&[7; 60]);
+        let sealed = request(format!("https://h/a.jpg?e2esession={key}")).unwrap();
+        assert!(sealed.secure.is_some());
+        assert_eq!(sealed.url, "https://h/a.jpg");
+        assert!(request("https://h/a.jpg?e2esession=hong".to_owned()).is_none());
+        let plain = request("https://h/jxl/a.jxl?k=1".to_owned()).unwrap();
+        assert!(plain.secure.is_none());
+        assert_eq!(plain.fallback_url.as_deref(), Some("https://h/jpg/a.jpg?k=1"));
     }
 }

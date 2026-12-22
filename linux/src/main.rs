@@ -4,7 +4,9 @@ mod demo;
 mod engine;
 mod host;
 mod model;
+mod picture;
 mod ui;
+mod upload;
 
 use std::path::PathBuf;
 

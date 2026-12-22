@@ -1,6 +1,7 @@
 //! The Linux side of `olaz_core::runner::Host`: session file, per-account SQLite store and the events the window shows.
 //! No GTK here, so it is tested without a display.
 
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -10,17 +11,20 @@ use async_trait::async_trait;
 use olaz_api::PollState;
 use olaz_core::StickerSendError;
 use olaz_core::input::E2eeQuoteArg;
+use olaz_core::media::{OutgoingFileMode, OutgoingFileProbe, UploadFileError, UploadedFileResult, UploadedPhotoResult};
 use olaz_core::notify::{NotifAuthorization, NotifyBannerPayload};
 use olaz_core::runner::{BatchHookOutcome, Host, ParsedEventsHookOutcome, SharedStoreSlot};
 use olaz_core::{
     BatchApplyDelta, Command, CoreHandle, LegacyCookie, MobileSyncEvent, PersistedTransportState, TypedChatEnvelope,
 };
 use olaz_e2ee::E2ee;
-use olaz_net::LoginAccount;
+use olaz_net::{LoginAccount, ReqwestTransport};
 use olaz_store::Store;
 use olaz_ws::transport::CursorMap;
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
+
+use crate::upload::{self, Uploader};
 
 /// Preference keys shared with the Mac store, so one `history.sqlite3` reads the same on both.
 const POLL_STATE: &str = "pollState";
@@ -39,13 +43,18 @@ pub struct LinuxHost {
     core: OnceLock<Weak<CoreHandle>>,
     e2ee: OnceLock<E2ee>,
     account: Mutex<LoginAccount>,
+    uploader: OnceLock<Uploader<ReqwestTransport>>,
+    /// The files of the sends in progress, by operation.
+    outgoing: Mutex<HashMap<u64, PathBuf>>,
 }
 
 type SendResult = Result<olaz_api::SendMessageResult, String>;
 
 impl LinuxHost {
     pub fn new(dir: PathBuf, events: UnboundedSender<HostEvent>) -> io::Result<Self> {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+        // Zipped folders and pasted pictures that a crash left behind.
+        let _ = std::fs::remove_dir_all(outgoing_dir(&dir));
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(outgoing_dir(&dir))?;
         Ok(Self {
             dir,
             events,
@@ -53,7 +62,13 @@ impl LinuxHost {
             core: OnceLock::new(),
             e2ee: OnceLock::new(),
             account: Mutex::default(),
+            uploader: OnceLock::new(),
+            outgoing: Mutex::default(),
         })
+    }
+
+    pub fn attach_uploader(&self, uploader: Uploader<ReqwestTransport>) {
+        let _ = self.uploader.set(uploader);
     }
 
     /// Called once, after the runner and the core exist (they need the host first).
@@ -76,11 +91,26 @@ impl LinuxHost {
         Some((self.e2ee.get()?, account.user_id.clone(), account.display_name.clone()))
     }
 
+    /// The encrypted side of an upload. An encrypted chat without it is an error, never a plain upload.
+    fn secret(&self, is_e2ee: bool) -> Result<Option<(&E2ee, String)>, UploadFileError> {
+        if !is_e2ee {
+            return Ok(None);
+        }
+        let (e2ee, uid, _) = self.e2ee().ok_or_else(|| UploadFileError::Other("no encryption".to_owned()))?;
+        Ok(Some((e2ee, uid)))
+    }
+
     /// The chat's "Tin nhắn tự xóa" time, which an encrypted message must carry itself.
     // shortcut: copies the core's whole state for one number; pass it in the host call when the Mac host changes too.
     async fn ttl(&self, conv_id: &str) -> i64 {
         let Some(core) = self.core.get().and_then(Weak::upgrade) else { return 0 };
         core.full_snapshot().await.and_then(|s| s.send_auto_delete.get(conv_id).copied()).unwrap_or(0)
+    }
+
+    /// What an upload needs: the uploader and the file. `Err` when the send was dropped meanwhile.
+    fn upload_of(&self, op_id: u64) -> Result<(&Uploader<ReqwestTransport>, PathBuf), UploadFileError> {
+        let path = self.outgoing.lock().unwrap_or_else(PoisonError::into_inner).get(&op_id).cloned();
+        self.uploader.get().zip(path).ok_or_else(|| UploadFileError::Other("no outgoing file".to_owned()))
     }
 
     fn session_file(&self) -> PathBuf {
@@ -113,6 +143,38 @@ impl LinuxHost {
             eprintln!("olaz: preference {key} not saved: {e}");
         }
     }
+}
+
+/// The zip of a folder, gone when the upload ends either way.
+struct Zip(PathBuf);
+
+impl Drop for Zip {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Private copies of what is being sent.
+pub fn outgoing_dir(dir: &Path) -> PathBuf {
+    dir.join("outgoing")
+}
+
+fn probe(path: &Path, mode: OutgoingFileMode) -> OutgoingFileProbe {
+    let mut out = OutgoingFileProbe { exists: false, is_dir: false, readable: false, size: 0, media_type: None };
+    let Ok(meta) = std::fs::metadata(path) else { return out };
+    out.exists = true;
+    out.is_dir = meta.is_dir();
+    if mode == OutgoingFileMode::Media {
+        out.media_type = Some(if crate::picture::is_photo(path) { "image" } else { "file" }.to_owned());
+    } else if out.is_dir {
+        if let Ok(info) = olaz_media::folder_info(path) {
+            (out.readable, out.size) = (true, i64::try_from(info.size).unwrap_or(i64::MAX));
+        }
+        return out;
+    }
+    out.readable = meta.is_file() && std::fs::File::open(path).is_ok();
+    out.size = i64::try_from(meta.len()).unwrap_or(i64::MAX);
+    out
 }
 
 /// Writes through a temporary file so a crash never leaves half a session.
@@ -325,6 +387,92 @@ impl Host for LinuxHost {
         let ttl = self.ttl(&conv_id).await;
         e2ee.send_contact_card(&uid, &conv_id, &client_id, ttl, &contact_uid, &title, &phone, &avatar, &qr_code_url)
             .await
+    }
+
+    async fn media_read_outgoing_file(
+        &self,
+        op_id: u64,
+        path: String,
+        _name: String,
+        mode: OutgoingFileMode,
+    ) -> OutgoingFileProbe {
+        let path = PathBuf::from(path);
+        self.outgoing.lock().unwrap_or_else(PoisonError::into_inner).insert(op_id, path.clone());
+        let missing = OutgoingFileProbe { exists: false, is_dir: false, readable: false, size: 0, media_type: None };
+        tokio::task::spawn_blocking(move || probe(&path, mode)).await.unwrap_or(missing)
+    }
+
+    async fn media_release_outgoing_file(&self, op_id: u64) {
+        self.outgoing.lock().unwrap_or_else(PoisonError::into_inner).remove(&op_id);
+    }
+
+    async fn media_image_dimensions(&self, _op_id: u64, path: String, _name: String, _size: i64) -> (i64, i64) {
+        let read = move || crate::picture::size(Path::new(&path));
+        // The size Zalo PC falls back to.
+        tokio::task::spawn_blocking(read).await.ok().flatten().unwrap_or((800, 600))
+    }
+
+    async fn media_upload_photo(
+        &self,
+        op_id: u64,
+        conv_id: String,
+        file_name: String,
+        _size: i64,
+        width: i64,
+        height: i64,
+        is_e2ee: bool,
+        desc: String,
+    ) -> Result<UploadedPhotoResult, UploadFileError> {
+        let (uploader, path) = self.upload_of(op_id)?;
+        let read = move || Some((std::fs::read(&path).ok()?, is_e2ee.then(|| crate::picture::thumbnail(&path))));
+        let (data, thumb) = tokio::task::spawn_blocking(read)
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| UploadFileError::Other("photo not readable".to_owned()))?;
+        let ttl = self.ttl(&conv_id).await;
+        let photo = upload::Photo { conv_id, file_name, data, thumb: thumb.flatten(), width, height, desc, ttl };
+        let account = self.secret(is_e2ee)?;
+        uploader.photo(photo, account.as_ref().map(|(e, uid)| (*e, uid.as_str()))).await
+    }
+
+    async fn media_upload_file(
+        &self,
+        op_id: u64,
+        conv_id: String,
+        file_name: String,
+        size: i64,
+        client_id: Option<String>,
+        is_e2ee: bool,
+        chunk_size: i64,
+    ) -> Result<UploadedFileResult, UploadFileError> {
+        let (uploader, path) = self.upload_of(op_id)?;
+        let account = self.secret(is_e2ee)?;
+        let mut file = upload::File {
+            ttl: self.ttl(&conv_id).await,
+            conv_id,
+            path,
+            file_name,
+            size: u64::try_from(size).unwrap_or(0),
+            folder: None,
+            client_id: client_id.and_then(|id| id.parse().ok()),
+            chunk_size: u64::try_from(chunk_size).unwrap_or(0),
+        };
+        let zip = Zip(outgoing_dir(&self.dir).join(format!("{op_id}.zip")));
+        if file.path.is_dir() {
+            let (from, to) = (std::mem::replace(&mut file.path, zip.0.clone()), zip.0.clone());
+            // shortcut: a folder being zipped cannot be cancelled; pass a flag when the row gets its ✕.
+            let made = tokio::task::spawn_blocking(move || {
+                let offset = gtk::glib::DateTime::now_local().map_or(0, |t| t.utc_offset().as_seconds());
+                olaz_media::zip_folder(&from, &to, offset, &|| false)
+            });
+            let Ok(Ok((info, size))) = made.await else {
+                let message = "Không nén được thư mục.".to_owned();
+                return Err(UploadFileError::Session { code: -1, message });
+            };
+            (file.size, file.folder) = (size, Some((info.fdata(), info.files)));
+        }
+        uploader.file(file, account.as_ref().map(|(e, uid)| (*e, uid.as_str()))).await
     }
 
     async fn mark_read_boundary(&self, conv_id: String, seen_target: Option<olaz_core::SeenTarget>) {

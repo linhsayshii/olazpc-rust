@@ -455,6 +455,79 @@ async fn stickers_and_contact_cards() {
     );
 }
 
+/// The phone reads the message the way this app reads one: the keys land in the links, the names in the clear.
+#[tokio::test]
+async fn photos_and_files_carry_their_keys() {
+    let w = world(&[ME, BOB]);
+    assert!(w.e2ee.ready(ME, BOB).await);
+    assert!(w.server.posts.lock().unwrap().is_empty());
+    let url = |n: &str| format!("https://p/{n}.jpg");
+    let photo = media::SealedPhoto {
+        photo_id: "12345678901234567".to_owned(),
+        width: 40,
+        height: 30,
+        hd_size: 99,
+        normal_url: url("n"),
+        hd_url: url("h"),
+        raw_url: url("r"),
+        ori_url: url("o"),
+        key: "KEY".to_owned(),
+        thumb_url: "https://p/t.jpg?a=1".to_owned(),
+        thumb_key: "THUMB".to_owned(),
+        server_thumb: String::new(),
+    };
+    w.e2ee
+        .send_photo(ME, BOB, "5", 60_000, "chú thích", &photo)
+        .await
+        .unwrap();
+    let entry = |i: usize| {
+        let posts = w.server.posts.lock().unwrap();
+        // This account's phone gets its own copy.
+        assert_eq!(posts[i].entries.len(), 2);
+        let entry = posts[i].entries.iter().find(|e| e["toId"] == BOB);
+        (posts[i].endpoint.clone(), entry.unwrap().clone())
+    };
+    let (path, e) = entry(0);
+    assert_eq!((path.as_str(), &e["ttl"]), ("photo", &json!(60_000)));
+    assert_eq!(e["photoId"], json!(12_345_678_901_234_567_i64));
+    assert_eq!(w.server.read(BOB, "desc"), "chú thích");
+    let params: Value = serde_json::from_str(&w.server.read(BOB, "prmE2EE")).unwrap();
+    assert_eq!(params["hdUrl"], "https://p/h.jpg?e2esession=KEY");
+    assert_eq!(params.get("rawThumbUrl"), None);
+    for (field, start, key) in [
+        ("thumbUrl", "https://p/t.jpg?a=1&e2esession=", "THUMB"),
+        ("oriUrl", "https://p/o.jpg?e2esession=", "KEY"),
+    ] {
+        let cipher = e[field].as_str().unwrap().strip_prefix(start).unwrap();
+        assert_ne!(cipher, key);
+        assert_eq!(w.server.open(BOB, cipher), key.as_bytes());
+    }
+
+    let file = media::SealedFile {
+        file_id: "7".to_owned(),
+        url: "https://f/7".to_owned(),
+        key: "KEY".to_owned(),
+        name: "Báo cáo.zip".to_owned(),
+        ext: "zip".to_owned(),
+        size: 10,
+        md5_hex: "ab".to_owned(),
+        folder: Some("{\"type\":1}".to_owned()),
+    };
+    w.e2ee.send_file(ME, BOB, "6", 0, &file).await.unwrap();
+    let (path, e) = entry(1);
+    assert_eq!((path.as_str(), &e["fileId"]), ("file", &json!(7)));
+    assert_eq!(w.server.read(BOB, "fileName"), "Báo cáo.zip");
+    assert_eq!(e["thumb"], "");
+    let params: Value = serde_json::from_str(&w.server.read(BOB, "prmE2EE")).unwrap();
+    assert_eq!(
+        (&params["fType"], &params["fdata"]),
+        (&json!(2), &json!("{\"type\":1}"))
+    );
+
+    let alone = world(&[ME]);
+    assert!(!alone.e2ee.ready(ME, BOB).await);
+}
+
 #[tokio::test]
 async fn media_links_get_their_file_key() {
     let w = world(&[ME, BOB]);

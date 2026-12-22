@@ -1,10 +1,10 @@
 //! 1-1 Signal E2EE of the Zalo PC device (device 2), in Rust: what Swift `ZaloE2EEManager` does around the Signal
 //! store. It keeps the identity, prekeys and sessions in the account's store under the same key and in the same JSON
 //! as the Mac app (`zaloE2EEPCStoreV1`), publishes the PC bundle, answers the socket's session commands, opens received
-//! messages and encrypts text, link, sticker and contact-card messages.
+//! messages and encrypts text, link, sticker, contact-card, photo and file messages.
 //!
 //! Used by the Linux app. The Mac app still runs `ZaloE2EEManager` (ADR-015: JavaScript decides until the shadow
-//! evidence is in); photos, files and videos follow when their upload host is in Rust.
+//! evidence is in). Videos follow when their upload host is in Rust.
 //!
 //! Two differences from Swift, both on purpose:
 //! - A store that cannot be read or parsed turns encryption off for the session. It never makes a new identity: that
@@ -14,6 +14,7 @@
 //!
 //! Log lines carry shapes only: devices, counts, codes. Never ids, uids or text.
 
+pub mod media;
 pub mod open;
 mod server;
 #[cfg(test)]

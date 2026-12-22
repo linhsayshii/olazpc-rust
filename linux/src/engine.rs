@@ -11,6 +11,7 @@ use tokio::runtime::{Handle, Runtime};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::host::{HostEvent, LinuxHost};
+use crate::upload::Uploader;
 
 pub enum Event {
     Changes(Box<CoreChanges>),
@@ -37,6 +38,7 @@ impl Engine {
             Arc::new(SessionEffectRunner::new(Arc::clone(&client), Arc::clone(&host) as _, runtime.handle().clone()));
         let core = Arc::new(CoreHandle::start(Arc::clone(&runner) as Arc<dyn EffectRunner>, runtime.handle().clone()));
         let server = LiveServer { ws: Arc::clone(runner.ws_driver()), api: Arc::clone(runner.api()) };
+        host.attach_uploader(Uploader { api: Arc::clone(runner.api()), ws: Arc::clone(runner.ws_driver()) });
         host.attach(runner.shared_store_slot(), Arc::downgrade(&core), Arc::new(server));
 
         let (tx, rx) = unbounded_channel();
