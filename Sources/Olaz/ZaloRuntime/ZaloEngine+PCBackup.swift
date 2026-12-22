@@ -184,18 +184,20 @@ extension ZaloEngine {
         return summary
     }
 
-    /// Every stored message of a conversation, oldest first.
-    /// shortcut: pages by timestamp, so messages sharing the page-boundary millisecond beyond the limit can be missed.
-    private static func loadFullHistory(store: ZaloSQLiteStore, convId: String) async throws -> [ChatMessage] {
+    /// Every stored message of a conversation, oldest first. The store caps a page below any `limit` it is asked for, so only
+    /// an empty page is the end.
+    /// shortcut: more messages in one millisecond than a page holds are cut to that page; page by (time, id) if that ever happens.
+    static func loadFullHistory(store: ZaloSQLiteStore, convId: String) async throws -> [ChatMessage] {
         var out: [ChatMessage] = []
         var seen = Set<String>()
-        var before: Int64?
+        var before = Int64.max
         while true {
-            let page = try await store.decodedMessages(convId: convId, beforeTsMs: before, limit: 1000)
+            let page = try await store.decodedMessages(convId: convId, beforeTsMs: before, limit: 500)
+            guard let oldest = page.map({ Int64(($0.message.date.timeIntervalSince1970 * 1000).rounded()) }).min() else { break }
+            let known = seen.count
             for row in page where seen.insert(row.rowId).inserted { out.append(row.message) }
-            guard page.count == 1000, let oldest = page.map({ Int64(($0.message.date.timeIntervalSince1970 * 1000).rounded()) }).min(),
-                  oldest != before else { break }
-            before = oldest
+            // Once more from the oldest millisecond, which the page may have cut; then past it.
+            before = seen.count > known ? oldest + 1 : min(oldest, before - 1)
         }
         return out.sorted { $0.date < $1.date }
     }
