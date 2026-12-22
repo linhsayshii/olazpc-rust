@@ -195,7 +195,9 @@ final class ShellModel {
     /// in full screen (the toolbar is in another window): there the shell is taken down.
     var canStayUnderLock: Bool {
         guard let window, window.isVisible, !window.styleMask.contains(.fullScreen) else { return false }
-        return window.attachedSheet == nil && (window.childWindows ?? []).isEmpty
+        // macOS adds a child window of its own while the window is recorded or shared.
+        let children = (window.childWindows ?? []).filter { NSStringFromClass(type(of: $0)) != "NSLocalWindowSharingWindow" }
+        return window.attachedSheet == nil && children.isEmpty
     }
 
     func toggleSidebar() {
