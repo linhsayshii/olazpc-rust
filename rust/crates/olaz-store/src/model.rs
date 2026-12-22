@@ -39,6 +39,25 @@ pub struct StoredMessage {
     pub raw_json_data: Vec<u8>,
 }
 
+impl From<StoredMessage> for olaz_wire::StoredMessage {
+    fn from(m: StoredMessage) -> Self {
+        Self {
+            id: m.id,
+            conv_id: m.conv_id,
+            client_id: m.client_id,
+            sender_id: m.sender_id,
+            sender_name: m.sender_name,
+            sender_avatar: m.sender_avatar,
+            is_mine: m.is_mine,
+            text: m.text,
+            kind_tag: m.kind_tag,
+            ts_ms: m.ts_ms,
+            status: m.status,
+            raw_json_data: m.raw_json_data,
+        }
+    }
+}
+
 /// Per-conversation media totals (`cloud_media_aggregation`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StoredCloudConversationSummary {

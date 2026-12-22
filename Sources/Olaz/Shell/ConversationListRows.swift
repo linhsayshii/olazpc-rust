@@ -121,6 +121,58 @@ extension ConversationListRow: Equatable {
     }
 }
 
+// MARK: - Found messages
+
+/// A message found by the search across conversations: the chat and time over the matched text. A click opens the chat there.
+struct MessageSearchRow: View {
+    let model: MessageSearchRowModel
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .top, spacing: 10) {
+                RemoteAvatar(url: model.conversationAvatar, name: model.conversationName, size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(model.conversationName).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(ConversationListTime.string(for: model.message.date))
+                            .font(.system(size: 11.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Text(Self.line(model))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2, reservesSpace: true)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// "Lan: … họp **nhóm** …": who wrote it (in a group, or me), then the text with the matched words set off.
+    static func line(_ model: MessageSearchRowModel) -> AttributedString {
+        let message = model.message
+        var out = AttributedString(message.isMine ? "Bạn: " : model.isGroup ? "\(message.senderName): " : "")
+        if model.snippet.isEmpty { out += AttributedString(ZaloEngine.messagePreviewLabel(message)) }
+        for part in model.snippet {
+            var text = AttributedString(part.text)
+            if part.matched {
+                text.foregroundColor = .primary
+                text.inlinePresentationIntent = .stronglyEmphasized
+            }
+            out += text
+        }
+        return out
+    }
+}
+
 // MARK: - Pinned tiles
 
 /// A pinned conversation as a tile (avatar, short name, unread badge); ⌘1…⌘9 open the first nine.

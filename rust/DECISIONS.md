@@ -1008,3 +1008,21 @@ Consequences:
 Not done:
 - **Cancelling a superseded search.** A cancelled Swift task does not reach Rust: the generated `uniffiRustCallAsync` never calls `rust_future_cancel`, and `olaz-ffi`'s `run` awaits a spawned task that outlives the dropped future. Completing the older search early with partial rows was rejected: a caller still waiting would take a truncated result for a complete one. It needs a cancellation handler on the Swift side, an abort guard around `run`, an input that removes the pending search, and an `InterruptHandle` on the reader.
 - The identity snapshot rebuilt two to four times per frame and the conversation list re-sorted and cloned per frame in the actor; `DELETE_PROVISIONAL_TWINS_SQL` on every `Store::open` (0.19 s on the same store); the shared-media and Cloud queries.
+
+## ADR-037: Search across every conversation reads its own FTS5 index file
+Status: accepted and implemented (2026-12-22).
+
+Context: the official global search (`Ctrl/Cmd+F` in the list) finds messages in every conversation, ignoring accents; Olaz only searched inside the open chat, by a scan. A scan of the whole store (404,270 messages on the user's account) for every typed letter is too slow, and the message database must keep the schema it shares with the Swift DDL (ADR-006).
+
+Decision:
+1. **The index is a second file**, `<store path>.search-v1`, opened by `olaz-store` `SearchIndex` with the store attached and only read. It is a contentless FTS5 table of folded words (đ to d, accents dropped). Deleting the file, or a corrupt one, costs one rebuild and no message.
+2. **It pulls, saves do not push.** `catch_up` reads `messages` above the stored `rowid` mark (500 rows below it are read again, since SQLite reuses the rowids of deleted newest rows) before each search. `e2ee_locked` rows are remembered and indexed once decrypted. No write path changed. Swift starts the first build 5 s after the account is loaded.
+3. **FTS rowid = `ts_ms << 22 | messages.rowid`**, so matches come newest first without a sort and a page stops at its limit.
+4. **What the row says now decides.** Every match is read back from the store and compared word by word, so recalled, locked, deleted or changed rows never show.
+5. **Matching.** Every word must start a word of the message, in any order. A word typed without accents matches any; a word typed with them needs the same letters (họp is not hộp) and the tones typed, wherever they stand (hoà = hòa).
+6. **A newer call ends an older one** (`search_turn`): the older returns what it has and its caller, a cancelled Swift task, drops it. The in-chat search of ADR-036 is unchanged.
+7. Hidden conversations are left out, as the official client shows them only by their PIN.
+
+Measured on a synthetic store of 404,270 messages (570 MB, cloud Linux machine, release): first build 7.7 s, index 32 MB, catch-up 91 ms, searches 0.6 to 40 ms. Worst case 2.7 s: a word with accents that no message has while its plain form is common; typing on ends it.
+
+Limits: `messages.rowid` below 4,194,304 and dates before 2039; an indexed row whose text is rewritten in place (other than unlocking) is found only by the words it kept.

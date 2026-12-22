@@ -18,7 +18,7 @@ use crate::model::{
 };
 use crate::schema::{CLOUD_ITEM_SIZE_SQL, PRAGMAS_SQL, SCHEMA_SQL};
 
-const MESSAGE_COLS: &str = "id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json";
+pub(crate) const MESSAGE_COLS: &str = "id, conv_id, client_id, sender_id, sender_name, sender_avatar, is_mine, text, kind_tag, ts_ms, status, raw_json";
 const MEMORY_PATH: &str = ":memory:";
 const E2EE_PREVIEW: &str = "🔒 Tin nhắn mã hóa đầu cuối";
 /// Preference holding the highest `messages.rowid` already scanned by
@@ -27,7 +27,7 @@ const E2EE_REPAIR_ROWID_KEY: &str = "e2eeRepairRowid";
 /// Per-connection tuning run after every open (not stored in the database file, so kept out of
 /// [`PRAGMAS_SQL`], which is pinned to the Swift DDL): a 16 MB page cache instead of the 2 MB
 /// default, and in-memory temp storage for sorter spills.
-const CONNECTION_TUNING_SQL: &str = "PRAGMA cache_size=-16384;
+pub(crate) const CONNECTION_TUNING_SQL: &str = "PRAGMA cache_size=-16384;
 PRAGMA temp_store=MEMORY;
 ";
 
@@ -54,7 +54,7 @@ fn col_i64(row: &Row<'_>, i: usize) -> rusqlite::Result<i64> {
     })
 }
 
-fn read_stored_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
+pub(crate) fn read_stored_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
     Ok(StoredMessage {
         id: col_text(row, 0)?,
         conv_id: col_text(row, 1)?,

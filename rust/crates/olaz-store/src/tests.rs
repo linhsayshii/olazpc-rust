@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use crate::helpers::{is_signal_ciphertext, url_has_undecrypted_signal_cipher};
 use crate::schema::{PRAGMAS_SQL, SCHEMA_SQL};
 use crate::{
-    CloudMediaQuery, ReadOnlyStore, SaveOptions, Store, StoredConversation, StoredMessage,
+    CloudMediaQuery, ReadOnlyStore, SaveOptions, SearchIndex, Store, StoredConversation,
+    StoredMessage,
 };
 
 fn conv(id: &str, group: bool, name: &str, pinned: bool, prev_ts: i64) -> StoredConversation {
@@ -1997,4 +1998,201 @@ fn mentioned_messages_finds_mentions_of_me_all_and_urgent_newest_first() {
     assert_eq!(ids(&found), vec!["4", "2", "1"]);
     assert_eq!(ids(&store.mentioned_messages("100", 1).unwrap()), vec!["4"]);
     assert!(store.mentioned_messages(" ", 50).unwrap().is_empty());
+}
+
+// ---- Search across conversations ----
+
+fn text_row(conv: &str, id: &str, ts: i64, text: &str) -> StoredMessage {
+    msg(id, conv, id, text, ts, "text", "sent")
+}
+
+fn found(index: &mut SearchIndex, query: &str) -> Vec<String> {
+    index.catch_up().unwrap();
+    let hits = index.search(query, &[], 50, || false).unwrap();
+    hits.into_iter().map(|m| m.id).collect()
+}
+
+#[test]
+fn global_search_spans_conversations_without_accents_newest_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    store
+        .save_messages(&[
+            text_row("a", "1", 3_000, "Họp nhóm lúc 9h ở Đà Nẵng"),
+            text_row("b", "2", 1_000, "hop nhom ngay mai"),
+            text_row("c", "3", 2_000, "NHÓM mình họp chưa?"),
+            text_row("c", "4", 4_000, "hộp quà"),
+            text_row("c", "5", 5_000, "Hòa đi bán nhà, bạn nhé"),
+        ])
+        .unwrap();
+    let mut index = SearchIndex::open(&path).unwrap();
+    assert_eq!(found(&mut index, "hop nhom"), ["1", "3", "2"]);
+    assert_eq!(found(&mut index, "  HOP, nh "), ["1", "3", "2"]);
+    assert_eq!(found(&mut index, "hop"), ["4", "1", "3", "2"]);
+    // A typed accent must be in the word, wherever the tone mark sits.
+    assert_eq!(found(&mut index, "họp"), ["1", "3"]);
+    assert_eq!(found(&mut index, "da nang"), ["1"]);
+    assert_eq!(found(&mut index, "đà nẵ"), ["1"]);
+    assert_eq!(found(&mut index, "đa\u{300} n\u{103}ng"), ["1"]); // decomposed input
+    assert_eq!(found(&mut index, "hoà"), ["5"]);
+    assert_eq!(found(&mut index, "hô"), ["4"]);
+    assert!(found(&mut index, "bàn").is_empty());
+    assert!(found(&mut index, "op nhom").is_empty()); // word starts only
+    // FTS5 syntax and blanks are plain text.
+    for query in ["", " ?! ", "\"", "\u{300}"] {
+        assert!(found(&mut index, query).is_empty(), "{query:?}");
+    }
+    assert_eq!(found(&mut index, "hop\" OR (nhom*"), Vec::<String>::new());
+
+    let hits = index.search("hop", &["c".into()], 50, || false).unwrap();
+    assert_eq!(ids(&hits), ["1", "2"]);
+    let hits = index.search("hop", &[], 2, || false).unwrap();
+    assert_eq!(ids(&hits), ["4", "1"]);
+    assert!(index.search("hop", &[], 50, || true).unwrap().is_empty());
+}
+
+#[test]
+fn search_snippet_marks_the_matched_words() {
+    let shown = |fields: &[&str], query| {
+        let parts = crate::search_snippet(fields, query);
+        let mark = |(text, hit): (String, bool)| if hit { format!("[{text}]") } else { text };
+        parts.into_iter().map(mark).collect::<String>()
+    };
+    assert_eq!(
+        shown(&["Họp nhóm,\nlúc 9h"], "hop nho"),
+        "[Họp] [nhóm], lúc 9h"
+    );
+    assert_eq!(shown(&["", "Bao-cao_Q4.pdf"], "q4"), "Bao-cao_[Q4].pdf");
+    assert_eq!(shown(&["hợp đồng", "hộp họp"], "họp"), "hộp [họp]");
+    assert_eq!(
+        shown(&["Đa\u{300} Na\u{306}\u{303}ng"], "nang"),
+        "Đa\u{300} [Na\u{306}\u{303}ng]"
+    );
+    let long = format!(
+        "{} cuối cùng chốt giá {}",
+        "dài dòng ".repeat(20),
+        "x ".repeat(400)
+    );
+    let cut = shown(&[&long], "chốt");
+    assert!(
+        cut.starts_with("…dòng dài dòng cuối cùng [chốt] giá x"),
+        "{cut}"
+    );
+    assert!(cut.chars().count() <= 243);
+    assert_eq!(shown(&["không có gì"], "chốt"), "");
+}
+
+#[test]
+fn global_search_follows_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    let mut locked = text_row("a", "1", 1_000, "");
+    locked.status = "e2ee_locked".into();
+    let mut rows = vec![locked, text_row("a", "2", 2_000, "sẽ thu hồi")];
+    // More rows than the overlap, so the first two are only reached through their own rules.
+    rows.extend((10..700).map(|i| text_row("b", &i.to_string(), 5_000 + i, "tin thường")));
+    store.save_messages(&rows).unwrap();
+    let mut index = SearchIndex::open(&path).unwrap();
+    assert_eq!(found(&mut index, "thu hoi"), ["2"]);
+
+    // Decrypted in place, recalled, and a deleted newest row whose rowid the next insert takes.
+    store
+        .save_messages(&[text_row("a", "1", 1_000, "bí mật đã mở")])
+        .unwrap();
+    store.mark_recalled("a", "2", "").unwrap();
+    store.delete_message("b", "699").unwrap();
+    store
+        .save_messages(&[text_row("c", "800", 9_000, "tin mới tới")])
+        .unwrap();
+    assert_eq!(found(&mut index, "bi mat"), ["1"]);
+    assert!(found(&mut index, "thu hoi").is_empty());
+    assert_eq!(found(&mut index, "moi toi"), ["800"]);
+    store.delete_conversation("c").unwrap();
+    assert!(found(&mut index, "moi toi").is_empty());
+
+    // The index is a cache in its own file: the store's schema is untouched, and a damaged file is rebuilt.
+    assert_eq!(master_rows(&Connection::open(&path).unwrap()).len(), 7);
+    drop(index);
+    std::fs::write(
+        dir.path().join("history.sqlite3.search-v1"),
+        "not a database, just text",
+    )
+    .unwrap();
+    let mut index = SearchIndex::open(&path).unwrap();
+    assert_eq!(found(&mut index, "bi mat"), ["1"]);
+}
+
+/// Timing on a store shaped like a real account; run with
+/// `cargo test --release -p olaz-store global_search_timing -- --ignored --nocapture`.
+#[test]
+#[ignore = "benchmark"]
+fn global_search_timing() {
+    const WORDS: [&str; 24] = [
+        "anh", "em", "bạn", "bán", "nhà", "họp", "nhóm", "được", "không", "mai", "đi", "ăn", "cơm",
+        "việc", "gửi", "tiền", "chuyển", "khoản", "hôm", "nay", "rồi", "nhé", "vâng", "ạ",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    let mut seed = 7_usize;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        seed >> 33
+    };
+    let rows: Vec<StoredMessage> = (0..404_270_i64)
+        .map(|i| {
+            let text: Vec<&str> = (0..3 + next() % 14).map(|_| WORDS[next() % 24]).collect();
+            let conv = format!("c{}", next() % 700);
+            let mut row = text_row(
+                &conv,
+                &i.to_string(),
+                1_700_000_000_000 + i * 9_000,
+                &text.join(" "),
+            );
+            let mut raw: serde_json::Map<String, Value> =
+                serde_json::from_slice(&row.raw_json_data).unwrap();
+            raw.insert("padding".into(), json!("x".repeat(700)));
+            row.raw_json_data = Value::Object(raw).to_string().into_bytes();
+            row
+        })
+        .collect();
+    let opts = SaveOptions {
+        skip_twin_checks: true,
+        ..Default::default()
+    };
+    store.save_messages_with(&rows, opts).unwrap();
+    store
+        .save_messages(&[text_row("z", "rare", 1, "kế hoạch Phú Quốc")])
+        .unwrap();
+    let mut index = SearchIndex::open(&path).unwrap();
+    let t = std::time::Instant::now();
+    index.catch_up().unwrap();
+    eprintln!("build {:?}", t.elapsed());
+    for name in ["history.sqlite3", "history.sqlite3.search-v1"] {
+        eprintln!(
+            "{name}: {} MB",
+            std::fs::metadata(dir.path().join(name)).unwrap().len() >> 20
+        );
+    }
+    let t = std::time::Instant::now();
+    index.catch_up().unwrap();
+    eprintln!("catch up {:?}", t.elapsed());
+    for query in [
+        "a",
+        "ban",
+        "bán",
+        "hop nhom",
+        "chuyển khoản tiền",
+        "phu quoc",
+        "bàn",
+        "khongco",
+    ] {
+        let t = std::time::Instant::now();
+        let n = index.search(query, &[], 100, || false).unwrap().len();
+        eprintln!("{query:?}: {n} in {:?}", t.elapsed());
+    }
 }

@@ -51,6 +51,30 @@ import Testing
         #expect(c.tableView.selectedRow == -1)
     }
 
+    private func hit(_ id: String, isMine: Bool = false, snippet: [SearchSnippetPart] = []) -> MessageSearchRowModel {
+        .init(message: ChatMessage(id: id, conversationId: "g1", senderId: "u1", senderName: "Lan", senderAvatar: nil, isMine: isMine, kind: .text,
+                                   text: "Họp nhóm lúc 9h", date: Date(timeIntervalSince1970: 1_000), status: .sent, quote: nil, reactions: [], isE2EE: false),
+              conversationName: "Nhóm", conversationAvatar: nil, isGroup: true, snippet: snippet)
+    }
+
+    @Test func foundMessagesFollowTheChatsAndOpenByClick() {
+        // The same message id can exist in two chats, and a chat can hold several hits: every line keeps its own identity.
+        let entries = [.section("Cuộc trò chuyện"), row("g1"), .section("Tin nhắn (2)"), .message(hit("1")), .message(hit("2")), .moreMessages]
+        let c = controller(entries, selection: "g1")
+        #expect(c.debugRowCount == 6)
+        #expect(Set(entries.map(\.id)).count == 6)
+        #expect(c.tableView.selectedRow == 1)
+        #expect(c.tableView.delegate?.tableView?(c.tableView, shouldSelectRow: 3) == false)
+    }
+
+    @Test func foundMessageLineNamesTheSenderAndMarksTheMatch() {
+        let parts = [SearchSnippetPart(text: "Họp", matched: true), SearchSnippetPart(text: " lúc 9h", matched: false)]
+        let line = MessageSearchRow.line(hit("1", snippet: parts))
+        #expect(String(line.characters) == "Lan: Họp lúc 9h")
+        #expect(line.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.map { String(line[$0.range].characters) } == ["Họp"])
+        #expect(String(MessageSearchRow.line(hit("1", isMine: true)).characters) == "Bạn: Họp nhóm lúc 9h")
+    }
+
     @Test func headerLinesCannotBeSelected() {
         let c = controller([.banner, .section("Cuộc trò chuyện"), row("1"), .strangerBox])
         #expect(c.tableView.delegate?.tableView?(c.tableView, shouldSelectRow: 0) == false)

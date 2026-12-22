@@ -14054,6 +14054,12 @@ public protocol CoreStoreProtocol: AnyObject, Sendable {
     func preferenceStrings(key: String) async throws  -> [String]
     
     /**
+     * Brings the index of [`CoreStore::search_all_messages`] up to date. The first run reads
+     * the whole store (seconds), so it is started ahead of the first search.
+     */
+    func prepareMessageSearch() async throws 
+    
+    /**
      * Synchronous snapshot read of the newest `limit` messages (oldest first) through the read-only connection,
      * decoded to typed messages. `None` when there is no reader or the query failed. Takes well under a millisecond
      * for a screenful, so it is safe on the main thread (it never waits on the writer).
@@ -14075,6 +14081,13 @@ public protocol CoreStoreProtocol: AnyObject, Sendable {
      * `preserve_existing_reactions`.
      */
     func saveMessagesWith(items: [MessageRow], skipTwinChecks: Bool, preserveExistingReactions: Bool) async throws 
+    
+    /**
+     * Newest messages of every conversation outside `excluded` that hold all the words of `query`
+     * (word starts; accents optional). A newer call makes this one return early with a partial
+     * list, which its caller must drop.
+     */
+    func searchAllMessages(query: String, excluded: [String], limit: UInt32) async throws  -> [MessageSearchHit]
     
     /**
      * Case-insensitive search in one conversation, newest first (`limit` clamped to 1...500).
@@ -14491,6 +14504,26 @@ open func preferenceStrings(key: String)async throws  -> [String]  {
 }
     
     /**
+     * Brings the index of [`CoreStore::search_all_messages`] up to date. The first run reads
+     * the whole store (seconds), so it is started ahead of the first search.
+     */
+open func prepareMessageSearch()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_corestore_prepare_message_search(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_void,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_void,
+            freeFunc: ffi_olaz_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Synchronous snapshot read of the newest `limit` messages (oldest first) through the read-only connection,
      * decoded to typed messages. `None` when there is no reader or the query failed. Takes well under a millisecond
      * for a screenful, so it is safe on the main thread (it never waits on the writer).
@@ -14575,6 +14608,27 @@ open func saveMessagesWith(items: [MessageRow], skipTwinChecks: Bool, preserveEx
             completeFunc: ffi_olaz_ffi_rust_future_complete_void,
             freeFunc: ffi_olaz_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Newest messages of every conversation outside `excluded` that hold all the words of `query`
+     * (word starts; accents optional). A newer call makes this one return early with a partial
+     * list, which its caller must drop.
+     */
+open func searchAllMessages(query: String, excluded: [String], limit: UInt32)async throws  -> [MessageSearchHit]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_corestore_search_all_messages(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(query),FfiConverterSequenceString.lower(excluded),FfiConverterUInt32.lower(limit)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeMessageSearchHit.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -25886,6 +25940,63 @@ public func FfiConverterTypeMessageRow_lower(_ value: MessageRow) -> RustBuffer 
 
 
 /**
+ * One message found by [`CoreStore::search_all_messages`].
+ */
+public struct MessageSearchHit: Equatable, Hashable {
+    public var message: ChatMessageRecord
+    public var snippet: [SearchSnippetPart]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(message: ChatMessageRecord, snippet: [SearchSnippetPart]) {
+        self.message = message
+        self.snippet = snippet
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MessageSearchHit: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMessageSearchHit: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MessageSearchHit {
+        return
+            try MessageSearchHit(
+                message: FfiConverterTypeChatMessageRecord.read(from: &buf), 
+                snippet: FfiConverterSequenceTypeSearchSnippetPart.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MessageSearchHit, into buf: inout [UInt8]) {
+        FfiConverterTypeChatMessageRecord.write(value.message, into: &buf)
+        FfiConverterSequenceTypeSearchSnippetPart.write(value.snippet, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMessageSearchHit_lift(_ buf: RustBuffer) throws -> MessageSearchHit {
+    return try FfiConverterTypeMessageSearchHit.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMessageSearchHit_lower(_ value: MessageSearchHit) -> RustBuffer {
+    return FfiConverterTypeMessageSearchHit.lower(value)
+}
+
+
+/**
  * Result of `messages_around`.
  */
 public struct MessagesAroundRow: Equatable, Hashable {
@@ -30832,6 +30943,63 @@ public func FfiConverterTypeSearchMessagesResultRecord_lift(_ buf: RustBuffer) t
 #endif
 public func FfiConverterTypeSearchMessagesResultRecord_lower(_ value: SearchMessagesResultRecord) -> RustBuffer {
     return FfiConverterTypeSearchMessagesResultRecord.lower(value)
+}
+
+
+/**
+ * One piece of a search result's text; `matched` pieces are the words that were looked for.
+ */
+public struct SearchSnippetPart: Equatable, Hashable {
+    public var text: String
+    public var matched: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(text: String, matched: Bool) {
+        self.text = text
+        self.matched = matched
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SearchSnippetPart: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSearchSnippetPart: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SearchSnippetPart {
+        return
+            try SearchSnippetPart(
+                text: FfiConverterString.read(from: &buf), 
+                matched: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SearchSnippetPart, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterBool.write(value.matched, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchSnippetPart_lift(_ buf: RustBuffer) throws -> SearchSnippetPart {
+    return try FfiConverterTypeSearchSnippetPart.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchSnippetPart_lower(_ value: SearchSnippetPart) -> RustBuffer {
+    return FfiConverterTypeSearchSnippetPart.lower(value)
 }
 
 
@@ -41378,6 +41546,31 @@ fileprivate struct FfiConverterSequenceTypeMessageRow: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMessageSearchHit: FfiConverterRustBuffer {
+    typealias SwiftType = [MessageSearchHit]
+
+    public static func write(_ value: [MessageSearchHit], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMessageSearchHit.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MessageSearchHit] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MessageSearchHit]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMessageSearchHit.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMuteEntryRecord: FfiConverterRustBuffer {
     typealias SwiftType = [MuteEntryRecord]
 
@@ -42020,6 +42213,31 @@ fileprivate struct FfiConverterSequenceTypeReminderResponderPersonRecord: FfiCon
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeReminderResponderPersonRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSearchSnippetPart: FfiConverterRustBuffer {
+    typealias SwiftType = [SearchSnippetPart]
+
+    public static func write(_ value: [SearchSnippetPart], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSearchSnippetPart.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SearchSnippetPart] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SearchSnippetPart]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSearchSnippetPart.read(from: &buf))
         }
         return seq
     }
@@ -45209,6 +45427,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_corestore_preference_strings() != 35491) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_corestore_prepare_message_search() != 37299) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_corestore_read_chat_messages_now() != 19888) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -45222,6 +45443,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corestore_save_messages_with() != 9735) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corestore_search_all_messages() != 13250) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corestore_search_messages() != 23454) {
