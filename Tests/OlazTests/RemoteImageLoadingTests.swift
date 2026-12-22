@@ -56,7 +56,7 @@ import Testing
         let input = Input(url: file), events = Events()
         let window = host(input, events: events)
         defer { window.close() }
-        #expect(await pollUntil(timeout: 5) { events.loaded > 0 })
+        #expect(await pollUntil { events.loaded > 0 })
         #expect(events.failed == 0)
     }
 
@@ -66,9 +66,9 @@ import Testing
         let input = Input(url: nil), events = Events()
         let window = host(input, events: events)
         defer { window.close() }
-        try #require(await pollUntil(timeout: 5) { events.failed > 0 })
+        try #require(await pollUntil { events.failed > 0 })
         input.url = file
-        #expect(await pollUntil(timeout: 5) { events.loaded > 0 })
+        #expect(await pollUntil { events.loaded > 0 })
     }
 
     @Test func cancelledFallbackDoesNotMakeAnAvailablePhotoRequireRetry() async throws {
@@ -90,13 +90,13 @@ import Testing
         input.resolve = { force in await resolver.resolve(key: "photo", force: force) { .file(file) } }
         let window = host(input, events: events)
         defer { window.close() }
-        try #require(await pollUntil(timeout: 5) { events.loaded > 0 || events.failed > 0 })
+        try #require(await pollUntil { events.loaded > 0 || events.failed > 0 })
         #expect(events.failed == 0)
         #expect(events.loaded > 0)
         // On the broken implementation, the exact same PNG appears immediately on manual retry.
         if let retry = events.retry {
             retry()
-            #expect(await pollUntil(timeout: 5) { events.loaded > 0 })
+            #expect(await pollUntil { events.loaded > 0 })
         }
     }
 }
