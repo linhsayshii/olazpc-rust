@@ -41,6 +41,8 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
     - Gửi trùng tin hoặc GIF khi mạng chậm.
     - Tin mã hóa đang đọc được bị khóa lại sau khi mở app.
     - Cuộn lên không tải tin cũ.
+    - Bản sao lưu tin nhắn cho điện thoại chỉ có 500 tin mới nhất của mỗi cuộc trò chuyện. Bản sao lưu đã tạo trước đó bị thiếu tin, bạn cần tạo lại.
+    - Rời nhóm xong hiện lại một dòng không tên, nhóm mất tên sau khi bạn bị xóa khỏi nhóm, link mời mới của nhóm không hiện trong đoạn chat.
   - Bỏ menu "Nhà phát triển".
 - Giấy phép GPL-3.0. Mã gốc và phần nghiên cứu giao thức do Quan Nguyen ([zalo-swift-re](https://github.com/qnguyen3/zalo-swift-re)); xem mục Credits.
 
@@ -131,6 +133,8 @@ On `main` for 0.1.0-beta.13, not in a published release yet. Most of it follows 
   - A message or GIF posted twice on a slow network
   - Readable E2EE messages and link cards replaced by locked ones after a relaunch
   - Older messages not loading while scrolling up
+  - The message backup for the phone keeping only the newest 500 messages of each chat; make a new backup to replace an older one
+  - A nameless group row coming back after leaving a group, a group losing its name after you were removed from it, and a new invite link not shown in the chat
 - Removed: the "Nhà phát triển" menu
 
 The first launch checks every stored message once to repair E2EE rows written by older builds (about 2 seconds on a 500 MB store).
@@ -138,6 +142,7 @@ The first launch checks every stored message once to repair E2EE rows written by
 ### Known limits
 
 - Group chats have no end-to-end encryption in Olaz.
+- After you are removed from a group, or leave it on another device, Olaz keeps the old messages. Zalo PC deletes them.
 - A received folder is saved as its `.zip`, and a forwarded folder goes out as a plain `.zip` file. A folder of 4 GB or more is refused.
 - As in Zalo PC, a link typed in an end-to-end encrypted chat is sent to Zalo's server to read the page for its card.
 - The app lock has no Touch ID and does not lock when idle.

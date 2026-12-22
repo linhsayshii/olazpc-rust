@@ -74,7 +74,11 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 - `ttl` (self-delete time) goes with every kind of message, not only text.
 - "Báo xấu": a person goes to `/api/report/abuse-v2`, a group to `/api/social/profile/reportabuse`.
 
-### 3.12 App lock (`AppLock.swift`)
+### 3.12 Group events about me (`_processGroupCtrlEvents_old`)
+- Official: a `leave`, `remove_member` or `block_member` naming me deletes the chat and writes no line. Olaz keeps the chat, its history and its name, unless the group was left in Olaz itself.
+- `new_link` (`{groupId, info: {group_link}}`) writes "Link mời tham gia nhóm: <link>". The shape comes from the official code; it has not been seen live.
+
+### 3.13 App lock (`AppLock.swift`)
 - Local only, no server call. Official: `⌘L`, a 4-character code, PBKDF2-SHA256 with 210,000 rounds, locked at every start, no idle lock; six wrong tries block for 3 minutes, then 6, 9…
 - Olaz: 4 digits, kept in the Keychain; the block survives a restart (the official one does not). "Đăng xuất" on the lock screen is the way out of a forgotten code.
 
