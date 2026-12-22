@@ -711,12 +711,15 @@ extension ScrollBench {
         let messages = synthesize(count: Int(env["OLAZ_BENCH_MSGS"] ?? "") ?? 200, images: images)
         engine.messages[conversationId] = messages
         engine.hasMoreHistory[conversationId] = false
-        engine.conversations = (0..<700).map { i in
-            ZaloEngine.ConversationSummary(
-                id: i == 0 ? conversationId : "\(200_000 + i)", isGroup: i == 0, name: "Bạn \(i)", avatar: images.avatars[i % images.avatars.count],
-                pinned: false, members: i == 0 ? 6 : 0, unread: 0,
-                preview: .init(text: "Tin nhắn \(i)", date: Date().addingTimeInterval(-Double(i) * 600), fromMe: false))
+        var list: [ZaloEngine.ConversationSummary] = []
+        for i in 0..<700 {
+            let date = Date().addingTimeInterval(-Double(i) * 600)
+            let preview = ZaloEngine.ConversationSummary.Preview(text: "Tin nhắn \(i)", date: date, fromMe: false)
+            list.append(ZaloEngine.ConversationSummary(
+                id: i == 0 ? conversationId : "\(200_000 + i)", isGroup: i == 0, name: "Bạn \(i)",
+                avatar: images.avatars[i % images.avatars.count], pinned: false, members: i == 0 ? 6 : 0, unread: 0, preview: preview))
         }
+        engine.conversations = list
         engine.rebuildConversationFlags()
         engine.rebuildConversationExtras()
         engine.conversationActions.hiddenKnown = true
@@ -757,9 +760,13 @@ extension ScrollBench {
             action()
             let returned = (CACurrentMediaTime() - start) * 1000
             try? await Task.sleep(for: .seconds(1.5))
-            let stamps = [start] + clock.stamps
-            let late = zip(stamps.dropFirst(), stamps).filter { ($0 - $1) * 1000 > refresh * 1.5 }
-                .map { String(format: "%.0f@%.0f", ($0 - $1) * 1000, ($0 - start) * 1000) }
+            var late: [String] = []
+            var previous = start
+            for stamp in clock.stamps {
+                let ms = (stamp - previous) * 1000
+                if ms > refresh * 1.5 { late.append(String(format: "%.0f@%.0f", ms, (stamp - start) * 1000)) }
+                previous = stamp
+            }
             let passes = busy.take().sorted(by: >).prefix(4).map { String(format: "%.0f", $0) }
             log(String(format: "%@ call=%.0fms", name, returned) + " late(ms@end)=" + late.joined(separator: " ") + " passes=" + passes.joined(separator: " "))
         }
