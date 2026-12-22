@@ -167,12 +167,13 @@ private func makeTinyVideoClip(
             height: 720,
             fileSize: 987_654,
             clientId: 777_005,
-            imei: "IMEI-1"
+            imei: "IMEI-1",
+            ttl: 3_600_000
         )
         #expect(dmForward.service == "file")
         #expect(dmForward.path == "/api/message/forward")
         #expect(dmForward.encryptedPayload["msgType"] as? Int == 5)
-        #expect(dmForward.encryptedPayload["ttl"] as? Int == 0)
+        #expect(dmForward.encryptedPayload["ttl"] as? Int64 == 3_600_000)
         #expect(dmForward.encryptedPayload["clientId"] as? Int64 == 777_005)
         #expect(dmForward.encryptedPayload["toId"] as? String == "123456789")
         #expect(dmForward.encryptedPayload["grid"] == nil)

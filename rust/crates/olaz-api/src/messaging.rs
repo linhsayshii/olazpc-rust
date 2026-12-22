@@ -33,6 +33,11 @@ pub struct SendTextArgs<'a> {
     pub quote_owner_id: Option<&'a str>,
     pub quote_text: Option<&'a str>,
     pub quote_ts_ms: Option<i64>,
+    /// `qmsgType` and `qmsgAttach` ([`olaz_wire::quote_body`]); a text message when absent.
+    pub quote_type: Option<i64>,
+    pub quote_attach: Option<&'a str>,
+    /// "Tin nhắn tự xóa" lifetime of the quoted message.
+    pub quote_ttl_ms: i64,
     pub mentions: &'a [Mention],
     /// Rich text: the official `textProperties` JSON (`{"styles":[…],"ver":0}`), sent with the message as is.
     pub text_properties: Option<&'a str>,
@@ -55,6 +60,9 @@ pub struct SendTextParams {
     pub quote_owner_id: Option<String>,
     pub quote_text: Option<String>,
     pub quote_ts_ms: Option<i64>,
+    pub quote_type: Option<i64>,
+    pub quote_attach: Option<String>,
+    pub quote_ttl_ms: i64,
     pub mentions: Vec<Mention>,
     pub text_properties: Option<String>,
     pub ttl: i64,
@@ -74,6 +82,9 @@ impl SendTextParams {
             quote_owner_id: self.quote_owner_id.as_deref(),
             quote_text: self.quote_text.as_deref(),
             quote_ts_ms: self.quote_ts_ms,
+            quote_type: self.quote_type,
+            quote_attach: self.quote_attach.as_deref(),
+            quote_ttl_ms: self.quote_ttl_ms,
             mentions: &self.mentions,
             text_properties: self.text_properties.as_deref(),
             ttl: self.ttl,
@@ -144,6 +155,8 @@ pub struct SendContactCardParams {
     pub phone: Option<String>,
     /// Client id; when `None`, [`ZaloApi::send_contact_card`] allocates a fresh `next_client_id`.
     pub client_id: Option<i64>,
+    /// The conversation's auto-delete lifetime (0 = off).
+    pub ttl_ms: i64,
 }
 
 impl std::fmt::Debug for SendContactCardParams {
@@ -165,13 +178,14 @@ pub fn build_send_contact_card_request(
     card_uid: &str,
     phone: Option<&str>,
     client_id: i64,
+    ttl_ms: i64,
     imei: &str,
 ) -> CallSpec {
     let (is_group, clean_id) = conv_target(conv_id);
     let mut payload = json!({
         "contactId": strip_user_prefix(card_uid),
         "clientId": client_id,
-        "ttl": 0,
+        "ttl": ttl_ms,
         "imei": imei,
     });
     if let Some(p) = phone.filter(|p| !p.is_empty()) {
@@ -377,9 +391,10 @@ impl<T: Transport> ZaloApi<T> {
                 "qmsgOwner": owner,
                 "qmsgId": q_msg,
                 "qmsgCliId": q_cli,
-                "qmsgType": 1,
+                "qmsgType": a.quote_type.unwrap_or(1),
                 "qmsg": a.quote_text.unwrap_or(""),
                 "qmsgTs": q_ts,
+                "qmsgTTL": a.quote_ttl_ms,
                 "ttl": a.ttl,
                 "zsource": 101,
                 "imei": imei,
@@ -394,12 +409,19 @@ impl<T: Transport> ZaloApi<T> {
                 insert(&mut payload, "grid", Value::from(clean_id.clone()));
                 insert(&mut payload, "visibility", Value::from(0));
                 insert(&mut payload, "language", Value::from("vi"));
-                insert(&mut payload, "qmsgAttach", Value::from("{}"));
+                insert(
+                    &mut payload,
+                    "qmsgAttach",
+                    Value::from(a.quote_attach.unwrap_or("{}")),
+                );
                 if let Some(m) = &mention_str {
                     insert(&mut payload, "mentionInfo", m.clone());
                 }
             } else {
                 insert(&mut payload, "toid", Value::from(clean_id.clone()));
+                if let Some(attach) = a.quote_attach {
+                    insert(&mut payload, "qmsgAttach", Value::from(attach));
+                }
             }
             let path = if is_group {
                 "/api/group/quote"
@@ -709,6 +731,7 @@ impl<T: Transport> ZaloApi<T> {
             &params.card_uid,
             params.phone.as_deref(),
             cli_id,
+            params.ttl_ms,
             &imei,
         );
         let resp = self

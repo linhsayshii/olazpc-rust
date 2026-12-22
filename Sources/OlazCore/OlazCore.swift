@@ -2547,9 +2547,10 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func searchGifs(keyword: String) async throws  -> GifSearchRecord
     
     /**
-     * Sends a GIF; the message itself comes back over the socket.
+     * Sends a GIF with the conversation's auto-delete lifetime (0 = off); the message itself comes back over the
+     * socket.
      */
-    func sendGif(convId: String, gif: GifRecord) async throws  -> FeatureActionRecord
+    func sendGif(convId: String, gif: GifRecord, ttlMs: Int64) async throws  -> FeatureActionRecord
     
     /**
      * Changes one privacy setting; the returned settings change only when the server accepted.
@@ -6883,14 +6884,15 @@ open func searchGifs(keyword: String)async throws  -> GifSearchRecord  {
 }
     
     /**
-     * Sends a GIF; the message itself comes back over the socket.
+     * Sends a GIF with the conversation's auto-delete lifetime (0 = off); the message itself comes back over the
+     * socket.
      */
-open func sendGif(convId: String, gif: GifRecord)async throws  -> FeatureActionRecord  {
+open func sendGif(convId: String, gif: GifRecord, ttlMs: Int64)async throws  -> FeatureActionRecord  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_coreengine_send_gif(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterTypeGifRecord_lower(gif)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterTypeGifRecord_lower(gif),FfiConverterInt64.lower(ttlMs)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -21345,18 +21347,36 @@ public struct E2eeQuoteArgRecord: Equatable, Hashable {
     public var cliMsgId: String
     public var senderId: String
     public var senderName: String
+    /**
+     * `qmsg`: empty for anything but a text message or a captioned photo.
+     */
     public var text: String
     public var tsMs: Int64
+    public var msgType: Int64
+    /**
+     * `qmsgAttach`, absent for a text message.
+     */
+    public var attach: String?
+    public var ttlMs: Int64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(msgId: String, cliMsgId: String, senderId: String, senderName: String, text: String, tsMs: Int64) {
+    public init(msgId: String, cliMsgId: String, senderId: String, senderName: String, 
+        /**
+         * `qmsg`: empty for anything but a text message or a captioned photo.
+         */text: String, tsMs: Int64, msgType: Int64, 
+        /**
+         * `qmsgAttach`, absent for a text message.
+         */attach: String?, ttlMs: Int64) {
         self.msgId = msgId
         self.cliMsgId = cliMsgId
         self.senderId = senderId
         self.senderName = senderName
         self.text = text
         self.tsMs = tsMs
+        self.msgType = msgType
+        self.attach = attach
+        self.ttlMs = ttlMs
     }
 
     
@@ -21380,7 +21400,10 @@ public struct FfiConverterTypeE2eeQuoteArgRecord: FfiConverterRustBuffer {
                 senderId: FfiConverterString.read(from: &buf), 
                 senderName: FfiConverterString.read(from: &buf), 
                 text: FfiConverterString.read(from: &buf), 
-                tsMs: FfiConverterInt64.read(from: &buf)
+                tsMs: FfiConverterInt64.read(from: &buf), 
+                msgType: FfiConverterInt64.read(from: &buf), 
+                attach: FfiConverterOptionString.read(from: &buf), 
+                ttlMs: FfiConverterInt64.read(from: &buf)
         )
     }
 
@@ -21391,6 +21414,9 @@ public struct FfiConverterTypeE2eeQuoteArgRecord: FfiConverterRustBuffer {
         FfiConverterString.write(value.senderName, into: &buf)
         FfiConverterString.write(value.text, into: &buf)
         FfiConverterInt64.write(value.tsMs, into: &buf)
+        FfiConverterInt64.write(value.msgType, into: &buf)
+        FfiConverterOptionString.write(value.attach, into: &buf)
+        FfiConverterInt64.write(value.ttlMs, into: &buf)
     }
 }
 
@@ -45515,7 +45541,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_search_gifs() != 47097) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_send_gif() != 50871) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_send_gif() != 62920) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_set_privacy() != 60644) {

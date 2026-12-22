@@ -324,6 +324,9 @@ import os
         let styled = try #require(ZaloEngine.e2eeQuoteFields(ciphers: ["m", "q", "a", "styles", "n", "o"], msgId: 1, cliMsgId: 1, ts: 1))
         #expect(styled["textProperties"] as? String == "styles")
         #expect(fields["qmsgAttach"] == nil)
+        let photo = try #require(ZaloEngine.e2eeQuoteFields(ciphers: ["m", "", "a", "", "n", "o"], msgId: 1, cliMsgId: 1, msgType: 32, ts: 1))
+        #expect(photo["qmsgAttach"] as? String == "a")
+        #expect(photo["qmsgType"] as? Int64 == 32)
         #expect(fields["qmsgCliId"] as? Int64 == 7001)
         #expect(ZaloEngine.e2eeQuoteFields(ciphers: Array(textTargets[0].ciphers.prefix(2)), msgId: 1, cliMsgId: 1, ts: 1) == nil)
 

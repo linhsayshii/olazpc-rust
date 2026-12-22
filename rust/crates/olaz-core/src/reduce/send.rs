@@ -6,11 +6,12 @@ use std::fmt;
 use olaz_api::{LinkCard, SendStickerParams, SendTextParams};
 use olaz_wire::{
     Availability, ChatMessage, DeleteMode, Kind, Mention, MessageMenu, Quote, StarMode, Status,
-    TextStyle, encode_chat_message, is_group_id, text_properties_json, web_link_sanitized,
+    TextStyle, encode_chat_message, is_group_id, quote_body, text_properties_json,
+    web_link_sanitized,
 };
 
 use crate::changes::DirtyKey;
-use crate::conversations::MessagePreviewInput;
+use crate::conversations::{MessagePreviewInput, message_preview_label};
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::input::{Command, E2eeQuoteArg, Input, SeenTarget, StickerSendError};
 use crate::messages::{WindowChange, is_valid_url_str, to_db_stored};
@@ -270,11 +271,7 @@ pub(crate) fn start_send_text(state: &mut CoreState, req: SendTextRequest, out: 
         } else {
             q.sender_name.clone()
         },
-        text: if q.text.is_empty() {
-            "[Tin nhắn]".to_owned()
-        } else {
-            q.text.clone()
-        },
+        text: message_preview_label(q),
         msg_id: q.id.clone(),
         cli_msg_id: q.client_id.clone(),
     });
@@ -288,12 +285,9 @@ pub(crate) fn start_send_text(state: &mut CoreState, req: SendTextRequest, out: 
     };
 
     let effective_styles = if is_e2ee { Vec::new() } else { req.styles };
-    let ttl_ms = if is_e2ee {
-        0
-    } else {
-        req.ttl_ms_override
-            .unwrap_or_else(|| state.send.auto_delete_ttl(&req.conv_id))
-    };
+    let ttl_ms = req
+        .ttl_ms_override
+        .unwrap_or_else(|| state.send.auto_delete_ttl(&req.conv_id));
     let effective_urgency = if is_e2ee { 0 } else { req.urgency };
 
     let is_self = state.session.self_conversation_id.as_deref() == Some(req.conv_id.as_str());
@@ -349,14 +343,18 @@ pub(crate) fn start_send_text(state: &mut CoreState, req: SendTextRequest, out: 
         out,
     );
 
+    let quoted = quote.as_ref().map(|q| (q, quote_body(q)));
     if is_e2ee {
-        let quote_arg = quote.as_ref().map(|q| E2eeQuoteArg {
+        let quote_arg = quoted.map(|(q, body)| E2eeQuoteArg {
             msg_id: q.id.clone(),
             cli_msg_id: q.client_id.clone(),
             sender_id: q.sender_id.clone(),
             sender_name: q.sender_name.clone(),
-            text: q.text.clone(),
+            text: body.text.clone(),
             ts_ms: q.date_ms,
+            msg_type: body.msg_type,
+            attach: body.attach.clone(),
+            ttl_ms: q.ttl_ms,
         });
         out.effects.push(Effect::Host(HostCall::SendE2eeText {
             send_id,
@@ -374,8 +372,11 @@ pub(crate) fn start_send_text(state: &mut CoreState, req: SendTextRequest, out: 
             quote_msg_id: quote.as_ref().map(|q| q.id.clone()),
             quote_cli_msg_id: quote.as_ref().map(|q| q.client_id.clone()),
             quote_owner_id: quote.as_ref().map(|q| q.sender_id.clone()),
-            quote_text: quote.as_ref().map(|q| q.text.clone()),
+            quote_text: quoted.as_ref().map(|(_, body)| body.text.clone()),
             quote_ts_ms: quote.as_ref().map(|q| q.date_ms),
+            quote_type: quoted.as_ref().map(|(_, body)| body.msg_type),
+            quote_ttl_ms: quote.as_ref().map_or(0, |q| q.ttl_ms),
+            quote_attach: quoted.and_then(|(_, body)| body.attach),
             mentions: req.mentions,
             text_properties: text_properties_json(&effective_styles),
             ttl: ttl_ms,
@@ -441,6 +442,7 @@ fn reduce_send_sticker(state: &mut CoreState, req: SendStickerRequest, out: &mut
     };
     let is_self = state.session.self_conversation_id.as_deref() == Some(req.conv_id.as_str());
     let had_window_before = state.messages.windows.contains_key(&req.conv_id);
+    let ttl_ms = state.send.auto_delete_ttl(&req.conv_id);
 
     let optimistic = ChatMessage {
         id: cli_id.clone(),
@@ -478,7 +480,7 @@ fn reduce_send_sticker(state: &mut CoreState, req: SendStickerRequest, out: &mut
         fallback_urls: Vec::new(),
         client_id: cli_id.clone(),
         text_styles: Vec::new(),
-        ttl_ms: 0,
+        ttl_ms,
         urgency: 0,
     };
 
@@ -514,6 +516,7 @@ fn reduce_send_sticker(state: &mut CoreState, req: SendStickerRequest, out: &mut
                 sticker_id,
                 sticker_type: 7,
                 client_id: Some(req.client_id),
+                ttl_ms,
             },
         });
     }
@@ -1276,7 +1279,7 @@ mod tests {
     }
 
     #[test]
-    fn e2ee_send_strips_styles_ttl_urgency_and_emits_host_call() {
+    fn e2ee_send_strips_styles_urgency_keeps_ttl_and_emits_host_call() {
         let mut state = ready_state();
         state.send.e2ee_threads.insert("3000001".to_owned());
         state
@@ -1306,13 +1309,45 @@ mod tests {
         let win = &state.messages.windows["3000001"];
         assert!(win[0].is_e2ee);
         assert!(win[0].text_styles.is_empty());
-        assert_eq!(win[0].ttl_ms, 0);
+        assert_eq!(win[0].ttl_ms, 86_400_000);
         assert_eq!(win[0].urgency, 0);
         assert!(matches!(
             &out.effects[0],
             Effect::Host(HostCall::SendE2eeText { conv_id, client_id, quote: None, .. })
                 if conv_id == "3000001" && client_id == "5000000000010"
         ));
+    }
+
+    #[test]
+    fn a_sticker_goes_out_with_the_auto_delete_lifetime() {
+        let mut state = ready_state();
+        state
+            .send
+            .auto_delete_ttl_ms
+            .insert("3000001".to_owned(), 86_400_000);
+        let mut out = ReduceOutput::default();
+        reduce_send_sticker(
+            &mut state,
+            SendStickerRequest {
+                conv_id: "3000001".to_owned(),
+                sticker: StickerEntry {
+                    cate_id: 1,
+                    sticker_id: 7,
+                    url: String::new(),
+                    animation: None,
+                },
+                client_id: 5_000_000_000_012,
+                now_ms: 1_700_000_100_000,
+                is_e2ee_override: None,
+                op_id: None,
+            },
+            &mut out,
+        );
+        assert_eq!(state.messages.windows["3000001"][0].ttl_ms, 86_400_000);
+        assert!(out.effects.iter().any(|e| matches!(
+            e,
+            Effect::SendStickerApi { params, .. } if params.ttl_ms == 86_400_000
+        )));
     }
 
     #[test]

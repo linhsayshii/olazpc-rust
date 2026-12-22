@@ -389,6 +389,28 @@ impl<T: Transport> SessionClient<T> {
         .await
     }
 
+    /// `post` with `params` as the only field of a multipart form, still percent-encoded as in the
+    /// official `FormData`.
+    pub async fn post_form(&self, req: &ApiRequest) -> Result<Map<String, Value>, NetError> {
+        let (suffix, params) = post_suffix_and_body(req, self.secret_key().as_deref())?;
+        let boundary = new_multipart_boundary();
+        let head = "Content-Disposition: form-data; name=\"params\"";
+        let mut body = format!("--{boundary}\r\n{head}\r\n\r\n").into_bytes();
+        body.extend_from_slice(params.strip_prefix(b"params=").unwrap_or(&params));
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let content_type = format!("multipart/form-data; boundary={boundary}");
+        self.request_with_failover(
+            &req.service,
+            &suffix,
+            Method::Post,
+            Some(body),
+            Some(&content_type),
+            &req.headers,
+            req.decrypt_response,
+        )
+        .await
+    }
+
     /// Swift `postMultipart` (always decrypts the response, sends no extra headers).
     pub async fn post_multipart(
         &self,

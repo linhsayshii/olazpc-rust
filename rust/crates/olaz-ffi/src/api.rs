@@ -419,6 +419,7 @@ impl CoreApi {
                 text_properties: args.text_properties.as_deref(),
                 ttl: args.ttl,
                 urgency: args.urgency,
+                ..Default::default()
             })
             .await
         })
@@ -444,6 +445,7 @@ impl CoreApi {
                 card_uid,
                 phone,
                 client_id: None,
+                ttl_ms: 0,
             })
             .await
         })

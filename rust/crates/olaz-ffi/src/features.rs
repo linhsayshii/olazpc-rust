@@ -342,15 +342,22 @@ impl CoreEngine {
         .await
     }
 
-    /// Sends a GIF; the message itself comes back over the socket.
+    /// Sends a GIF with the conversation's auto-delete lifetime (0 = off); the message itself comes back over the
+    /// socket.
     pub async fn send_gif(
         &self,
         conv_id: String,
         gif: GifRecord,
+        ttl_ms: i64,
     ) -> Result<FeatureActionRecord, CoreError> {
         let api = self.shared_api_client();
         let gif: GifRow = gif.into();
-        run(async move { features::send_gif(&api, &conv_id, &gif).await.into() }).await
+        run(async move {
+            features::send_gif(&api, &conv_id, &gif, ttl_ms)
+                .await
+                .into()
+        })
+        .await
     }
 
     /// Loads the account privacy settings; `current` is what Swift shows (kept on failure).

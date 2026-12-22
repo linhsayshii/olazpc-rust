@@ -3090,7 +3090,7 @@ extension ZaloEngine {
                     }
                 }
                 let hasValidQuote = (quote != nil && qMsgInt != nil && qMsgInt != 0 && !ownerGlobalId.isEmpty)
-                let quotePlain = hasValidQuote ? (quote!.text.isEmpty ? "[Tin nhắn]" : quote!.text) : nil
+                let quotePlain = hasValidQuote ? (quote!.text.isEmpty && quote!.msgType == 1 ? "[Tin nhắn]" : quote!.text) : nil
                 let ownerName = quote.map {
                     let senderClean = ZaloWireParser.stripUserPrefix($0.senderId)
                     let isMineQuote = !myUid.isEmpty && (senderClean == myUid || $0.senderId == myUid)
@@ -3104,7 +3104,7 @@ extension ZaloEngine {
                         myUid: myUid,
                         text: text,
                         quoteText: quotePlain,
-                        quoteExtras: hasValidQuote ? ["{}", "", ownerName, ownerGlobalId] : [],
+                        quoteExtras: hasValidQuote ? [quote?.attach ?? "{}", "", ownerName, ownerGlobalId] : [],
                         store: sqliteStore
                     )
                 }
@@ -3126,7 +3126,9 @@ extension ZaloEngine {
                             ciphers: dev.ciphers,
                             msgId: qMsgInt,
                             cliMsgId: Int64(quote.cliMsgId) ?? qMsgInt,
-                            ts: quote.tsMs
+                            msgType: quote.msgType,
+                            ts: quote.tsMs,
+                            ttl: quote.ttlMs
                         ) else { return nil }
                         extra.merge(fields) { _, new in new }
                     }
@@ -3137,6 +3139,7 @@ extension ZaloEngine {
                         imei: imei,
                         registrationId: dev.registrationId,
                         senderIid: senderIid,
+                        ttl: Int(autoDeleteTTL(id)),
                         extraFields: extra
                     )
                 }
@@ -3225,6 +3228,7 @@ extension ZaloEngine {
                         imei: imei,
                         registrationId: dev.registrationId,
                         senderIid: senderIid,
+                        ttl: Int(autoDeleteTTL(convId)),
                         extraFields: extra
                     )
                 }
@@ -3336,6 +3340,7 @@ extension ZaloEngine {
                         imei: imei,
                         registrationId: dev.registrationId,
                         senderIid: senderIid,
+                        ttl: Int(autoDeleteTTL(convId)),
                         version: 1,
                         compatVersion: 0,
                         extraFields: ["msgInfo": msgInfoJSON]

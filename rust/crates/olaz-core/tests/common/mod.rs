@@ -3937,6 +3937,7 @@ impl Host for RecordingHost {
                 sticker_id: i64::from(sticker_id),
                 sticker_type: 7,
                 client_id: None,
+                ttl_ms: 0,
             })
             .await
         else {

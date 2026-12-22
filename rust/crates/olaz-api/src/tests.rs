@@ -1151,6 +1151,9 @@ async fn send_text_quote_one_to_one_and_group_payloads() {
         quote_owner_id: Some("300"),
         quote_text: Some("orig"),
         quote_ts_ms: Some(1_700_000_000_000),
+        quote_type: Some(32),
+        quote_attach: Some(r#"{"thumb":"t"}"#),
+        quote_ttl_ms: 60_000,
         ..SendTextArgs::default()
     })
     .await
@@ -1160,7 +1163,8 @@ async fn send_text_quote_one_to_one_and_group_payloads() {
     assert_eq!(
         params_of(&req),
         json!({"message": "reply", "clientId": 10, "qmsgOwner": "300", "qmsgId": 9001,
-               "qmsgCliId": 7001, "qmsgType": 1, "qmsg": "orig", "qmsgTs": 1_700_000_000_000_i64,
+               "qmsgCliId": 7001, "qmsgType": 32, "qmsg": "orig", "qmsgTs": 1_700_000_000_000_i64,
+               "qmsgTTL": 60_000, "qmsgAttach": "{\"thumb\":\"t\"}",
                "ttl": 0, "zsource": 101, "imei": "imei-1", "toid": "200"})
     );
 
@@ -1867,6 +1871,9 @@ async fn send_text_quote_carries_text_properties_ttl_urgency_and_preserves_on_fa
         quote_owner_id: Some("3000503".to_owned()),
         quote_text: Some(String::new()),
         quote_ts_ms: Some(1_700_000_003_000),
+        quote_type: Some(1),
+        quote_attach: None,
+        quote_ttl_ms: 0,
         mentions: mentions.clone(),
         text_properties: Some(tp.clone()),
         ttl: 3_600_000,
@@ -1964,6 +1971,7 @@ async fn send_contact_card_direct_group_phone_and_fallback() {
             card_uid: " 90001 ".to_owned(),
             phone: Some("+84901234567".to_owned()),
             client_id: Some(7_000_001),
+            ttl_ms: 86_400_000,
         })
         .await
         .unwrap();
@@ -1975,7 +1983,7 @@ async fn send_contact_card_direct_group_phone_and_fallback() {
     assert_eq!(p["toId"], "30001");
     assert_eq!(p["contactId"], "90001");
     assert_eq!(p["clientId"], 7_000_001i64);
-    assert_eq!(p["ttl"], 0);
+    assert_eq!(p["ttl"], 86_400_000);
     assert_eq!(p["phone"], "+84901234567");
     assert!(p.get("grid").is_none());
     assert!(p.get("visibility").is_none());
@@ -1988,6 +1996,7 @@ async fn send_contact_card_direct_group_phone_and_fallback() {
             card_uid: "90002".to_owned(),
             phone: Some(String::new()),
             client_id: Some(7_000_002),
+            ttl_ms: 0,
         })
         .await
         .unwrap();
@@ -2011,6 +2020,7 @@ async fn send_contact_card_direct_group_phone_and_fallback() {
             card_uid: "secret-uid".to_owned(),
             phone: Some("+84999999999".to_owned()),
             client_id: Some(12345),
+            ttl_ms: 0,
         }
     );
     assert!(!dbg.contains("secret-conv"));
@@ -2302,19 +2312,9 @@ async fn quick_messages_parse_payload_and_wire() {
     assert_eq!(params_of(&req), json!({"itemIds": [0]}));
 }
 
-/// Port of Swift `ReportPrivacyTests.reportPayload` + the `reportabuse` POST.
+/// A group goes to `reportabuse`, a person to `abuse-v2` with `params` in a multipart form.
 #[tokio::test]
 async fn report_payload_and_wire() {
-    let person = report_payload("200", 3, " ", "i");
-    assert_eq!(
-        person,
-        json!({"uidTo": "200", "type": 2, "reason": 3, "content": "", "imei": "i"})
-    );
-    let group = report_payload("g777", 0, "spam", "i");
-    assert_eq!(group["uidTo"], "777");
-    assert_eq!(group["type"], 14);
-    assert_eq!(group["reason"], 0);
-
     let api = api_ok();
     api.report_abuse("g777", 1, " x ").await.unwrap();
     let req = last(&api);
@@ -2324,6 +2324,20 @@ async fn report_payload_and_wire() {
     assert_eq!(
         params_of(&req),
         json!({"uidTo": "777", "type": 14, "reason": 1, "content": "x", "imei": "imei-1"})
+    );
+
+    api.report_abuse("200", 3, " ").await.unwrap();
+    let mut req = last(&api);
+    assert_service(&api, &req, "profile");
+    assert_eq!(req.path(), "/api/report/abuse-v2");
+    let form = String::from_utf8(req.body.take().unwrap()).unwrap();
+    let (head, value) = form.split_once("\r\n\r\n").unwrap();
+    assert!(head.ends_with("Content-Disposition: form-data; name=\"params\""));
+    let value = value.split("\r\n").next().unwrap();
+    req.body = Some(format!("params={value}").into_bytes());
+    assert_eq!(
+        params_of(&req),
+        json!({"idTo": "200", "objId": "person.profile", "reason": "3", "content": ""})
     );
 }
 
@@ -2410,7 +2424,7 @@ async fn gif_parse_and_wire() {
     );
 
     let gif = rows[0].clone();
-    api.send_gif("g500", &gif, 77).await.unwrap();
+    api.send_gif("g500", &gif, 77, 3_600_000).await.unwrap();
     let req = last(&api);
     assert_eq!(req.method, olaz_net::Method::Post);
     assert!(req.query_value("params").is_some());
@@ -2419,10 +2433,10 @@ async fn gif_parse_and_wire() {
     assert_eq!(
         params_of(&req),
         json!({"thumb": "https://g/p.gif", "width": 480, "height": 270, "msg": "", "type": 0,
-               "href": "https://g/o.gif", "contentId": "abc", "clientId": "77", "imei": "imei-1", "ttl": 0,
+               "href": "https://g/o.gif", "contentId": "abc", "clientId": "77", "imei": "imei-1", "ttl": 3_600_000,
                "grid": "500", "visibility": 0})
     );
-    api.send_gif(" 300 ", &gif, 78).await.unwrap();
+    api.send_gif(" 300 ", &gif, 78, 0).await.unwrap();
     let req = last(&api);
     assert_eq!(req.path(), "/api/message/gif");
     assert_eq!(params_of(&req)["toid"], "300");
