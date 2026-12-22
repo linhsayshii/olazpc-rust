@@ -6,7 +6,7 @@ use std::fmt;
 
 use olaz_api::{
     AutoDeleteFetchOutcome, BlockedUserEntry, GroupLink, GroupPendingMember,
-    HiddenConversationsSnapshot, PollState, SendMessageResult,
+    HiddenConversationsSnapshot, LinkCard, PollState, SendMessageResult,
 };
 use olaz_net::{
     LoginAccount, NetError, QrScanResult, QrTicket, ServerSettingsSource, SessionStatus,
@@ -345,7 +345,8 @@ pub enum Command {
         enabled: bool,
     },
     // U5-send
-    /// Sends a text message (plain API or E2EE host boundary) with optimistic row insertion.
+    /// Sends a text message (plain API or E2EE host boundary) with optimistic row insertion; with `link` it goes out
+    /// as a link message (the card above the message box) and the text may be empty.
     SendText {
         conv_id: String,
         text: String,
@@ -357,6 +358,7 @@ pub enum Command {
         now_ms: i64,
         is_e2ee: Option<bool>,
         ttl_ms: Option<i64>,
+        link: Option<LinkCard>,
     },
     /// Marks a conversation read using the core-owned message window for `seen_target`.
     MarkRead {
@@ -704,6 +706,10 @@ pub enum Command {
     ResetFriendSearch,
     HandleContactsState {
         state_json: String,
+    },
+    /// "Xóa bạn".
+    RemoveFriend {
+        uid: String,
     },
     LoadBlockedUsers,
     SetBlocked {
@@ -1196,6 +1202,7 @@ impl fmt::Debug for Command {
                 now_ms,
                 is_e2ee,
                 ttl_ms,
+                link,
                 ..
             } => f
                 .debug_struct("SendText")
@@ -1206,6 +1213,7 @@ impl fmt::Debug for Command {
                 .field("now_ms", now_ms)
                 .field("is_e2ee_override", is_e2ee)
                 .field("ttl_ms_override", ttl_ms)
+                .field("has_link", &link.is_some())
                 .finish(),
             Self::MarkRead { .. } => f.write_str("MarkRead"),
             Self::SetE2eeThreads(threads) => f
@@ -1501,6 +1509,7 @@ impl fmt::Debug for Command {
                 .debug_struct("HandleContactsState")
                 .field("bytes", &state_json.len())
                 .finish(),
+            Self::RemoveFriend { .. } => f.write_str("RemoveFriend"),
             Self::LoadBlockedUsers => f.write_str("LoadBlockedUsers"),
             Self::SetBlocked { blocked, .. } => f
                 .debug_struct("SetBlocked")
@@ -2393,6 +2402,11 @@ pub enum Input {
     FriendFoundByPhone {
         search_gen: u64,
         result: Result<Map<String, Value>, SessionFailure>,
+        op_id: Option<u64>,
+    },
+    FriendRemoved {
+        uid: String,
+        ok: bool,
         op_id: Option<u64>,
     },
     BlockedUsersLoaded {
@@ -3401,6 +3415,11 @@ impl fmt::Debug for Input {
                 .debug_struct("FriendFoundByPhone")
                 .field("search_gen", search_gen)
                 .field("ok", &result.is_ok())
+                .field("op_id", op_id)
+                .finish(),
+            Self::FriendRemoved { ok, op_id, .. } => f
+                .debug_struct("FriendRemoved")
+                .field("ok", ok)
                 .field("op_id", op_id)
                 .finish(),
             Self::BlockedUsersLoaded { users, op_id } => f

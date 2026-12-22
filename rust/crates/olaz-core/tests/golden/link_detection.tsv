@@ -1,0 +1,70 @@
+"xem https://x.y nhé"	"https://x.y"	"https://x.y"	0
+"vào zalo.me/abc"	null	"zalo.me/abc"	0
+"1.vn"	null	"1.vn"	0
+"user@gmail.com vcb"	null	null	0
+"vietcombank.com.vn ok"	"vietcombank.com.vn"	"vietcombank.com.vn"	0
+"ftp://a.b "	"ftp://a.b"	"ftp://a.b"	0
+"tên.vn 012"	"n.vn"	"n.vn"	0
+"Cty ABC.JP 0"	"ABC.JP"	"ABC.JP"	0
+"www.x"	null	"www.x"	0
+"www.x y"	"www.x"	"www.x"	0
+"https://"	null	null	0
+"shop.store x"	null	null	0
+"a..vn"	null	null	0
+"a.vn."	null	null	0
+"xem a.vn, b"	null	"a.vn"	0
+"https://a.vn/x). c"	null	"https://a.vn/x)"	0
+"(https://a.vn/x) c"	null	"https://a.vn/x"	0
+"(xem https://a.vn/x_(y)) c"	null	"https://a.vn/x_(y"	0
+"[a.vn] b"	null	"a.vn"	0
+"https://a.vn https://b.vn"	"https://a.vn"	"https://a.vn"	1
+"https://a.vn https://a.vn"	"https://a.vn"	"https://a.vn"	1
+"a.vn b.com"	"a.vn"	"a.vn"	1
+"https://a.vn\ntiếp"	"https://a.vn"	"https://a.vn"	0
+"\"https://a.vn/x\" y"	null	"https://a.vn/x"	0
+"HTTPS://A.VN/Q z"	"HTTPS://A.VN/Q"	"HTTPS://A.VN/Q"	0
+"xhttps://a.vn z"	"https://a.vn"	"https://a.vn"	0
+"foo://a.vn z"	"a.vn"	"a.vn"	0
+"foo://bar z"	null	null	0
+"zalo://x z"	"zalo://x"	"zalo://x"	0
+"mailto:a@b.vn z"	null	null	0
+"https://user@host.vn/x z"	null	null	0
+"https://a.vn?q=1&b=2, z"	null	"https://a.vn?q=1&b=2"	0
+"chuyển 5.000.000 vcb"	null	null	0
+"https://a.vn/đường-dẫn z"	"https://a.vn/đường-dẫn"	"https://a.vn/đường-dẫn"	0
+"a.vn/x?y=1 z"	"a.vn/x?y=1"	"a.vn/x?y=1"	0
+"tôi@a.vn z"	null	null	0
+"@a.vn z"	null	null	0
+"https://a.vn..."	null	"https://a.vn"	0
+"https://a.vn.. z"	null	"https://a.vn"	0
+"😀 https://a.vn/😀 z"	"https://a.vn/😀"	"https://a.vn/😀"	0
+"😀a.vn z"	"a.vn"	"a.vn"	0
+"x.com:8080/a z"	"x.com:8080/a"	"x.com:8080/a"	0
+"https:// a.vn z"	"a.vn"	"a.vn"	0
+"www. a"	null	null	0
+"https://www.a.vn z"	"https://www.a.vn"	"https://www.a.vn"	0
+"http://1.2.3.4/x z"	"http://1.2.3.4/x"	"http://1.2.3.4/x"	0
+"bit.ly/x z"	null	null	0
+"youtu.be/abc z"	null	null	0
+"https://youtu.be/abc"	null	"https://youtu.be/abc"	0
+"a.vn;b z"	"a.vn;b"	"a.vn;b"	0
+"a-b_c.vn z"	"a-b_c.vn"	"a-b_c.vn"	0
+"-a.vn z"	"-a.vn"	"-a.vn"	0
+".vn z"	null	null	0
+"x/a.vn z"	"a.vn"	"a.vn"	0
+"https://a.vn'x z"	"https://a.vn'x"	"https://a.vn'x"	0
+"<https://a.vn> z"	null	"https://a.vn"	0
+"{https://a.vn} z"	null	"https://a.vn"	0
+"https://a.vn] z"	"https://a.vn]"	"https://a.vn]"	0
+"a.vn] z"	"a.vn]"	"a.vn]"	0
+"https"	null	null	0
+"abc"	null	null	0
+""	null	null	0
+"xem:https://a.vn z"	"https://a.vn"	"https://a.vn"	0
+"Tp.HCM nhé"	null	null	0
+"v1.2.in ấn"	"v1.2.in"	"v1.2.in"	0
+"a.vn\tb"	null	"a.vn"	0
+"a.vn\r\nb"	null	"a.vn"	0
+"https://a.vn\"b c"	null	"https://a.vn"	0
+"https://a.vn, https://b.vn"	null	"https://a.vn"	1
+"a@b.com https://c.vn z"	"https://c.vn"	"https://c.vn"	0

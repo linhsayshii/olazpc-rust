@@ -238,6 +238,7 @@ impl Host for SendScenarioHost {
         text: String,
         client_id: String,
         quote: Option<E2eeQuoteArg>,
+        _link: Option<olaz_api::LinkCard>,
     ) -> Result<SendMessageResult, String> {
         self.e2ee_calls
             .lock()
@@ -430,6 +431,7 @@ async fn s01_optimistic_row_visible_before_http_reply_and_swaps_on_ack() {
                 now_ms: 1_700_000_010_000,
                 is_e2ee: None,
                 ttl_ms: None,
+                link: None,
             })
             .await
     });
@@ -545,6 +547,7 @@ async fn s02_echo_first_reconciliation_drops_optimistic_and_keeps_echo() {
                 now_ms: 1_700_000_080_000,
                 is_e2ee: None,
                 ttl_ms: None,
+                link: None,
             })
             .await
     });
@@ -645,6 +648,7 @@ async fn s03_same_id_dedupe_and_send_failure_rollback() {
             now_ms: 1_700_000_090_500,
             is_e2ee: None,
             ttl_ms: None,
+            link: None,
         })
         .await;
     assert!(ok);
@@ -667,6 +671,7 @@ async fn s03_same_id_dedupe_and_send_failure_rollback() {
             now_ms: 1_700_000_091_000,
             is_e2ee: None,
             ttl_ms: None,
+            link: None,
         })
         .await;
     assert!(!fail_ok);
@@ -750,6 +755,7 @@ async fn s04_e2ee_host_boundary_quote_stripping_and_failure_removal() {
             now_ms: 1_700_000_100_000,
             is_e2ee: None,
             ttl_ms: None,
+            link: None,
         })
         .await;
     assert!(ok);
@@ -781,6 +787,7 @@ async fn s04_e2ee_host_boundary_quote_stripping_and_failure_removal() {
             now_ms: 1_700_000_101_000,
             is_e2ee: None,
             ttl_ms: None,
+            link: None,
         })
         .await;
     assert!(!fail);
@@ -1021,6 +1028,7 @@ async fn s06_typing_incoming_expiry_outgoing_throttle_send_reset_and_guards() {
             now_ms: 1_700_000_206_000,
             is_e2ee: None,
             ttl_ms: None,
+            link: None,
         })
         .await;
     assert!(sent);

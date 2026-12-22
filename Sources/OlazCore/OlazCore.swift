@@ -2024,6 +2024,11 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func reminderWatch(convId: String, msgId: String, signature: String) async throws  -> ReminderSnapshotRecord?
     
     /**
+     * "Xóa bạn": the person becomes a stranger and the shell shows the official toast.
+     */
+    func removeFriend(uid: String) async throws  -> UInt64
+    
+    /**
      * Removes a conversation locally (e.g. after leaving a group) and persists the removal.
      */
     func removeLocalConversation(id: String) async throws  -> UInt64
@@ -2206,7 +2211,7 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * Sends a text message (plain API or E2EE host boundary) with core-owned optimistic row,
      * echo/ack reconciliation, persistence, and conversation preview update.
      */
-    func sendText(convId: String, text: String, quoteId: String?, mentions: [MessageMention], styles: [TextStyleRecord], urgency: Int64, clientId: Int64, nowMs: Int64, isE2ee: Bool?, ttlMs: Int64?) async throws  -> SendTextOutcomeRecord
+    func sendText(convId: String, text: String, quoteId: String?, mentions: [MessageMention], styles: [TextStyleRecord], urgency: Int64, clientId: Int64, nowMs: Int64, isE2ee: Bool?, ttlMs: Int64?, link: LinkCardRecord?) async throws  -> SendTextOutcomeRecord
     
     /**
      * Updates a conversation's auto-delete TTL on Zalo, inserts the system notice, and persists.
@@ -2560,6 +2565,11 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * "Cập nhật ảnh đại diện": a square JPEG of `side` pixels.
      */
     func uploadMyAvatar(jpeg: Data, side: UInt32) async throws  -> ProfileChangeRecord
+    
+    /**
+     * Reads the card of `link` from Zalo's server.
+     */
+    func loadLinkCard(link: String) async throws  -> LinkCardLoadRecord
     
     /**
      * Loads "Gợi ý kết bạn" with the groups shared with each person; `my_name` fills the greeting.
@@ -4924,6 +4934,25 @@ open func reminderWatch(convId: String, msgId: String, signature: String)async t
 }
     
     /**
+     * "Xóa bạn": the person becomes a stranger and the shell shows the official toast.
+     */
+open func removeFriend(uid: String)async throws  -> UInt64  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_remove_friend(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(uid)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_u64,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_u64,
+            freeFunc: ffi_olaz_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterUInt64.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Removes a conversation locally (e.g. after leaving a group) and persists the removal.
      */
 open func removeLocalConversation(id: String)async throws  -> UInt64  {
@@ -5586,12 +5615,12 @@ open func sendSticker(convId: String, sticker: StickerEntryRecord, source: Stick
      * Sends a text message (plain API or E2EE host boundary) with core-owned optimistic row,
      * echo/ack reconciliation, persistence, and conversation preview update.
      */
-open func sendText(convId: String, text: String, quoteId: String?, mentions: [MessageMention], styles: [TextStyleRecord], urgency: Int64, clientId: Int64, nowMs: Int64, isE2ee: Bool?, ttlMs: Int64?)async throws  -> SendTextOutcomeRecord  {
+open func sendText(convId: String, text: String, quoteId: String?, mentions: [MessageMention], styles: [TextStyleRecord], urgency: Int64, clientId: Int64, nowMs: Int64, isE2ee: Bool?, ttlMs: Int64?, link: LinkCardRecord?)async throws  -> SendTextOutcomeRecord  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_coreengine_send_text(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterString.lower(text),FfiConverterOptionString.lower(quoteId),FfiConverterSequenceTypeMessageMention.lower(mentions),FfiConverterSequenceTypeTextStyleRecord.lower(styles),FfiConverterInt64.lower(urgency),FfiConverterInt64.lower(clientId),FfiConverterInt64.lower(nowMs),FfiConverterOptionBool.lower(isE2ee),FfiConverterOptionInt64.lower(ttlMs)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterString.lower(text),FfiConverterOptionString.lower(quoteId),FfiConverterSequenceTypeMessageMention.lower(mentions),FfiConverterSequenceTypeTextStyleRecord.lower(styles),FfiConverterInt64.lower(urgency),FfiConverterInt64.lower(clientId),FfiConverterInt64.lower(nowMs),FfiConverterOptionBool.lower(isE2ee),FfiConverterOptionInt64.lower(ttlMs),FfiConverterOptionTypeLinkCardRecord.lower(link)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -6930,6 +6959,25 @@ open func uploadMyAvatar(jpeg: Data, side: UInt32)async throws  -> ProfileChange
 }
     
     /**
+     * Reads the card of `link` from Zalo's server.
+     */
+open func loadLinkCard(link: String)async throws  -> LinkCardLoadRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_load_link_card(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(link)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeLinkCardLoadRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Loads "Gợi ý kết bạn" with the groups shared with each person; `my_name` fills the greeting.
      */
 open func loadFriendSuggestions(myName: String)async throws  -> FriendSuggestionsRecord  {
@@ -7156,7 +7204,7 @@ public protocol CoreHost: AnyObject, Sendable {
     
     func mute(convId: String, set: Bool, start: Int64, startExplicit: Bool, duration: Int64) async 
     
-    func sendE2eeText(convId: String, text: String, clientId: String, quote: E2eeQuoteArgRecord?) async  -> E2eeSendOutcomeRecord
+    func sendE2eeText(convId: String, text: String, clientId: String, quote: E2eeQuoteArgRecord?, link: E2eeLinkRecord?) async  -> E2eeSendOutcomeRecord
     
     func showCard(convId: String?, text: String) async 
     
@@ -8035,12 +8083,12 @@ open func mute(convId: String, set: Bool, start: Int64, startExplicit: Bool, dur
         )
 }
     
-open func sendE2eeText(convId: String, text: String, clientId: String, quote: E2eeQuoteArgRecord?)async  -> E2eeSendOutcomeRecord  {
+open func sendE2eeText(convId: String, text: String, clientId: String, quote: E2eeQuoteArgRecord?, link: E2eeLinkRecord?)async  -> E2eeSendOutcomeRecord  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_corehost_send_e2ee_text(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterString.lower(text),FfiConverterString.lower(clientId),FfiConverterOptionTypeE2eeQuoteArgRecord.lower(quote)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterString.lower(text),FfiConverterString.lower(clientId),FfiConverterOptionTypeE2eeQuoteArgRecord.lower(quote),FfiConverterOptionTypeE2eeLinkRecord.lower(link)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -10513,6 +10561,7 @@ fileprivate struct UniffiCallbackInterfaceCoreHost {
             text: RustBuffer,
             clientId: RustBuffer,
             quote: RustBuffer,
+            link: RustBuffer,
             uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
@@ -10526,7 +10575,8 @@ fileprivate struct UniffiCallbackInterfaceCoreHost {
                      convId: try FfiConverterString.lift(convId),
                      text: try FfiConverterString.lift(text),
                      clientId: try FfiConverterString.lift(clientId),
-                     quote: try FfiConverterOptionTypeE2eeQuoteArgRecord.lift(quote)
+                     quote: try FfiConverterOptionTypeE2eeQuoteArgRecord.lift(quote),
+                     link: try FfiConverterOptionTypeE2eeLinkRecord.lift(link)
                 )
             }
 
@@ -21096,6 +21146,95 @@ public func FfiConverterTypeDownloadedFilePathEntryRecord_lower(_ value: Downloa
 
 
 /**
+ * The link fields of an end-to-end encrypted link message, ready for Swift to encrypt.
+ */
+public struct E2eeLinkRecord: Equatable, Hashable {
+    public var href: String
+    public var src: String
+    public var title: String
+    public var desc: String
+    public var thumb: String
+    /**
+     * Official `type`, sent in the clear.
+     */
+    public var mediaType: Int64
+    /**
+     * Official `prmE2EE`.
+     */
+    public var params: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(href: String, src: String, title: String, desc: String, thumb: String, 
+        /**
+         * Official `type`, sent in the clear.
+         */mediaType: Int64, 
+        /**
+         * Official `prmE2EE`.
+         */params: String) {
+        self.href = href
+        self.src = src
+        self.title = title
+        self.desc = desc
+        self.thumb = thumb
+        self.mediaType = mediaType
+        self.params = params
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension E2eeLinkRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeE2eeLinkRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> E2eeLinkRecord {
+        return
+            try E2eeLinkRecord(
+                href: FfiConverterString.read(from: &buf), 
+                src: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                desc: FfiConverterString.read(from: &buf), 
+                thumb: FfiConverterString.read(from: &buf), 
+                mediaType: FfiConverterInt64.read(from: &buf), 
+                params: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: E2eeLinkRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.href, into: &buf)
+        FfiConverterString.write(value.src, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.desc, into: &buf)
+        FfiConverterString.write(value.thumb, into: &buf)
+        FfiConverterInt64.write(value.mediaType, into: &buf)
+        FfiConverterString.write(value.params, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeE2eeLinkRecord_lift(_ buf: RustBuffer) throws -> E2eeLinkRecord {
+    return try FfiConverterTypeE2eeLinkRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeE2eeLinkRecord_lower(_ value: E2eeLinkRecord) -> RustBuffer {
+    return FfiConverterTypeE2eeLinkRecord.lower(value)
+}
+
+
+/**
  * Inputs of [`e2ee_list_param_entry`] (Swift `ZaloSessionClient.buildE2EEListParamEntry`).
  */
 public struct E2eeListParamRecord: Equatable, Hashable {
@@ -24298,6 +24437,142 @@ public func FfiConverterTypeLegacyCookieRecord_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypeLegacyCookieRecord_lower(_ value: LegacyCookieRecord) -> RustBuffer {
     return FfiConverterTypeLegacyCookieRecord.lower(value)
+}
+
+
+/**
+ * A loaded card; `card` is `None` when the page has no preview or could not be read.
+ */
+public struct LinkCardLoadRecord: Equatable, Hashable {
+    public var card: LinkCardRecord?
+    public var log: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(card: LinkCardRecord?, log: String?) {
+        self.card = card
+        self.log = log
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LinkCardLoadRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkCardLoadRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkCardLoadRecord {
+        return
+            try LinkCardLoadRecord(
+                card: FfiConverterOptionTypeLinkCardRecord.read(from: &buf), 
+                log: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LinkCardLoadRecord, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeLinkCardRecord.write(value.card, into: &buf)
+        FfiConverterOptionString.write(value.log, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkCardLoadRecord_lift(_ buf: RustBuffer) throws -> LinkCardLoadRecord {
+    return try FfiConverterTypeLinkCardLoadRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkCardLoadRecord_lower(_ value: LinkCardLoadRecord) -> RustBuffer {
+    return FfiConverterTypeLinkCardLoadRecord.lower(value)
+}
+
+
+/**
+ * What the server knows about a link.
+ */
+public struct LinkCardRecord: Equatable, Hashable {
+    public var href: String
+    public var src: String
+    public var title: String
+    public var desc: String
+    public var thumb: String
+    /**
+     * The server's `media` JSON, sent back as is.
+     */
+    public var media: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(href: String, src: String, title: String, desc: String, thumb: String, 
+        /**
+         * The server's `media` JSON, sent back as is.
+         */media: String) {
+        self.href = href
+        self.src = src
+        self.title = title
+        self.desc = desc
+        self.thumb = thumb
+        self.media = media
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LinkCardRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkCardRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkCardRecord {
+        return
+            try LinkCardRecord(
+                href: FfiConverterString.read(from: &buf), 
+                src: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                desc: FfiConverterString.read(from: &buf), 
+                thumb: FfiConverterString.read(from: &buf), 
+                media: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LinkCardRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.href, into: &buf)
+        FfiConverterString.write(value.src, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.desc, into: &buf)
+        FfiConverterString.write(value.thumb, into: &buf)
+        FfiConverterString.write(value.media, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkCardRecord_lift(_ buf: RustBuffer) throws -> LinkCardRecord {
+    return try FfiConverterTypeLinkCardRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkCardRecord_lower(_ value: LinkCardRecord) -> RustBuffer {
+    return FfiConverterTypeLinkCardRecord.lower(value)
 }
 
 
@@ -35803,6 +36078,98 @@ public func FfiConverterTypeKindRecord_lower(_ value: KindRecord) -> RustBuffer 
 
 
 /**
+ * What the card does after the draft changed.
+ */
+
+public enum LinkCheckRecord: Equatable, Hashable {
+    
+    case keep
+    case close
+    /**
+     * Close it and forget the last link: it may get a card again.
+     */
+    case closeAndForget
+    /**
+     * Load the card of `link`, which becomes the last link.
+     */
+    case load(link: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LinkCheckRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkCheckRecord: FfiConverterRustBuffer {
+    typealias SwiftType = LinkCheckRecord
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkCheckRecord {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .keep
+        
+        case 2: return .close
+        
+        case 3: return .closeAndForget
+        
+        case 4: return .load(link: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LinkCheckRecord, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .keep:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .close:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .closeAndForget:
+            writeInt(&buf, Int32(3))
+        
+        
+        case let .load(link):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(link, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkCheckRecord_lift(_ buf: RustBuffer) throws -> LinkCheckRecord {
+    return try FfiConverterTypeLinkCheckRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkCheckRecord_lower(_ value: LinkCheckRecord) -> RustBuffer {
+    return FfiConverterTypeLinkCheckRecord.lower(value)
+}
+
+
+
+/**
  * Sub-state of `PhaseRecord::Login`.
  */
 
@@ -38919,6 +39286,30 @@ fileprivate struct FfiConverterOptionTypeDeleteUndoUpdateRecord: FfiConverterRus
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeE2eeLinkRecord: FfiConverterRustBuffer {
+    typealias SwiftType = E2eeLinkRecord?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeE2eeLinkRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeE2eeLinkRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeE2eeQuoteArgRecord: FfiConverterRustBuffer {
     typealias SwiftType = E2eeQuoteArgRecord?
 
@@ -39151,6 +39542,30 @@ fileprivate struct FfiConverterOptionTypeLegacyCookieRecord: FfiConverterRustBuf
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLegacyCookieRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeLinkCardRecord: FfiConverterRustBuffer {
+    typealias SwiftType = LinkCardRecord?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLinkCardRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLinkCardRecord.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -43214,6 +43629,22 @@ public func clientIdentity() -> ClientIdentityRecord  {
 })
 }
 /**
+ * Official rules for when a draft gets a link card: `shown` is the link of the card on screen, `last` the last link
+ * looked up in this draft.
+ */
+public func checkDraftLink(text: String, shown: String?, last: String?, quoting: Bool, pasted: Bool) -> LinkCheckRecord  {
+    return try!  FfiConverterTypeLinkCheckRecord_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_check_draft_link(
+        FfiConverterString.lower(text),
+        FfiConverterOptionString.lower(shown),
+        FfiConverterOptionString.lower(last),
+        FfiConverterBool.lower(quoting),
+        FfiConverterBool.lower(pasted),uniffiCallStatus
+    )
+})
+}
+/**
  * Measures the folder at `path`; `None` when it (or a folder in it) cannot be listed.
  */
 public func folderInfo(path: String) -> FolderInfoRecord?  {
@@ -43953,6 +44384,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_client_identity() != 2944) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_func_check_draft_link() != 13327) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_func_folder_info() != 46047) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -44682,6 +45116,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_reminder_watch() != 17529) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_remove_friend() != 31402) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_remove_local_conversation() != 52682) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -44829,7 +45266,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_send_sticker() != 11075) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_send_text() != 59517) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_send_text() != 49854) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_set_auto_delete() != 30295) {
@@ -45090,6 +45527,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_upload_my_avatar() != 50046) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_load_link_card() != 43653) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_load_friend_suggestions() != 48345) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -45231,7 +45671,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_corehost_mute() != 61694) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_send_e2ee_text() != 23388) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_send_e2ee_text() != 50866) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corehost_show_card() != 43335) {
