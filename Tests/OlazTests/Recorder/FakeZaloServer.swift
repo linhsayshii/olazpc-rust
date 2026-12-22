@@ -633,7 +633,10 @@ final class FakeZaloServer: @unchecked Sendable {
         if matched == nil {
             reqDict["unscripted"] = .bool(true)
         }
-        recordRequest(.object(reqDict), unscripted: matched == nil)
+        // The background `getServerInfo` refresh is not part of the recorded cases; one that matters is scripted.
+        if matched != nil || path != "/api/login/getServerInfo" {
+            recordRequest(.object(reqDict), unscripted: matched == nil)
+        }
 
         guard let entry = matched else {
             let fallback = #"{"error_code":0,"data":{}}"#

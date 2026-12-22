@@ -784,11 +784,16 @@ impl Transport for ScriptedTransport {
                 "scripted refused",
             )),
             ScriptDispatch::Unscripted => {
-                let (canonical, _) = canonical_http_request(&request, session_key.as_deref(), true);
-                self.recorded
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(canonical);
+                // The background `WatchServerInfo` refresh is not part of the recorded cases; one that
+                // matters is scripted.
+                if request.path() != "/api/login/getServerInfo" {
+                    let (canonical, _) =
+                        canonical_http_request(&request, session_key.as_deref(), true);
+                    self.recorded
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(canonical);
+                }
                 Ok(RawResponse::new(
                     200,
                     br#"{"error_code":0,"data":{}}"#.to_vec(),

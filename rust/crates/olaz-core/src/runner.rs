@@ -1242,6 +1242,11 @@ pub struct SessionEffectRunner<T: Transport + 'static> {
     runtime: Handle,
 }
 
+/// Official `_setTimerRequest(ONE_HOUR)` after a `getServerInfo` reply.
+const SERVER_INFO_REFRESH: std::time::Duration = std::time::Duration::from_secs(3600);
+/// Official waits after failed `getServerInfo` calls in a row (`nSCY.d`); the last one repeats.
+const SERVER_INFO_RETRY_SECS: [u64; 4] = [10, 40, 300, 1800];
+
 fn forward_pending_server_settings<T: Transport>(client: &SessionClient<T>, sink: &ActorSink) {
     for (source, payload) in client.take_pending_server_settings() {
         sink.send(Input::ServerSettingsReceived { source, payload });
@@ -1643,6 +1648,28 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                         drop(guard);
                     });
                 }
+                Effect::WatchServerInfo => {
+                    let client = Arc::clone(&self.client);
+                    let sink = sink.clone();
+                    let mut guard = Some(sink.track());
+                    self.spawn_cancellable(async move {
+                        let mut failures = 0;
+                        loop {
+                            let fetched = client.fetch_server_info().await.is_ok();
+                            forward_pending_server_settings(&client, &sink);
+                            drop(guard.take());
+                            let wait = if fetched {
+                                failures = 0;
+                                SERVER_INFO_REFRESH
+                            } else {
+                                let i = failures.min(SERVER_INFO_RETRY_SECS.len() - 1);
+                                failures += 1;
+                                std::time::Duration::from_secs(SERVER_INFO_RETRY_SECS[i])
+                            };
+                            tokio::time::sleep(wait).await;
+                        }
+                    });
+                }
                 Effect::SyncProfileMe { boot_gen } => {
                     let client = Arc::clone(&self.client);
                     let _api = Arc::clone(&self.api);
@@ -2009,11 +2036,21 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     ts_ms,
                 } => {
                     let api = Arc::clone(&self.api);
+                    let host = Arc::clone(&self.host);
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let _ = api
+                        if let Err(e) = api
                             .submit_parsed_bank_card(&conv_id, bin, &number, &cli_msg_id, ts_ms)
-                            .await;
+                            .await
+                        {
+                            // Shapes only: the server's code, never its text or the account.
+                            let answer = e.session_error().map_or_else(
+                                || "error=net".to_owned(),
+                                |se| format!("code={}", se.code),
+                            );
+                            host.engine_log(format!("bankparser: card failed {answer}"))
+                                .await;
+                        }
                         drop(guard);
                     });
                 }
@@ -8033,6 +8070,71 @@ mod tests {
         core.wait_idle().await;
         assert_eq!(client.transport().requests().len(), 2);
 
+        core.stop();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn server_info_is_retried_after_a_failure_then_refreshed_hourly() {
+        use olaz_net::http::RawResponse;
+        use olaz_net::mock::MockTransport;
+
+        use crate::actor::CoreHandle;
+        use crate::input::Command;
+        use crate::state::{CoreState, Phase};
+
+        /// Starts the watch on the actor's real sink when a typing effect arrives.
+        struct WatchOnTyping<T: Transport + 'static>(SessionEffectRunner<T>);
+        impl<T: Transport + 'static> EffectRunner for WatchOnTyping<T> {
+            fn dispatch(&self, effects: Vec<Effect>, sink: ActorSink) {
+                if effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::SendTypingApi { .. }))
+                {
+                    self.0.dispatch(vec![Effect::WatchServerInfo], sink);
+                }
+            }
+            fn shutdown(&self) {
+                self.0.shutdown();
+            }
+        }
+
+        let calls = Arc::new(AtomicU64::new(0));
+        let seen = Arc::clone(&calls);
+        let client = Arc::new(SessionClient::new(
+            MockTransport::from_fn(move |_| {
+                let status = if seen.fetch_add(1, Ordering::AcqRel) < 2 {
+                    404
+                } else {
+                    200
+                };
+                Ok(RawResponse::new(status, b"{}".to_vec()))
+            }),
+            "imei-si".to_owned(),
+            "Mac".to_owned(),
+        ));
+        let runner = SessionEffectRunner::new(
+            client,
+            Arc::new(RecordingTypingHost::default()),
+            Handle::current(),
+        );
+        let mut initial = CoreState::default();
+        initial.session.phase = Phase::Ready;
+        let core = CoreHandle::start_with_state(
+            initial,
+            Arc::new(WatchOnTyping(runner)),
+            Handle::current(),
+        );
+        core.send(Command::NotifyTyping {
+            conv_id: "3000517".to_owned(),
+            now_ms: 1_700_000_000_000,
+        });
+        core.wait_idle().await;
+        assert_eq!(calls.load(Ordering::Acquire), 1);
+        // Fails at 0 s and 10 s, answers at 50 s, then asks again an hour later.
+        for (wait_secs, total) in [(11, 2), (38, 2), (2, 3), (3590, 3), (10, 4)] {
+            tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
+            assert_eq!(calls.load(Ordering::Acquire), total);
+        }
         core.stop();
     }
 
