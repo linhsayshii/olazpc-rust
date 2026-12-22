@@ -20,6 +20,7 @@ pub const GROUP_EVENT_NOTICE_ACTS: &[&str] = &[
     "add_admin",
     "remove_admin",
     "change_owner",
+    "new_link",
 ];
 
 /// Group control acts that invalidate cached group members/details.
@@ -43,6 +44,31 @@ pub fn is_group_event_notice_act(act: &str) -> bool {
 #[must_use]
 pub fn is_group_event_member_act(act: &str) -> bool {
     GROUP_EVENT_MEMBER_ACTS.contains(&act)
+}
+
+/// Returns `true` when this control took me out of the group (I left on any device, or was removed
+/// or blocked).
+#[must_use]
+pub fn is_own_group_exit(act: &str, data: &Map<String, Value>, my_uid: &str) -> bool {
+    matches!(act, "leave" | "remove_member" | "block_member") && updates_me(data, my_uid)
+}
+
+/// Returns `true` when this control put me in the group.
+#[must_use]
+pub fn is_own_group_join(act: &str, data: &Map<String, Value>, my_uid: &str) -> bool {
+    act == "join" && updates_me(data, my_uid)
+}
+
+fn updates_me(data: &Map<String, Value>, my_uid: &str) -> bool {
+    let me = strip_user_prefix(my_uid);
+    data.get("updateMembers")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| {
+            arr.iter().any(|m| {
+                let id = strip_user_prefix(&lossless::string(m.get("id")));
+                !id.is_empty() && (id == me || id == "0")
+            })
+        })
 }
 
 /// The official info line for a group control, or `None` when the act shows none.
@@ -183,6 +209,10 @@ where
                 format!("{name} trở thành trưởng nhóm.")
             }
         }),
+        "new_link" => {
+            let link = lossless::string(data.get("info").and_then(|i| i.get("group_link")));
+            (!link.is_empty()).then(|| format!("Link mời tham gia nhóm: {link}"))
+        }
         _ => None,
     }
 }
@@ -370,5 +400,35 @@ mod tests {
             None
         );
         assert_eq!(notice("typing", json!({"groupId": "9"})), None);
+    }
+
+    #[test]
+    fn new_invite_link() {
+        assert_eq!(
+            notice(
+                "new_link",
+                json!({"groupId": "9", "sourceId": "me", "info": {"group_link": "https://zalo.me/g/abc"}})
+            ),
+            Some("Link mời tham gia nhóm: https://zalo.me/g/abc".to_owned())
+        );
+        assert_eq!(notice("new_link", json!({"groupId": "9"})), None);
+    }
+
+    #[test]
+    fn own_exit_and_join() {
+        let of = |ids: &[&str]| {
+            json!({"updateMembers": members(ids)})
+                .as_object()
+                .cloned()
+                .unwrap()
+        };
+        for act in ["leave", "remove_member", "block_member"] {
+            assert!(is_own_group_exit(act, &of(&["100", "me"]), "me"));
+            assert!(!is_own_group_exit(act, &of(&["100"]), "me"));
+        }
+        assert!(!is_own_group_exit("join", &of(&["me"]), "me"));
+        assert!(!is_own_group_exit("leave", &Map::new(), ""));
+        assert!(is_own_group_join("join", &of(&["me"]), "me"));
+        assert!(!is_own_group_join("join", &of(&["100"]), "me"));
     }
 }

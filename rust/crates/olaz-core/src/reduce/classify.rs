@@ -7,7 +7,7 @@
 use std::fmt;
 
 use olaz_json::{int64, parse_object_str, string};
-use olaz_wire::{group_conv_id, is_group_id, strip_user_prefix};
+use olaz_wire::{group_conv_id, is_group_event_notice_act, is_group_id, strip_user_prefix};
 use olaz_ws::files::extract_file_done_events;
 use serde_json::{Map, Value};
 
@@ -58,19 +58,6 @@ const PIN_TOPIC_ACTS: &[&str] = &[
 /// `Sources/Olaz/ZaloRuntime/ZaloEngine+Pins.swift:42`
 const FRIEND_PIN_TOPIC_ACTS: &[&str] =
     &["pin_create", "pin_unpin", "pin_reorder", "pin_force_sync"];
-
-/// `Sources/Olaz/ZaloRuntime/Protocol/ZaloWireParser+GroupEvents.swift:66`
-const GROUP_EVENT_NOTICE_ACTS: &[&str] = &[
-    "join",
-    "leave",
-    "remove_member",
-    "block_member",
-    "update",
-    "update_avatar",
-    "add_admin",
-    "remove_admin",
-    "change_owner",
-];
 
 /// Parsed mobile-sync control item (mirrors Swift `ZaloMobileSyncEvent`).
 #[derive(Clone, PartialEq, Eq)]
@@ -687,7 +674,7 @@ fn classify_controls(
                 for conv_id in pin_convs {
                     routes.push(Route::PinTopic { conv_id });
                 }
-            } else if act_type == "group" && GROUP_EVENT_NOTICE_ACTS.contains(&act.as_str()) {
+            } else if act_type == "group" && is_group_event_notice_act(&act) {
                 let ts = int64(
                     ctrl.get("ts")
                         .or_else(|| content_obj.get("ts"))
