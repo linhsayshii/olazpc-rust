@@ -449,12 +449,12 @@ struct ChatComposer: View {
         }
     }
 
-    /// Keys the text view forwards while the popover is open; returns whether it consumed the key.
     private func checkLink(previous: String) {
         guard !conversationId.isEmpty else { return }
         linkPreview.check(draft, previous: previous, quoting: replyTo != nil) { [engine] in await engine.loadLinkCard($0) }
     }
 
+    /// Keys the text view forwards while the popover is open; returns whether it consumed the key.
     private func suggestionKey(_ key: MentionKey) -> Bool {
         // Esc hides the sticker suggestions (they take no other keys: Return keeps sending the text).
         if !suggestionsOpen, stickerStripOpen, key == .cancel { typingStickers.dismissed = true; return true }
