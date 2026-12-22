@@ -52,6 +52,7 @@ extension ZaloEngine {
 
     func loadOlderMessages(_ id: String) {
         guard !id.isEmpty else { return }
+        if let loadOlderForTesting { loadOlderForTesting(id); return }
         loadOlderTask = Task { [weak self] in
             guard let self, let core = await self.ensureCoreEngine() else { return }
             self.pushCoreIdentitiesIfRunning()

@@ -281,6 +281,8 @@ final class ZaloEngine {
     @ObservationIgnored internal var traceNotifyHostEnabled: Bool = false
     /// Tests: every `markRead(_:)` request, before it reaches the core.
     @ObservationIgnored internal var markReadObserver: ((String) -> Void)?
+    /// Stands in for the core in tests: gets the conversation id of every older page asked for.
+    @ObservationIgnored internal var loadOlderForTesting: ((String) -> Void)?
     @ObservationIgnored internal var optimisticMessageOverlays: [OptimisticMessageOverlay] = []
     @ObservationIgnored internal var optimisticOverlayFenceTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored internal var lastOptimisticDeletedMessages: [String: [ChatMessage]] = [:]

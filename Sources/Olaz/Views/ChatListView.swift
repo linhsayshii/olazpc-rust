@@ -270,6 +270,9 @@ final class ChatListController: NSObject {
     private var loadingOlder = false
     private var spinnerHost: NSHostingView<AnyView>?
     private var tiling = false
+    /// `apply` is putting the list back in place and tiles right after: a tile from the scroll it causes would not know the
+    /// row to hold.
+    private var placing = false
     private var attachedIds: Set<String> = []
     private var applyingUpdate = false
     private var lastMetrics: ChatListMetrics?
@@ -548,9 +551,11 @@ final class ChatListController: NSObject {
             hosts[id] = nil
         }
         updateSpinner()
+        placing = true
         rebuildTops()
         if let anchor { restore(anchor) }
-        tile()
+        placing = false
+        tile(keeping: anchor)
     }
 
     private func resetForConversation() {
@@ -612,7 +617,10 @@ final class ChatListController: NSObject {
         // brought in by the caller.
         if !appending, stuckToBottom { return .bottom }
         let visibleTop = origin + insets.top
-        let i = min(firstRow(below: visibleTop), models.count - 1)
+        var i = min(firstRow(below: visibleTop), models.count - 1)
+        // Not a day's separator (always the first row at the very top): it is named after the day's first message, so an
+        // older page of the same day renames it and the place would be lost. The message under it stays.
+        if models[i].row.id.hasPrefix(ChatRow.dayPrefix), i + 1 < models.count { i += 1 }
         return .row(models[i].row.id, tops[i] - origin)
     }
 
@@ -659,6 +667,7 @@ final class ChatListController: NSObject {
     @objc private func boundsChanged() {
         guard !tiling else { return }
         if clip.bounds.size != lastClipSize { resized(); return }
+        if placing { return }
         if !applyingUpdate {
             lastScrollTime = CACurrentMediaTime()
             ChatScrollActivity.noteScroll()
@@ -773,7 +782,9 @@ final class ChatListController: NSObject {
     /// Rows within this distance of the screen are measured and attached ahead of time.
     private var overscan: CGFloat { max(400, clip.bounds.height) }
 
-    private func tile() {
+    /// `kept` is the place to hold while rows get their real heights, by default the first row on screen (after a page landed
+    /// that can be a new row above the reader's, which would then shift by the error of its estimated height).
+    private func tile(keeping kept: Anchor? = nil) {
         guard !tiling, width > 0, !models.isEmpty || spinnerHost != nil else { reportMetrics(); return }
         tiling = true
         defer { tiling = false }
@@ -788,7 +799,7 @@ final class ChatListController: NSObject {
             let near = (b.minY - Self.attachMargin)...(b.maxY + Self.attachMargin)
             var i = firstRow(below: b.minY - overscan)
             var dirty = false
-            let anchor = captureAnchor()
+            let anchor = kept ?? captureAnchor()
             while i < models.count, tops[i] < b.maxY + overscan {
                 if !exact[i] {
                     let onScreen = near.overlaps(tops[i]...(tops[i] + heights[i]))
@@ -949,11 +960,15 @@ final class ChatListController: NSObject {
                                 content: contentHeight - insets.top - insets.bottom, visible: b.height - insets.top - insets.bottom)
         guard m != lastMetrics else { return }
         lastMetrics = m
-        guard let onMetrics else { return }
         if applyingUpdate {
-            DispatchQueue.main.async { onMetrics(m) }
+            // The position at delivery: a scroll step may have been reported in between, and an older value after it would
+            // leave the chat believing the reader is not at the top.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let latest = lastMetrics else { return }
+                onMetrics?(latest)
+            }
         } else {
-            onMetrics(m)
+            onMetrics?(m)
         }
     }
 
