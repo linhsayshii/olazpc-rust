@@ -48,9 +48,9 @@ extension ZaloEngine {
             let start = ContinuousClock.now
             do {
                 try await store.prepareMessageSearch()
-                EngineLog.shared.write("search index ready in \(ContinuousClock.now - start)")
+                await EngineLog.shared.write("search index ready in \(ContinuousClock.now - start)")
             } catch {
-                EngineLog.shared.write("search index error: \(error.localizedDescription)")
+                await EngineLog.shared.write("search index error: \(error.localizedDescription)")
             }
         }
     }
