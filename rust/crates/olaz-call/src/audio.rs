@@ -450,7 +450,7 @@ mod tests {
                         sent += 1;
                         // The machine is busy with something else for a moment.
                         if sent == 5 {
-                            std::thread::sleep(Duration::from_millis(150));
+                            std::thread::sleep(Duration::from_millis(250));
                         }
                     })
                     .unwrap();
