@@ -38,14 +38,24 @@ struct ChatComposer: View {
     @State private var showStickers = false
     @State private var showFormat = false
     @State private var showGif = false
-    /// "Ảnh hoặc Video" / "Tệp": the open panel and what its pick is sent as.
+    /// "Ảnh hoặc Video" / "Tệp" / "Thư mục": the open panel and what its pick is sent as.
     @State private var importing = false
     @State private var importKind = AttachmentKind.files
     @State private var showMyCard = false
     @State private var showBankCards = false
     @State private var reminderInfo: ReminderComposeInfo?
 
-    private enum AttachmentKind { case media, files }
+    private enum AttachmentKind {
+        case media, files, folder
+
+        var contentTypes: [UTType] {
+            switch self {
+            case .media: [.image, .movie]
+            case .files: [.item]
+            case .folder: [.folder]
+            }
+        }
+    }
     /// Stickers suggested for the draft (official suggestion logic); they show only while the draft still is the text they were found for.
     @State private var typingStickers = TypingStickerState()
     @State private var sendingSuggestion: String?
@@ -113,7 +123,7 @@ struct ChatComposer: View {
             }
             LinkPreviewCard(preview: linkPreview)
             if !attachments.isEmpty {
-                ComposerAttachmentTray(items: $attachments)
+                ComposerAttachmentTray(items: $attachments, conversationId: conversationId)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             // Container spacing below the stack spacing: the discs and the field stay separate shapes instead of melting together.
@@ -155,7 +165,7 @@ struct ChatComposer: View {
         .sheet(isPresented: Binding(get: { reminderInfo != nil }, set: { if !$0 { reminderInfo = nil } })) {
             if let reminderInfo { ReminderComposeSheet(conversationId: conversationId, info: reminderInfo) }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: importKind == .media ? [.image, .movie] : [.item],
+        .fileImporter(isPresented: $importing, allowedContentTypes: importKind.contentTypes,
                       allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result, !urls.isEmpty, !conversationId.isEmpty else { return }
             let isMedia = importKind == .media
@@ -173,6 +183,7 @@ struct ChatComposer: View {
             if !conversationId.isEmpty {
                 Button("Ảnh hoặc Video", systemImage: "photo.on.rectangle") { importKind = .media; importing = true }
                 Button("Tệp", systemImage: "paperclip") { importKind = .files; importing = true }
+                Button("Thư mục", systemImage: "folder") { importKind = .folder; importing = true }
                 Button("Danh thiếp của tôi", systemImage: "person.crop.rectangle") { showMyCard = true }
                 Button("Gửi nhanh số tài khoản", systemImage: "creditcard") { showBankCards = true }
                 Divider()

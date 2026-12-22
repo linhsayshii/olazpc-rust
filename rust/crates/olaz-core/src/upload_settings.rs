@@ -326,6 +326,15 @@ pub fn file_too_large_text(limit_bytes: i64) -> String {
     )
 }
 
+/// `STR_TOAST_ERROR_FOLDER_SIZE_EXCEEDED` (lang-vi).
+#[must_use]
+pub fn folder_too_large_text(limit_bytes: i64) -> String {
+    format!(
+        "Không thể gửi thư mục có kích thước vượt giới hạn {}.",
+        file_size_limit_label(limit_bytes)
+    )
+}
+
 /// `(path, settings object)` for `[data.]setttings` and `[data.]settings`, in that order.
 fn settings_roots(payload: &Map<String, Value>) -> Vec<(String, &Map<String, Value>)> {
     fn push_from<'a>(

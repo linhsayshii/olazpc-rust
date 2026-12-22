@@ -114,10 +114,10 @@ pub(crate) fn format_session_failure_localized(failure: &SessionFailure) -> Stri
                 "The operation couldn\u{2019}t be completed. (NSURLErrorDomain error -1005.)"
                     .to_owned()
             }
-            CoreFailKind::Network(olaz_net::NetworkErrorKind::Other) => {
-                "The operation couldn\u{2019}t be completed. (NSURLErrorDomain error -1004.)"
-                    .to_owned()
-            }
+            CoreFailKind::Network(
+                olaz_net::NetworkErrorKind::Connect | olaz_net::NetworkErrorKind::Other,
+            ) => "The operation couldn\u{2019}t be completed. (NSURLErrorDomain error -1004.)"
+                .to_owned(),
             CoreFailKind::Crypto(msg) => format!("SQLite step failed: {msg}"),
         },
     }

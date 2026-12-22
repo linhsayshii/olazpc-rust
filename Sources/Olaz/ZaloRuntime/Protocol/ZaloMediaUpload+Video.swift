@@ -231,7 +231,7 @@ extension ZaloSessionClient {
             "totalSize": totalSize,
             "fileName": fileName,
             "clientId": clientId,
-            "fType": 2,
+            "fType": 1, // 2 is a folder to Zalo PC
             "fileCount": 0,
             "fdata": "{}",
             "ttl": 0,

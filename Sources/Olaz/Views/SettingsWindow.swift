@@ -3,7 +3,18 @@ import SwiftUI
 /// The Settings window (⌘,): one tab per topic, each a grouped `Form`. The notification, hidden-chat and sticker tabs embed the
 /// sections of their own files, which read and write the official client's settings.
 struct SettingsView: View {
+    @Environment(ZaloEngine.self) private var engine
+
     var body: some View {
+        if engine.appLock.isLocked {
+            ContentUnavailableView("\(AppBrand.name) đang khóa", systemImage: "lock.fill", description: Text("Mở khóa ở cửa sổ chính để xem cài đặt."))
+                .frame(width: 520, height: 300)
+        } else {
+            tabs
+        }
+    }
+
+    private var tabs: some View {
         TabView {
             Tab("Chung", systemImage: "gearshape") {
                 SettingsPane(height: 210) { GeneralSettings() }
@@ -82,6 +93,7 @@ private struct PrivacySettings: View {
 
     var body: some View {
         let state = engine.conversationActions
+        AppLockSettingsSection()
         if state.loaded, state.hiddenEnabled {
             HiddenChatSettingsSection()
         } else {

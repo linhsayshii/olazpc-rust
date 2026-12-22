@@ -8,12 +8,15 @@ import UniformTypeIdentifiers
 /// Media uploads (photo, file, and their E2EE variants): host calls of `olaz-core` U15 (ADR-031). Swift keeps the bytes,
 /// ImageIO and CryptoKit; every request goes through Rust `CoreHttp`.
 extension ZaloSessionClient {
-    static func buildFileMsgParamsJSON(md5Hex: String, fileExt: String, fileSize: Int64) -> String {
+    /// `folder` is set when the file is the zip of a folder (`fType` 2).
+    static func buildFileMsgParamsJSON(
+        md5Hex: String, fileExt: String, fileSize: Int64, folder: FolderInfoRecord? = nil
+    ) -> String {
         let obj: [String: Any] = [
             "checksum": md5Hex,
             "checksumSha": "",
-            "fType": 1,
-            "fdata": "{}",
+            "fType": folder == nil ? 1 : 2,
+            "fdata": folder?.fdata ?? "{}",
             "fileExt": fileExt,
             "fileSize": fileSize,
         ]
@@ -250,7 +253,8 @@ extension ZaloSessionClient {
         fileSize: Int,
         checksum: String,
         clientId: Int64,
-        imei: String
+        imei: String,
+        folder: FolderInfoRecord? = nil
     ) -> (path: String, payload: [String: Any]) {
         let fidVal: Any = Int64(fileId) ?? fileId
         var sendPayload: [String: Any] = [
@@ -261,9 +265,9 @@ extension ZaloSessionClient {
             "totalSize": fileSize,
             "fileName": fileName,
             "clientId": clientId,
-            "fType": 1,
-            "fileCount": 0,
-            "fdata": "{}",
+            "fType": folder == nil ? 1 : 2,
+            "fileCount": folder?.files ?? 0,
+            "fdata": folder?.fdata ?? "{}",
             "ttl": 0,
             "imei": imei,
         ]
@@ -770,6 +774,7 @@ extension ZaloSessionClient {
         fileURL: URL,
         fileName: String,
         size: Int64,
+        folder: FolderInfoRecord? = nil,
         clientId: Int64? = nil,
         chunkSize: Int64 = ZaloSessionClient.defaultChunkSize,
         progress: MediaProgress? = nil,
@@ -826,7 +831,8 @@ extension ZaloSessionClient {
                 fileSize: Int(size),
                 checksum: checksum,
                 clientId: cliInt,
-                imei: imei
+                imei: imei,
+                folder: folder
             )
             do {
                 sendResp = try await post(service: "file", path: msgSpec.path, encryptedPayload: msgSpec.payload)
@@ -887,6 +893,7 @@ extension ZaloSessionClient {
         fileURL: URL,
         fileName: String,
         size: Int64,
+        folder: FolderInfoRecord? = nil,
         clientId: Int64? = nil,
         chunkSize: Int64 = ZaloSessionClient.defaultChunkSize,
         progress: MediaProgress? = nil,
@@ -933,7 +940,8 @@ extension ZaloSessionClient {
         let fileMsgParams = Self.buildFileMsgParamsJSON(
             md5Hex: uploaded.md5Hex,
             fileExt: ext,
-            fileSize: size
+            fileSize: size,
+            folder: folder
         )
         let encryptedDevices = await e2eeManager.encryptFileMessage(
             peerUid: convId,

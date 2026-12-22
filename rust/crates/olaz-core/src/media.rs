@@ -489,10 +489,23 @@ pub(crate) struct PendingSendFiles {
     /// Send start, then the host clock when the current file was read (its optimistic row).
     pub now_ms: i64,
     pub current_file_name: String,
+    /// The current item is a folder (`current_file_name` is the name of its zip).
+    pub current_is_folder: bool,
     pub current_size: i64,
     pub current_client_id: Option<String>,
     /// ADR-035: a file of this op was cancelled by the user (no failure text for it).
     pub cancelled_any: bool,
+}
+
+impl PendingSendFiles {
+    /// Message text of the current item.
+    pub(crate) fn current_text(&self) -> String {
+        if self.current_is_folder {
+            olaz_wire::folder_text(&self.current_file_name)
+        } else {
+            self.current_file_name.clone()
+        }
+    }
 }
 
 /// ADR-035: a file upload the user cancelled; its row stays as "Đã hủy" until "Gửi lại".
@@ -628,7 +641,8 @@ pub fn last_path_component(path: &str) -> String {
 }
 
 /// Validates an outgoing file probe in the exact order of `ZaloEngine.sendFiles` /
-/// `ZaloEngine.validateOutgoingFile`.
+/// `ZaloEngine.validateOutgoingFile`. A folder is sent as a zip, so `probe.size` is the total size of
+/// its files (official `handleAfterFolderPicker` @3897099 checks that before zipping).
 #[must_use]
 pub fn validate_outgoing_file_probe(
     name: &str,
@@ -636,9 +650,15 @@ pub fn validate_outgoing_file_probe(
     max_bytes: i64,
 ) -> Option<String> {
     if probe.is_dir {
-        return Some(format!(
-            "Chưa hỗ trợ gửi thư mục ({name}). Hãy nén thành .zip trước."
-        ));
+        if !probe.readable {
+            return Some(format!("Không đọc được thư mục {name}."));
+        }
+        if probe.size <= 0 {
+            // `STR_ERR_UPLOAD_FILE_FOLDER_EMPTY` (lang-vi).
+            return Some("Không thể gửi thư mục trống".to_owned());
+        }
+        return (max_bytes > 0 && probe.size > max_bytes)
+            .then(|| crate::upload_settings::folder_too_large_text(max_bytes));
     }
     if !probe.exists {
         return Some(format!("Không đọc được tệp {name}."));
@@ -1045,7 +1065,25 @@ mod tests {
         };
         assert_eq!(
             validate_outgoing_file_probe("docs", &dir, 100 * 1_048_576).as_deref(),
-            Some("Chưa hỗ trợ gửi thư mục (docs). Hãy nén thành .zip trước.")
+            Some("Không đọc được thư mục docs.")
+        );
+        let folder = |size| OutgoingFileProbe {
+            readable: true,
+            size,
+            ..dir.clone()
+        };
+        let mb = 1_048_576;
+        assert_eq!(
+            validate_outgoing_file_probe("docs", &folder(0), 100 * mb).as_deref(),
+            Some("Không thể gửi thư mục trống")
+        );
+        assert_eq!(
+            validate_outgoing_file_probe("docs", &folder(210 * mb), 200 * mb).as_deref(),
+            Some("Không thể gửi thư mục có kích thước vượt giới hạn 200 MB.")
+        );
+        assert_eq!(
+            validate_outgoing_file_probe("docs", &folder(10), 100 * mb),
+            None
         );
 
         let missing = OutgoingFileProbe {

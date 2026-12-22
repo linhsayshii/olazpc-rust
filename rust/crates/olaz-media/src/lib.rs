@@ -14,6 +14,7 @@ mod doh;
 mod error;
 mod files;
 mod flight;
+mod folder_zip;
 mod naming;
 mod net;
 mod secure;
@@ -27,6 +28,7 @@ pub use crate::doh::{DEFAULT_ENDPOINTS, DohResolver};
 pub use crate::error::{Failure, MediaError, NetKind, ResolveError};
 pub use crate::files::{STALE_PART_AGE, trim_files};
 pub use crate::flight::ProgressFn;
+pub use crate::folder_zip::{FolderInfo, folder_info, zip_folder};
 pub use crate::naming::{
     DOH_HOST_SUFFIXES, cached_file_name, is_zalo_cdn, normalize_url, redirect_headers,
     sanitize_headers, stable_hash,

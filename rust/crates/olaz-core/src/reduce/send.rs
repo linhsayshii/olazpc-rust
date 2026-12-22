@@ -592,6 +592,26 @@ fn finish_send(
         return;
     };
 
+    // The answer got lost but the WS echo shows the server has the message: it was sent. Reporting a
+    // failure would give the text back to the composer, to be sent a second time.
+    let result = result.or_else(|err| {
+        let echoed = state
+            .messages
+            .windows
+            .get(&pending.conv_id)
+            .and_then(|list| {
+                list.iter()
+                    .find(|m| m.client_id == pending.cli_id && m.id != pending.cli_id)
+            });
+        echoed
+            .map(|m| olaz_api::SendMessageResult {
+                msg_id: m.id.clone(),
+                cli_msg_id: pending.cli_id.clone(),
+                ts_ms: m.date_ms,
+            })
+            .ok_or(err)
+    });
+
     match result {
         Ok(res) => {
             let final_cli_id = if res.cli_msg_id.is_empty() {
@@ -1092,6 +1112,61 @@ mod tests {
                 op_id: 9,
                 result: OpResult::Bool(false),
                 after_store: false
+            }
+        )));
+    }
+
+    /// The HTTP answer was lost but the server's copy came over the WebSocket: the send succeeded.
+    #[test]
+    fn failed_reply_after_the_echo_counts_as_sent() {
+        let mut state = ready_state();
+        let out = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 12,
+                cmd: Command::SendText {
+                    conv_id: "3000001".to_owned(),
+                    text: "Lost reply".to_owned(),
+                    quote_id: None,
+                    mentions: Vec::new(),
+                    styles: Vec::new(),
+                    urgency: 0,
+                    client_id: 5_000_000_000_009,
+                    now_ms: 1_700_000_090_000,
+                    is_e2ee: None,
+                    ttl_ms: None,
+                    link: None,
+                },
+            },
+        );
+        let Some(Effect::SendTextApi { send_id, .. }) = out.effects.first() else {
+            panic!("no send")
+        };
+        let mut echoed = state.messages.windows["3000001"][0].clone();
+        echoed.id = "9009001".to_owned();
+        echoed.status = Status::Sent;
+        let snap = state.identity_snapshot();
+        state
+            .messages
+            .merge_message(echoed, Some("5000000000009"), &snap);
+
+        let done = reduce(
+            &mut state,
+            Input::SendTextDone {
+                send_id: *send_id,
+                result: Err("network error (Timeout): request timed out".to_owned()),
+            },
+        );
+        let win = &state.messages.windows["3000001"];
+        assert_eq!(win.len(), 1);
+        assert_eq!(win[0].id, "9009001");
+        assert_eq!(win[0].status, Status::Sent);
+        assert!(done.effects.iter().any(|e| matches!(
+            e,
+            Effect::CompleteOp {
+                op_id: 12,
+                result: OpResult::Bool(true),
+                ..
             }
         )));
     }

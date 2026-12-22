@@ -10,6 +10,9 @@ use olaz_client::headers::{RequestKind, request_headers, session_cookie};
 /// Default per-request INACTIVITY timeout (Swift `timeoutIntervalForRequest = 35`): it applies to
 /// each wait for headers or body bytes, not to the whole request.
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
+/// Limit for DNS, TCP and TLS, so that a dead host fails as [`NetworkErrorKind::Connect`], which is
+/// safe to repeat at another host. 10 s is the official client's whole send timeout.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Whole-request cap used by the reqwest client (Swift `timeoutIntervalForResource = 180`).
 pub const RESOURCE_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -273,7 +276,9 @@ impl ReqwestTransport {
         preferred_languages: Vec<String>,
         extra_root_pem: &[Vec<u8>],
     ) -> Result<Self, NetError> {
-        let mut builder = reqwest::Client::builder().timeout(RESOURCE_TIMEOUT);
+        let mut builder = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(RESOURCE_TIMEOUT);
         for pem in extra_root_pem {
             builder = builder.add_root_certificate(
                 reqwest::Certificate::from_pem(pem).map_err(map_reqwest_error)?,
@@ -294,7 +299,10 @@ fn idle_timeout() -> NetError {
 fn map_reqwest_error(e: reqwest::Error) -> NetError {
     // Strip the URL: it carries encrypted params and signing material (ADR-008).
     let e = e.without_url();
-    let kind = if e.is_timeout() {
+    // Before `is_timeout`: a connect timeout is both.
+    let kind = if e.is_connect() {
+        NetworkErrorKind::Connect
+    } else if e.is_timeout() {
         NetworkErrorKind::Timeout
     } else if e.is_body() || e.is_decode() {
         NetworkErrorKind::ConnectionLost

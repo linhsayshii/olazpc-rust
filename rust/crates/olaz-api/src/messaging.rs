@@ -341,7 +341,7 @@ impl<T: Transport> ZaloApi<T> {
     ///
     /// Official routes:
     /// - Quote: `/api/message/quote` (1-1) or `/api/group/quote` (group, carries `mentionInfo` when present);
-    ///   if that call fails for any reason, falls back to the non-quote route (Swift `try?`).
+    ///   if the server did not take that call, falls back to the non-quote route.
     /// - Group with non-empty `mentions`: `sendMentionMessage` (cmd 11198) -> `POST group /api/group/mention`
     ///   with `{grid, message, clientId, mentionInfo, language: "vi", visibility: 0, ttl}` plus optional
     ///   `textProperties` and `metaData: {urgency}` (no `imei`).
@@ -407,10 +407,15 @@ impl<T: Transport> ZaloApi<T> {
             } else {
                 "/api/message/quote"
             };
-            resp = self
+            resp = match self
                 .post(ApiRequest::new(service, path).payload(payload))
                 .await
-                .ok();
+            {
+                Ok(r) => Some(r),
+                // The reply may be out already: the plain route would post the text a second time.
+                Err(ApiError::Net(e)) if !e.is_safe_to_resend() => return Err(e.into()),
+                Err(_) => None,
+            };
         }
 
         let resp = match resp {

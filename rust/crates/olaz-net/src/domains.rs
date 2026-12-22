@@ -289,6 +289,21 @@ impl ZaloDomains {
         }
         self.preferred_hosts.insert(key, norm);
     }
+
+    /// Official `switchNextDomain`: the next request starts at the host after `failed`. Does
+    /// nothing when another host is already preferred.
+    pub fn switch_host(&mut self, service: &str, failed: &str) {
+        let key = canonical_service(service).to_owned();
+        if self.preferred_hosts.get(&key).is_some_and(|p| p != failed) {
+            return;
+        }
+        self.preferred_hosts.remove(&key);
+        let hosts = self.candidates(&key);
+        let next = hosts.iter().position(|h| h == failed).map_or(0, |i| i + 1);
+        if let Some(host) = hosts.get(next).or_else(|| hosts.first()) {
+            self.preferred_hosts.insert(key, host.clone());
+        }
+    }
 }
 
 #[cfg(test)]

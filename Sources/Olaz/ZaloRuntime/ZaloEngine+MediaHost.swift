@@ -501,11 +501,12 @@ extension ZaloEngine {
         var isDir: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
         if isDir.boolValue {
+            let folder = folderInfo(path: url.path)
             return OutgoingFileProbeRecord(
                 exists: true,
                 isDir: true,
-                readable: false,
-                size: 0,
+                readable: folder != nil,
+                size: folder?.size ?? 0,
                 mediaType: nil
             )
         }
@@ -780,13 +781,32 @@ extension ZaloEngine {
                         }
                     }
                 }
+                // A folder goes up as a zip, made now so that its row already shows (as in Zalo PC).
+                // The copy on disk is short-lived, also for an E2EE chat.
+                var fileURL = entry.url
+                var sentName = fileName
+                var fileSize = size
+                var folder: FolderInfoRecord?
+                let zipDirectory = ChatDropLoader.defaultStagingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                defer { if fileURL != entry.url { try? FileManager.default.removeItem(at: zipDirectory) } }
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: entry.url.path, isDirectory: &isDir), isDir.boolValue {
+                    try FileManager.default.createDirectory(at: zipDirectory, withIntermediateDirectories: true)
+                    fileURL = zipDirectory.appendingPathComponent("folder.zip")
+                    let zipped = try await Self.zip(entry.url, to: fileURL, cancel: cancel)
+                    folder = zipped
+                    fileSize = zipped.size
+                    // Finder names can be decomposed; the official client composes them.
+                    sentName = fileName.precomposedStringWithCanonicalMapping
+                }
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEFile(
                         convId: convId,
-                        fileURL: entry.url,
-                        fileName: fileName,
-                        size: size,
+                        fileURL: fileURL,
+                        fileName: sentName,
+                        size: fileSize,
+                        folder: folder,
                         clientId: cliInt,
                         chunkSize: chunkSize,
                         progress: reporter,
@@ -798,9 +818,10 @@ extension ZaloEngine {
                 } else {
                     res = try await sessionClient.uploadAndSendFile(
                         convId: convId,
-                        fileURL: entry.url,
-                        fileName: fileName,
-                        size: size,
+                        fileURL: fileURL,
+                        fileName: sentName,
+                        size: fileSize,
+                        folder: folder,
                         clientId: cliInt,
                         chunkSize: chunkSize,
                         progress: reporter,
@@ -819,6 +840,19 @@ extension ZaloEngine {
             return .networkError
         } catch {
             return .otherError(message: error.localizedDescription)
+        }
+    }
+
+    nonisolated private static func zip(_ folder: URL, to zip: URL, cancel: MediaCancel) async throws -> FolderInfoRecord {
+        do {
+            return try await zipFolder(
+                path: folder.path, dest: zip.path,
+                utcOffsetSecs: Int32(TimeZone.current.secondsFromGMT()), cancel: cancel)
+        } catch CoreError.Cancelled {
+            throw CancellationError()
+        } catch {
+            await EngineLog.shared.write("upload: folder zip failed: \(error)")
+            throw ZaloSessionError(code: -1, message: "Không nén được thư mục \(folder.lastPathComponent).", url: "")
         }
     }
 
