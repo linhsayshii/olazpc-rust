@@ -3,6 +3,7 @@ import AVFoundation
 import CoreVideo
 import CryptoKit
 import Foundation
+import OlazCore
 import os
 import SwiftUI
 import Testing
@@ -506,6 +507,65 @@ private func makeTinyVideoClip(
         #expect(JSONLossless.int64(msg.payload.dict["fileId"]) == 70001)
         #expect(JSONLossless.string(msg.payload.dict["fileUrl"]) == "https://cdn.example/f_70001.bin")
         #expect(JSONLossless.int64(msg.payload.dict["totalSize"]) == 2_500)
+    }
+
+    /// A folder is measured, zipped without compression, uploaded as "<name>.zip" and sent with the
+    /// official folder fields; the zip on disk is removed afterwards.
+    @Test func folderSendZipsUploadsAndRemovesTheZip() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-folder-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Báo cáo", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("Đơn hàng"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("ảnh giả".utf8).write(to: folder.appendingPathComponent("a.png"))
+        try Data("ghi chú".utf8).write(to: folder.appendingPathComponent("Đơn hàng/b.txt"))
+
+        let key = Data("0123456789abcdef".utf8)
+        struct Seen: @unchecked Sendable { let path: String; let payload: ZaloJSONBox; let body: Data }
+        let captured = OSAllocatedUnfairLock<[Seen]>(initialState: [])
+        let server = try FakeZaloServer { req in
+            captured.withLock { $0.append(Seen(path: req.path, payload: ZaloJSONBox(req.decodeEncryptedParams(key: key) ?? [:]), body: req.body)) }
+            if req.path == "/api/message/asyncfile/upload" {
+                return .json(200, ["error_code": 0, "data": ["fileId": "70002", "finished": 1, "url": "https://cdn.example/f_70002.bin"]])
+            }
+            return .json(200, ["error_code": 0, "data": ["msgId": "55008888"]])
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let engine = ZaloEngine(dataDirectory: root.appendingPathComponent("data"), useKeychain: false)
+        var account = ZaloLoginAccount()
+        account.userId = "100"
+        await engine.sessionClient.updateCredentials(account: account, secretKey: key, zpwSek: "sek.1.2", domains: server.domains(for: ["file"]))
+        func staged() -> Set<String> {
+            Set((try? FileManager.default.contentsOfDirectory(atPath: ChatDropLoader.defaultStagingRoot.path)) ?? [])
+        }
+        let before = staged()
+
+        let probe = await engine.hostMediaReadOutgoingFile(opId: 9_100, path: folder.path, name: "Báo cáo", mode: "file")
+        #expect(probe.isDir && probe.readable)
+        #expect(probe.size == Int64("ảnh giả".utf8.count + "ghi chú".utf8.count))
+        let outcome = await engine.hostMediaUploadFile(
+            opId: 9_100, convId: "222333", fileName: "Báo cáo.zip", size: probe.size, clientId: "5000000000124", isE2ee: false
+        )
+        guard case .ok(_, let msgId, _) = outcome else {
+            Issue.record("folder send: \(outcome)")
+            return
+        }
+        #expect(msgId == "55008888")
+        #expect(staged() == before)
+
+        let calls = captured.withLock { $0 }
+        let chunk = try #require(calls.first { $0.path == "/api/message/asyncfile/upload" })
+        #expect(chunk.body.range(of: Data("Báo cáo/Đơn hàng/b.txt".precomposedStringWithCanonicalMapping.utf8)) != nil)
+        #expect(chunk.body.range(of: Data("ghi chú".utf8)) != nil)
+        let msg = try #require(calls.first { $0.path == "/api/message/asyncfile/msg" }).payload.dict
+        #expect(JSONLossless.string(msg["fileName"]) == "Báo cáo.zip")
+        #expect(JSONLossless.string(msg["extension"]) == "zip")
+        #expect(JSONLossless.int64(msg["fType"]) == 2)
+        #expect(JSONLossless.int64(msg["fileCount"]) == 2)
+        #expect(JSONLossless.string(msg["fdata"]) == #"{"type":1,"cntImg":1,"total":2,"ver":2,"suffix":"[ZaloPC_Folder]"}"#)
+        #expect((JSONLossless.int64(msg["totalSize"]) ?? 0) > probe.size)
+        await engine.hostMediaReleaseOutgoingFile(opId: 9_100)
     }
 
     @Test func videoUTTypeDetectionMetadataExtractionAndOptimisticMessage() async throws {

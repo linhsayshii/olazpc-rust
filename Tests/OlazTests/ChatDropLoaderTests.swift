@@ -122,10 +122,12 @@ import UniformTypeIdentifiers
 
     @Test func directoryDropPassesThroughWithoutOwnedStagingAndCleanupLeavesItIntact() async throws {
         let stagingRoot = try makeStagingRoot()
-        let folder = try makeStagingRoot()
+        let parent = try makeStagingRoot()
+        let folder = parent.appendingPathComponent("Ảnh.png", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer {
             try? FileManager.default.removeItem(at: stagingRoot)
-            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: parent)
         }
 
         let provider = NSItemProvider(object: folder as NSURL)

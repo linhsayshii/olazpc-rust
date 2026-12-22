@@ -281,6 +281,10 @@ impl MediaCancel {
 }
 
 impl MediaCancel {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        *self.tx.borrow()
+    }
+
     pub(crate) async fn cancelled(&self) {
         let mut rx = self.tx.subscribe();
         let _ = rx.wait_for(|c| *c).await;
@@ -571,4 +575,59 @@ pub fn media_encrypt_e2ee_file(
 pub struct MediaEncrypted {
     pub ciphertext: Vec<u8>,
     pub token: Vec<u8>,
+}
+
+/// A folder to send (`fType` 2). `size` is the total size of its files, or the size of the zip
+/// when it comes from [`zip_folder`]; `fdata` is the message field of the same name.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FolderInfoRecord {
+    pub size: i64,
+    pub files: i64,
+    pub fdata: String,
+}
+
+impl FolderInfoRecord {
+    fn new(info: &olaz_media::FolderInfo, size: u64) -> Self {
+        Self {
+            size: i64::try_from(size).unwrap_or(i64::MAX),
+            files: i64::try_from(info.files).unwrap_or(i64::MAX),
+            fdata: info.fdata(),
+        }
+    }
+}
+
+/// Measures the folder at `path`; `None` when it (or a folder in it) cannot be listed.
+#[uniffi::export]
+#[must_use]
+pub fn folder_info(path: String) -> Option<FolderInfoRecord> {
+    let info = olaz_media::folder_info(Path::new(&path)).ok()?;
+    Some(FolderInfoRecord::new(&info, info.size))
+}
+
+/// Zips the folder at `path` (not compressed, like the official client) into the new file `dest`.
+/// `utc_offset_secs` is the local time zone, for the dates in the zip.
+#[uniffi::export]
+pub async fn zip_folder(
+    path: String,
+    dest: String,
+    utc_offset_secs: i32,
+    cancel: Arc<MediaCancel>,
+) -> Result<FolderInfoRecord, crate::CoreError> {
+    blocking(move || {
+        let zipped = olaz_media::zip_folder(
+            Path::new(&path),
+            Path::new(&dest),
+            i64::from(utc_offset_secs),
+            &|| cancel.is_cancelled(),
+        );
+        match zipped {
+            Ok((info, size)) => Ok(FolderInfoRecord::new(&info, size)),
+            Err(_) if cancel.is_cancelled() => Err(crate::CoreError::Cancelled),
+            // The kind only: the message would carry a path (ADR-008).
+            Err(e) => Err(crate::CoreError::Internal {
+                message: format!("zip: {:?}", e.kind()),
+            }),
+        }
+    })
+    .await?
 }

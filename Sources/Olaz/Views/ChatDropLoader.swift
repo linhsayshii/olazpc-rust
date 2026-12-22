@@ -36,6 +36,8 @@ enum ChatDropLoader {
     }
 
     nonisolated static func isMediaURL(_ url: URL) -> Bool {
+        // A folder named "x.png" is still a folder.
+        if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { return false }
         if let ut = UTType(filenameExtension: url.pathExtension), ut.conforms(to: .image) {
             return true
         }
@@ -319,7 +321,7 @@ enum ChatDropLoader {
             return nil
         }
         if isDir.boolValue {
-            // Preserve Finder folder drops as-is so `ZaloEngine.validateOutgoingFile` reports the folder notice.
+            // A folder stays where it is; the send zips it.
             return StagedFile(url: sourceURL, ownedDirectory: nil)
         }
 

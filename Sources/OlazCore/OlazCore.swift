@@ -21472,6 +21472,68 @@ public func FfiConverterTypeFlagEntry_lower(_ value: FlagEntry) -> RustBuffer {
 
 
 /**
+ * A folder to send (`fType` 2). `size` is the total size of its files, or the size of the zip
+ * when it comes from [`zip_folder`]; `fdata` is the message field of the same name.
+ */
+public struct FolderInfoRecord: Equatable, Hashable {
+    public var size: Int64
+    public var files: Int64
+    public var fdata: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(size: Int64, files: Int64, fdata: String) {
+        self.size = size
+        self.files = files
+        self.fdata = fdata
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FolderInfoRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFolderInfoRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FolderInfoRecord {
+        return
+            try FolderInfoRecord(
+                size: FfiConverterInt64.read(from: &buf), 
+                files: FfiConverterInt64.read(from: &buf), 
+                fdata: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FolderInfoRecord, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.size, into: &buf)
+        FfiConverterInt64.write(value.files, into: &buf)
+        FfiConverterString.write(value.fdata, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFolderInfoRecord_lift(_ buf: RustBuffer) throws -> FolderInfoRecord {
+    return try FfiConverterTypeFolderInfoRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFolderInfoRecord_lower(_ value: FolderInfoRecord) -> RustBuffer {
+    return FfiConverterTypeFolderInfoRecord.lower(value)
+}
+
+
+/**
  * Return value of [`CoreEngine::forward`] and [`CoreEngine::forward_all`] (U8).
  */
 public struct ForwardOpResultRecord: Equatable, Hashable {
@@ -38697,6 +38759,30 @@ fileprivate struct FfiConverterOptionTypeE2eeQuoteArgRecord: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeFolderInfoRecord: FfiConverterRustBuffer {
+    typealias SwiftType = FolderInfoRecord?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFolderInfoRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFolderInfoRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeForwardRequestRecord: FfiConverterRustBuffer {
     typealias SwiftType = ForwardRequestRecord?
 
@@ -42894,6 +42980,17 @@ public func clientIdentity() -> ClientIdentityRecord  {
 })
 }
 /**
+ * Measures the folder at `path`; `None` when it (or a folder in it) cannot be listed.
+ */
+public func folderInfo(path: String) -> FolderInfoRecord?  {
+    return try!  FfiConverterOptionTypeFolderInfoRecord.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_folder_info(
+        FfiConverterString.lower(path),uniffiCallStatus
+    )
+})
+}
+/**
  * `<hash(seed)>.<ext>` cache file name (`MediaLoader.cachedFileLocation`).
  */
 public func mediaCachedFileName(seed: String, ext: String) -> String  {
@@ -42958,6 +43055,24 @@ public func mediaStableHash(text: String) -> String  {
         FfiConverterString.lower(text),uniffiCallStatus
     )
 })
+}
+/**
+ * Zips the folder at `path` (not compressed, like the official client) into the new file `dest`.
+ * `utc_offset_secs` is the local time zone, for the dates in the zip.
+ */
+public func zipFolder(path: String, dest: String, utcOffsetSecs: Int32, cancel: MediaCancel)async throws  -> FolderInfoRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_func_zip_folder(FfiConverterString.lower(path),FfiConverterString.lower(dest),FfiConverterInt32.lower(utcOffsetSecs),FfiConverterTypeMediaCancel_lower(cancel)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFolderInfoRecord_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
 public func mediaFileDownloadKey(convId: String, msgId: String, url: String?, name: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -43604,6 +43719,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_client_identity() != 2944) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_func_folder_info() != 46047) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_func_media_cached_file_name() != 50847) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -43617,6 +43735,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_media_stable_hash() != 42448) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_zip_folder() != 53662) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_media_file_download_key() != 54273) {

@@ -534,7 +534,7 @@ fn limit_inputs(state: &CoreState, conv_id: &str) -> (bool, bool) {
 
 /// Why `validate_outgoing_file_probe` refused, in its order (for the log line only).
 fn refusal_reason(probe: &OutgoingFileProbe, max_bytes: i64) -> &'static str {
-    if probe.is_dir {
+    if probe.is_dir && !probe.readable {
         "dir"
     } else if !probe.exists {
         "missing"
@@ -850,6 +850,10 @@ fn on_outgoing_file_read(
         return;
     }
     if let Some(pending) = state.media.pending_send_files.get_mut(&op_id) {
+        if probe.is_dir {
+            // The host zips it at upload time (official `handleResultZipAndUnZip` name @3886569).
+            pending.current_file_name.push_str(".zip");
+        }
         pending.current_size = probe.size;
         pending.now_ms = now_ms;
         out.effects.push(Effect::MediaAllocClientId { op_id });
@@ -4340,5 +4344,53 @@ mod tests {
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].starts_with("file refused: path=send_media reason=too_large "));
         assert!(lines[0].contains(" limit_mb=300 limit_from=default "));
+    }
+
+    /// A folder is uploaded as "<name>.zip"; the host zips it.
+    #[test]
+    fn a_folder_is_sent_as_a_zip() {
+        let mut state = CoreState::default();
+        state.send.e2ee_threads_loaded = true;
+        let _ = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 2500,
+                cmd: Command::SendFiles {
+                    conv_id: "3001060".into(),
+                    paths: vec!["/tmp/Báo cáo".into()],
+                    now_ms: 1_700_000_700_000,
+                },
+            },
+        );
+        let _ = reduce(
+            &mut state,
+            Input::MediaOutgoingFileRead {
+                op_id: 2500,
+                probe: OutgoingFileProbe {
+                    exists: true,
+                    is_dir: true,
+                    readable: true,
+                    size: 4096,
+                    media_type: None,
+                },
+                now_ms: 1_700_000_700_000,
+            },
+        );
+        let out = reduce(
+            &mut state,
+            Input::MediaClientIdAllocated {
+                op_id: 2500,
+                client_id: 77,
+            },
+        );
+        let uploaded = out.effects.iter().find_map(|e| match e {
+            Effect::MediaUploadFile { file_name, .. } => Some(file_name.as_str()),
+            _ => None,
+        });
+        assert_eq!(uploaded, Some("Báo cáo.zip"));
+        assert!(matches!(
+            &state.messages.windows["3001060"][0].kind,
+            Kind::File { name, .. } if name == "Báo cáo.zip"
+        ));
     }
 }
