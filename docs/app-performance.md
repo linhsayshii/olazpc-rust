@@ -81,6 +81,13 @@ On the real account (a 527 MB store) the first build took 11 s and the file is 3
   longer needed. GIF picker thumbnails go through `RemoteImage`.
 - Phone sync writes `cachedProfiles` once per page of profiles, not once per profile.
 
+## Locking and unlocking (`⌘L`)
+
+The shell stays mounted under an AppKit cover (`AppLockCover`) instead of being taken down and built again. Measured on
+an M1 Pro, release build, made-up data, 12 runs each way: the longest freeze when unlocking went from 428 ms to 92 ms,
+about 55 ms of it checking the code. Locking takes about 70 ms before the fade starts. With a sheet or popover open, in
+full screen or with the window closed the shell is still rebuilt. `OLAZ_BENCH_MODE=lock Olaz --scroll-bench` repeats it.
+
 ## Scroll benchmark, as a regression check
 
 1200 messages, 60 Hz display, three interleaved rounds, medians. "Base" is the commit before PR #54.
