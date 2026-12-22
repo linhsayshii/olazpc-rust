@@ -198,8 +198,6 @@ pub struct CoreStore {
     inner: Arc<Mutex<Store>>,
     /// Separate read-only connection for the synchronous snapshot read (never waits on a writer).
     reader: Option<Mutex<ReadOnlyStore>>,
-    /// Index of the search across conversations, opened on first use.
-    index: Arc<Mutex<Option<SearchIndex>>>,
     /// Number of the newest [`CoreStore::search_all_messages`] call; older ones give up.
     search_turn: Arc<AtomicU64>,
 }
@@ -210,37 +208,15 @@ impl CoreStore {
         Arc::clone(&self.inner)
     }
 
-    /// Runs `work` on the search index once it holds every stored message. `None` for an in-memory
-    /// store, which has no index.
+    /// Runs `work` on the search index. `None` for an in-memory store, which has none.
     async fn with_index<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut SearchIndex) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<Option<T>, CoreError> {
         let db = Arc::clone(&self.inner);
-        let index = Arc::clone(&self.index);
         Ok(blocking(move || {
-            let path = lock(&db).path().to_owned();
-            if path == ":memory:" {
-                return Ok(None);
-            }
-            let mut slot = index.lock().unwrap_or_else(PoisonError::into_inner);
-            let mut open = match slot.take() {
-                Some(open) => open,
-                None => SearchIndex::open(&path)?,
-            };
-            match work(&mut open) {
-                Ok(value) => {
-                    *slot = Some(open);
-                    Ok(Some(value))
-                }
-                Err(e) => {
-                    drop(open);
-                    if e.is_corrupt() {
-                        SearchIndex::remove(&path);
-                    }
-                    Err(e)
-                }
-            }
+            let index = lock(&db).search_index();
+            index.with(work)
         })
         .await??)
     }
@@ -261,7 +237,6 @@ impl CoreStore {
         Ok(Arc::new(Self {
             inner: Arc::new(Mutex::new(store)),
             reader,
-            index: Arc::default(),
             search_turn: Arc::default(),
         }))
     }

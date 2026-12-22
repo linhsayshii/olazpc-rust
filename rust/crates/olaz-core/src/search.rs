@@ -1,47 +1,32 @@
 //! U14 Search domain types and pure message-matching helpers.
 //!
-//! Uses `olaz_store::search_text` as the single shared fold/trim/contains implementation so
-//! in-memory matching and SQLite search cannot drift apart.
+//! Uses `olaz_store::SearchQuery` as the single shared matching rule so in-memory matching and
+//! SQLite search cannot drift apart.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use olaz_store::{
-    fold_search_text, message_search_fields, search_text_contains_folded, trim_search_query,
-};
+use olaz_store::{SearchQuery, message_search_fields};
 use olaz_wire::ChatMessage;
 
 use crate::effect::{Effect, OpResult};
 use crate::reduce::ReduceOutput;
 
-/// Returns `true` when `message` matches `query` under the exact Swift `ZaloEngine+Search.swift`
-/// rule (`trimmingCharacters(in: .whitespacesAndNewlines)` + `lowercased().contains`).
+/// Whether `message` is found by `query` ([`SearchQuery`]).
 #[must_use]
 pub fn message_matches_search_query(message: &ChatMessage, query: &str) -> bool {
-    let trimmed = trim_search_query(query);
-    if trimmed.is_empty() {
-        return false;
-    }
-    let folded_needle = fold_search_text(trimmed);
-    message_matches_folded_needle(message, &folded_needle)
+    SearchQuery::new(query).is_some_and(|query| message_matches(message, &query))
 }
 
-/// Returns `true` when `message` matches pre-folded `folded_needle` (produced by
-/// [`olaz_store::fold_search_text`]).
-#[must_use]
-pub fn message_matches_folded_needle(message: &ChatMessage, folded_needle: &str) -> bool {
-    message_search_fields(message).is_some_and(|fields| {
-        fields
-            .iter()
-            .any(|field| search_text_contains_folded(field, folded_needle))
-    })
+pub(crate) fn message_matches(message: &ChatMessage, query: &SearchQuery) -> bool {
+    message_search_fields(message).is_some_and(|fields| query.matches(&fields.join(" ")))
 }
 
 /// Active state for an in-flight cursor-paged `SearchMessages` request.
 #[derive(Clone, Debug)]
 pub(crate) struct PendingSearch {
     pub conv_id: String,
-    pub trimmed_query: String,
-    pub folded_needle: String,
+    pub query: String,
+    pub matcher: SearchQuery,
     pub limit: usize,
     pub page_size: usize,
     pub pending_deleted_keys: HashSet<String>,
@@ -495,9 +480,14 @@ mod tests {
             &base_msg("2", "c", 2, "a\u{0302}\u{0301}", Kind::Text),
             "\u{1EA5}"
         ));
-        assert!(!message_matches_search_query(
+        // Typed without accents, any will do; typed with them, they count.
+        assert!(message_matches_search_query(
             &base_msg("3", "c", 3, "a\u{0302}\u{0301}", Kind::Text),
             "a"
+        ));
+        assert!(!message_matches_search_query(
+            &base_msg("3", "c", 3, "hộp", Kind::Text),
+            "họp"
         ));
         // Đ / đ
         assert!(message_matches_search_query(
@@ -505,10 +495,6 @@ mod tests {
             "đà"
         ));
         // Turkish İ
-        assert!(!message_matches_search_query(
-            &base_msg("5", "c", 5, "\u{0130}stanbul", Kind::Text),
-            "i"
-        ));
         assert!(message_matches_search_query(
             &base_msg("6", "c", 6, "\u{0130}stanbul", Kind::Text),
             "i\u{0307}"
@@ -520,11 +506,11 @@ mod tests {
         // Kelvin sign K (U+212A)
         assert!(message_matches_search_query(
             &base_msg("8", "c", 8, "300\u{212A}", Kind::Text),
-            "k"
+            "300k"
         ));
         assert!(message_matches_search_query(
             &base_msg("9", "c", 9, "300k", Kind::Text),
-            "\u{212A}"
+            "300\u{212A}"
         ));
         // ß and ẞ
         assert!(!message_matches_search_query(
@@ -533,7 +519,16 @@ mod tests {
         ));
         assert!(message_matches_search_query(
             &base_msg("11", "c", 11, "STRA\u{1E9E}E", Kind::Text),
-            "ß"
+            "straß"
+        ));
+        // A query without a word is looked for as it is.
+        assert!(message_matches_search_query(
+            &base_msg("13", "c", 13, "vui quá😂", Kind::Text),
+            " 😂 "
+        ));
+        assert!(!message_matches_search_query(
+            &base_msg("14", "c", 14, "vui quá", Kind::Text),
+            "😂"
         ));
         // Whitespace trim (incl. U+200B)
         assert!(message_matches_search_query(

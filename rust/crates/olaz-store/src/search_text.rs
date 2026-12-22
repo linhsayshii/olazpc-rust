@@ -1,15 +1,11 @@
-//! Shared Unicode search folding, trimming, and substring matching.
+//! What a search matches, shared by the index, the scan of one conversation (`olaz-store`) and the
+//! messages in memory (`olaz-core`), so they cannot drift apart.
 //!
-//! Both SQLite (`olaz-store` `olaz_fold` / `olaz_contains` / `olaz_trim`) and in-memory search
-//! (`olaz-core`) call this module so memory and store matching cannot drift apart.
-//!
-//! Matches Swift `ZaloEngine+Search.swift`:
-//! - Query trim: `String.trimmingCharacters(in: .whitespacesAndNewlines)` (Unicode whitespace +
-//!   `U+200B` zero-width space).
-//! - Matching: `haystack.lowercased().contains(trimmed.lowercased())` — full Unicode lowercase
-//!   (e.g. `Đ` -> `đ`, `K` -> `k`, `ẞ` -> `ß`, `ß` stays `ß`, `İ` -> `i\u{0307}`), canonical
-//!   equivalence (NFC == NFD via NFC normalization), and combining-mark grapheme boundary checks
-//!   (so `"i\u{0307}"` from Turkish `İ` does not match bare `"i"`).
+//! - Query trim: Swift `String.trimmingCharacters(in: .whitespacesAndNewlines)` (Unicode whitespace
+//!   + `U+200B` zero-width space).
+//! - Words ([`search_words`], [`words_match`]): accents only count where the query has them.
+//! - A query without any word (an emoji): Swift `lowercased().contains`, with full Unicode
+//!   lowercase, NFC and combining-mark boundary checks.
 
 use icu_normalizer::{ComposingNormalizer, DecomposingNormalizer};
 use icu_properties::CodePointMapData;
@@ -114,7 +110,7 @@ pub fn search_text_contains_folded(haystack: &str, folded_needle: &str) -> bool 
     folded_contains(&folded_hay, folded_needle)
 }
 
-/// One word for the search across every conversation, lowercase.
+/// One word of a message or a query, lowercase.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SearchWord {
     /// Without any accent (`duong` for `đường`): what the index holds.
@@ -166,6 +162,36 @@ pub fn words_match(text: &[SearchWord], wanted: &[SearchWord]) -> bool {
                 && q.tones.iter().all(|t| w.tones.contains(t))
         })
     })
+}
+
+/// What was typed in a search field, ready to be compared with messages.
+#[derive(Debug, Clone)]
+pub struct SearchQuery {
+    /// Compared with [`words_match`].
+    words: Vec<SearchWord>,
+    /// The folded query, looked for as it is when it has no word in it (an emoji, "?!").
+    symbols: String,
+}
+
+impl SearchQuery {
+    /// `None` when `query` is blank.
+    #[must_use]
+    pub fn new(query: &str) -> Option<Self> {
+        let trimmed = trim_search_query(query);
+        (!trimmed.is_empty()).then(|| Self {
+            words: search_words(trimmed),
+            symbols: fold_search_text(trimmed),
+        })
+    }
+
+    /// Whether a message whose [`message_search_fields`], joined by spaces, are `text` is found.
+    #[must_use]
+    pub fn matches(&self, text: &str) -> bool {
+        if self.words.is_empty() {
+            return search_text_contains_folded(text, &self.symbols);
+        }
+        words_match(&search_words(text), &self.words)
+    }
 }
 
 /// The part of `fields` to show for a match of `query`, cut into pieces that say whether they are a
