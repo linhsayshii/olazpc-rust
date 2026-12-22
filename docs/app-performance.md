@@ -66,6 +66,7 @@ take about 50 ms either way. A newer search ends an older one.
 The sidebar search finds messages in every conversation through an FTS5 index in its own file next to the store
 (ADR-037). On a synthetic store of 404,270 messages: 7.7 s for the first build (in the background, once), then 0.6 to
 40 ms per search. `cargo test --release -p olaz-store global_search_timing -- --ignored --nocapture` repeats it.
+On the real account (a 527 MB store) the first build took 11 s and the file is 31.8 MB; search times were not measured there.
 
 ## Lists, search fields, media
 
@@ -114,5 +115,6 @@ way `scripts/gate-core.sh` and CI do: `swift test --no-parallel --skip "$TIMING_
   Notification avatars are composed on the main actor. Pasting a large image encodes PNG on the main actor.
 - **Opening a chat** writes its whole window back to the core. Skipping the write could drop optimistic rows that are
   still being sent.
-- **Transport.** The long-poll ticks every 4 s with no back-off while offline. It also covers a half-open socket after
-  sleep, so it should change only together with a read deadline on the WebSocket.
+- **Transport.** The long-poll ticks every 4 s with no back-off while offline. It used to be the only cover for a half-open
+  socket after sleep. The WebSocket now ends a session after two unanswered pings and is replaced on wake and when the
+  network returns (PR #84), so the long-poll can be relaxed once that is confirmed on a live session.
