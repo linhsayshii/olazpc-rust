@@ -1244,8 +1244,8 @@ pub struct SessionEffectRunner<T: Transport + 'static> {
 
 /// Official `_setTimerRequest(ONE_HOUR)` after a `getServerInfo` reply.
 const SERVER_INFO_REFRESH: std::time::Duration = std::time::Duration::from_secs(3600);
-/// Wait after a failed `getServerInfo` (for example, the app started before the network was up).
-const SERVER_INFO_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+/// Official waits after failed `getServerInfo` calls in a row (`nSCY.d`); the last one repeats.
+const SERVER_INFO_RETRY_SECS: [u64; 4] = [10, 40, 300, 1800];
 
 fn forward_pending_server_settings<T: Transport>(client: &SessionClient<T>, sink: &ActorSink) {
     for (source, payload) in client.take_pending_server_settings() {
@@ -1653,16 +1653,20 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     let sink = sink.clone();
                     let mut guard = Some(sink.track());
                     self.spawn_cancellable(async move {
+                        let mut failures = 0;
                         loop {
                             let fetched = client.fetch_server_info().await.is_ok();
                             forward_pending_server_settings(&client, &sink);
                             drop(guard.take());
-                            tokio::time::sleep(if fetched {
+                            let wait = if fetched {
+                                failures = 0;
                                 SERVER_INFO_REFRESH
                             } else {
-                                SERVER_INFO_RETRY
-                            })
-                            .await;
+                                let i = failures.min(SERVER_INFO_RETRY_SECS.len() - 1);
+                                failures += 1;
+                                std::time::Duration::from_secs(SERVER_INFO_RETRY_SECS[i])
+                            };
+                            tokio::time::sleep(wait).await;
                         }
                     });
                 }
@@ -8098,7 +8102,7 @@ mod tests {
         let seen = Arc::clone(&calls);
         let client = Arc::new(SessionClient::new(
             MockTransport::from_fn(move |_| {
-                let status = if seen.fetch_add(1, Ordering::AcqRel) == 0 {
+                let status = if seen.fetch_add(1, Ordering::AcqRel) < 2 {
                     404
                 } else {
                     200
@@ -8126,12 +8130,11 @@ mod tests {
         });
         core.wait_idle().await;
         assert_eq!(calls.load(Ordering::Acquire), 1);
-        tokio::time::sleep(SERVER_INFO_RETRY + std::time::Duration::from_secs(1)).await;
-        assert_eq!(calls.load(Ordering::Acquire), 2);
-        tokio::time::sleep(SERVER_INFO_REFRESH - std::time::Duration::from_secs(10)).await;
-        assert_eq!(calls.load(Ordering::Acquire), 2);
-        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-        assert_eq!(calls.load(Ordering::Acquire), 3);
+        // Fails at 0 s and 10 s, answers at 50 s, then asks again an hour later.
+        for (wait_secs, total) in [(11, 2), (38, 2), (2, 3), (3590, 3), (10, 4)] {
+            tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
+            assert_eq!(calls.load(Ordering::Acquire), total);
+        }
         core.stop();
     }
 

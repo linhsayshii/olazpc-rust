@@ -622,13 +622,16 @@ fn apply_upload_settings(
     payload: &serde_json::Map<String, serde_json::Value>,
     out: &mut ReduceOutput,
 ) {
-    let source = match source {
+    let report = UploadSettingsReport::from_payload(payload);
+    // shortcut: the refresh after login only logs these. Its 3 MiB chunks and multi-site limits are untested on the
+    // `asyncfile` path; merge them once multi-site uploads exist (ADR-035).
+    if source != ServerSettingsSource::ServerInfo || state.phase != Phase::Ready {
+        state.upload_settings.apply(&report);
+    }
+    let line = report.engine_log_line(match source {
         ServerSettingsSource::ServerInfo => "server_info",
         ServerSettingsSource::LoginInfo => "login_info",
-    };
-    let report = UploadSettingsReport::from_payload(payload);
-    state.upload_settings.apply(&report);
-    let line = report.engine_log_line(source);
+    });
     if state.logged_upload_settings.insert(line.clone()) {
         out.effects.push(Effect::EngineLog(line));
     }
@@ -1080,6 +1083,49 @@ mod tests {
             },
         );
         assert!(upload_lines(&out).is_empty());
+    }
+
+    #[test]
+    fn server_info_after_login_sets_bank_parser_but_keeps_the_login_upload_settings() {
+        let mut state = CoreState::default();
+        state.session.phase = Phase::Ready;
+        let mut receive = |source, payload: serde_json::Value| {
+            let payload = payload.as_object().cloned().unwrap_or_default();
+            reduce(
+                &mut state,
+                Input::ServerSettingsReceived { source, payload },
+            )
+        };
+        receive(
+            ServerSettingsSource::LoginInfo,
+            serde_json::json!({"data": {"settings": {"sharefile": {"chunk_size_file": 256_000}}}}),
+        );
+        let info = serde_json::json!({"data": {"setttings": {"features": {
+            "bank_parser": {"enable": 1},
+            "sharefile": {"chunk_size_file": 3_145_728},
+            "multi_site_upload": {"enable_multi_site_api": true}
+        }}}});
+        let bank_lines = |out: &ReduceOutput| {
+            out.effects
+                .iter()
+                .filter(|e| {
+                    matches!(e, Effect::EngineLog(m)
+                        if m == "bankparser: enable=true enable_e2ee=false")
+                })
+                .count()
+        };
+        let out = receive(ServerSettingsSource::ServerInfo, info.clone());
+        assert_eq!(bank_lines(&out), 1);
+        let out = receive(ServerSettingsSource::ServerInfo, info);
+        assert_eq!(bank_lines(&out), 0);
+        assert_eq!(state.session.bank_parser, (true, false));
+        assert_eq!(state.session.upload_settings.chunk_size(), 256_000);
+        assert!(
+            !state
+                .session
+                .upload_settings
+                .uses_multi_site_for_file(false)
+        );
     }
 
     #[test]
