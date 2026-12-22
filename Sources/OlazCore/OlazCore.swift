@@ -1611,7 +1611,7 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     /**
      * Deletes a conversation on the server, in SQLite, and in memory.
      */
-    func confirmDeleteConversation(id: String, lastCliMsgId: String) 
+    func confirmDeleteConversation(id: String) 
     
     func contactCardState(uid: String) async throws  -> ContactCardStateRecord
     
@@ -3298,12 +3298,11 @@ open func composerReport(convId: String, outcome: ComposerOutcomeRecord)  {try! 
     /**
      * Deletes a conversation on the server, in SQLite, and in memory.
      */
-open func confirmDeleteConversation(id: String, lastCliMsgId: String)  {try! rustCall() {
+open func confirmDeleteConversation(id: String)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_olaz_ffi_fn_method_coreengine_confirm_delete_conversation(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(id),
-        FfiConverterString.lower(lastCliMsgId),uniffiCallStatus
+        FfiConverterString.lower(id),uniffiCallStatus
     )
 }
 }
@@ -44783,7 +44782,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_composer_report() != 54178) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_confirm_delete_conversation() != 38096) {
+    if (uniffi_olaz_ffi_checksum_method_coreengine_confirm_delete_conversation() != 1551) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_contact_card_state() != 6394) {

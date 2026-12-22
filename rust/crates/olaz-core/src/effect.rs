@@ -1259,10 +1259,11 @@ pub enum Effect {
         archived: bool,
         op_id: Option<u64>,
     },
-    /// Calls `ZaloApi::delete_conversation` (best-effort, completes via `DeleteApiDone`).
+    /// Calls `ZaloApi::delete_conversation` with the newest stored message (best-effort, completes via
+    /// `DeleteApiDone`).
     DeleteConversationApi {
         id: String,
-        last_cli_msg_id: String,
+        is_e2ee: bool,
         op_id: Option<u64>,
     },
     /// Calls `ZaloApi::set_unread_mark` (best-effort fire-and-forget).
@@ -1604,6 +1605,7 @@ pub enum Effect {
         msg_id: String,
         cli_msg_id: String,
         sender_id: String,
+        is_e2ee: bool,
     },
     /// Clears cached zCloud viewer key/enk credentials on `ResetCloud`.
     ClearCloudViewerKey,

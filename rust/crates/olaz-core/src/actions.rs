@@ -809,7 +809,10 @@ impl fmt::Debug for RecallFailure {
 #[must_use]
 pub fn recall_error_card_text(err: &RecallFailure) -> String {
     match err {
-        RecallFailure::Session { code: 211, .. } => "Tin nhắn đã quá thời hạn thu hồi.".to_owned(),
+        // Zalo PC `STR_ERR_UNDO_211`.
+        RecallFailure::Session { code: 211, .. } => {
+            "Phiên bản Zalo bên người nhận chưa hỗ trợ thu hồi tin nhắn".to_owned()
+        }
         RecallFailure::Session { code, .. } => {
             format!("Thu hồi tin nhắn không thành công (mã lỗi {code}).")
         }
@@ -3654,7 +3657,7 @@ mod tests {
             })));
         assert_eq!(
             recall_error_card_text(&err_211),
-            "Tin nhắn đã quá thời hạn thu hồi."
+            "Phiên bản Zalo bên người nhận chưa hỗ trợ thu hồi tin nhắn"
         );
         assert_eq!(
             recall_error_log_line(&err_211, false, false, "9016001", "c9016001"),
