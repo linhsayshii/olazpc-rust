@@ -277,6 +277,26 @@ import Testing
         #expect(engine.identityPreferenceMemo.aliases?.data == aliases2)
     }
 
+    /// Opening a chat re-reads the aliases from the store; one removed while that read runs must not come back.
+    @MainActor
+    @Test func anAliasRemovedDuringTheStoreReadStaysRemoved() async throws {
+        let dir = try Self.tempDir("identity-prefs-race")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = ZaloEngine(dataDirectory: dir, useKeychain: false)
+        let store = try ZaloSQLiteStore(path: dir.appendingPathComponent("history.sqlite3").path)
+        engine.sqliteStore = store
+        try await store.setPreferenceData(
+            key: "aliases", data: JSONSerialization.data(withJSONObject: ["3000101": "Anh Ba"]))
+
+        let read = Task { await engine.syncCachedIdentityPreferencesFromStore() }
+        await Task.yield()  // the read is now waiting on the store
+        // Saved, then removed: the aliases end up equal to what they were when the read began.
+        engine.cachedAliases = ["3000101": "Anh Ba"]
+        engine.cachedAliases = [:]
+        await read.value
+        #expect(engine.cachedAliases.isEmpty)
+    }
+
     @Test func dayStartsMatchTheCalendarForEveryMessage() {
         var calendar = Calendar(identifier: .gregorian)
         // A zone with daylight saving, so some days are 23 or 25 hours long.

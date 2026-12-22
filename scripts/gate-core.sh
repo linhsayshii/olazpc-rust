@@ -241,7 +241,7 @@ echo "check 4 PASS: build-rust and OlazCore.swift bindings"
 # tests run serially, and the log must carry both summaries with at least the floor counts below (the counts of the
 # last full run with this skip list; lower a floor on purpose, in the same commit, when tests are deleted). CI reads
 # the floors from here. scripts/check-test-summary.py --self-test shows what it accepts.
-SWIFT_TESTING_FLOOR=710
+SWIFT_TESTING_FLOOR=711
 XCTEST_FLOOR=19
 run_quiet 5 "swift build && swift test" zsh -c '
     set -euo pipefail

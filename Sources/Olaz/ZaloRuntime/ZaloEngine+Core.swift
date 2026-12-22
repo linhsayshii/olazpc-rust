@@ -3909,6 +3909,7 @@ extension ZaloEngine {
 
     internal func syncCachedIdentityPreferencesFromStore() async {
         guard let store = sqliteStore else { return }
+        let aliasesRevision = cachedAliasesRevision
         let aliasesData = try? await store.getPreferenceData(key: "aliases")
         let profData = try? await store.getPreferenceData(key: "cachedProfiles")
         let grpData = try? await store.getPreferenceData(key: "cachedGroups")
@@ -3944,7 +3945,8 @@ extension ZaloEngine {
         isApplyingCoreMirror = true
         defer { isApplyingCoreMirror = false }
 
-        if let decodedAliases, decodedAliases != cachedAliases {
+        // An alias saved or removed during the reads above is newer than what they returned.
+        if let decodedAliases, cachedAliasesRevision == aliasesRevision, decodedAliases != cachedAliases {
             cachedAliases = decodedAliases
         }
         if let decodedProfiles, decodedProfiles != cachedProfiles {

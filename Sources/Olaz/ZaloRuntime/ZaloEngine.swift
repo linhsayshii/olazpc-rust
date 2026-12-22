@@ -387,8 +387,11 @@ final class ZaloEngine {
     @ObservationIgnored internal var cachedArchivedIds: Set<String> = []
     @ObservationIgnored internal var cachedStarredIds: Set<String> = []
     @ObservationIgnored internal var cachedUnreadMarks: Set<String> = []
+    /// Bumped by every write to `cachedAliases`, so a slow store read can tell that its aliases are out of date.
+    @ObservationIgnored internal var cachedAliasesRevision: UInt64 = 0
     @ObservationIgnored internal var cachedAliases: [String: String] = [:] {
         didSet {
+            cachedAliasesRevision &+= 1
             identityCacheVersion &+= 1
             pushCoreIdentitiesIfRunning()
         }
