@@ -347,6 +347,14 @@ struct ChatMessage: Identifiable, Equatable, Sendable {
     /// Official `URGENCY_MODE`: 1 "Quan trọng", 2 "Khẩn cấp", 0 normal.
     var urgency: Int = 0
 
+    /// The folder's name when this file message is a folder sent as a zip. The core marks one with its text
+    /// ("[Thư mục] <name>", `folder_text` in `olaz-wire`); the text of any other file is the file's name.
+    var folderName: String? {
+        guard case .file(let zip, _, _) = kind, zip.hasSuffix(".zip"), case let name = String(zip.dropLast(4)),
+              text == "[Thư mục] \(name)" else { return nil }
+        return name
+    }
+
     /// When a self-deleting message disappears.
     var expiresAt: Date? { ttlMs > 0 ? date.addingTimeInterval(Double(ttlMs) / 1000) : nil }
 }

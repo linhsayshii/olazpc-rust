@@ -511,7 +511,7 @@ private func makeTinyVideoClip(
 
     /// A folder is measured, zipped without compression, uploaded as "<name>.zip" and sent with the
     /// official folder fields; the zip on disk is removed afterwards.
-    @Test func folderSendZipsUploadsAndRemovesTheZip() async throws {
+    @MainActor @Test func folderSendZipsUploadsAndRemovesTheZip() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-folder-\(UUID().uuidString)", isDirectory: true)
         let folder = root.appendingPathComponent("Báo cáo", isDirectory: true)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("Đơn hàng"), withIntermediateDirectories: true)
@@ -566,6 +566,17 @@ private func makeTinyVideoClip(
         #expect(JSONLossless.string(msg["fdata"]) == #"{"type":1,"cntImg":1,"total":2,"ver":2,"suffix":"[ZaloPC_Folder]"}"#)
         #expect((JSONLossless.int64(msg["totalSize"]) ?? 0) > probe.size)
         await engine.hostMediaReleaseOutgoingFile(opId: 9_100)
+    }
+
+    @Test func aFolderMessageIsToldFromAZipFileByItsText() {
+        func name(_ file: String, text: String) -> String? {
+            ChatMessage(id: "1", conversationId: "2", senderId: "3", senderName: "", senderAvatar: nil, isMine: false,
+                        kind: .file(name: file, size: 9, url: nil), text: text, date: Date(), status: .sent,
+                        quote: nil, reactions: [], isE2EE: false).folderName
+        }
+        #expect(name("Báo cáo.zip", text: "[Thư mục] Báo cáo") == "Báo cáo")
+        #expect(name("Báo cáo.zip", text: "Báo cáo.zip") == nil)
+        #expect(name("[Thư mục] a.zip", text: "[Thư mục] a.zip") == nil)
     }
 
     @Test func videoUTTypeDetectionMetadataExtractionAndOptimisticMessage() async throws {

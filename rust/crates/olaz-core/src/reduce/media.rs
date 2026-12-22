@@ -321,6 +321,7 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                     last_failure: None,
                     now_ms,
                     current_file_name: String::new(),
+                    current_is_folder: false,
                     current_size: 0,
                     current_client_id: None,
                     cancelled_any: false,
@@ -850,6 +851,7 @@ fn on_outgoing_file_read(
         return;
     }
     if let Some(pending) = state.media.pending_send_files.get_mut(&op_id) {
+        pending.current_is_folder = probe.is_dir;
         if probe.is_dir {
             // The host zips it at upload time (official `handleResultZipAndUnZip` name @3886569).
             pending.current_file_name.push_str(".zip");
@@ -1019,11 +1021,12 @@ fn on_client_id_allocated(
     client_id: i64,
     out: &mut ReduceOutput,
 ) {
-    let Some((conv_id, file_name, file_size, is_group, is_e2ee, now_ms)) =
+    let Some((conv_id, file_name, text, file_size, is_group, is_e2ee, now_ms)) =
         state.media.pending_send_files.get(&op_id).map(|p| {
             (
                 p.conv_id.clone(),
                 p.current_file_name.clone(),
+                p.current_text(),
                 p.current_size,
                 p.is_group,
                 p.is_e2ee,
@@ -1053,7 +1056,7 @@ fn on_client_id_allocated(
             size: file_size,
             url: None,
         },
-        text: file_name.clone(),
+        text,
         date_ms: now_ms,
         status: Status::Sending,
         quote: None,
@@ -1134,11 +1137,12 @@ fn on_upload_file_done(
     }
 
     // Branch 2: `send_files`.
-    let Some((conv_id, file_name, file_size, is_e2ee, cli_id)) =
+    let Some((conv_id, file_name, text, file_size, is_e2ee, cli_id)) =
         state.media.pending_send_files.get(&op_id).map(|p| {
             (
                 p.conv_id.clone(),
                 p.current_file_name.clone(),
+                p.current_text(),
                 p.current_size,
                 p.is_e2ee,
                 p.current_client_id.clone().unwrap_or_default(),
@@ -1167,11 +1171,11 @@ fn on_upload_file_done(
                 res.msg_id,
                 effective_cli,
                 Kind::File {
-                    name: file_name.clone(),
+                    name: file_name,
                     size: file_size,
                     url: non_empty_url(res.url),
                 },
-                file_name,
+                text,
                 is_e2ee,
                 now_ms,
                 out,
@@ -4388,9 +4392,26 @@ mod tests {
             _ => None,
         });
         assert_eq!(uploaded, Some("Báo cáo.zip"));
-        assert!(matches!(
-            &state.messages.windows["3001060"][0].kind,
-            Kind::File { name, .. } if name == "Báo cáo.zip"
-        ));
+        let row = &state.messages.windows["3001060"][0];
+        assert!(matches!(&row.kind, Kind::File { name, .. } if name == "Báo cáo.zip"));
+        assert_eq!(row.text, "[Thư mục] Báo cáo");
+
+        let _ = reduce(
+            &mut state,
+            Input::MediaUploadFileDone {
+                op_id: 2500,
+                result: Ok(crate::media::UploadedFileResult {
+                    url: "https://f.example/1".into(),
+                    msg_id: "900".into(),
+                    cli_msg_id: "77".into(),
+                }),
+                now_ms: 1_700_000_701_000,
+            },
+        );
+        let row = &state.messages.windows["3001060"][0];
+        assert_eq!(
+            (row.id.as_str(), row.text.as_str()),
+            ("900", "[Thư mục] Báo cáo")
+        );
     }
 }

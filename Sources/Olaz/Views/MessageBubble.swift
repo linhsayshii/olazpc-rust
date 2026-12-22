@@ -460,7 +460,7 @@ struct MessageRow: View {
         case .gif: "Ảnh GIF"
         case .video: "Video"
         case .voice: "Tin nhắn thoại"
-        case .file(let name, _, _): "Tệp \(name)"
+        case .file(let name, _, _): message.folderName.map { "Thư mục \($0)" } ?? "Tệp \(name)"
         case .link(let title, _, _, _, _): "Liên kết \(title)"
         case .contactCard(let card): "Danh thiếp \(card.name)"
         case .location(let info): "Vị trí \(info.title.isEmpty ? info.address : info.title)"
@@ -611,6 +611,7 @@ struct MessageRow: View {
                     mine: false,
                     conversationId: message.conversationId,
                     messageId: message.id,
+                    folderName: message.folderName,
                     externalPreviewTrigger: $showsFilePreview,
                     sending: message.isMine && message.status == .sending
                 )
@@ -1301,6 +1302,8 @@ struct FileCard: View {
     let mine: Bool
     var conversationId: String = ""
     var messageId: String = ""
+    /// Set when the file is a folder sent as a zip (`ChatMessage.folderName`).
+    var folderName: String? = nil
     var externalPreviewTrigger: Binding<Bool>? = nil
     /// ADR-035 D4: my file row still uploading (progress bar, "{sent} / {total}", X to cancel).
     var sending: Bool = false
@@ -1461,13 +1464,13 @@ struct FileCard: View {
         HStack(spacing: 10) {
             Button(action: preview) {
                 HStack(spacing: 10) {
-                    Image(systemName: Self.iconName(for: name))
+                    Image(systemName: folderName == nil ? Self.iconName(for: name) : "folder.fill")
                         .font(.system(size: 20))
                         .foregroundStyle(brandStyle(onMine: !mine))
                         .frame(width: 38, height: 38)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(brandStyle(onMine: mine)))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(name.isEmpty ? "Tệp đính kèm" : name)
+                        Text(folderName ?? (name.isEmpty ? "Tệp đính kèm" : name))
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)

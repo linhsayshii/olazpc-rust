@@ -489,10 +489,23 @@ pub(crate) struct PendingSendFiles {
     /// Send start, then the host clock when the current file was read (its optimistic row).
     pub now_ms: i64,
     pub current_file_name: String,
+    /// The current item is a folder (`current_file_name` is the name of its zip).
+    pub current_is_folder: bool,
     pub current_size: i64,
     pub current_client_id: Option<String>,
     /// ADR-035: a file of this op was cancelled by the user (no failure text for it).
     pub cancelled_any: bool,
+}
+
+impl PendingSendFiles {
+    /// Message text of the current item.
+    pub(crate) fn current_text(&self) -> String {
+        if self.current_is_folder {
+            olaz_wire::folder_text(&self.current_file_name)
+        } else {
+            self.current_file_name.clone()
+        }
+    }
 }
 
 /// ADR-035: a file upload the user cancelled; its row stays as "Đã hủy" until "Gửi lại".
