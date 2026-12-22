@@ -30,7 +30,7 @@
 .olaz .bubble.mine label selection { background: rgba(255,255,255,0.35); }
 .olaz .photo-frame { border-radius: 16px; }
 .olaz button.bare { all: unset; }
-.olaz button.bare:focus-visible { outline: 2px solid @o_accent; outline-offset: 2px; border-radius: 16px; }
+.olaz button.bare:focus-visible, .olaz button.reaction:focus-visible { outline: 2px solid @o_accent; outline-offset: 2px; border-radius: 16px; }
 .olaz .sender { font-size: 8.6pt; font-weight: 500; }
 .olaz .status { font-size: 7.9pt; }
 .olaz .quote { border-left: 3px solid @o_accent; border-radius: 3px; padding: 1px 8px; }
@@ -39,8 +39,9 @@
 .olaz .quote .what { font-size: 8.8pt; opacity: 0.8; }
 .olaz .file-icon { background: @o_accent; color: white; border-radius: 9px; min-width: 38px; min-height: 38px; }
 .olaz .mine .file-icon { background: rgba(255,255,255,0.22); }
-.olaz .reaction { background: @o_list; border: 1px solid @o_line; border-radius: 11px; padding: 1px 7px; font-size: 8.6pt; }
-.olaz .reaction.me { border-color: @o_accent; }
+.olaz button.reaction { all: unset; background: @o_list; border: 1px solid @o_line; border-radius: 11px; padding: 1px 7px; font-size: 8.6pt; }
+.olaz button.reaction:hover { border-color: @o_accent; }
+.olaz button.reaction.me { border-color: @o_accent; }
 .olaz .day { background: @o_bar; border-radius: 11px; padding: 3px 11px; font-size: 8.3pt; color: @o_dim; }
 .olaz .notice { font-size: 8.8pt; background: @o_bar; border-radius: 11px; padding: 3px 11px; color: @o_dim; }
 
@@ -54,7 +55,16 @@
 .olaz .group-badge { background: @o_accent; color: white; border-radius: 99px; padding: 3px; border: 2px solid @o_list; }
 .olaz .tray { background: @o_bar; border: 1px solid @o_line; border-radius: 16px; padding: 8px 10px; margin: 0 14px; }
 .olaz .tray .name { font-size: 9pt; font-weight: 600; }
+.olaz .emoji { font-size: 14pt; padding: 0 6px; min-height: 34px; border-radius: 17px; }
+.olaz .emoji.me { background: alpha(@o_accent,0.18); }
 .olaz .tray .clear { color: @o_accent; font-size: 9pt; padding: 0 4px; min-height: 22px; }
 .olaz .tile { border-radius: 8px; background: @o_field; }
 .olaz .tile .remove { background: rgba(0,0,0,0.55); color: white; border-radius: 99px; min-width: 20px; min-height: 20px; padding: 0; margin: 3px; -gtk-icon-size: 11px; }
 .olaz .canvas:drop(active) { outline: 3px solid @o_accent; outline-offset: -3px; }
+.olaz .sticker-picker > contents { padding: 0; background: @o_list; color: @o_text; }
+.olaz .stickers { padding: 8px; }
+.olaz .stickers > flowboxchild { padding: 6px; border-radius: 10px; }
+.olaz .stickers > flowboxchild:hover { background: alpha(@o_text,0.08); }
+.olaz .sticker-tabs { padding: 6px 8px; border-top: 1px solid @o_line; }
+.olaz .sticker-tabs button { min-width: 34px; min-height: 34px; padding: 0; border-radius: 8px; }
+.olaz .sticker-tabs button:checked { background: alpha(@o_accent,0.16); }

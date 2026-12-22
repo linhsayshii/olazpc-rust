@@ -1,10 +1,12 @@
 //! The window: sidebar, conversation list, chat, and the login page.
 
+mod actions;
 mod bubble;
 mod hug;
 mod images;
 mod received;
 mod rows;
+mod stickers;
 mod style;
 mod tray;
 
@@ -18,6 +20,7 @@ use olaz_core::composer::ComposerOutcome;
 use olaz_core::conversations::ConversationSummary;
 use olaz_core::state::{LoginState, LoginStep};
 use olaz_core::{Command, Phase};
+use olaz_wire::ChatMessage;
 
 pub use style::Look;
 
@@ -25,6 +28,7 @@ use crate::engine::{Engine, Event};
 use crate::host::HostEvent;
 use crate::model::{Mailbox, MessageRow, Model, diff};
 use crate::{Options, demo};
+use actions::Reply;
 use images::Images;
 use rows::Paint;
 use tray::{Tray, Waiting};
@@ -77,7 +81,10 @@ struct Ui {
     placeholder: gtk::Label,
     send: gtk::Button,
     attach: gtk::Button,
+    smile: gtk::Button,
     tray: Rc<Tray>,
+    reply_bar: Reply,
+    reply: RefCell<Option<ChatMessage>>,
     /// Files dropped here join the tray.
     canvas: gtk::Overlay,
     toast: gtk::Revealer,
@@ -321,7 +328,8 @@ impl Ui {
             "Gửi ảnh hoặc file",
         );
         let tray = Tray::new();
-        let compose_row = composer_row(&attach, &composer, &placeholder, &send);
+        let smile = icon_button("face-smile-symbolic", "Gửi Sticker");
+        let compose_row = composer_row(&attach, &composer, &placeholder, &smile, &send);
         let toast_text = gtk::Label::builder().css_classes(["toast-line"]).wrap(true).build();
         let toast = gtk::Revealer::builder()
             .child(&toast_text)
@@ -334,6 +342,8 @@ impl Ui {
         let list_and_toast = gtk::Overlay::builder().child(&message_scroll).build();
         list_and_toast.add_overlay(&toast);
         over.append(&list_and_toast);
+        let reply_bar = Reply::new();
+        over.append(&reply_bar.root);
         over.append(&tray.root);
         over.append(&compose_row);
         let canvas = gtk::Overlay::builder().child(&wallpaper).vexpand(true).css_classes(["canvas"]).build();
@@ -405,7 +415,10 @@ impl Ui {
             placeholder,
             send,
             attach,
+            smile,
             tray,
+            reply_bar,
+            reply: RefCell::default(),
             canvas,
             toast,
             toast_text,
@@ -437,7 +450,11 @@ impl Ui {
                 rows::ConversationExtrasOfRow { pinned: row.pinned, muted: row.muted, typing: row.typing.clone() };
             rows::conversation(&row.conversation, &extra, &ui.paint())
         })));
-        let messages = self.factory(|ui, row: &MessageRow| rows::message(row, &ui.paint()));
+        let messages = self.factory(|ui, row: &MessageRow| {
+            let view = rows::message(row, &ui.paint());
+            ui.add_message_menu(&view, &row.message);
+            view
+        });
         // A click must not focus the row: the list scrolls to its start when a focused row goes away.
         messages.connect_setup(|_, item| {
             if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
@@ -474,13 +491,7 @@ impl Ui {
         let soon = gio::SimpleAction::new("soon", None);
         soon.connect_activate(on!(|ui, _, _| ui.show_toast(SOON)));
         self.window.add_action(&soon);
-        let open = gio::SimpleAction::new("open-message", Some(glib::VariantTy::STRING));
-        open.connect_activate(on!(|ui, _, id| {
-            if let Some(id) = id.and_then(glib::Variant::str) {
-                ui.open_message(id);
-            }
-        }));
-        self.window.add_action(&open);
+        self.add_message_actions();
         self.nav.select_row(self.nav.row_at_index(0).as_ref());
         self.search.connect_search_changed(on!(|ui, _| ui.refresh_list()));
 
@@ -490,6 +501,10 @@ impl Ui {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         keys.connect_key_pressed(on!(or glib::Propagation::Proceed, |ui, keys, key, _, modifiers| {
+            if key == gdk::Key::Escape && ui.reply.borrow().is_some() {
+                ui.set_reply(None);
+                return glib::Propagation::Stop;
+            }
             if !matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) {
                 return glib::Propagation::Proceed;
             }
@@ -524,6 +539,7 @@ impl Ui {
         self.send.connect_clicked(on!(|ui, _| ui.send_draft()));
         self.tray.on_change(on!(|ui| ui.refresh_send()));
         self.attach.connect_clicked(on!(|ui, _| ui.pick_files()));
+        self.smile.connect_clicked(on!(|ui, button| ui.pick_sticker(button)));
         self.composer.connect_paste_clipboard(on!(|ui, view| {
             let clipboard = view.clipboard();
             // The types GTK can make of what the other program offers.
@@ -571,7 +587,7 @@ impl Ui {
     /// A list factory that draws each item with `draw`.
     fn factory<T: 'static>(
         self: &Rc<Self>,
-        draw: impl Fn(&Self, &T) -> gtk::Widget + 'static,
+        draw: impl Fn(&Rc<Self>, &T) -> gtk::Widget + 'static,
     ) -> gtk::SignalListItemFactory {
         let factory = gtk::SignalListItemFactory::new();
         let weak = Rc::downgrade(self);
@@ -752,6 +768,7 @@ impl Ui {
         self.shown_messages.borrow_mut().clear();
         self.composer.buffer().set_text("");
         self.tray.take();
+        self.set_reply(None);
         if let Some(engine) = &self.engine {
             engine.core.send(Command::OpenConversation {
                 id: id.to_owned(),
@@ -865,15 +882,21 @@ impl Ui {
         };
         self.composer.buffer().set_text("");
         let items = self.tray.take();
-        let caption = tray::text_is_caption(&items, &text);
+        let reply = self.reply.borrow().clone();
+        self.set_reply(None);
+        // A caption cannot carry an answer: the text then goes on its own, before the photo.
+        let caption = reply.is_none() && tray::text_is_caption(&items, &text);
         if self.engine.is_none() {
-            return self.send_demo(&id, &text, &items);
+            return self.send_demo(&id, &text, &items, caption, reply);
         }
         let ui = Rc::clone(self);
         glib::spawn_future_local(async move {
             let Some(engine) = &ui.engine else { return };
-            if !caption && !text.is_empty() && !engine.send_text(id.clone(), text.clone()).await {
-                ui.give_back(&id, &text);
+            if !caption
+                && !text.is_empty()
+                && !engine.send_text(id.clone(), text.clone(), reply.as_ref().map(|m| m.id.clone())).await
+            {
+                ui.give_back(&id, &text, reply);
             }
             for item in items {
                 let caption = if caption { text.clone() } else { String::new() };
@@ -891,19 +914,21 @@ impl Ui {
 
     /// Text that was not sent goes back into the field, unless something else was started there.
     // shortcut: lost when another chat is open by then; keep drafts per chat as the Mac's `failedDrafts` does.
-    fn give_back(&self, id: &str, text: &str) {
+    fn give_back(&self, id: &str, text: &str, reply: Option<ChatMessage>) {
         if self.selected.borrow().as_deref() == Some(id) && self.draft().is_empty() {
             self.composer.buffer().set_text(text);
+            self.set_reply(reply);
         }
     }
 
-    fn send_demo(&self, id: &str, text: &str, items: &[Rc<Waiting>]) {
+    fn send_demo(&self, id: &str, text: &str, items: &[Rc<Waiting>], caption: bool, reply: Option<ChatMessage>) {
         let now = crate::now_ms();
-        let caption = tray::text_is_caption(items, text);
         let mut model = self.model.borrow_mut();
         let window = model.windows.entry(id.to_owned()).or_default();
         if !caption && !text.is_empty() {
-            window.push(demo::message(id, &format!("sent{now}"), ("1", "Tôi"), now, text));
+            let mut sent = demo::message(id, &format!("sent{now}"), ("1", "Tôi"), now, text);
+            sent.quote = reply.as_ref().map(demo::quote);
+            window.push(sent);
         }
         for (i, item) in items.iter().enumerate() {
             let mut sent =
@@ -1062,6 +1087,7 @@ fn composer_row(
     attach: &gtk::Button,
     composer: &gtk::TextView,
     placeholder: &gtk::Label,
+    smile: &gtk::Button,
     send: &gtk::Button,
 ) -> gtk::Box {
     let grows = gtk::ScrolledWindow::builder()
@@ -1077,14 +1103,13 @@ fn composer_row(
     let input = gtk::Overlay::builder().child(&grows).hexpand(true).build();
     input.add_overlay(placeholder);
     let field = gtk::Box::builder().css_classes(["field"]).hexpand(true).build();
-    let sticker = pending(icon_button("face-smile-symbolic", "Gửi Sticker"));
-    sticker.set_valign(gtk::Align::End);
+    smile.set_valign(gtk::Align::End);
     let out = gtk::Box::builder().css_classes(["composer"]).spacing(8).build();
     attach.add_css_class("round");
     attach.set_valign(gtk::Align::End);
     out.append(attach);
     field.append(&input);
-    field.append(&sticker);
+    field.append(smile);
     out.append(&field);
     out.append(send);
     out

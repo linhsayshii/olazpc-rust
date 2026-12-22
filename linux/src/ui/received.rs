@@ -13,18 +13,16 @@ use super::{Ui, icon_button, rows};
 use crate::download::{self, Received};
 
 impl Ui {
-    /// The action of a message's card or picture; `id` is the message's.
-    pub(super) fn open_message(self: &Rc<Self>, id: &str) {
-        let found = self.shown_messages.borrow().iter().find(|r| r.message.id == id).map(|r| r.message.clone());
-        let Some(m) = found else { return };
+    /// The action of a message's card or picture.
+    pub(super) fn open_message(self: &Rc<Self>, m: &ChatMessage) {
         match &m.kind {
-            Kind::Photo { url: Some(url), .. } => self.show_photo(&m, url),
+            Kind::Photo { url: Some(url), .. } => self.show_photo(m, url),
             Kind::File { name, url, .. } => {
-                let known = self.model.borrow().received.get(id).cloned();
+                let known = self.model.borrow().received.get(&m.id).cloned();
                 match known {
                     Some(Received::Saved(path)) if path.exists() => self.reveal(&path),
                     _ => {
-                        let (ui, url, name) = (Rc::clone(self), url.clone(), name.clone());
+                        let (ui, m, url, name) = (Rc::clone(self), m.clone(), url.clone(), name.clone());
                         glib::spawn_future_local(async move {
                             if let Some(text) = ui.save(&m, url, name).await {
                                 ui.show_toast(&text);
@@ -34,7 +32,7 @@ impl Ui {
                 }
             }
             // shortcut: the desktop's own player plays these; play in the chat once GStreamer is a dependency.
-            Kind::Video { url: Some(url), .. } | Kind::Voice { url: Some(url), .. } => self.play(&m, url.clone()),
+            Kind::Video { url: Some(url), .. } | Kind::Voice { url: Some(url), .. } => self.play(m, url.clone()),
             _ => {}
         }
     }

@@ -32,12 +32,17 @@ Sending text, photos, files and folders (button, drag and drop, paste), in encry
 file to Downloads, the next click shows it in the file manager; a photo opens large and can be saved; videos and voice
 messages open in the desktop's player.
 
+A right click on a message (long press on a touch screen) opens its menu: six reactions, reply, copy, recall, delete for
+me. The smile button opens the stickers, with search. Stickers and photos in WebP need the system's WebP loader
+(`webp-pixbuf-loader`), which most desktops install.
+
 ## What does not yet
 
 | Missing | Where it will come from |
 |---|---|
 | Videos sent as videos (they go as files), upload progress and cancel | `src/upload.rs` |
-| Stickers, reactions, quotes, polls, profile, groups | the core has them; the window does not show the controls |
+| Polls, profile, groups, settings, search inside a chat | the core has them; the window does not show the controls |
+| Moving stickers, sticker suggestions while typing, undo after deleting, formatted text | `src/ui/` |
 | Phone sync | being moved into the core |
 | Calls | `olaz-call` and `olaz-call-devices` (PR 99); the window has to draw the call screen |
 | Session key in the Secret Service, packages (Flatpak) | not started |

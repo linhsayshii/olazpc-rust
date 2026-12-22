@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use gtk::{gdk, glib};
 use olaz_core::conversations::{ConversationPreview, ConversationSummary, message_preview_label};
 use olaz_core::typing::TypingStatus;
-use olaz_core::{Phase, Profile};
-use olaz_wire::{ChatMessage, Kind, Mention, Quote, Reaction, ReactionIcon, Status};
+use olaz_core::{Command, Phase, Profile, STICKER_TAB_RECENT_ID, StickerEntry, StickerTab};
+use olaz_wire::{ChatMessage, DeleteMode, Kind, Mention, MessageMenu, Quote, Reaction, ReactionIcon, Status};
 
 use crate::model::Model;
 
@@ -86,12 +86,52 @@ pub fn message(conv: &str, id: &str, from: (&str, &str), date_ms: i64, text: &st
         mentions: Vec::new(),
         card_buttons: Vec::new(),
         suggests_stickers: false,
-        menu: Default::default(),
+        menu: MessageMenu { recall: from.0 == ME, delete: Some(DeleteMode::ForMe), ..Default::default() },
         fallback_urls: Vec::new(),
         client_id: String::new(),
         text_styles: Vec::new(),
         ttl_ms: 0,
         urgency: 0,
+    }
+}
+
+pub fn quote(m: &ChatMessage) -> Quote {
+    let sender_name = if m.is_mine { "Bạn".to_owned() } else { m.sender_name.clone() };
+    Quote { sender_name, text: message_preview_label(m), msg_id: m.id.clone(), cli_msg_id: String::new() }
+}
+
+const STICKERS: [&str; 5] = ["icon", "wallpaper-lotus", "wallpaper-mist", "wallpaper-silk", "wallpaper-night"];
+
+pub fn sticker_tabs() -> Vec<StickerTab> {
+    [(STICKER_TAB_RECENT_ID, "Gần đây"), (1, "Olaz"), (2, "Bộ trống")]
+        .map(|(id, name)| StickerTab { id, name: name.to_owned(), icon: Some("demo:icon".to_owned()), count: 0 })
+        .into()
+}
+
+/// The recent tab holds one sticker, set 1 holds many, and a search finds them by name.
+pub fn stickers(command: &Command) -> Vec<StickerEntry> {
+    let names: Vec<&str> = match command {
+        Command::StickersInTab { id: STICKER_TAB_RECENT_ID } => vec!["icon"],
+        Command::StickersInTab { id: 1 } => STICKERS.into_iter().cycle().take(28).collect(),
+        Command::SearchStickers { text } => STICKERS.into_iter().filter(|n| n.contains(text.as_str())).collect(),
+        _ => Vec::new(),
+    };
+    names
+        .into_iter()
+        .map(|n| StickerEntry { cate_id: 1, sticker_id: 1, url: format!("demo:{n}"), animation: None })
+        .collect()
+}
+
+/// Adds my reaction, or takes it back.
+pub fn react(m: &mut ChatMessage, emoji: &str) {
+    match m.reactions.iter().position(|r| r.icon.emoji == emoji) {
+        Some(at) => {
+            let r = &mut m.reactions[at];
+            r.count += if r.includes_me { -1 } else { 1 };
+            r.includes_me = !r.includes_me;
+            m.reactions.retain(|r| r.count > 0);
+        }
+        None => m.reactions.push(reaction("", emoji, emoji, 1, true)),
     }
 }
 
@@ -302,4 +342,21 @@ pub fn model(bulk: usize) -> Model {
     }
     model.typing.insert("12".to_owned(), TypingStatus { name: HUY.1.to_owned(), on_pc: false });
     model
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reaction_is_added_and_taken_back() {
+        let mut m = message("1", "a", ("2", "Lan"), 0, "hi");
+        m.reactions = vec![reaction("3", "/-strong", "👍", 2, false)];
+        react(&mut m, "👍");
+        react(&mut m, "❤️");
+        assert_eq!(m.reactions.iter().map(|r| (r.count, r.includes_me)).collect::<Vec<_>>(), [(3, true), (1, true)]);
+        react(&mut m, "❤️");
+        react(&mut m, "👍");
+        assert_eq!(m.reactions.iter().map(|r| (r.count, r.includes_me)).collect::<Vec<_>>(), [(2, false)]);
+    }
 }

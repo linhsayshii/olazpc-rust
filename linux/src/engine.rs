@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use olaz_core::composer::ComposerOutcome;
 use olaz_core::media::FileResolution;
-use olaz_core::{Command, CoreChanges, CoreHandle, EffectRunner, SessionEffectRunner};
+use olaz_core::{Command, CoreChanges, CoreHandle, EffectRunner, SessionEffectRunner, StickerEntry, StickerSource};
 use olaz_e2ee::LiveServer;
 use olaz_media::{MediaConfig, MediaCore, MediaOptions};
 use olaz_net::{ReqwestTransport, SessionClient};
@@ -71,11 +71,11 @@ impl Engine {
     }
 
     /// False when nothing was sent.
-    pub async fn send_text(&self, conv_id: String, text: String) -> bool {
+    pub async fn send_text(&self, conv_id: String, text: String, quote_id: Option<String>) -> bool {
         let command = Command::SendText {
             conv_id,
             text,
-            quote_id: None,
+            quote_id,
             mentions: Vec::new(),
             styles: Vec::new(),
             urgency: 0,
@@ -86,6 +86,11 @@ impl Engine {
             link: None,
         };
         self.core.request_bool(command).await
+    }
+
+    pub fn sticker_command(&self, conv_id: String, sticker: StickerEntry, source: StickerSource) -> Command {
+        let (client_id, now_ms) = (self.client.next_client_id(), crate::now_ms());
+        Command::SendSticker { conv_id, sticker, source, client_id, now_ms, is_e2ee: None }
     }
 
     pub async fn send_file(&self, conv_id: String, path: &Path, photo: bool, caption: String) -> ComposerOutcome {
@@ -99,6 +104,7 @@ impl Engine {
             })
             .await
     }
+
     /// Downloads the file of a message into the cache.
     pub async fn fetch_file(&self, conv_id: String, msg_id: String, url: Option<String>) -> FileResolution {
         let (name, force, request_token) = (String::new(), false, 0);

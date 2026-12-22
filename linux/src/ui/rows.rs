@@ -520,7 +520,10 @@ pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
         chips.set_margin_start(10);
         chips.set_margin_end(10);
         for reaction in &m.reactions {
-            let chip = label(&format!("{} {}", reaction.icon.emoji, reaction.count), &["reaction"]);
+            let text = format!("{} {}", reaction.icon.emoji, reaction.count);
+            let chip = gtk::Button::builder().label(text).css_classes(["reaction"]).focus_on_click(false).build();
+            chip.set_action_target_value(Some(&(m.id.as_str(), reaction.icon.emoji.as_str()).to_variant()));
+            chip.set_action_name(Some("win.react"));
             if reaction.includes_me {
                 chip.add_css_class("me");
             }
