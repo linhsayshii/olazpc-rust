@@ -979,6 +979,14 @@ import Testing
             #expect(built.0.kind == .system)
         }
 
+        // A bank card without `pcItem` is still drawn when the phone's `item` has its link, else it stays an info line.
+        let link = "https://zinst-stc.zadn.vn/static/3m/11845/20261222/abc"
+        let card = try build(Self.syncAttachMessage(msgType: 24, globalId: "7108", content: "", action: "zinstant.bankcard", params: #"{"type":0,"layoutType":2,"customMsg":{"msg":{"vi":"[Tài khoản ngân hàng]"}},"item":{"data_url":"\#(link)"}}"#))
+        #expect(card.0.kind == .bankCard(url: URL(string: link)))
+        #expect(card.0.text == "[Tài khoản ngân hàng]")
+        let bareCard = try build(Self.syncAttachMessage(msgType: 24, globalId: "7109", content: "", action: "zinstant.bankcard", params: #"{"type":0,"layoutType":2,"customMsg":{"msg":{"vi":"[Tài khoản ngân hàng]"}}}"#))
+        #expect(bareCard.0.kind == .system)
+
         // WebcontentV2 (53) without params: unchanged.
         let v2Bare = try build(Self.syncAttachMessage(msgType: 53, globalId: "7107", content: "Thẻ", params: ""))
         #expect(v2Bare.0.kind == .text)

@@ -150,6 +150,10 @@ struct PinnedList: Equatable, Sendable {
 }
 
 extension ChatMessage {
+    var isBankCard: Bool {
+        if case .bankCard = kind { true } else { false }
+    }
+
     /// What "Copy tin nhắn" puts on the pasteboard: the text of a text / link message, nil for kinds the official menu copies otherwise.
     var copyableText: String? {
         switch kind {

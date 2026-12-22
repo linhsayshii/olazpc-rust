@@ -17516,6 +17516,79 @@ public func FfiConverterTypeBankCardChangeRecord_lower(_ value: BankCardChangeRe
 
 
 /**
+ * What a received bank card shows, read from its template page.
+ */
+public struct BankCardFaceRecord: Equatable, Hashable {
+    public var bankName: String
+    public var number: String
+    public var caption: String
+    public var background: String
+    public var logo: String
+    public var qr: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(bankName: String, number: String, caption: String, background: String, logo: String, qr: String) {
+        self.bankName = bankName
+        self.number = number
+        self.caption = caption
+        self.background = background
+        self.logo = logo
+        self.qr = qr
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BankCardFaceRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBankCardFaceRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BankCardFaceRecord {
+        return
+            try BankCardFaceRecord(
+                bankName: FfiConverterString.read(from: &buf), 
+                number: FfiConverterString.read(from: &buf), 
+                caption: FfiConverterString.read(from: &buf), 
+                background: FfiConverterString.read(from: &buf), 
+                logo: FfiConverterString.read(from: &buf), 
+                qr: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BankCardFaceRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.bankName, into: &buf)
+        FfiConverterString.write(value.number, into: &buf)
+        FfiConverterString.write(value.caption, into: &buf)
+        FfiConverterString.write(value.background, into: &buf)
+        FfiConverterString.write(value.logo, into: &buf)
+        FfiConverterString.write(value.qr, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankCardFaceRecord_lift(_ buf: RustBuffer) throws -> BankCardFaceRecord {
+    return try FfiConverterTypeBankCardFaceRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBankCardFaceRecord_lower(_ value: BankCardFaceRecord) -> RustBuffer {
+    return FfiConverterTypeBankCardFaceRecord.lower(value)
+}
+
+
+/**
  * One page of saved accounts; `cards` is nil when it could not be read.
  */
 public struct BankCardPageRecord: Equatable, Hashable {
@@ -35234,6 +35307,8 @@ public enum KindRecord: Equatable, Hashable {
     )
     case zinstant(title: String, text: String, thumbnail: String?
     )
+    case bankCard(url: String
+    )
     case notice(symbol: String, text: String
     )
     case placeholder(symbol: String, text: String
@@ -35310,17 +35385,20 @@ public struct FfiConverterTypeKindRecord: FfiConverterRustBuffer {
         case 16: return .zinstant(title: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf), thumbnail: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 17: return .notice(symbol: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        case 17: return .bankCard(url: try FfiConverterString.read(from: &buf)
         )
         
-        case 18: return .placeholder(symbol: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        case 18: return .notice(symbol: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
         )
         
-        case 19: return .system
+        case 19: return .placeholder(symbol: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        )
         
-        case 20: return .recalled
+        case 20: return .system
         
-        case 21: return .unsupported(rawType: try FfiConverterString.read(from: &buf)
+        case 21: return .recalled
+        
+        case 22: return .unsupported(rawType: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -35428,28 +35506,33 @@ public struct FfiConverterTypeKindRecord: FfiConverterRustBuffer {
             FfiConverterOptionString.write(thumbnail, into: &buf)
             
         
-        case let .notice(symbol,text):
+        case let .bankCard(url):
             writeInt(&buf, Int32(17))
-            FfiConverterString.write(symbol, into: &buf)
-            FfiConverterString.write(text, into: &buf)
+            FfiConverterString.write(url, into: &buf)
             
         
-        case let .placeholder(symbol,text):
+        case let .notice(symbol,text):
             writeInt(&buf, Int32(18))
             FfiConverterString.write(symbol, into: &buf)
             FfiConverterString.write(text, into: &buf)
             
         
-        case .system:
+        case let .placeholder(symbol,text):
             writeInt(&buf, Int32(19))
+            FfiConverterString.write(symbol, into: &buf)
+            FfiConverterString.write(text, into: &buf)
+            
         
-        
-        case .recalled:
+        case .system:
             writeInt(&buf, Int32(20))
         
         
-        case let .unsupported(rawType):
+        case .recalled:
             writeInt(&buf, Int32(21))
+        
+        
+        case let .unsupported(rawType):
+            writeInt(&buf, Int32(22))
             FfiConverterString.write(rawType, into: &buf)
             
         }
@@ -38198,6 +38281,30 @@ fileprivate struct FfiConverterOptionTypeAutoDeleteUpdateRecord: FfiConverterRus
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeAutoDeleteUpdateRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeBankCardFaceRecord: FfiConverterRustBuffer {
+    typealias SwiftType = BankCardFaceRecord?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeBankCardFaceRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeBankCardFaceRecord.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -42631,6 +42738,17 @@ public func broadcastSendDelayMs() -> UInt64  {
 })
 }
 /**
+ * Reads a bank card's template page; nil when it is not one.
+ */
+public func parseBankCardHtml(html: String) -> BankCardFaceRecord?  {
+    return try!  FfiConverterOptionTypeBankCardFaceRecord.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_parse_bank_card_html(
+        FfiConverterString.lower(html),uniffiCallStatus
+    )
+})
+}
+/**
  * The official bank search of the "Ngân hàng" picker.
  */
 public func searchBanks(banks: [BankRecord], query: String) -> [BankRecord]  {
@@ -43445,6 +43563,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_broadcast_send_delay_ms() != 60472) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_func_parse_bank_card_html() != 33463) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_search_banks() != 51276) {

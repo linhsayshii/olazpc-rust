@@ -227,6 +227,31 @@ pub fn bank_holder_error(holder: String) -> Option<String> {
     bank_card::holder_error(&holder).map(str::to_owned)
 }
 
+/// What a received bank card shows, read from its template page.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BankCardFaceRecord {
+    pub bank_name: String,
+    pub number: String,
+    pub caption: String,
+    pub background: String,
+    pub logo: String,
+    pub qr: String,
+}
+
+/// Reads a bank card's template page; nil when it is not one.
+#[uniffi::export]
+#[must_use]
+pub fn parse_bank_card_html(html: String) -> Option<BankCardFaceRecord> {
+    olaz_wire::parse_bank_card_html(&html).map(|f| BankCardFaceRecord {
+        bank_name: f.bank_name,
+        number: f.number,
+        caption: f.caption,
+        background: f.background,
+        logo: f.logo,
+        qr: f.qr,
+    })
+}
+
 /// Whether the add / edit button is on.
 #[uniffi::export]
 #[must_use]

@@ -10,6 +10,7 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod bank_card;
 pub mod batch;
 pub mod codec;
 pub mod envelope;
@@ -21,6 +22,7 @@ pub mod model;
 pub mod signal;
 pub mod util;
 
+pub use bank_card::{BankCardFace, parse_bank_card_html};
 pub use batch::{extract_batch_events, extract_profiles_map, sort_reaction_events_chronologically};
 pub use codec::{decode_stored_message, encode_chat_message, serialize_kind};
 pub use envelope::{

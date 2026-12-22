@@ -1614,6 +1614,7 @@ dependencies = [
  "async-trait",
  "icu_collator",
  "icu_normalizer",
+ "icu_properties",
  "olaz-api",
  "olaz-crypto",
  "olaz-json",
@@ -1759,6 +1760,7 @@ dependencies = [
 name = "olaz-wire"
 version = "0.1.0"
 dependencies = [
+ "olaz-crypto",
  "olaz-json",
  "serde",
  "serde_json",

@@ -325,3 +325,95 @@ private struct BankCardForm: View {
         if res.ok { done(res.text) } else { message = res.text }
     }
 }
+
+/// A bank card in a chat. The server draws each card as an HTML page (zinstant template 11845) that holds the bank's
+/// own background, logo and QR; the core reads those out and this lays them out like the official template (300×192,
+/// white text, one background image per bank).
+struct BankCardBubble: View {
+    let url: URL?
+    let conversationId: String
+
+    static let size = CGSize(width: 300, height: 192)
+    /// Faces already read, so a row scrolled back in does not flash its loading state.
+    @MainActor static var faces: [URL: BankCardFaceRecord] = [:]
+
+    @State private var face: BankCardFaceRecord?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    init(url: URL?, conversationId: String) {
+        self.url = url
+        self.conversationId = conversationId
+        _face = State(initialValue: url.flatMap { Self.faces[$0] })
+    }
+
+    var body: some View {
+        ZStack {
+            if let face {
+                card(face)
+                    // The template's own click action on PC (`action.zinstant.show.toast` on `vw_card`).
+                    .onTapGesture { CardActionCenter.shared.show("Mở Zalo quét mã QR để chuyển khoản", in: conversationId) }
+            } else if failed {
+                VStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.circle").font(.system(size: 20))
+                    Text("Tải nội dung không thành công")
+                    Button("Thử lại") { attempt += 1 }.buttonStyle(.link).foregroundStyle(.tint)
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(.quaternary)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .task(id: "\(attempt)|\(url?.absoluteString ?? "")") { await load() }
+    }
+
+    private func card(_ face: BankCardFaceRecord) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                image(face.logo).frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: 6))
+                Text(face.bankName).font(.system(size: 14)).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            HStack(alignment: .bottom, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(face.number).font(.system(size: 16, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text(face.caption).font(.system(size: 13)).lineLimit(1).minimumScaleFactor(0.85)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // 100×100 with the 2 pt border around the picture, not over its white margin.
+                image(face.qr).frame(width: 96, height: 96)
+                    .padding(2)
+                    .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(.white.opacity(0.25), lineWidth: 2) }
+                    .accessibilityLabel("Mã QR chuyển khoản")
+            }
+        }
+        .foregroundStyle(.white.opacity(0.7))
+        .padding(12)
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background {
+            // The text is white on every card, so the stand-in for a background still loading is dark.
+            RemoteImage(url: URL(string: face.background), maxPixelSize: 900) { Color(white: 0.25) }
+        }
+    }
+
+    private func image(_ link: String) -> some View {
+        RemoteImage(url: URL(string: link), contentMode: .fit, maxPixelSize: 440) { Color.white.opacity(0.2) }
+    }
+
+    private func load() async {
+        guard face == nil else { return }
+        failed = false
+        guard let url, let data = try? await MediaLoader.shared.data(for: url),
+              let read = parseBankCardHtml(html: String(decoding: data, as: UTF8.self)) else {
+            if !Task.isCancelled { failed = true }
+            return
+        }
+        Self.faces[url] = read
+        face = read
+    }
+}

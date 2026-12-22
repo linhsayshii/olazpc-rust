@@ -351,7 +351,8 @@ struct MessageRow: View {
                     .padding(.trailing, 4)
                     .help("Mã hóa đầu cuối")
             }
-            if message.kind != .recalled {
+            // Official `messageQuickActionConfig` of a bank card: no reaction, reply or share here.
+            if message.kind != .recalled, !message.isBankCard {
                 barButton("Thả cảm xúc", symbol: "face.smiling") { showsReactionPicker.toggle() }
                     .popover(isPresented: $showsReactionPicker, arrowEdge: .top) {
                         ReactionPicker(emojis: Self.reactionEmojis, mine: Set(message.reactions.filter(\.includesMe).map(\.emoji)),
@@ -464,7 +465,7 @@ struct MessageRow: View {
         case .contactCard(let card): "Danh thiếp \(card.name)"
         case .location(let info): "Vị trí \(info.title.isEmpty ? info.address : info.title)"
         case .call(let video, let missed, _, _, _): (missed ? "Cuộc gọi nhỡ " : "") + (video ? "video" : "thoại")
-        case .ecard, .oaMessage, .poll, .stickerSet, .zinstant, .notice, .placeholder: message.text
+        case .ecard, .oaMessage, .poll, .stickerSet, .zinstant, .bankCard, .notice, .placeholder: message.text
         case .recalled: "Tin nhắn đã được thu hồi"
         case .unsupported(let type): "Tin nhắn không hỗ trợ \(type)"
         case .text, .system: message.text
@@ -525,9 +526,11 @@ struct MessageRow: View {
                     Button("Copy chú thích", systemImage: "text.quote") { engine.copyText(caption, in: message.conversationId) }
                 }
             }
-            Menu("Biểu cảm", systemImage: "face.smiling") {
-                ForEach(Self.reactionEmojis, id: \.self) { emoji in
-                    Button(emoji) { onReact(emoji, message) }
+            if !message.isBankCard {
+                Menu("Biểu cảm", systemImage: "face.smiling") {
+                    ForEach(Self.reactionEmojis, id: \.self) { emoji in
+                        Button(emoji) { onReact(emoji, message) }
+                    }
                 }
             }
             if message.isSelectable {
@@ -673,6 +676,10 @@ struct MessageRow: View {
                 ZInstantCard(title: title, text: text, thumbnail: thumbnail, buttons: message.cardButtons)
                     .cardActionHost(message)
             }
+        case .bankCard(let url):
+            // List rows are recycled with their view state: without its own identity a reused row keeps showing the
+            // previous card's account and QR.
+            BankCardBubble(url: url, conversationId: message.conversationId).id(url)
         case .placeholder(let symbol, let text):
             bubble(muted: true) {
                 Label(text, systemImage: symbol).font(.system(size: scaled(13)))

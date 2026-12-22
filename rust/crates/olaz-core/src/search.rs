@@ -83,6 +83,7 @@ pub fn message_matches_folded_needle(message: &ChatMessage, folded_needle: &str)
         | Kind::Gif { .. }
         | Kind::Video { .. }
         | Kind::Voice { .. }
+        | Kind::BankCard { .. }
         | Kind::Placeholder { .. }
         | Kind::System
         | Kind::Recalled

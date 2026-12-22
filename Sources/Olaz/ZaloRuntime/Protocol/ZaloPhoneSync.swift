@@ -944,8 +944,10 @@ enum ZaloSyncProtobufParser {
     /// zinstant"); its renderer draws a zinstant as a message-info line built from `customMsg`
     /// (compact-app-pc.cfeba43a9a8e4e40dda3.js byte 150354 `zt`, collapse rule in module g7V2 at byte 15491109). Olaz keeps these
     /// messages as such info lines, since the phone shows them.
+    /// A bank card that still has the phone's `item` link is drawn from that one instead.
     static func zinstantInfoTemplate(_ attach: ProtoAttach?) -> [String: Any]? {
         guard let params = jsonObject(attach?.params), !hasPcItem(params),
+              attach?.action != "zinstant.bankcard" || (jsonObject(params["item"])?["data_url"] as? String ?? "").isEmpty,
               let custom = jsonObject(params["customMsg"]), jsonObject(custom["msg"]) != nil else { return nil }
         return custom
     }
