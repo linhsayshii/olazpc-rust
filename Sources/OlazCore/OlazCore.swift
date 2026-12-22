@@ -2452,6 +2452,11 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func wsIsAuthed() async throws  -> Bool
     
     /**
+     * Replaces the core's WebSocket connection at once: the Mac woke up or the network came back.
+     */
+    func wsReconnect() 
+    
+    /**
      * Records a `file_done` completion discovered outside the core's WS frame loop.
      */
     func wsRecordFileDone(fileId: String, url: String) 
@@ -6518,6 +6523,17 @@ open func wsIsAuthed()async throws  -> Bool  {
             liftFunc: FfiConverterBool.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * Replaces the core's WebSocket connection at once: the Mac woke up or the network came back.
+     */
+open func wsReconnect()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_coreengine_ws_reconnect(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -44885,6 +44901,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_ws_is_authed() != 12709) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_ws_reconnect() != 14974) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_ws_record_file_done() != 46461) {

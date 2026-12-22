@@ -7,12 +7,13 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use crate::helpers::{is_signal_ciphertext, url_has_undecrypted_signal_cipher};
+use crate::helpers::is_signal_ciphertext;
 use crate::schema::{PRAGMAS_SQL, SCHEMA_SQL};
 use crate::{
     CloudMediaQuery, ReadOnlyStore, SaveOptions, SearchIndex, Store, StoredConversation,
     StoredMessage,
 };
+use olaz_wire::url_has_undecrypted_signal_cipher;
 
 fn conv(id: &str, group: bool, name: &str, pinned: bool, prev_ts: i64) -> StoredConversation {
     StoredConversation {
@@ -1687,7 +1688,7 @@ fn e2ee_repair_watermark_scans_new_rows_once() {
     let mut store = Store::open(dir.path().join("h.sqlite3")).unwrap();
     let conv_id = "3000202";
     assert_eq!(
-        store.get_preference_string("e2eeRepairRowid").unwrap(),
+        store.get_preference_string("e2eeRepairRowid2").unwrap(),
         None
     );
     store
@@ -1702,7 +1703,7 @@ fn e2ee_repair_watermark_scans_new_rows_once() {
     assert_eq!(message_status(&store, conv_id, "poison_1"), "e2ee_locked");
     let first_max = max_message_rowid(&store);
     assert_eq!(
-        store.get_preference_string("e2eeRepairRowid").unwrap(),
+        store.get_preference_string("e2eeRepairRowid2").unwrap(),
         Some(first_max.to_string())
     );
 
@@ -1720,7 +1721,7 @@ fn e2ee_repair_watermark_scans_new_rows_once() {
     let second_max = max_message_rowid(&store);
     assert!(second_max > first_max);
     assert_eq!(
-        store.get_preference_string("e2eeRepairRowid").unwrap(),
+        store.get_preference_string("e2eeRepairRowid2").unwrap(),
         Some(second_max.to_string())
     );
 
@@ -1741,6 +1742,37 @@ fn e2ee_repair_watermark_scans_new_rows_once() {
     assert!(plan.iter().any(|d| d.contains("rowid>?")), "{plan:?}");
 }
 
+/// Older builds saved an undecrypted link card as readable, below the mark they kept (`e2eeRepairRowid`).
+#[test]
+fn e2ee_repair_locks_link_cards_saved_by_older_builds() {
+    let mut store = Store::open_in_memory().unwrap();
+    let link = |id: &str, url: &str| {
+        with_raw(
+            msg(id, "3000404", "", "", 1_000, "link", "sent"),
+            json!({"id": id, "conversationId": "3000404", "text": "", "date": 1_000, "status": "sent",
+                "kind": {"type": "link", "title": url, "url": url, "description": url}}),
+        )
+    };
+    store
+        .save_messages(&[
+            link("bad", PREKEY_CIPHER),
+            link("good", "https://example.com/a"),
+        ])
+        .unwrap();
+    store
+        .set_preference_string("e2eeRepairRowid", &max_message_rowid(&store).to_string())
+        .unwrap();
+    assert_eq!(store.repair_undecrypted_e2ee_messages().unwrap(), 1);
+    assert_eq!(message_status(&store, "3000404", "bad"), "e2ee_locked");
+    assert_eq!(message_status(&store, "3000404", "good"), "sent");
+    let row = store.message("3000404", "bad").unwrap().unwrap();
+    assert!(
+        !String::from_utf8(row.raw_json_data)
+            .unwrap()
+            .contains(PREKEY_CIPHER)
+    );
+}
+
 #[test]
 fn e2ee_repair_watermark_above_max_rowid_falls_back_to_full_scan() {
     let dir = tempfile::tempdir().unwrap();
@@ -1753,12 +1785,12 @@ fn e2ee_repair_watermark_above_max_rowid_falls_back_to_full_scan() {
     let max = max_message_rowid(&store);
     // (d) e.g. rowids renumbered by VACUUM.
     store
-        .set_preference_string("e2eeRepairRowid", &(max + 1000).to_string())
+        .set_preference_string("e2eeRepairRowid2", &(max + 1000).to_string())
         .unwrap();
     assert_eq!(store.repair_undecrypted_e2ee_messages().unwrap(), 1);
     assert_eq!(message_status(&store, conv_id, "m1"), "e2ee_locked");
     assert_eq!(
-        store.get_preference_string("e2eeRepairRowid").unwrap(),
+        store.get_preference_string("e2eeRepairRowid2").unwrap(),
         Some(max.to_string())
     );
 }

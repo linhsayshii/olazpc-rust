@@ -2023,7 +2023,7 @@ pub fn apply_batch_pass1(
             existing.map_or_else(|| conv_id.clone(), |e| e.name.clone())
         };
         let effective_prev = match existing.and_then(|e| e.preview.as_ref()) {
-            Some(ep) if ep.date_ms.unwrap_or(i64::MIN) > latest.date_ms => ep.clone(),
+            Some(ep) if ep.outlives(&prev) => ep.clone(),
             _ => prev,
         };
         let avatar = info

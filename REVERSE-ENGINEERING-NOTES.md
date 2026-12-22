@@ -33,7 +33,7 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 ### 3.3 Realtime WebSocket (`ZaloWebSocket.swift`)
 - URL must include `/` before query string (`wss://ws*-msg.chat.zalo.me/?zpw_ver=694&zpw_type=30&t=<ms>`).
 - Binary frame header: `u8 version | u16 LE cmd | u8 subCmd | UTF-8 JSON envelope`.
-- Key commands: `1` (`AUTHEN` -> returns `cipherKey`, `ctrl_qCmds`, `qCmds`), `2`/`4` (ping keep-alive every 15s), `501` / `521` (1-1 / group push), `510` / `511` / `513..518` (pull queues, paginated via `more == 1`), `533` -> `570` (`GET_MSG`), `601..604` (control/typing/seen/VoIP).
+- Key commands: `1` (`AUTHEN` -> returns `cipherKey`, `ctrl_qCmds`, `qCmds`), `2`/`4` (ping keep-alive every 15s; the server answers each `2` with a `2` carrying the same `eventId`, and the official client reconnects when the answer stays out: 5s timeout, then `PING_PONG` retries), `501` / `521` (1-1 / group push), `510` / `511` / `513..518` (pull queues, paginated via `more == 1`), `533` -> `570` (`GET_MSG`), `601..604` (control/typing/seen/VoIP).
 - Payload encryption (`encrypt`): `0` = plain JSON, `1` = AES-GCM-16 (`iv(16)|aad(16)|ct||tag(16)`), `2`/`3` = AES-GCM-16 + gzip/zlib inflate (after URL percent-decode + Base64 decode).
 
 ### 3.4 Multi-Host Failover (`ZaloDomains.swift`)

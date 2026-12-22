@@ -176,6 +176,12 @@ impl WsHandle {
         let _ = self.cmds.send(Cmd::RecordFileDone { file_id, url }).await;
     }
 
+    /// Drops the current connection (or backoff) and connects again at once. For a connection that is probably
+    /// dead without TCP knowing: the Mac woke up, the network came back.
+    pub async fn reconnect(&self) {
+        let _ = self.cmds.send(Cmd::Reconnect).await;
+    }
+
     /// Live cursor snapshots (updated on every change, also after `stop`).
     pub fn watch_cursors(&self) -> watch::Receiver<CursorMap> {
         self.cursors.clone()

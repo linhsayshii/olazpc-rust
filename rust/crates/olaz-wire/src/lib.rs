@@ -51,7 +51,8 @@ pub use model::{
     web_link_sanitized,
 };
 pub use signal::{
-    is_signal_ciphertext, removing_percent_encoding, url_has_undecrypted_signal_cipher,
+    is_signal_ciphertext, kind_has_undecrypted_signal_cipher, removing_percent_encoding,
+    url_has_undecrypted_signal_cipher,
 };
 
 #[cfg(test)]

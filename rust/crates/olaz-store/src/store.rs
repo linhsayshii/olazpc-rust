@@ -8,9 +8,8 @@ use serde_json::{Map, Value, json};
 
 use crate::error::{Result, StoreError};
 use crate::helpers::{
-    is_group_id, is_signal_ciphertext, json_int64, json_string, lossless_parse_object,
-    sanitize_profile_uid, strip_user_prefix, to_swift_json, trim_ws,
-    url_has_undecrypted_signal_cipher,
+    is_group_id, is_signal_ciphertext, json_int64, json_string, kind_has_undecrypted_signal_cipher,
+    lossless_parse_object, sanitize_profile_uid, strip_user_prefix, to_swift_json, trim_ws,
 };
 use crate::model::{
     CloudMediaQuery, MessagesAround, SaveOptions, SharedMediaPage, StoredCloudConversationSummary,
@@ -23,7 +22,7 @@ const MEMORY_PATH: &str = ":memory:";
 const E2EE_PREVIEW: &str = "🔒 Tin nhắn mã hóa đầu cuối";
 /// Preference holding the highest `messages.rowid` already scanned by
 /// [`Store::repair_undecrypted_e2ee_messages`] (decimal `i64` string; shared with the Swift twin).
-const E2EE_REPAIR_ROWID_KEY: &str = "e2eeRepairRowid";
+const E2EE_REPAIR_ROWID_KEY: &str = "e2eeRepairRowid2";
 /// Per-connection tuning run after every open (not stored in the database file, so kept out of
 /// [`PRAGMAS_SQL`], which is pinned to the Swift DDL): a 16 MB page cache instead of the 2 MB
 /// default, and in-memory temp storage for sorter spills.
@@ -1126,7 +1125,7 @@ WHERE json_valid(raw_json)
     /// Converts legacy un-decrypted Signal ciphertext rows to lock placeholders (or deletes them
     /// when a clean twin exists) and sanitizes poisoned conversation previews.
     ///
-    /// Message rows are scanned once: only rows with a `rowid` above the `e2eeRepairRowid`
+    /// Message rows are scanned once: only rows with a `rowid` above the `e2eeRepairRowid2`
     /// preference are candidates, and after a successful commit the preference advances to the
     /// `MAX(rowid)` read before the scan. A stored value above `MAX(rowid)` (rowids renumbered,
     /// e.g. by `VACUUM`) falls back to a full scan. The preview pass always runs.
@@ -1160,6 +1159,7 @@ WHERE rowid > ?1
       text LIKE 'AzM%' OR text LIKE 'AjM%'
       OR raw_json LIKE '%eid=AzM%' OR raw_json LIKE '%eid=AjM%'
       OR raw_json LIKE '%e2esession=AzM%' OR raw_json LIKE '%e2esession=AjM%'
+      OR raw_json LIKE '%\"AzM%' OR raw_json LIKE '%\"AjM%'
   );",
             )?;
             let it = stmt.query_map(params![watermark], |r| {
@@ -1203,11 +1203,11 @@ WHERE conv_id = ?3 AND id = ?4;",
                 let Some(mut json_obj) = lossless_parse_object(c.raw_json.as_bytes()) else {
                     continue;
                 };
-                let kind_url = json_string(json_obj.get("kind").and_then(|k| k.get("url")));
-                let poisoned_text = is_signal_ciphertext(&c.text);
-                let poisoned_media =
-                    is_signal_ciphertext(&kind_url) || url_has_undecrypted_signal_cipher(&kind_url);
-                if !(poisoned_text || poisoned_media) {
+                let poisoned_kind = json_obj
+                    .get("kind")
+                    .and_then(Value::as_object)
+                    .is_some_and(kind_has_undecrypted_signal_cipher);
+                if !(is_signal_ciphertext(&c.text) || poisoned_kind) {
                     continue;
                 }
 

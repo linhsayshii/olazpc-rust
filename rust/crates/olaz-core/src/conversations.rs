@@ -57,6 +57,18 @@ pub struct ConversationPreview {
     pub from_me: bool,
 }
 
+/// List preview of a 1-1 E2EE message this Mac could not decrypt.
+pub(crate) const E2EE_LOCKED_PREVIEW: &str = "🔒 Tin nhắn mã hóa đầu cuối";
+
+impl ConversationPreview {
+    /// Whether this preview stays when a message with preview `incoming` arrives: it is newer, or `incoming` is the
+    /// same message sent again after a launch, which no longer decrypts (Signal keys are single use).
+    pub(crate) fn outlives(&self, incoming: &Self) -> bool {
+        self.date_ms > incoming.date_ms
+            || (self.date_ms == incoming.date_ms && incoming.text == E2EE_LOCKED_PREVIEW)
+    }
+}
+
 impl fmt::Debug for ConversationPreview {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ConversationPreview")
@@ -1629,7 +1641,7 @@ impl ConversationsState {
                 existing.map_or_else(|| upd.conv_id.clone(), |e| e.name.clone())
             };
             let effective_prev = match existing.and_then(|e| e.preview.as_ref()) {
-                Some(ep) if ep.date_ms.unwrap_or(i64::MIN) > upd.preview_date_ms => ep.clone(),
+                Some(ep) if ep.outlives(&prev) => ep.clone(),
                 _ => prev,
             };
             let avatar = info
@@ -2385,7 +2397,7 @@ pub fn message_preview_label(msg: &ChatMessage) -> String {
             if text.contains("Sticker") {
                 "[Sticker]".to_owned()
             } else {
-                "🔒 Tin nhắn mã hóa đầu cuối".to_owned()
+                E2EE_LOCKED_PREVIEW.to_owned()
             }
         }
         Kind::Recalled => "Tin nhắn đã được thu hồi".to_owned(),
@@ -2921,12 +2933,22 @@ pub fn load_local_account_from_store(
                 let _ = store.delete_conversation(ghost);
             }
         }
-        let filtered: Vec<StoredConversation> = saved_convs
+        let mut filtered: Vec<StoredConversation> = saved_convs
             .into_iter()
             .filter(|c| !ghost_ids.contains(&c.id))
             .collect();
 
-        for conv in &filtered {
+        for conv in &mut filtered {
+            // Older builds let a message sent again overwrite the preview of the copy already read.
+            if conv.preview_text == E2EE_LOCKED_PREVIEW
+                && let Ok(msgs) = store.messages(&conv.id, None, 1)
+                && let Some(latest) = msgs.last()
+                && latest.ts_ms == conv.preview_ts_ms
+                && latest.status != "e2ee_locked"
+                && let Some(decoded) = olaz_wire::decode_stored_message(&to_wire_stored(latest))
+            {
+                conv.preview_text = message_preview_label(&decoded);
+            }
             if conv.is_group
                 && conv.preview_text.contains('@')
                 && let Ok(msgs) = store.messages(&conv.id, None, 1)

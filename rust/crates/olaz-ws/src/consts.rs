@@ -53,6 +53,10 @@ pub const DEFAULT_WS_ENDPOINTS: [&str; 4] = [
 
 /// Keep-alive ping interval (seconds).
 pub const PING_INTERVAL_SECS: u64 = 15;
+/// Ping intervals without any inbound frame before the connection counts as dead: the session ends at the next
+/// tick, 45 s after the last frame. The official client gives up on an unanswered ping after about as long
+/// (`PING_TIMEOUT` 5 s, then its `PING_PONG` retries).
+pub const MAX_SILENT_PINGS: u32 = 2;
 /// Default `sendRequestFrame` timeout (seconds).
 pub const REQUEST_TIMEOUT_SECS: f64 = 10.0;
 /// Default `waitForFileDone` timeout (seconds).
