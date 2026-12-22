@@ -332,7 +332,7 @@ extension ZaloEngine {
         isE2EE: Bool = false
     ) async {
         let isSelf = (convId == selfConversationId)
-        let msg = ChatMessage(
+        var msg = ChatMessage(
             id: msgId,
             conversationId: convId,
             senderId: profile?.userId ?? "",
@@ -358,6 +358,7 @@ extension ZaloEngine {
             ]),
             clientId: cliId
         )
+        msg.ttlMs = autoDeleteTTL(convId)
         mergeMessageIntoMemory(msg, replacingClientId: cliId)
         if let stored = ZaloWireParser.encodeChatMessage(msg, clientId: cliId) {
             try? await sqliteStore?.saveMessages([stored])

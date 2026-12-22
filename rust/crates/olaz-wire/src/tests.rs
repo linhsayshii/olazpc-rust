@@ -1396,6 +1396,53 @@ fn quote_keeps_the_quoted_message_ids() {
 }
 
 #[test]
+fn a_reply_to_media_carries_its_type_and_attachment() {
+    let mut photo = base_message(
+        Kind::Photo {
+            url: Some("https://cdn/hd.jpg".into()),
+            width: 40,
+            height: 30,
+        },
+        "biển",
+    );
+    photo.fallback_urls = vec!["https://cdn/n.jpg".into(), "https://cdn/t.jpg".into()];
+    let body = quote_body(&photo);
+    assert_eq!((body.msg_type, body.text.as_str()), (32, "biển"));
+    let attach: serde_json::Value = serde_json::from_str(&body.attach.unwrap()).unwrap();
+    assert_eq!(attach["href"], "https://cdn/hd.jpg");
+    assert_eq!(attach["thumb"], "https://cdn/t.jpg");
+    let params: serde_json::Value =
+        serde_json::from_str(attach["params"].as_str().unwrap()).unwrap();
+    assert_eq!(params, serde_json::json!({"width": 40, "height": 30}));
+
+    // A file name goes in the attachment only, and a local path never leaves the Mac.
+    let file = base_message(
+        Kind::File {
+            name: "a.pdf".into(),
+            size: 9,
+            url: Some("file:///tmp/a.pdf".into()),
+        },
+        "a.pdf",
+    );
+    let body = quote_body(&file);
+    assert_eq!((body.msg_type, body.text.as_str()), (46, ""));
+    let attach = body.attach.unwrap();
+    assert!(!attach.contains("/tmp/"));
+
+    // The echo of that reply shows the file name again.
+    let echo = serde_json::json!({"msgId": "9", "uidFrom": "peer", "idTo": "100", "msgType": "webchat", "content": "ok",
+        "ts": 1_760_000_000_000_i64, "quote": {"ownerId": "peer", "msg": "", "cliMsgType": 46, "attach": attach}});
+    let (m, _) = msg_of(parse(&echo.to_string(), "100"));
+    assert_eq!(m.quote.unwrap().text, "a.pdf");
+
+    let text = quote_body(&base_message(Kind::Text, "chào"));
+    assert_eq!(
+        (text.msg_type, text.text.as_str(), text.attach),
+        (1, "chào", None)
+    );
+}
+
+#[test]
 fn text_properties_json_matches_swift_send_jsonl_shapes() {
     // Empty styles produce None (plain messages omit textProperties).
     assert_eq!(TextStyle::text_properties_json(&[]), None);

@@ -74,6 +74,7 @@ pub(crate) fn start_contact_card_send(
                 qr_code_url: spec.qr_code_url,
             }));
     } else {
+        let ttl_ms = state.send.auto_delete_ttl(&spec.conv_id);
         out.effects.push(Effect::SendContactCardApi {
             card_send_id,
             params: SendContactCardParams {
@@ -81,6 +82,7 @@ pub(crate) fn start_contact_card_send(
                 card_uid: spec.contact_uid,
                 phone: spec.phone,
                 client_id: spec.client_id,
+                ttl_ms,
             },
         });
     }
@@ -486,7 +488,7 @@ fn reduce_contact_card_done(
                     fallback_urls: Vec::new(),
                     client_id: final_cli_id.clone(),
                     text_styles: Vec::new(),
-                    ttl_ms: 0,
+                    ttl_ms: state.send.auto_delete_ttl(&pending.spec.conv_id),
                     urgency: 0,
                 };
 

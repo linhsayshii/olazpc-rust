@@ -65,6 +65,10 @@ pub struct E2eeQuoteArg {
     pub sender_name: String,
     pub text: String,
     pub ts_ms: i64,
+    /// `qmsgType` and `qmsgAttach` ([`olaz_wire::quote_body`]).
+    pub msg_type: i64,
+    pub attach: Option<String>,
+    pub ttl_ms: i64,
 }
 
 impl fmt::Debug for E2eeQuoteArg {

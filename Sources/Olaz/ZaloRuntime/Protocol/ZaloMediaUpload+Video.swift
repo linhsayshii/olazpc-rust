@@ -175,7 +175,8 @@ extension ZaloSessionClient {
         fileSize: Int,
         clientId: Int64,
         imei: String,
-        title: String = ""
+        title: String = "",
+        ttl: Int64 = 0
     ) -> VideoForwardRequestSpec {
         let isGroup = ZaloWireParser.isGroupId(convId)
         let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
@@ -192,7 +193,7 @@ extension ZaloSessionClient {
             "msgType": 5,
             "msgInfo": msgInfo,
             "clientId": clientId,
-            "ttl": 0,
+            "ttl": ttl,
             "imei": imei,
         ]
         if isGroup {
@@ -217,7 +218,8 @@ extension ZaloSessionClient {
         checksum: String,
         totalSize: Int,
         clientId: Int64,
-        imei: String
+        imei: String,
+        ttl: Int64 = 0
     ) -> VideoForwardRequestSpec {
         let isGroup = ZaloWireParser.isGroupId(convId)
         let cleanId = isGroup ? ZaloWireParser.cleanGroupId(convId) : ZaloWireParser.stripUserPrefix(convId)
@@ -234,7 +236,7 @@ extension ZaloSessionClient {
             "fType": 1, // 2 is a folder to Zalo PC
             "fileCount": 0,
             "fdata": "{}",
-            "ttl": 0,
+            "ttl": ttl,
             "imei": imei,
         ]
         if !fileUrl.isEmpty {
@@ -435,6 +437,7 @@ extension ZaloSessionClient {
         durationMs: Int,
         width: Int,
         height: Int,
+        ttl: Int64 = 0,
         e2eeManager: ZaloE2EEManager,
         store: ZaloSQLiteStore?,
         webSocket: ZaloWebSocket
@@ -577,7 +580,8 @@ extension ZaloSessionClient {
                         cipherTitle: target.ciphers[0],
                         cipherVideoKey: target.ciphers[1],
                         cipherThumbKey: target.ciphers[2],
-                        cipherParams: target.ciphers[3]
+                        cipherParams: target.ciphers[3],
+                        ttl: Int(ttl)
                     )
                 }
                 if !listParams.isEmpty {
@@ -617,6 +621,7 @@ extension ZaloSessionClient {
             fileName: fileName,
             size: Int64(plaintextData.count),
             clientId: cliInt,
+            ttl: ttl,
             e2eeManager: e2eeManager,
             store: store,
             webSocket: webSocket
@@ -642,6 +647,7 @@ extension ZaloSessionClient {
         durationMs: Int,
         width: Int,
         height: Int,
+        ttl: Int64 = 0,
         webSocket: ZaloWebSocket? = nil
     ) async throws -> UploadedVideoResult {
         let cliInt = nextClientId()
@@ -715,7 +721,8 @@ extension ZaloSessionClient {
                 height: height,
                 fileSize: data.count,
                 clientId: cliInt,
-                imei: imei
+                imei: imei,
+                ttl: ttl
             )
             do {
                 sendResp = try await post(
@@ -741,7 +748,8 @@ extension ZaloSessionClient {
                     checksum: checksum,
                     totalSize: data.count,
                     clientId: cliInt,
-                    imei: imei
+                    imei: imei,
+                    ttl: ttl
                 )
                 do {
                     sendResp = try await post(
@@ -761,6 +769,7 @@ extension ZaloSessionClient {
                     fileURL: sourceURL,
                     fileName: fileName,
                     size: Int64(data.count),
+                    ttl: ttl,
                     webSocket: webSocket
                 )
                 return UploadedVideoResult(

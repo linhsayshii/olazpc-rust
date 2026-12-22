@@ -69,6 +69,14 @@ import Testing
         #expect(ZaloEngine.e2eeLinkFields(ciphers: ["m"], mediaType: 0) == nil)
     }
 
+    @Test func encryptedGifEntryNamesTheCiphersInOrder() throws {
+        let fields = try #require(ZaloEngine.e2eeGifFields(ciphers: ["h", "p", "i"], width: 480, height: 270))
+        let expected: [String: Any] = ["href": "h", "prmE2EE": "p", "thumb": "i", "width": 480, "height": 270,
+                                       "msg": "", "type": 0, "src": -1, "action": "recommend.gif"]
+        #expect(fields as NSDictionary == expected as NSDictionary)
+        #expect(ZaloEngine.e2eeGifFields(ciphers: ["h"], width: 1, height: 1) == nil)
+    }
+
     @Test func unfriendAsksWithTheOfficialText() {
         #expect(UnfriendRequest(uid: "1", name: "Lan").question == "Xóa Lan khỏi danh sách bạn bè?")
     }
