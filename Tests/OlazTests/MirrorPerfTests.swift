@@ -225,24 +225,24 @@ import Testing
         try await store.saveMessages([try poisoned("legacy-1", ts: 1_700_000_001_000)])
         #expect(try await store.repairUndecryptedE2EEMessages() >= 1)
         #expect(try await status("legacy-1") == "e2ee_locked")
-        let firstMark = try #require(try await store.getPreferenceString(key: "e2eeRepairRowid").flatMap { Int64($0) })
+        let firstMark = try #require(try await store.getPreferenceString(key: "e2eeRepairRowid2").flatMap { Int64($0) })
         #expect(firstMark > 0)
 
         // Nothing new: the next launch has no row to look at.
         #expect(try await store.repairUndecryptedE2EEMessages() == 0)
-        #expect(try await store.getPreferenceString(key: "e2eeRepairRowid").flatMap { Int64($0) } == firstMark)
+        #expect(try await store.getPreferenceString(key: "e2eeRepairRowid2").flatMap { Int64($0) } == firstMark)
 
         // A row saved later sits above the mark and is still repaired.
         try await store.saveMessages([try poisoned("legacy-2", ts: 1_700_000_002_000)])
         #expect(try await store.repairUndecryptedE2EEMessages() >= 1)
         #expect(try await status("legacy-2") == "e2ee_locked")
-        let secondMark = try #require(try await store.getPreferenceString(key: "e2eeRepairRowid").flatMap { Int64($0) })
+        let secondMark = try #require(try await store.getPreferenceString(key: "e2eeRepairRowid2").flatMap { Int64($0) })
         #expect(secondMark > firstMark)
 
         // A mark above every rowid (rowids renumbered) falls back to the whole table.
-        try await store.setPreferenceString(key: "e2eeRepairRowid", value: String(secondMark + 1_000_000))
+        try await store.setPreferenceString(key: "e2eeRepairRowid2", value: String(secondMark + 1_000_000))
         #expect(try await store.repairUndecryptedE2EEMessages() == 0)
-        #expect(try await store.getPreferenceString(key: "e2eeRepairRowid").flatMap { Int64($0) } == secondMark)
+        #expect(try await store.getPreferenceString(key: "e2eeRepairRowid2").flatMap { Int64($0) } == secondMark)
     }
 
     @MainActor

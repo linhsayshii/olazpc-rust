@@ -383,6 +383,45 @@ private func converse(_ mgr: ZaloE2EEManager, store: ZaloSQLiteStore, idBase: In
         }
     }
 
+    /// Every field of a link card has its own cipher. Sent again after a launch, it no longer decrypts and must not
+    /// replace the card already read, nor show its cipher.
+    @Test(arguments: [E2EERustMode.shadow, .authoritative])
+    func linkCardIsReadAndSurvivesBeingSentAgain(mode: E2EERustMode) async throws {
+        let (dir, store) = try Self.makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mgr = ZaloE2EEManager(mode: mode, logSink: { _ in })
+        let bob = try await converse(mgr, store: store, idBase: 600)
+        let text = "Lịch hẹn\nXem tại https://example.com/a"
+        let box = ZaloJSONBox(["data": ["msgs": [[
+            "msgId": "603", "cliMsgId": "603", "uidFrom": bobUid, "idTo": aliceUid,
+            "msgType": "chat.recommended", "ts": 1_795_000_000_603, "paramsExt": ["platformType": 2],
+            "content": [
+                "action": "recommened.link", "thumb": "",
+                "href": try await bob.encrypt("https://example.com/a").cipher,
+                "title": try await bob.encrypt(text).cipher,
+                "description": try await bob.encrypt("Mô tả").cipher,
+                "params": try await bob.encrypt(#"{"mediaTitle":"Trang mẫu","src":"example.com"}"#).cipher,
+            ],
+        ] as [String: Any]]]])
+
+        for locked in [false, true] {
+            let opened = await mgr.decryptEnvelopeIfNeeded(box, myUid: aliceUid, store: store)
+            let raw = try #require(((opened.dict["data"] as? [String: Any])?["msgs"] as? [[String: Any]])?.first)
+            guard case .message(let msg, let stored) = ZaloWireParser.parseWireMessage(raw, myUid: aliceUid) else {
+                Issue.record("Expected a message"); return
+            }
+            #expect(stored.status == (locked ? "e2ee_locked" : "sent"))
+            if locked {
+                guard case .placeholder = msg.kind else { Issue.record("Expected a placeholder, got \(msg.kind)"); return }
+            }
+            try await store.saveMessages([stored])
+            let row = try #require(try await store.message(convId: bobUid, idOrClientId: "603"))
+            #expect(row.text == text)
+            #expect(row.kindTag == "link")
+            #expect(row.status == "sent")
+        }
+    }
+
     @Test func jsErrorKindNeverCarriesTheMessage() {
         #expect(E2EEShadow.jsErrorKind("Message key not found, 0 0 0 0 0") == "duplicate")
         #expect(E2EEShadow.jsErrorKind("No record for device 123_0.0") == "no_session")

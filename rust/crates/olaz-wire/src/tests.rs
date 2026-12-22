@@ -426,6 +426,59 @@ fn e2ee_signal_detection_and_placeholders() {
 }
 
 #[test]
+fn undecrypted_e2ee_cards_are_locked_and_never_show_the_cipher() {
+    let card = |content: serde_json::Value| {
+        let raw = serde_json::json!({
+            "msgId": "9000000002003", "cliMsgId": "1700000002003", "uidFrom": "0", "idTo": "3000101",
+            "msgType": "chat.recommended", "ts": 1_700_000_004_000_i64, "content": content
+        });
+        msg_of(parse(&raw.to_string(), "2000101"))
+    };
+    let c = WHISPER_CIPHER;
+    for content in [
+        serde_json::json!({"action": "recommened.link", "title": c, "description": c, "href": c, "thumb": "", "params": c}),
+        serde_json::json!({"action": "recommened.user", "title": c, "description": c, "href": "", "thumb": c, "params": ""}),
+        serde_json::json!({"action": "", "title": c, "description": c, "href": c}),
+    ] {
+        let (msg, stored) = card(content);
+        assert!(msg.is_e2ee);
+        assert!(
+            matches!(msg.kind, Kind::Placeholder { .. }),
+            "{:?}",
+            msg.kind
+        );
+        assert_eq!(stored.status, "e2ee_locked");
+        assert_eq!(stored.text, "🔒 Tin nhắn mã hóa đầu cuối");
+        assert!(!String::from_utf8(stored.raw_json_data).unwrap().contains(c));
+    }
+
+    // Decrypted, the sender's whole text sits above the page card; a description left encrypted is dropped.
+    let text = "Lịch hẹn\nXem tại https://example.com/a";
+    let (msg, stored) = card(serde_json::json!({
+        "action": "recommened.link", "title": text, "description": c, "href": "https://example.com/a", "thumb": "",
+        "params": "{\"mediaTitle\":\"Trang mẫu\",\"src\":\"example.com\"}"
+    }));
+    assert_eq!(
+        (stored.status.as_str(), stored.text.as_str()),
+        ("sent", text)
+    );
+    match msg.kind {
+        Kind::Link {
+            title,
+            description,
+            source,
+            ..
+        } => {
+            assert_eq!(
+                (title.as_str(), description.as_str(), source.as_str()),
+                ("Trang mẫu", "", "example.com")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn decrypted_e2ee_envelope_parses_text_and_sticker() {
     // Shape of the envelope after `decryptEnvelopeIfNeeded` (plaintext content, id 34840 / cat 420).
     let root = val(r#"{"data":{"msgs":[

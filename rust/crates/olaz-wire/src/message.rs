@@ -11,7 +11,7 @@ use crate::lossless::{self, int64, string};
 use crate::model::{
     ChatMessage, Kind, ParsedWireEvent, ReactionIcon, StoredMessage, TextStyle, UNKNOWN_NAME,
 };
-use crate::signal::{is_signal_ciphertext, url_has_undecrypted_signal_cipher};
+use crate::signal::{is_signal_ciphertext, kind_has_undecrypted_signal_cipher};
 use crate::util::{
     as_bool_cast, as_dict, as_dict_array, first_non_empty, ns_bool, ns_double, pick, pick_opt,
 };
@@ -1167,8 +1167,7 @@ pub fn parse_wire_message(
         || int64(raw.get("e2eeStatus")) == Some(1);
     let mut is_undecrypted_e2ee = false;
 
-    let kind_url = string(kind_dict.get("url"));
-    let kind_file_name = string(kind_dict.get("name"));
+    let is_media = ["photo", "video", "voice", "file", "gif"].contains(&kind_tag.as_str());
     let placeholder =
         |text: String| obj(json!({"type": "placeholder", "symbol": "lock.fill", "text": text}));
     if kind_tag == "text" && is_signal_ciphertext(&text_body) {
@@ -1177,19 +1176,17 @@ pub fn parse_wire_message(
         kind_dict = placeholder("Tin nhắn mã hóa đầu cuối — Đồng bộ từ điện thoại để xem".into());
         kind_tag = "placeholder".into();
         text_body = "🔒 Tin nhắn mã hóa đầu cuối".into();
-    } else if kind_tag == "sticker"
-        && (is_signal_ciphertext(&kind_url) || url_has_undecrypted_signal_cipher(&kind_url))
-    {
+    } else if kind_tag == "sticker" && kind_has_undecrypted_signal_cipher(&kind_dict) {
         is_e2ee_flag = true;
         is_undecrypted_e2ee = true;
         kind_dict = placeholder("Sticker mã hóa đầu cuối — Đồng bộ từ điện thoại để xem".into());
         kind_tag = "placeholder".into();
         text_body = "[Sticker]".into();
-    } else if ["photo", "video", "voice", "file", "gif"].contains(&kind_tag.as_str())
-        && (is_signal_ciphertext(&kind_url)
-            || url_has_undecrypted_signal_cipher(&kind_url)
-            || is_signal_ciphertext(&kind_file_name))
+    } else if kind_has_undecrypted_signal_cipher(&kind_dict)
+        || (!is_media && is_signal_ciphertext(&text_body))
     {
+        // Any card (link, contact, location…) too: saved as readable, a copy sent again after a launch, which no
+        // longer decrypts, would replace the one already read.
         is_e2ee_flag = true;
         is_undecrypted_e2ee = true;
         let media_title = match kind_tag.as_str() {
@@ -1198,16 +1195,24 @@ pub fn parse_wire_message(
             "voice" => "Tin nhắn thoại",
             "file" => "Tệp đính kèm",
             "gif" => "GIF",
-            _ => "Nội dung",
+            _ => "Tin nhắn",
         };
         kind_dict = placeholder(format!(
             "{media_title} mã hóa đầu cuối — Đồng bộ từ điện thoại để xem"
         ));
         kind_tag = "placeholder".into();
-        text_body = format!("[{media_title}]");
+        text_body = if is_media {
+            format!("[{media_title}]")
+        } else {
+            "🔒 Tin nhắn mã hóa đầu cuối".into()
+        };
     } else if is_signal_ciphertext(&text_body) {
         is_e2ee_flag = true;
         text_body.clear();
+    }
+
+    if is_signal_ciphertext(&string(kind_dict.get("description"))) {
+        kind_dict.insert("description".into(), json!(""));
     }
 
     // Context menu defaults

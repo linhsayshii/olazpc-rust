@@ -43,6 +43,16 @@ pub fn is_signal_ciphertext(raw: &str) -> bool {
     matches!(tag, 0x08 | 0x0A | 0x10 | 0x12 | 0x18 | 0x22 | 0x28 | 0x30)
 }
 
+/// True when a field a card shows or opens still carries an undecrypted Signal ciphertext.
+pub fn kind_has_undecrypted_signal_cipher(
+    kind: &serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    ["url", "title", "name", "uid", "address"]
+        .iter()
+        .filter_map(|key| kind.get(*key)?.as_str())
+        .any(|v| is_signal_ciphertext(v) || url_has_undecrypted_signal_cipher(v))
+}
+
 /// True when a sticker / CDN URL still carries an undecrypted Signal ciphertext in `eid` or `e2esession`.
 pub fn url_has_undecrypted_signal_cipher(raw_url: &str) -> bool {
     let trimmed = raw_url.trim();

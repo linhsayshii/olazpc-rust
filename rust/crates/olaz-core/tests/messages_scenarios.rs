@@ -480,6 +480,37 @@ fn m07_launch_repairs_a_locked_preview_of_a_message_already_read() {
     assert_eq!(text("peer_y"), LOCKED_PREVIEW);
 }
 
+/// A link sent again after a launch no longer decrypts; the copy already read stays in the store.
+#[test]
+fn m08_resent_link_that_no_longer_decrypts_keeps_the_readable_card() {
+    let mut store = olaz_store::Store::open_in_memory().unwrap();
+    let cipher = format!("AzMI{}", "A".repeat(56));
+    for (title, href) in [
+        ("Xem tại https://example.com/a", "https://example.com/a"),
+        (cipher.as_str(), cipher.as_str()),
+    ] {
+        let payload = json!({"data": {"msgs": [{
+            "msgId": "778", "cliMsgId": "c778", "uidFrom": "0", "idTo": "peer_x", "msgType": "chat.recommended",
+            "content": {"action": "recommened.link", "title": title, "description": title, "href": href, "thumb": ""},
+            "ts": 1_700_000_000_000_i64
+        }]}});
+        let snap = ready_state().identity_snapshot();
+        let events = parse_batch_events(&payload, "me_1", None, 0, None, None, &snap);
+        let [olaz_wire::ParsedWireEvent::Message(_, stored)] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        store
+            .save_messages(&[olaz_core::messages::to_db_stored(stored)])
+            .unwrap();
+    }
+    let row = store.message("peer_x", "778").unwrap().unwrap();
+    assert_eq!(
+        (row.kind_tag.as_str(), row.status.as_str()),
+        ("link", "sent")
+    );
+    assert_eq!(row.text, "Xem tại https://example.com/a");
+}
+
 #[test]
 fn unresolved_sync_sender_repairs_persisted_uid_even_without_profile() {
     for profile_available in [false, true] {

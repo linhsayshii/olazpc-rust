@@ -20,7 +20,7 @@ The account the numbers come from: a 518 MB store with 404,270 messages (the lar
 
 | Before | After | Check |
 |---|---|---|
-| The E2EE repair (`repair_undecrypted_e2ee_messages`) read every row's `raw_json` with leading-wildcard `LIKE`s on each launch, and ran twice: Swift `loadLocalAccountState`, then Rust `load_local_account_from_store`. | Each row is scanned once. The `e2eeRepairRowid` preference holds the highest `rowid` already scanned; both sides read and write it. | Measured: 2.21 s to 0.01 s per call (`SCAN messages` to `SEARCH … USING INTEGER PRIMARY KEY (rowid>?)`). |
+| The E2EE repair (`repair_undecrypted_e2ee_messages`) read every row's `raw_json` with leading-wildcard `LIKE`s on each launch, and ran twice: Swift `loadLocalAccountState`, then Rust `load_local_account_from_store`. | Each row is scanned once. The `e2eeRepairRowid2` preference holds the highest `rowid` already scanned; both sides read and write it. | Measured: 2.21 s to 0.01 s per call (`SCAN messages` to `SEARCH … USING INTEGER PRIMARY KEY (rowid>?)`). |
 | SQLite's default 2 MB page cache; sorter spills to temp files. | 16 MB page cache per connection and `temp_store=MEMORY`, set per connection and not stored in the file. | Test. |
 
 The first launch after the update still scans the whole table once to set the mark.
