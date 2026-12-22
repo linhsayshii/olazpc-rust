@@ -1,7 +1,6 @@
 //! The Linux side of `olaz_core::runner::Host`: session file, per-account SQLite store and the events the window shows.
 //! No GTK here, so it is tested without a display.
 
-use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -15,6 +14,9 @@ use olaz_core::{
     BatchApplyDelta, Command, CoreHandle, LegacyCookie, MobileSyncEvent, PersistedTransportState,
     TypedChatEnvelope,
 };
+use olaz_core::StickerSendError;
+use olaz_core::input::E2eeQuoteArg;
+use olaz_e2ee::E2ee;
 use olaz_net::LoginAccount;
 use olaz_store::Store;
 use olaz_ws::transport::CursorMap;
@@ -24,7 +26,6 @@ use tokio::sync::mpsc::UnboundedSender;
 /// Preference keys shared with the Mac store, so one `history.sqlite3` reads the same on both.
 const POLL_STATE: &str = "pollState";
 const WS_CURSORS: &str = "wsQueueCursors";
-const E2EE_THREADS: &str = "e2eeThreadsV1";
 
 pub enum HostEvent {
     Banner(NotifyBannerPayload),
@@ -37,19 +38,43 @@ pub struct LinuxHost {
     events: UnboundedSender<HostEvent>,
     slot: OnceLock<SharedStoreSlot>,
     core: OnceLock<Weak<CoreHandle>>,
-    e2ee_threads: Mutex<BTreeSet<String>>,
+    e2ee: OnceLock<E2ee>,
+    account: Mutex<LoginAccount>,
 }
+
+type SendResult = Result<olaz_api::SendMessageResult, String>;
 
 impl LinuxHost {
     pub fn new(dir: PathBuf, events: UnboundedSender<HostEvent>) -> io::Result<Self> {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-        Ok(Self { dir, events, slot: OnceLock::new(), core: OnceLock::new(), e2ee_threads: Mutex::default() })
+        Ok(Self { dir, events, slot: OnceLock::new(), core: OnceLock::new(), e2ee: OnceLock::new(), account: Mutex::default() })
     }
 
     /// Called once, after the runner and the core exist (they need the host first).
-    pub fn attach(&self, slot: SharedStoreSlot, core: &Arc<CoreHandle>) {
+    pub fn attach(&self, slot: SharedStoreSlot, core: Weak<CoreHandle>, server: Arc<dyn olaz_e2ee::Server>) {
+        let told = Weak::clone(&core);
+        // The core must know the encrypted chats before the first send, or it would send them in the clear.
+        let on_threads = move |threads| {
+            if let Some(core) = told.upgrade() {
+                core.send(Command::SetE2eeThreads(threads));
+            }
+        };
+        let _ = self.e2ee.set(E2ee::new(server, Arc::clone(&slot), |line| eprintln!("olaz: {line}"), on_threads));
         let _ = self.slot.set(slot);
-        let _ = self.core.set(Arc::downgrade(core));
+        let _ = self.core.set(core);
+    }
+
+    /// The E2EE state with the open account's id and name.
+    fn e2ee(&self) -> Option<(&E2ee, String, String)> {
+        let account = self.account.lock().unwrap_or_else(PoisonError::into_inner);
+        Some((self.e2ee.get()?, account.user_id.clone(), account.display_name.clone()))
+    }
+
+    /// The chat's "Tin nhắn tự xóa" time, which an encrypted message must carry itself.
+    // shortcut: copies the core's whole state for one number; pass it in the host call when the Mac host changes too.
+    async fn ttl(&self, conv_id: &str) -> i64 {
+        let Some(core) = self.core.get().and_then(Weak::upgrade) else { return 0 };
+        core.full_snapshot().await.and_then(|s| s.send_auto_delete.get(conv_id).copied()).unwrap_or(0)
     }
 
     fn session_file(&self) -> PathBuf {
@@ -122,39 +147,39 @@ impl Host for LinuxHost {
         }
     }
 
-    async fn prepare_store(&self, user_id: String, _account: LoginAccount) {
+    async fn prepare_store(&self, user_id: String, account: LoginAccount) {
         // The id names a folder: refuse anything that could leave `accounts/`.
         if user_id.is_empty() || !user_id.bytes().all(|b| b.is_ascii_alphanumeric()) {
             self.card("Mã tài khoản không hợp lệ, không mở được kho tin nhắn.".to_owned());
             return;
         }
         let path = self.dir.join("accounts").join(&user_id).join("history.sqlite3");
-        let opened = tokio::task::spawn_blocking(move || {
-            let store = Store::open(path)?;
-            let threads = store.get_preference_strings(E2EE_THREADS)?;
-            Ok::<_, olaz_store::StoreError>((store, threads))
-        })
-        .await;
-        let (store, threads) = match opened {
-            Ok(Ok(opened)) => opened,
+        let store = match tokio::task::spawn_blocking(move || Store::open(path)).await {
+            Ok(Ok(store)) => store,
             Ok(Err(e)) => return self.card(format!("Không mở được kho tin nhắn: {e}")),
             Err(_) => return self.card("Không mở được kho tin nhắn.".to_owned()),
         };
         if let Some(slot) = self.slot.get() {
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Mutex::new(store)));
         }
-        let threads: BTreeSet<String> = threads.into_iter().collect();
-        self.e2ee_threads.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&threads);
-        // The core must know the encrypted chats before the first send, or it would send them in the clear.
-        if let Some(core) = self.core.get().and_then(Weak::upgrade).filter(|_| !threads.is_empty()) {
-            core.send(Command::SetE2eeThreads(threads));
+        *self.account.lock().unwrap_or_else(PoisonError::into_inner) = LoginAccount { user_id: user_id.clone(), ..account };
+        if let Some((e2ee, ..)) = self.e2ee()
+            && !e2ee.prepare(&user_id).await
+        {
+            self.card("Không đọc được khóa mã hóa đầu cuối. Các cuộc trò chuyện mã hóa tạm thời không gửi được.".to_owned());
         }
     }
 
-    async fn start_bootstrap(&self) {}
+    async fn start_bootstrap(&self) {
+        if let Some(core) = self.core.get().and_then(Weak::upgrade) {
+            core.send(Command::LoadAutoDelete);
+        }
+    }
     async fn offer_first_login_transfer(&self, _force: bool) {}
     async fn reset_domains(&self) {
-        self.e2ee_threads.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        if let Some(e2ee) = self.e2ee.get() {
+            e2ee.reset();
+        }
     }
 
     async fn persist_session(&self, snapshot_json: String) {
@@ -188,8 +213,14 @@ impl Host for LinuxHost {
         _notify_incoming: bool,
         payload: Map<String, Value>,
     ) -> BatchHookOutcome {
-        // shortcut: 1-1 E2EE messages stay ciphertext and the core shows them locked, until the E2EE manager is in Rust.
-        BatchHookOutcome::IngestInCore(payload)
+        BatchHookOutcome::IngestInCore(self.decrypt_envelope(payload).await)
+    }
+
+    async fn decrypt_envelope(&self, payload: Map<String, Value>) -> Map<String, Value> {
+        match self.e2ee() {
+            Some((e2ee, uid, _)) => e2ee.open_batch(payload, &uid).await,
+            None => payload,
+        }
     }
 
     async fn on_parsed_events_received(
@@ -211,26 +242,79 @@ impl Host for LinuxHost {
     }
 
     async fn mark_e2ee_conversations(&self, conv_ids: Vec<String>) {
-        let all = {
-            let mut known = self.e2ee_threads.lock().unwrap_or_else(PoisonError::into_inner);
-            let before = known.len();
-            known.extend(conv_ids);
-            if known.len() == before {
-                return;
-            }
-            known.clone()
-        };
-        if let Some(core) = self.core.get().and_then(Weak::upgrade) {
-            core.send(Command::SetE2eeThreads(all.clone()));
-        }
-        let list: Vec<String> = all.into_iter().collect();
-        if let Some(Err(e)) = self.with_store(move |s| s.set_preference_strings(E2EE_THREADS, &list)).await {
-            eprintln!("olaz: encrypted chat list not saved: {e}");
+        if let Some((e2ee, uid, _)) = self.e2ee() {
+            e2ee.mark_threads(&uid, conv_ids).await;
         }
     }
 
     async fn media_load_persisted_e2ee_threads(&self, _my_uid: String) -> Option<Vec<String>> {
-        self.with_store(|s| s.get_preference_strings(E2EE_THREADS).ok()).await.flatten()
+        // `None` while no store is open: the core then refuses to send instead of guessing.
+        self.store()?;
+        self.e2ee.get().map(|e| e.threads().into_iter().collect())
+    }
+
+    async fn e2ee_signal(&self, cmd: u16, payload: Map<String, Value>) {
+        if let Some((e2ee, uid, _)) = self.e2ee() {
+            e2ee.signal(cmd, payload, &uid).await;
+        }
+    }
+
+    async fn e2ee_deliver_reports(&self, cmd: u16, payload: Map<String, Value>) {
+        if let Some((e2ee, uid, _)) = self.e2ee() {
+            e2ee.deliver_reports(cmd, &payload, &uid).await;
+        }
+    }
+
+    async fn e2ee_connected(&self, _uid: String) {
+        if let Some((e2ee, uid, _)) = self.e2ee() {
+            e2ee.connected(&uid).await;
+        }
+    }
+
+    async fn e2ee_disconnected(&self) {
+        if let Some(e2ee) = self.e2ee.get() {
+            e2ee.disconnected();
+        }
+    }
+
+    async fn send_e2ee_text(
+        &self,
+        conv_id: String,
+        text: String,
+        client_id: String,
+        quote: Option<E2eeQuoteArg>,
+        link: Option<olaz_api::LinkCard>,
+    ) -> SendResult {
+        let (e2ee, uid, name) = self.e2ee().ok_or_else(String::new)?;
+        let ttl = self.ttl(&conv_id).await;
+        e2ee.send_text(&uid, &name, &conv_id, &text, &client_id, ttl, quote, link).await
+    }
+
+    async fn send_e2ee_sticker(
+        &self,
+        conv_id: String,
+        cate_id: i64,
+        sticker_id: i64,
+        client_id: String,
+    ) -> Result<olaz_api::SendMessageResult, StickerSendError> {
+        let (e2ee, uid, _) = self.e2ee().ok_or(StickerSendError::E2eeFailed)?;
+        let ttl = self.ttl(&conv_id).await;
+        e2ee.send_sticker(&uid, &conv_id, cate_id, sticker_id, &client_id, ttl).await
+    }
+
+    async fn send_e2ee_contact_card(
+        &self,
+        conv_id: String,
+        client_id: String,
+        contact_uid: String,
+        title: String,
+        phone: String,
+        avatar: String,
+        qr_code_url: String,
+    ) -> SendResult {
+        let (e2ee, uid, _) = self.e2ee().ok_or_else(String::new)?;
+        let ttl = self.ttl(&conv_id).await;
+        e2ee.send_contact_card(&uid, &conv_id, &client_id, ttl, &contact_uid, &title, &phone, &avatar, &qr_code_url).await
     }
 
     async fn mark_read_boundary(&self, conv_id: String, seen_target: Option<olaz_core::SeenTarget>) {
@@ -252,12 +336,8 @@ impl Host for LinuxHost {
         NotifAuthorization::Authorized
     }
 
-    // Phone sync, E2EE signalling and calls are being moved into the core; nothing to do here until then.
+    // Phone sync and calls are being moved into the core; nothing to do here until then.
     async fn mobile_sync(&self, _events: Vec<MobileSyncEvent>) {}
-    async fn e2ee_signal(&self, _cmd: u16, _payload: Map<String, Value>) {}
-    async fn e2ee_deliver_reports(&self, _cmd: u16, _payload: Map<String, Value>) {}
-    async fn e2ee_connected(&self, _uid: String) {}
-    async fn e2ee_disconnected(&self) {}
     async fn voip_control(&self, _act: String, _raw_data: Value, _data: Map<String, Value>) {}
 
     // The core owns these states and sends them as changes.
@@ -278,8 +358,39 @@ mod tests {
     fn host(dir: &Path) -> (LinuxHost, tokio::sync::mpsc::UnboundedReceiver<HostEvent>) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let host = LinuxHost::new(dir.join("olaz"), tx).unwrap();
-        host.slot.set(Arc::default()).ok().unwrap();
+        host.attach(Arc::default(), Weak::new(), Arc::new(Offline));
         (host, rx)
+    }
+
+    /// Nothing answers.
+    struct Offline;
+
+    #[async_trait]
+    impl olaz_e2ee::Server for Offline {
+        async fn is_authed(&self) -> bool {
+            false
+        }
+        async fn request(&self, _: u16, _: Map<String, Value>, _: u64) -> Option<Map<String, Value>> {
+            None
+        }
+        async fn send(&self, _: &str, _: &str, _: i64, _: Vec<Map<String, Value>>, _: i64, _: Option<i64>) -> SendResult {
+            panic!("sent without a session");
+        }
+        async fn global_id(&self, _: &str) -> Option<String> {
+            None
+        }
+        async fn uid_of_global(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn imei(&self) -> String {
+            String::new()
+        }
+        fn next_client_id(&self) -> i64 {
+            1
+        }
+        fn now_ms(&self) -> i64 {
+            1
+        }
     }
 
     fn mode(path: &Path) -> u32 {
@@ -314,12 +425,11 @@ mod tests {
         host.prepare_store("123".into(), LoginAccount::default()).await;
         assert_eq!(host.load_transport_state().await.poll_state, state);
         assert_eq!(host.media_load_persisted_e2ee_threads("123".into()).await, Some(vec!["7".into(), "8".into()]));
-        assert_eq!(host.e2ee_threads.lock().unwrap().len(), 2);
 
         // Another account sees none of it.
         host.prepare_store("456".into(), LoginAccount::default()).await;
         assert_eq!(host.load_transport_state().await.poll_state, PollState::default());
-        assert!(host.e2ee_threads.lock().unwrap().is_empty());
+        assert_eq!(host.media_load_persisted_e2ee_threads("456".into()).await, Some(vec![]));
     }
 
     #[tokio::test]
@@ -338,6 +448,8 @@ mod tests {
     async fn an_encrypted_chat_is_never_sent_in_the_clear() {
         let tmp = tempfile::tempdir().unwrap();
         let (host, _rx) = host(tmp.path());
+        assert_eq!(host.media_load_persisted_e2ee_threads("1".into()).await, None);
+        host.prepare_store("1".into(), LoginAccount::default()).await;
         assert!(host.send_e2ee_text("7".into(), "xin chào".into(), "1".into(), None, None).await.is_err());
     }
 }

@@ -19,6 +19,7 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 async-trait = "0.1"
 olaz-api = { path = "../rust/crates/olaz-api" }
 olaz-core = { path = "../rust/crates/olaz-core" }
+olaz-e2ee = { path = "../rust/crates/olaz-e2ee" }
 olaz-media = { path = "../rust/crates/olaz-media" }
 olaz-net = { path = "../rust/crates/olaz-net" }
 olaz-store = { path = "../rust/crates/olaz-store" }
@@ -34,3 +35,7 @@ tempfile = "3"
 [lints.clippy]
 unwrap_used = "warn"
 expect_used = "warn"
+
+# Same as rust/Cargo.toml: libsignal with Zalo's labels (rust/vendor/libsignal-protocol/ZALO-PATCH.md).
+[patch."https://github.com/signalapp/libsignal"]
+libsignal-protocol = { path = "../rust/vendor/libsignal-protocol" }

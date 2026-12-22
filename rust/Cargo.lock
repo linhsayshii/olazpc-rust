@@ -1650,6 +1650,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "olaz-e2ee"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "olaz-api",
+ "olaz-core",
+ "olaz-json",
+ "olaz-net",
+ "olaz-signal",
+ "olaz-store",
+ "olaz-wire",
+ "rand 0.9.5",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "olaz-ffi"
 version = "0.1.0"
 dependencies = [

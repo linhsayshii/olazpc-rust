@@ -4,6 +4,7 @@ use std::io;
 use std::sync::Arc;
 
 use olaz_core::{Command, CoreChanges, CoreHandle, EffectRunner, SessionEffectRunner};
+use olaz_e2ee::LiveServer;
 use olaz_media::{MediaConfig, MediaCore, MediaOptions};
 use olaz_net::{ReqwestTransport, SessionClient};
 use tokio::runtime::{Handle, Runtime};
@@ -34,7 +35,8 @@ impl Engine {
         let client = Arc::new(SessionClient::new(transport, olaz_net::generate_imei(), "Olaz Linux".to_owned()));
         let runner = Arc::new(SessionEffectRunner::new(Arc::clone(&client), Arc::clone(&host) as _, runtime.handle().clone()));
         let core = Arc::new(CoreHandle::start(Arc::clone(&runner) as Arc<dyn EffectRunner>, runtime.handle().clone()));
-        host.attach(runner.shared_store_slot(), &core);
+        let server = LiveServer { ws: Arc::clone(runner.ws_driver()), api: Arc::clone(runner.api()) };
+        host.attach(runner.shared_store_slot(), Arc::downgrade(&core), Arc::new(server));
 
         let (tx, rx) = unbounded_channel();
         let (changes, changes_tx) = (Arc::clone(&core), tx.clone());

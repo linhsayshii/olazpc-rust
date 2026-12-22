@@ -750,7 +750,7 @@ impl Ui {
             ui.message_view.add_tick_callback(move |_, clock| {
                 times.borrow_mut().push(clock.frame_time());
                 bar.set_value((bar.value() - 240.0).max(0.0));
-                if bar.value() > 0.0 && times.borrow().len() < 4000 {
+                if bar.value() > 0.0 && times.borrow().len() < 900 {
                     return glib::ControlFlow::Continue;
                 }
                 let stamps = times.borrow();
