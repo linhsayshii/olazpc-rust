@@ -35,7 +35,7 @@ scrolling up, sending text, 1-1 end-to-end encryption, typing notices, read rece
 | Sending photos, files, videos | the upload host, still in Swift (`ZaloMediaUpload*.swift`) |
 | Stickers, reactions, quotes, polls, profile, groups | the core has them; the window does not show the controls |
 | Phone sync | being moved into the core |
-| Calls | `olaz-call`, being moved into the core; needs a microphone, speaker and camera host |
+| Calls | `olaz-call` and `olaz-call-devices` (PR 99); the window has to draw the call screen |
 | Session key in the Secret Service, packages (Flatpak) | not started |
 
 Buttons for missing parts say so when pressed.
