@@ -27,6 +27,7 @@ pub mod links;
 pub mod media;
 pub mod messages;
 pub mod notify;
+pub mod phone_sync;
 pub mod pins;
 // U12
 pub mod polls;

@@ -1624,6 +1624,7 @@ name = "olaz-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "icu_collator",
  "icu_normalizer",
  "icu_properties",
@@ -1632,6 +1633,7 @@ dependencies = [
  "olaz-json",
  "olaz-net",
  "olaz-store",
+ "olaz-sync",
  "olaz-wire",
  "olaz-ws",
  "serde",
@@ -1641,6 +1643,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "zstd",
 ]
 
 [[package]]
