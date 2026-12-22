@@ -46,7 +46,7 @@ impl Talk {
         session: String,
         flags: Flags,
         news: impl Fn(PeerNews) + Send + 'static,
-        frame: impl Fn(VideoFrame) + Send + 'static,
+        frame: impl Fn(VideoFrame) -> bool + Send + 'static,
     ) -> Result<Self, String> {
         let mut talk = Self {
             media: Arc::new(media),
@@ -109,7 +109,7 @@ fn receive(
     audio: &CallAudio,
     flags: &Flags,
     news: &impl Fn(PeerNews),
-    frame: &impl Fn(VideoFrame),
+    frame: &impl Fn(VideoFrame) -> bool,
 ) {
     let mut assembler = FrameAssembler::default();
     let mut buf = [0; 4096];
@@ -121,11 +121,13 @@ fn receive(
             Incoming::Media(srtp, direct) => match media.receive(srtp, direct) {
                 Some(Received::Audio(index, opus)) => audio.receive(index, opus),
                 Some(Received::Video(packet, roc)) => {
-                    let (frames, lost) = assembler.push(packet, roc);
+                    let (frames, mut lost) = assembler.push(packet, roc);
+                    for f in frames {
+                        lost |= !frame(f);
+                    }
                     if lost {
                         media.request_key_frame();
                     }
-                    frames.into_iter().for_each(frame);
                 }
                 Some(Received::Probe(index)) => assembler.note_probe(index),
                 None => {}

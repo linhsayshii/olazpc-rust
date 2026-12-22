@@ -2,8 +2,8 @@
 //!
 //! [`CallEngine`] places and takes calls: signals through `olaz-api`, media over UDP. The app
 //! supplies [`CallHost`]: microphone and loudspeaker as 16 kHz mono samples with the echo
-//! cancelled, and for video a camera with an H.264 encoder and a decoder, none of which exist in
-//! portable Rust.
+//! cancelled, and for video a camera with an H.264 encoder and a decoder. `olaz-call-devices`
+//! has a ready one.
 //!
 //! The macOS app does not use this yet. No real call has been made with it: the protocol comes
 //! from zalux-r (GPL-3.0-only, see NOTICE.md), the tests from a relay and a peer built here.
@@ -21,6 +21,8 @@ mod rtcp;
 mod rtp;
 mod srtp;
 mod talk;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;
 

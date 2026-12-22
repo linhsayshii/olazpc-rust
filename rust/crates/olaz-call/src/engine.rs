@@ -88,8 +88,11 @@ pub trait CallHost: Send + Sync + 'static {
         Err("no camera".to_owned())
     }
     fn stop_camera(&self) {}
-    /// One encoded frame of the peer's video.
-    fn video_frame(&self, _frame: VideoFrame) {}
+    /// One encoded frame of the peer's video. `false` asks the peer for a key frame: the decoder
+    /// lost the thread.
+    fn video_frame(&self, _frame: VideoFrame) -> bool {
+        true
+    }
 }
 
 /// Where the platform's camera and encoder deliver.

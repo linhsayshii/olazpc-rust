@@ -34,10 +34,10 @@ const MAX_PACKET_SAMPLES: usize = 6 * FRAME_SAMPLES;
 
 /// The two ends the platform's audio devices plug into.
 pub struct CallAudio {
-    captured: Mutex<VecDeque<i16>>,
+    pub(crate) captured: Mutex<VecDeque<i16>>,
     capturing: Condvar,
     muted: AtomicBool,
-    playing: Mutex<Playing>,
+    pub(crate) playing: Mutex<Playing>,
 }
 
 impl CallAudio {
@@ -130,14 +130,14 @@ fn voice_encoder() -> Result<OpusEncoder, &'static str> {
     Ok(encoder)
 }
 
-struct Playing {
+pub(crate) struct Playing {
     decoder: OpusDecoder,
     packets: BTreeMap<u64, Vec<u8>>,
     /// Index to play next, `None` while the buffer fills.
     next: Option<u64>,
     /// Frames made up since the last packet.
     concealed: u64,
-    decoded: VecDeque<i16>,
+    pub(crate) decoded: VecDeque<i16>,
     /// Fewest packets waiting in this window, and frames played in it.
     lowest: usize,
     played: u32,

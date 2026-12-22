@@ -1,0 +1,31 @@
+[package]
+name = "olaz-call-devices"
+version = "0.1.0"
+edition.workspace = true
+# sonora needs it; nothing the macOS app builds depends on this crate.
+rust-version = "1.91"
+license = "GPL-3.0-only"
+
+[lints]
+workspace = true
+
+[dependencies]
+olaz-call = { path = "../olaz-call" }
+# Builds Cisco's C++ sources (BSD-2-Clause).
+openh264 = "0.9.10"
+# WebRTC's echo canceller and noise suppression in Rust (BSD-3-Clause).
+sonora = "0.3.0"
+tracing = "0.1"
+zune-jpeg = "0.5.17"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# PulseAudio's protocol, which PipeWire speaks too; ALSA where neither runs.
+cpal = { version = "0.18.2", features = ["pulseaudio"] }
+v4l = "0.14.0"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = "0.18.2"
+
+[dev-dependencies]
+olaz-call = { path = "../olaz-call", features = ["testing"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

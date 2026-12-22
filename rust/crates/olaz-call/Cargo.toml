@@ -3,10 +3,14 @@ name = "olaz-call"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "GPL-3.0-only"
 
 [lints]
 workspace = true
+
+[features]
+# A server and relay on this machine, for the tests of crates that build on this one.
+testing = []
 
 [dependencies]
 aes = "0.9.2"

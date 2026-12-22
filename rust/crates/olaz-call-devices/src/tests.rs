@@ -1,0 +1,326 @@
+//! Everything but the real devices: these need a machine with a microphone and a camera, see the
+//! example `try_devices`.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use olaz_call::testing::{ACCOUNT, FakeRelay, FakeServer, call_audio};
+use olaz_call::{CallEngine, CallPhase};
+use tokio::runtime::Handle;
+
+use super::*;
+
+/// Something like speech: a voice of `pitch` Hz with overtones, `pitch / 40` syllables a second.
+fn speech(pitch: f32, at: usize, rate: u32) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "test")]
+    let t = at as f32 / rate as f32;
+    let voice: f32 = (1u8..12)
+        .map(|n| (std::f32::consts::TAU * pitch * f32::from(n) * t).sin() / f32::from(n))
+        .sum();
+    let syllable = (std::f32::consts::TAU * pitch / 40.0 * t).sin().max(0.0);
+    0.2 * voice * syllable
+}
+
+fn loudness(samples: &[i16]) -> f64 {
+    #[expect(clippy::cast_precision_loss, reason = "test")]
+    let count = samples.len().max(1) as f64;
+    (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / count).sqrt()
+}
+
+/// Six seconds in a room where the microphone hears the loudspeaker 40 ms later at half volume.
+/// Returns the loudness of what goes to the peer in the last two seconds.
+fn room(rate: u32, peer_talks: bool, we_talk: bool) -> f64 {
+    let audio = call_audio();
+    let voice = Voice::new(Arc::clone(&audio));
+    let mut speaker = voice.loudspeaker(rate).unwrap();
+    let mut microphone = voice.microphone(rate).unwrap();
+    let step = rate as usize / 100;
+    let mut air = VecDeque::from(vec![0.0; 4 * step]);
+    let mut sent = Vec::new();
+    for tick in 0..600 {
+        if peer_talks {
+            #[expect(clippy::cast_possible_truncation, reason = "test")]
+            let said: Vec<i16> = (0..160)
+                .map(|i| (speech(210.0, tick * 160 + i, 16_000) * 32_768.0) as i16)
+                .collect();
+            audio.peer_says(&said);
+        }
+        air.extend((0..step).map(|_| speaker.next_sample() * 0.5));
+        microphone.heard((0..step).map(|i| {
+            let own = if we_talk {
+                speech(120.0, tick * step + i, rate)
+            } else {
+                0.0
+            };
+            air.pop_front().unwrap() + own
+        }));
+        let out = audio.take_captured();
+        if tick >= 400 {
+            sent.extend(out);
+        }
+    }
+    assert_eq!(sent.len(), 200 * 160, "nothing gets lost at {rate}");
+    loudness(&sent)
+}
+
+#[test]
+fn the_peer_hears_us_and_not_its_own_echo() {
+    let own = room(48_000, false, true);
+    let echo = room(48_000, true, false);
+    let both = room(48_000, true, true);
+    assert!(own > 1000.0, "own voice {own}");
+    assert!(echo < own / 50.0, "echo {echo}, own voice {own}");
+    assert!(
+        both > own / 2.0,
+        "own voice {own}, while the peer talks {both}"
+    );
+    for rate in [44_100, 16_000] {
+        let same = room(rate, false, true);
+        assert!(
+            (same / own - 1.0).abs() < 0.1,
+            "{same} at {rate}, not {own}"
+        );
+    }
+    assert!(Voice::new(call_audio()).microphone(22_050 + 1).is_err());
+}
+
+/// The mean difference of brightness between two pictures.
+fn difference(a: &Picture, b: &Picture) -> u64 {
+    use openh264::formats::YUVSource;
+    assert_eq!((a.width(), a.height()), (b.width(), b.height()));
+    let sum: u64 = a
+        .y()
+        .iter()
+        .zip(b.y())
+        .map(|(a, b)| u64::from(a.abs_diff(*b)))
+        .sum();
+    sum / a.y().len() as u64
+}
+
+/// A bright bar that moves to the right with `n`, from a camera that pads its lines.
+fn moving(n: usize) -> Picture {
+    let (width, height, stride) = (640, 480, 1300);
+    let mut data = vec![0; stride * height];
+    for line in data.chunks_exact_mut(stride) {
+        for x in 0..width {
+            let light = if (n * 8..n * 8 + 80).contains(&x) {
+                220
+            } else {
+                40
+            };
+            line[2 * x] = light;
+            line[2 * x + 1] = 128;
+        }
+    }
+    Picture::from_yuyv(&data, width, height, stride).unwrap()
+}
+
+#[test]
+fn video_survives_the_codec() {
+    let mut encoder = VideoEncoder::new().unwrap();
+    let mut decoder = VideoDecoder::new().unwrap();
+    let (mut bytes, mut shown) = (0, 0);
+    for n in 0..60 {
+        let picture = moving(n);
+        let at = Duration::from_millis(33 * n as u64);
+        let Some(annexb) = encoder.encode(&picture, at, n == 30).unwrap() else {
+            continue;
+        };
+        // A key frame carries its parameter sets: a decoder can begin there.
+        let sets = annexb.windows(5).any(|w| w == [0, 0, 0, 1, 0x67]);
+        assert_eq!(sets, n == 0 || n == 30, "frame {n}");
+        bytes += annexb.len();
+        let frame = VideoFrame {
+            annexb,
+            key: sets,
+            hevc: false,
+        };
+        if n == 30 {
+            decoder = VideoDecoder::new().unwrap();
+        }
+        let out = decoder.decode(&frame).unwrap().unwrap();
+        assert!(difference(&picture, &out) < 6, "frame {n}");
+        shown += 1;
+    }
+    assert!(shown > 45, "{shown} frames");
+    assert!(bytes < 250_000, "{bytes} bytes in two seconds");
+}
+
+#[test]
+fn camera_pictures_have_the_right_colours() {
+    let picture = Picture::from_jpeg(include_bytes!("test.jpg")).unwrap();
+    assert_eq!((picture.width(), picture.height()), (32, 16));
+    let rgba = picture.to_rgba();
+    let pixel = |x: usize, y: usize| rgba[4 * (y * 32 + x)..][..4].to_vec();
+    for (at, wanted) in [((4, 8), [220, 30, 30]), ((28, 3), [30, 60, 200])] {
+        let got = pixel(at.0, at.1);
+        assert_eq!(got[3], 255);
+        for (a, b) in got.iter().zip(wanted) {
+            assert!(a.abs_diff(b) < 12, "{got:?} is not {wanted:?}");
+        }
+    }
+    assert!(Picture::from_jpeg(&include_bytes!("test.jpg")[..100]).is_err());
+    assert!(Picture::from_yuyv(&[0; 100], 640, 480, 1280).is_none());
+}
+
+// ---------------------------------------------------------------- a whole call
+
+struct FakeCamera;
+struct FakePictures(usize);
+
+impl Camera for FakeCamera {
+    fn open(&self) -> Result<Box<dyn Pictures>, String> {
+        Ok(Box::new(FakePictures(0)))
+    }
+}
+
+impl Pictures for FakePictures {
+    fn next(&mut self) -> Result<Picture, String> {
+        std::thread::sleep(Duration::from_millis(33));
+        self.0 += 1;
+        if self.0 == 150 {
+            return Err("unplugged".to_owned());
+        }
+        Ok(moving(self.0 % 60))
+    }
+}
+
+#[derive(Default)]
+struct Screen {
+    phases: Mutex<Vec<CallPhase>>,
+    peer: Mutex<Vec<Picture>>,
+    own: Mutex<usize>,
+    lost: AtomicBool,
+}
+
+impl CallScreen for Screen {
+    fn changed(&self, update: CallUpdate) {
+        lock(&self.phases).push(update.phase);
+    }
+    fn peer_picture(&self, picture: Picture) {
+        lock(&self.peer).push(picture);
+    }
+    fn own_picture(&self, _: Picture) {
+        *lock(&self.own) += 1;
+    }
+    fn camera_lost(&self) {
+        self.lost.store(true, Ordering::Relaxed);
+    }
+}
+
+/// [`CallDevices`] with a thread in place of the sound card.
+struct Phone {
+    devices: CallDevices,
+    talking: Arc<AtomicBool>,
+    heard: Arc<Mutex<Vec<f32>>>,
+}
+
+impl CallHost for Phone {
+    fn changed(&self, update: CallUpdate) {
+        self.devices.changed(update);
+    }
+
+    fn start_audio(&self, audio: Arc<CallAudio>) -> Result<(), String> {
+        let voice = Voice::new(audio);
+        let mut microphone = voice.microphone(48_000)?;
+        let mut speaker = voice.loudspeaker(48_000)?;
+        self.talking.store(true, Ordering::Relaxed);
+        let (talking, heard) = (Arc::clone(&self.talking), Arc::clone(&self.heard));
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            for tick in 0u32.. {
+                if !talking.load(Ordering::Relaxed) {
+                    return;
+                }
+                let at = tick as usize * 480;
+                microphone.heard((at..at + 480).map(|i| speech(120.0, i, 48_000)));
+                lock(&heard).extend((0..480).map(|_| speaker.next_sample()));
+                let next = started + Duration::from_millis(10) * tick;
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+        });
+        Ok(())
+    }
+
+    fn stop_audio(&self) {
+        self.talking.store(false, Ordering::Relaxed);
+        self.devices.stop_audio();
+    }
+
+    fn start_camera(&self, camera: Arc<CallCamera>) -> Result<(), String> {
+        self.devices.start_camera(camera)
+    }
+
+    fn stop_camera(&self) {
+        self.devices.stop_camera();
+    }
+
+    fn video_frame(&self, frame: VideoFrame) -> bool {
+        self.devices.video_frame(frame)
+    }
+}
+
+async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    for _ in 0..1000 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never: {what}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_phones_see_and_hear_each_other() {
+    let relay = FakeRelay::start();
+    let server = FakeServer::new(relay.addr, None);
+    let phone = |side: usize| {
+        let screen = Arc::new(Screen::default());
+        let phone = Arc::new(Phone {
+            devices: CallDevices::new(Arc::clone(&screen) as Arc<dyn CallScreen>, FakeCamera),
+            talking: Arc::default(),
+            heard: Arc::default(),
+        });
+        let host = Arc::clone(&phone) as Arc<dyn CallHost>;
+        let engine = CallEngine::new(server.signals(side), host, Handle::current());
+        server.connect(side, &engine);
+        (engine, phone, screen)
+    };
+    let (caller, callee) = (phone(0), phone(1));
+
+    let id = caller.0.start(ACCOUNT[1], true).unwrap();
+    eventually("ringing", || !lock(&callee.2.phases).is_empty()).await;
+    callee.0.answer(id, true);
+    for (_, phone, screen) in [&caller, &callee] {
+        eventually("video", || lock(&screen.peer).len() > 30).await;
+        let last = lock(&screen.peer).last().unwrap().clone();
+        assert_eq!((last.width(), last.height()), (640, 480));
+        let best = (0..60).map(|n| difference(&moving(n), &last)).min();
+        assert!(best.unwrap() < 6, "{best:?}");
+        assert!(*lock(&screen.own) > 30);
+        eventually("voice", || lock(&phone.heard).iter().any(|s| s.abs() > 0.1)).await;
+    }
+
+    eventually("lost camera", || caller.2.lost.load(Ordering::Relaxed)).await;
+    // Off, and on again.
+    caller.0.set_camera(id, false);
+    caller.0.set_camera(id, true);
+    let before = *lock(&caller.2.own);
+    eventually("camera again", || *lock(&caller.2.own) > before + 10).await;
+
+    caller.0.hang_up(id);
+    for (_, phone, screen) in [&caller, &callee] {
+        eventually("end", || {
+            matches!(lock(&screen.phases).last(), Some(CallPhase::Ended(_)))
+        })
+        .await;
+        assert!(!phone.talking.load(Ordering::Relaxed));
+        assert!(lock(&phone.devices.decoding).is_none());
+        eventually("camera off", || {
+            lock(&phone.devices.filming)
+                .as_ref()
+                .is_none_or(|f| f.thread.is_finished())
+        })
+        .await;
+    }
+}
