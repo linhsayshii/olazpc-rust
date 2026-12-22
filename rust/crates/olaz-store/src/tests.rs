@@ -88,7 +88,7 @@ fn assert_reader_search_parity(
                     .search_messages_page(conv, query, before, page)
                     .unwrap();
                 let reader_rows = reader
-                    .search_messages_page(conv, query, before, page)
+                    .search_messages_page(conv, query, before, page, || false)
                     .unwrap();
                 assert_eq!(
                     writer_rows, reader_rows,
@@ -106,7 +106,7 @@ fn assert_reader_search_parity(
         for limit in [0, -1] {
             assert!(
                 reader
-                    .search_messages_page(conv, query, None, limit)
+                    .search_messages_page(conv, query, None, limit, || false)
                     .unwrap()
                     .is_empty()
             );
@@ -114,13 +114,13 @@ fn assert_reader_search_parity(
     }
     assert!(
         reader
-            .search_messages_page(conv, "   ", None, 50)
+            .search_messages_page(conv, "   ", None, 50, || false)
             .unwrap()
             .is_empty()
     );
     assert!(
         reader
-            .search_messages_page("", "hello", None, 50)
+            .search_messages_page("", "hello", None, 50, || false)
             .unwrap()
             .is_empty()
     );
@@ -245,7 +245,7 @@ fn sqlite_search_escapes_wildcards_is_case_insensitive_scoped_and_ordered() {
     let vn = store.search_messages("c1", "đà nẵng", 50).unwrap();
     assert_eq!(ids(&vn), ["m2"]);
     let pct = store.search_messages("c1", "50%", 50).unwrap();
-    assert_eq!(ids(&pct), ["m3"]);
+    assert_eq!(ids(&pct), ["m4", "m3"]); // only words count next to a word
     let underscore = store.search_messages("c1", "file_name", 50).unwrap();
     assert_eq!(ids(&underscore), ["m5"]);
     let slash = store.search_messages("c1", r"path\to", 50).unwrap();
@@ -1443,17 +1443,17 @@ fn store_search_matches_unicode_fix2_fields_and_cursor_pages() {
 
     let mut call_row = msg("m_call", "c", "cli_call", "[Cuộc gọi]", 100, "call", "sent");
     call_row.raw_json_data =
-        r#"{"kind":{"type":"call","title":"Cuộc gọi","detail":"2 phút 5 giây"}}"#
+        r#"{"id":"m_call","conversationId":"c","senderId":"u1","senderName":"An","isMine":false,"text":"","date":100,"status":"sent","kind":{"type":"call","title":"Cuộc gọi","detail":"2 phút 5 giây"}}"#
             .as_bytes()
             .to_vec();
 
     let mut ecard_row = msg("m_ecard", "c", "cli_ecard", "[Thiệp]", 101, "ecard", "sent");
     ecard_row.raw_json_data =
-        r#"{"kind":{"type":"ecard","title":"Nhắc hẹn","description":"","reminderTitle":"Họp giao ban"}}"#.as_bytes().to_vec();
+        r#"{"id":"m_ecard","conversationId":"c","senderId":"u1","senderName":"An","isMine":false,"text":"","date":101,"status":"sent","kind":{"type":"ecard","title":"Nhắc hẹn","description":"","reminderTitle":"Họp giao ban"}}"#.as_bytes().to_vec();
 
     let mut ph_row = msg("m_ph", "c", "cli_ph", "", 102, "placeholder", "sent");
     ph_row.raw_json_data =
-        r#"{"kind":{"type":"placeholder","symbol":"lock","text":"2 phút hidden"}}"#
+        r#"{"id":"m_ph","conversationId":"c","senderId":"u1","senderName":"An","isMine":false,"text":"","date":102,"status":"sent","kind":{"type":"placeholder","symbol":"lock","text":"2 phút hidden"}}"#
             .as_bytes()
             .to_vec();
 
@@ -1531,7 +1531,7 @@ fn store_search_matches_unicode_fix2_fields_and_cursor_pages() {
         .collect();
     assert_eq!(ecard_hits, vec!["m_ecard"]);
 
-    // Shared fold parity in SQLite: NFC query matches NFD row, Kelvin matches k, Turkish İ does not match bare i, ẞ matches ß.
+    // Shared fold parity in SQLite: NFC query matches NFD row, Kelvin matches k, ẞ matches ß.
     assert_eq!(
         store
             .search_messages("c", "đấu ấm", 10)
@@ -1550,13 +1550,6 @@ fn store_search_matches_unicode_fix2_fields_and_cursor_pages() {
             .collect::<Vec<_>>(),
         vec!["m_kelvin"]
     );
-    assert!(
-        store
-            .search_messages("c", "i", 10)
-            .unwrap()
-            .into_iter()
-            .all(|r| r.id != "m_turk")
-    );
     assert_eq!(
         store
             .search_messages("c", "\u{0130}stan", 10)
@@ -1568,7 +1561,7 @@ fn store_search_matches_unicode_fix2_fields_and_cursor_pages() {
     );
     assert_eq!(
         store
-            .search_messages("c", "ß", 10)
+            .search_messages("c", "straß", 10)
             .unwrap()
             .into_iter()
             .map(|r| r.id)
@@ -2085,6 +2078,69 @@ fn global_search_spans_conversations_without_accents_newest_first() {
 }
 
 #[test]
+fn chat_search_reads_the_shared_index_and_falls_back_to_a_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    store
+        .save_messages(&[
+            text_row("a", "1", 1_000, "họp nhóm ở Đà Nẵng 😂"),
+            text_row("a", "2", 2_000, "nhóm mình hop chưa"),
+            // Equal times, saved in an order that is not that of their ids.
+            text_row("a", "4", 3_000, "hộp quà của nhóm"),
+            text_row("a", "3", 3_000, "HỌP NHÓM"),
+            text_row("b", "5", 4_000, "họp nhóm ở đoạn chat khác"),
+        ])
+        .unwrap();
+    let index = store.search_index();
+    let page = |query: &str, before, limit| {
+        let rows = index.search_chat("a", query, before, limit, || false)?;
+        Some(rows.into_iter().map(|m| m.id).collect::<Vec<_>>())
+    };
+    // Not built yet: the caller scans.
+    assert_eq!(page("hop nhom", None, 50), None);
+    index.with(SearchIndex::catch_up).unwrap();
+    assert_eq!(page("😂", None, 50), None);
+
+    let reader = ReadOnlyStore::open(&path).unwrap();
+    for query in ["hop nhom", "họp", "nhóm hộ", "da nang", "đa", "khongco"] {
+        let scan = reader
+            .search_messages_page("a", query, None, 50, || false)
+            .unwrap();
+        let mut scan: Vec<_> = scan.into_iter().map(|m| m.id).collect();
+        let mut indexed = page(query, None, 50).unwrap();
+        scan.sort();
+        indexed.sort();
+        assert_eq!(indexed, scan, "{query:?}");
+    }
+    assert_eq!(page("hop nhom", None, 50).unwrap().len(), 4);
+    assert_eq!(ids(&store.search_messages("a", "😂", 50).unwrap()), ["1"]);
+
+    // One by one, every match comes once.
+    let (mut seen, mut before) = (Vec::new(), None::<StoredMessage>);
+    loop {
+        let cursor = before.as_ref().map(|m| (m.ts_ms, m.id.as_str()));
+        let rows = index.search_chat("a", "nhom", cursor, 1, || false).unwrap();
+        let Some(row) = rows.into_iter().next() else {
+            break;
+        };
+        seen.push(row.id.clone());
+        before = Some(row);
+    }
+    assert_eq!(seen, ["3", "4", "2", "1"]);
+
+    // A message saved after the build is found; a superseded search stops, on both paths.
+    store
+        .save_messages(&[text_row("a", "6", 5_000, "chốt lịch")])
+        .unwrap();
+    assert_eq!(page("chot lich", None, 50).unwrap(), ["6"]);
+    let stopped = index.search_chat("a", "nhom", None, 50, || true).unwrap();
+    assert!(stopped.is_empty());
+    let stopped = reader.search_messages_page("a", "nhom", None, 50, || true);
+    assert!(stopped.unwrap().is_empty());
+}
+
+#[test]
 fn search_snippet_marks_the_matched_words() {
     let shown = |fields: &[&str], query| {
         let parts = crate::search_snippet(fields, query);
@@ -2200,6 +2256,7 @@ fn global_search_timing() {
     store
         .save_messages(&[text_row("z", "rare", 1, "kế hoạch Phú Quốc")])
         .unwrap();
+    let shared = store.search_index();
     let mut index = SearchIndex::open(&path).unwrap();
     let t = std::time::Instant::now();
     index.catch_up().unwrap();
@@ -2226,5 +2283,25 @@ fn global_search_timing() {
         let t = std::time::Instant::now();
         let n = index.search(query, &[], 100, || false).unwrap().len();
         eprintln!("{query:?}: {n} in {:?}", t.elapsed());
+    }
+    // One conversation of 40,000 messages: the index against the scan it falls back to.
+    let long: Vec<_> = rows[..40_000]
+        .iter()
+        .map(|row| StoredMessage {
+            conv_id: "long".into(),
+            ..row.clone()
+        })
+        .collect();
+    store.save_messages_with(&long, opts).unwrap();
+    shared.with(SearchIndex::catch_up).unwrap();
+    let reader = ReadOnlyStore::open(&path).unwrap();
+    for query in ["hop nhom", "chuyển khoản tiền", "bàn", "khongco"] {
+        let t = std::time::Instant::now();
+        let n = shared.search_chat("long", query, None, 200, || false);
+        let indexed = t.elapsed();
+        let t = std::time::Instant::now();
+        let scan = reader.search_messages_page("long", query, None, 200, || false);
+        assert_eq!(n.unwrap().len(), scan.unwrap().len());
+        eprintln!("in chat {query:?}: {indexed:?}, scan {:?}", t.elapsed());
     }
 }

@@ -4,7 +4,7 @@
 //! 1. Cursor-paged store search (`page_size = max(limit * 2, 50)`) looping until `limit`
 //!    post-filter results are secured or the store runs out.
 //! 2. Store search matches the same fields as memory search (incl. `call.detail`,
-//!    `ecard.reminderTitle`) via one shared fold function (`olaz_store::search_text`).
+//!    `ecard.reminderTitle`) via one shared rule (`olaz_store::SearchQuery`).
 //! 3. Pending-delete and memory/store dedupe match both `id` and non-empty `client_id` in
 //!    `search_messages` and `ensure_message_loaded` (window filter + fallback merge).
 //! 4. `load_quoted_message` skips recalled (and pending-deleted) messages for id/client-id
@@ -14,7 +14,7 @@ use std::cmp::Ordering;
 use std::collections::{HashSet, VecDeque};
 
 use olaz_store::{
-    MessagesAround, StoredMessage as DbStoredMessage, fold_search_text, trim_search_query,
+    MessagesAround, SearchQuery, StoredMessage as DbStoredMessage, trim_search_query,
 };
 use olaz_wire::{ChatMessage, Kind};
 
@@ -23,9 +23,7 @@ use crate::effect::{Effect, OpResult, StoreOp};
 use crate::input::{Command, Input};
 use crate::messages::decode_db_stored;
 use crate::reduce::ReduceOutput;
-use crate::search::{
-    PendingEnsureLoaded, PendingLoadQuoted, PendingSearch, message_matches_folded_needle,
-};
+use crate::search::{PendingEnsureLoaded, PendingLoadQuoted, PendingSearch, message_matches};
 use crate::state::CoreState;
 
 const SEARCH_MAX_LIMIT: usize = 500;
@@ -124,29 +122,20 @@ fn start_search(
     limit: i64,
     out: &mut ReduceOutput,
 ) {
-    let trimmed = trim_search_query(&query);
-    if conv_id.is_empty() || trimmed.is_empty() || limit <= 0 {
+    let matcher = SearchQuery::new(&query).filter(|_| !conv_id.is_empty() && limit > 0);
+    let Some(matcher) = matcher else {
         out.effects.push(Effect::CompleteOp {
             op_id,
             result: OpResult::SearchMessages(Vec::new()),
             after_store: false,
         });
         return;
-    }
+    };
 
     let clamped_limit = usize::try_from(limit)
         .unwrap_or(SEARCH_MAX_LIMIT)
         .clamp(1, SEARCH_MAX_LIMIT);
     let page_size = (clamped_limit.saturating_mul(2)).max(SEARCH_MIN_PAGE_SIZE);
-    let folded_needle = fold_search_text(trimmed);
-    if folded_needle.is_empty() {
-        out.effects.push(Effect::CompleteOp {
-            op_id,
-            result: OpResult::SearchMessages(Vec::new()),
-            after_store: false,
-        });
-        return;
-    }
 
     let pending_set = state.actions.delete_undo.pending_deleted_keys(&conv_id);
 
@@ -164,7 +153,7 @@ fn start_search(
         if is_msg_in(msg, &pending_set) {
             continue;
         }
-        if !message_matches_folded_needle(msg, &folded_needle) {
+        if !message_matches(msg, &matcher) {
             continue;
         }
         if is_msg_in(msg, &seen_keys) {
@@ -174,11 +163,10 @@ fn start_search(
         memory_results.push(msg.clone());
     }
 
-    let trimmed_owned = trimmed.to_owned();
     let pending = PendingSearch {
         conv_id: conv_id.clone(),
-        trimmed_query: trimmed_owned.clone(),
-        folded_needle,
+        query: query.clone(),
+        matcher,
         limit: clamped_limit,
         page_size,
         pending_deleted_keys: pending_set,
@@ -191,7 +179,7 @@ fn start_search(
     out.effects.push(Effect::Store(StoreOp::SearchMessagesPage {
         op_id,
         conv_id,
-        query: trimmed_owned,
+        query,
         before: None,
         limit: i64::try_from(page_size).unwrap_or(1000),
     }));
@@ -236,7 +224,7 @@ fn on_search_page_loaded(
             insert_keys(&mut pending.seen_keys, &decoded.id, &decoded.client_id);
             continue;
         }
-        if !message_matches_folded_needle(&decoded, &pending.folded_needle) {
+        if !message_matches(&decoded, &pending.matcher) {
             continue;
         }
 
@@ -248,15 +236,11 @@ fn on_search_page_loaded(
     let exhausted = raw_count < page_limit || last_cursor.is_none();
     let enough_from_store = pending.store_results.len() >= pending.limit;
     let cursor_past_cutoff = if !exhausted && !enough_from_store {
-        if let Some((cursor_ts, ref cursor_id)) = last_cursor {
+        if let Some((cursor_ts, _)) = last_cursor {
             let total = pending.memory_results.len() + pending.store_results.len();
             if total >= pending.limit {
-                // Check whether at least `limit` collected results strictly beat `(cursor_ts, cursor_id)`
-                // in `(date_ms DESC, id DESC)` order. If so, no older store row can enter top `limit`.
-                let beats_cursor = |m: &ChatMessage| {
-                    m.date_ms > cursor_ts
-                        || (m.date_ms == cursor_ts && m.id.as_str() > cursor_id.as_str())
-                };
+                // Once `limit` results are newer than the cursor, no older store row can enter.
+                let beats_cursor = |m: &ChatMessage| m.date_ms > cursor_ts;
                 let strictly_newer = pending
                     .memory_results
                     .iter()
@@ -280,7 +264,7 @@ fn on_search_page_loaded(
 
     if !exhausted && !enough_from_store && !cursor_past_cutoff {
         let conv_id = pending.conv_id.clone();
-        let query = pending.trimmed_query.clone();
+        let query = pending.query.clone();
         let page_size = pending.page_size;
         state.search.pending_searches.insert(op_id, pending);
         out.effects.push(Effect::Store(StoreOp::SearchMessagesPage {
