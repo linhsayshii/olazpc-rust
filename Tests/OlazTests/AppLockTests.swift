@@ -117,8 +117,14 @@ import UserNotifications
         try lock.setCode("1234", uid: "me")
         engine.applySessionMirror(phase: .ready, profile: .init(userId: "me", displayName: "Bạn", avatar: nil, phone: nil),
                                   signOutNotice: nil, selfConversationId: nil, clientVersion: nil)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        // On screen and with a toolbar, like the window the shell stays in: AppKit adds some of the frame's views only then.
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 620),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.toolbarStyle = .unified
+        window.toolbar = NSToolbar(identifier: "test")
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
         let content = try #require(window.contentView)
         let anchor = AppLockAnchor(engine: engine, shell: ShellModel())
         content.addSubview(anchor)
@@ -130,6 +136,7 @@ import UserNotifications
         let frameView = try #require(content.superview)
         #expect(cover.superview === frameView && !cover.isHidden)
         #expect(frameView.subviews.allSatisfy { $0 === cover || $0.isHidden })
+        #expect(frameView.hitTest(NSPoint(x: 450, y: frameView.bounds.height - 20))?.isDescendant(of: cover) == true)
         #expect(lock.keepsShell)
         // A sheet would show what is under the cover: the shell goes, the cover stays.
         NotificationCenter.default.post(name: NSWindow.willBeginSheetNotification, object: window)
@@ -138,56 +145,6 @@ import UserNotifications
         #expect(lock.unlock("1234") == .ok)
         #expect(await becomesTrue { !content.isHidden && cover.superview == nil })
         #expect(anchor.cover == nil)
-    }
-
-    /// TEMPORARY: what macOS 26 does with the frame view's subviews. Removed before merging.
-    @Test func diagnoseFrameView() async throws {
-        defer { done() }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let engine = ZaloEngine(dataDirectory: folder, useKeychain: false, userDefaultsSuiteName: suite)
-        try engine.appLock.setCode("1234", uid: "me")
-        engine.applySessionMirror(phase: .ready, profile: .init(userId: "me", displayName: "Bạn", avatar: nil, phone: nil),
-                                  signOutNotice: nil, selfConversationId: nil, clientVersion: nil)
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 620),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.toolbarStyle = .unified
-        window.toolbar = NSToolbar(identifier: "diag")
-        let content = try #require(window.contentView)
-        let frameView = try #require(content.superview)
-        window.orderFront(nil)
-        let anchor = AppLockAnchor(engine: engine, shell: ShellModel())
-        content.addSubview(anchor)
-        func name(_ view: NSView?) -> String { view.map { NSStringFromClass(type(of: $0)) } ?? "nil" }
-        func dump(_ label: String) {
-            print("DIAG \(label)")
-            for view in frameView.subviews {
-                print("DIAG   \(name(view)) hidden=\(view.isHidden) alpha=\(view.alphaValue) z=\(view.layer?.zPosition ?? -1) frame=\(view.frame) subviews=\(view.subviews.map { name($0) + ($0.isHidden ? "(h)" : "") })")
-            }
-            for (what, point) in [("center", NSPoint(x: 450, y: 310)), ("toolbar", NSPoint(x: 450, y: frameView.bounds.height - 20)), ("close", NSPoint(x: 19, y: frameView.bounds.height - 20))] {
-                var chain: [String] = []
-                var view = frameView.hitTest(point)
-                while let next = view, next !== frameView { chain.append(name(next)); view = next.superview }
-                print("DIAG   hit \(what): \(chain.prefix(4)) … under \(chain.last ?? "frame view")")
-            }
-        }
-        func wait(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
-        dump("before")
-        engine.appLock.lock(keepingShell: true)
-        dump("just locked")
-        await wait(100); dump("fading")
-        #expect(await becomesTrue { content.isHidden })
-        dump("hidden")
-        await wait(300); dump("hidden + 300 ms")
-        let cover = try #require(anchor.cover)
-        for view in frameView.subviews where view !== cover && !view.isHidden { view.isHidden = true }
-        dump("hidden again"); await wait(300); dump("hidden again + 300 ms")
-        frameView.addSubview(cover, positioned: .above, relativeTo: nil)
-        dump("raised"); await wait(300); dump("raised + 300 ms")
-        for view in frameView.subviews where view !== cover { view.subviews.forEach { $0.isHidden = true } }
-        dump("children hidden"); await wait(300); dump("children hidden + 300 ms")
-        window.orderOut(nil)
     }
 
     private func becomesTrue(_ condition: () -> Bool) async -> Bool {

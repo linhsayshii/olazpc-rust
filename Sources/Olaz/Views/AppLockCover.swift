@@ -102,7 +102,7 @@ final class AppLockCover: NSView {
         }
         // Only the frame view holds the toolbar too. AppKit logs one "unknown subview" warning for it.
         frameView.addSubview(self)
-        // macOS 26 puts its title bar back on top of the subviews.
+        // macOS 26 adds some of its own views only once the window shows: at launch, after the cover.
         layer?.zPosition = 1000
     }
 
