@@ -31,10 +31,12 @@ import UserNotifications
         #expect(lock.unlock("1234") == .ok)
         #expect(!lock.isLocked)
 
-        // The lock screen covers the shell while it is built; locking again takes over from that.
+        // The lock screen covers the shell while it is built or taken down.
         #expect(lock.coversShell)
-        lock.lock()
-        #expect(lock.isLocked && !lock.coversShell)
+        lock.lock(coveringShell: true)
+        #expect(lock.isLocked && lock.coversShell)
+        lock.uncoverShell()
+        #expect(lock.isLocked)
         #expect(lock.unlock("1234") == .ok)
         lock.uncoverShell()
         #expect(!lock.coversShell)

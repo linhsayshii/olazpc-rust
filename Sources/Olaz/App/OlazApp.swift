@@ -90,7 +90,13 @@ struct OlazApp: App {
                     .keyboardShortcut("R", modifiers: [.command, .shift])
                     .disabled(!engine.phase.isLogin)
                 Button("Khóa màn hình") {
-                    if engine.appLock.hasCode { engine.lockApp() } else { openWindow(id: "main"); shell.showAppLockSetup = true }
+                    if engine.appLock.hasCode {
+                        // Without a window on screen nothing would take the shell down again.
+                        engine.lockApp(coveringShell: shell.window?.isVisible == true)
+                    } else {
+                        openWindow(id: "main")
+                        shell.showAppLockSetup = true
+                    }
                 }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(engine.phase != .ready || setupPending || engine.appLock.isLocked)

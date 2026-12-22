@@ -22,8 +22,9 @@ struct RootView: View {
         case .starting: .splash("Đang khởi động \(AppBrand.name)…")
         case .preparing(let setup): .preparing(setup)
         case .login: .setup
-        case .signingIn where engine.appLock.isLocked, .ready where engine.appLock.isLocked: .locked
+        case .signingIn where engine.appLock.isLocked: .locked
         case .signingIn: setupPending ? .setup : .splash("Đang đăng nhập và đồng bộ dữ liệu…")
+        case .ready where engine.appLock.isLocked && !engine.appLock.coversShell: .locked
         case .ready: setupPending ? .setup : .main
         }
     }
@@ -46,32 +47,20 @@ struct RootView: View {
             case .locked:
                 Color.clear.transition(.identity).fullBleedWindow()
             }
-            // Building the shell takes longer than a frame. Fading it in at the same time dropped most of the fade, so
-            // the lock screen stays until the shell under it is laid out, and only then fades.
-            if route == .locked || engine.appLock.coversShell {
-                AppLockScreen()
-                    .allowsHitTesting(route == .locked)
-                    .zIndex(1)
-                    .transition(.opacity)
-                    .task(id: engine.appLock.coversShell) {
-                        guard engine.appLock.coversShell else { return }
-                        try? await Task.sleep(for: .milliseconds(100))
-                        withAnimation(.smooth(duration: 0.25)) { engine.appLock.uncoverShell() }
-                    }
-            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if engine.attestEnforced {
                 AttestEnforcedBanner()
             }
         }
-        // No animation into the lock (what is locked must leave the screen at once) nor for the shell built under it.
-        .animation(route == .locked || engine.appLock.coversShell ? nil : .smooth(duration: 0.4), value: route)
+        // Behind the lock screen the shell comes and goes without animation.
+        .animation(engine.appLock.isLocked || engine.appLock.coversShell ? nil : .smooth(duration: 0.4), value: route)
+        .overlay { AppLockCover() }
         // Incoming calls also ring during the first-run setup, so the banner / alerts sit around every route.
         .callOverlay()
         // ⌘L without a code yet: creating one locks at once, like the official client.
         .sheet(isPresented: Bindable(shell).showAppLockSetup) {
-            AppLockSheet { engine.lockApp() }
+            AppLockSheet { engine.lockApp(coveringShell: true) }
         }
         .onChange(of: engine.phase, initial: true) { _, phase in
             switch phase {

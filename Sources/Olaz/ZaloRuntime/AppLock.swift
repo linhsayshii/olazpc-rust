@@ -32,7 +32,8 @@ final class AppLock {
 
     private(set) var hasCode: Bool
     private(set) var isLocked = false
-    /// Just unlocked: the lock screen stays on top while the shell is built under it, then fades (`RootView`).
+    /// The shell is in the window under the lock screen: just locked, not taken down yet, or just unlocked and being built.
+    /// Both take longer than a frame, so they happen behind a lock screen that is not moving (`AppLockCover`).
     private(set) var coversShell = false
     /// Unlike the official client this survives a restart: quitting must not give six new tries.
     private(set) var lockout: Lockout {
@@ -55,10 +56,11 @@ final class AppLock {
         lockout = defaults.data(forKey: Self.lockoutKey).flatMap { try? JSONDecoder().decode(Lockout.self, from: $0) } ?? Lockout()
     }
 
-    func lock() {
+    /// `coveringShell`: the shell is on screen, so the lock screen fades in over it first.
+    func lock(coveringShell: Bool = false) {
         guard hasCode else { return }
         isLocked = true
-        coversShell = false
+        coversShell = coveringShell
     }
 
     func uncoverShell() { coversShell = false }
@@ -162,9 +164,9 @@ final class AppLock {
 
 extension ZaloEngine {
     /// Locks and closes the open chat: the core neither counts nor announces messages of an open one.
-    func lockApp() {
+    func lockApp(coveringShell: Bool = false) {
         guard appLock.hasCode, !appLock.isLocked else { return }
-        appLock.lock()
+        appLock.lock(coveringShell: coveringShell)
         appLock.conversationToReopen = openConversationId
         if openConversationId != nil { closeConversation() }
     }
