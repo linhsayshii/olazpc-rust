@@ -89,9 +89,6 @@ struct OlazApp: App {
                     .keyboardShortcut("L", modifiers: [.command, .shift])
                     .disabled(engine.profile == nil)
             }
-            CommandMenu("Nhà phát triển") {
-                Toggle("Hiện renderer Zalo chính thức", isOn: $engine.isDebugRendererVisible)
-            }
         }
 
         Settings {
