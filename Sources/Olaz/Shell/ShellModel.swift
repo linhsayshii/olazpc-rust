@@ -130,6 +130,9 @@ final class ShellModel {
     var aliasEdit: AliasRequest?
     /// The friend "Xóa bạn" asks about, nil when it does not.
     var unfriend: UnfriendRequest?
+    /// Link card of the open chat's message box. Not a `@State` of `ChatView`: a new default object on each update of
+    /// its parent makes SwiftUI run the whole chat frame again (`ChatFrameRenderTests`).
+    let linkPreview = LinkPreview()
 
     // Ticks: a view observing one of these performs the action when it changes.
     /// Focus the list search field (⌘F in the list, ⌥⌘F).

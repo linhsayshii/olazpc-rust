@@ -19,7 +19,6 @@ struct ChatView: View {
     @State private var draftUrgency = 0
     @State private var replyTo: ChatMessage?
     @State private var attachments: [ComposerAttachment] = []
-    @State private var linkPreview = LinkPreview()
     @State private var focusTick = 0
     @State private var sendTick = 0
     @State private var notice: SendNotice?
@@ -40,6 +39,7 @@ struct ChatView: View {
     private enum SendNotice { case restored, like }
 
     private var id: String { conversation.id }
+    private var linkPreview: LinkPreview { shell.linkPreview }
 
     // The body reads nothing of `engine.messages` / `engine.typing`: those change for every conversation, and re-running this
     // body rebuilds the whole toolbar. The parts that show messages observe them in their own views below.
@@ -215,6 +215,7 @@ struct ChatView: View {
 
     private func startConversation() {
         focusTick += 1
+        linkPreview.reset()
         restoreFailedDraft()
     }
 
@@ -231,7 +232,6 @@ struct ChatView: View {
         replyTo = nil
         ChatDropLoader.cleanup(attachments.map(\.file))
         attachments = []
-        linkPreview.reset()
         notice = nil
         jumpTarget = nil
         searchOpen = false
