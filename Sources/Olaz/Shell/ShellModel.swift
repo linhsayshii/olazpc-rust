@@ -76,6 +76,14 @@ enum TourStep: Int, CaseIterable, Identifiable {
     var previous: TourStep? { TourStep(rawValue: rawValue - 1) }
 }
 
+/// shortcut: bold/italic runs are not kept, as with a restored failed draft; add them when `ComposerTextView.setContent` takes styles.
+struct HeldComposer {
+    var conversationId: String
+    var draft: ComposerDraft
+    var urgency: Int
+    var attachments: [ComposerAttachment]
+}
+
 /// Window-level UI state shared by the shell views and the menu-bar commands (one main window).
 /// Conversation data stays in `ZaloEngine`; this only holds what the user is looking at.
 @MainActor
@@ -117,6 +125,10 @@ final class ShellModel {
     var groupCompose: GroupComposeRequest?
     /// The "Gửi tin đồng thời" sheet is shown.
     var broadcastCompose = false
+    /// The "Tạo mã khóa màn hình" sheet of ⌘L is shown.
+    var showAppLockSetup = false
+    /// What the composer held when the app lock took its chat off the screen; the chat takes it back after unlocking.
+    @ObservationIgnored var heldComposer: HeldComposer?
     /// The "Đặt tên gợi nhớ" sheet opened from menus or contact info, nil when not shown.
     var aliasEdit: AliasRequest?
 
@@ -160,6 +172,8 @@ final class ShellModel {
         hideInspector()
         groupCompose = nil
         broadcastCompose = false
+        showAppLockSetup = false
+        heldComposer = nil
     }
 
     func toggleSidebar() {

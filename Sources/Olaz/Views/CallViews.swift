@@ -47,7 +47,7 @@ struct CallOverlay: ViewModifier {
                 }
             }
             .animation(.smooth(duration: 0.25), value: engine.call.incoming)
-            .sheet(item: Binding(get: { engine.call.picker }, set: { _ in })) { picker in
+            .sheet(item: Binding(get: { engine.appLock.isLocked ? nil : engine.call.picker }, set: { _ in })) { picker in
                 GroupCallPickerSheet(picker: picker)
             }
             .alert(engine.call.notice?.title ?? "Cuộc gọi",
