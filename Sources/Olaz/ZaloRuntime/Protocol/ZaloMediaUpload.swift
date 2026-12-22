@@ -263,8 +263,7 @@ extension ZaloSessionClient {
             "checksumSha": "",
             "extension": ext,
             "totalSize": fileSize,
-            // Finder names are decomposed; the official client composes them (NFC).
-            "fileName": folder == nil ? fileName : fileName.precomposedStringWithCanonicalMapping,
+            "fileName": fileName,
             "clientId": clientId,
             "fType": folder == nil ? 1 : 2,
             "fileCount": folder?.files ?? 0,

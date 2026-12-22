@@ -784,6 +784,7 @@ extension ZaloEngine {
                 // A folder goes up as a zip, made now so that its row already shows (as in Zalo PC).
                 // The copy on disk is short-lived, also for an E2EE chat.
                 var fileURL = entry.url
+                var sentName = fileName
                 var fileSize = size
                 var folder: FolderInfoRecord?
                 let zipDirectory = ChatDropLoader.defaultStagingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -795,13 +796,15 @@ extension ZaloEngine {
                     let zipped = try await Self.zip(entry.url, to: fileURL, cancel: cancel)
                     folder = zipped
                     fileSize = zipped.size
+                    // Finder names can be decomposed; the official client composes them.
+                    sentName = fileName.precomposedStringWithCanonicalMapping
                 }
                 if isE2ee {
                     let store = await MainActor.run { self.sqliteStore }
                     res = try await sessionClient.uploadAndSendE2EEFile(
                         convId: convId,
                         fileURL: fileURL,
-                        fileName: fileName,
+                        fileName: sentName,
                         size: fileSize,
                         folder: folder,
                         clientId: cliInt,
@@ -816,7 +819,7 @@ extension ZaloEngine {
                     res = try await sessionClient.uploadAndSendFile(
                         convId: convId,
                         fileURL: fileURL,
-                        fileName: fileName,
+                        fileName: sentName,
                         size: fileSize,
                         folder: folder,
                         clientId: cliInt,
