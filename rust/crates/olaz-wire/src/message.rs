@@ -212,6 +212,18 @@ pub fn unique_non_empty_strings(values: &[String]) -> Vec<String> {
     out
 }
 
+/// Text of a folder message, a file message for `<folder>.zip`. A normal file has its name as its
+/// text, so this text is also what marks the message as a folder (`ChatMessage.folderName`).
+#[must_use]
+pub fn folder_text(zip_name: &str) -> String {
+    // Zalo PC cuts these endings (@21847454).
+    let name = ["[ZaloPC_Folder].zip", "[fromZaloPC].zip", ".zip"]
+        .iter()
+        .find_map(|end| zip_name.strip_suffix(end))
+        .unwrap_or(zip_name);
+    format!("[Thư mục] {name}")
+}
+
 /// `normalizedFileName`: appends the extension unless the title already ends with it.
 pub fn normalized_file_name(raw_title: &str, file_ext: &str) -> String {
     let title = raw_title.trim();
@@ -814,7 +826,13 @@ pub fn parse_wire_message(
             let size = int64(dd.p("fileSize").or(dd.d("fileSize"))).unwrap_or(0);
             kind_dict = obj(json!({"type": "file", "name": file_name, "size": size, "url": url}));
             kind_tag = "file".into();
-            text_body = file_name;
+            // `fType` 2 is a folder sent as a zip (and a video sent as a file by Olaz before beta 13).
+            let is_folder = int64(dd.p("fType")) == Some(2) && file_name.ends_with(".zip");
+            text_body = if is_folder {
+                folder_text(&file_name)
+            } else {
+                file_name
+            };
         }
         "chat.recommended" => {
             let action = dd.ds("action");

@@ -131,6 +131,7 @@ struct SharedFileRow: View {
                 mine: false,
                 conversationId: message.conversationId,
                 messageId: message.id,
+                folderName: message.folderName,
                 externalPreviewTrigger: $showPreview
             )
             .padding(.horizontal, 10).padding(.vertical, 8)

@@ -1,4 +1,5 @@
 import Foundation
+import OlazCore
 import os
 import Testing
 @testable import Olaz
@@ -456,6 +457,7 @@ import Testing
         #expect(specGroup.path == "/api/group/asyncfile/msg")
         #expect(specGroup.payload["grid"] as? String == "555")
         #expect(specGroup.payload["fType"] as? Int == 1)
+        #expect(specGroup.payload["fdata"] as? String == "{}")
     }
 
     @Test func e2eeFileMsgParamsAndListParamEntryFormat() throws {
@@ -467,6 +469,12 @@ import Testing
         #expect(parsed["fdata"] as? String == "{}")
         #expect(parsed["fileExt"] as? String == "pdf")
         #expect(parsed["fileSize"] as? Int == 4096)
+
+        let folder = FolderInfoRecord(size: 9, files: 2, fdata: #"{"type":1}"#)
+        let folderJSON = ZaloSessionClient.buildFileMsgParamsJSON(md5Hex: "d", fileExt: "zip", fileSize: 9, folder: folder)
+        let folderParams = try #require(JSONSerialization.jsonObject(with: Data(folderJSON.utf8)) as? [String: Any])
+        #expect(folderParams["fType"] as? Int == 2)
+        #expect(folderParams["fdata"] as? String == #"{"type":1}"#)
 
         let entry = try #require(ZaloSessionClient.buildE2EEFileListParamEntry(
             toId: "300",
