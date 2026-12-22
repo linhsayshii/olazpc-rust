@@ -124,7 +124,7 @@ impl From<CoreFailKind> for CoreFailKindRecord {
                 kind: match k {
                     NetworkErrorKind::Timeout => NetworkKind::Timeout,
                     NetworkErrorKind::ConnectionLost => NetworkKind::ConnectionLost,
-                    NetworkErrorKind::Other => NetworkKind::Other,
+                    NetworkErrorKind::Connect | NetworkErrorKind::Other => NetworkKind::Other,
                 },
             },
             CoreFailKind::Session { code, message, url } => Self::Session { code, message, url },

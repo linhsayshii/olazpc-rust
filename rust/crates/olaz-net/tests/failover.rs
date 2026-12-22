@@ -193,13 +193,13 @@ async fn unauthenticated_calls_fail_before_the_network() {
 }
 
 #[tokio::test]
-async fn post_and_multipart_use_the_same_failover() {
+async fn post_and_multipart_fail_over_when_the_request_was_not_taken() {
     let t = MockTransport::scripted(vec![json_response(404, ""), ok(OK_BODY)]);
     let c = client_with_hosts(t, &[H1, H2]);
     c.post(&profile_req()).await.expect("post");
     assert_eq!(hosts(&c), [H1, H2]);
 
-    let t = MockTransport::scripted(vec![net_err(NetworkErrorKind::Other), ok(OK_BODY)]);
+    let t = MockTransport::scripted(vec![net_err(NetworkErrorKind::Connect), ok(OK_BODY)]);
     let c = client_with_hosts(t, &[H1, H2]);
     let part = MultipartPart {
         field_name: "chunkContent".to_owned(),
@@ -211,6 +211,39 @@ async fn post_and_multipart_use_the_same_failover() {
         .await
         .expect("multipart");
     assert_eq!(hosts(&c), [H1, H2]);
+}
+
+/// A POST the server may have processed is not repeated (it would post a message twice); the next
+/// one starts at the next host.
+#[tokio::test]
+async fn post_is_sent_once_when_the_server_may_have_processed_it() {
+    for first in [
+        net_err(NetworkErrorKind::Timeout),
+        net_err(NetworkErrorKind::ConnectionLost),
+        net_err(NetworkErrorKind::Other),
+        json_response(500, ""),
+        json_response(504, ""),
+    ] {
+        let t = MockTransport::scripted(vec![first.clone(), ok(OK_BODY)]);
+        let c = client_with_hosts(t, &[H1, H2, H3]);
+        let err = c.post(&profile_req()).await.expect_err("not repeated");
+        assert!(!err.is_safe_to_resend(), "{first:?}");
+        assert_eq!(hosts(&c), [H1], "{first:?}");
+        c.post(&profile_req()).await.expect("next request");
+        assert_eq!(hosts(&c), [H1, H2], "{first:?}");
+    }
+}
+
+/// Failing hosts are walked in order, whichever one is preferred, and a late failure of an old
+/// host leaves the current one alone.
+#[test]
+fn switch_host_walks_every_host_and_wraps() {
+    let c = client_with_hosts(MockTransport::scripted(vec![]), &[H1, H2, H3]);
+    let mut d = c.domains();
+    for (failed, next) in [(H1, H2), (H1, H2), (H2, H3), (H3, H1)] {
+        d.switch_host("svc", failed);
+        assert_eq!(d.preferred_hosts["svc"], next, "after {failed}");
+    }
 }
 
 #[test]

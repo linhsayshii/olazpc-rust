@@ -1191,6 +1191,23 @@ async fn send_text_quote_one_to_one_and_group_payloads() {
     assert_eq!(parsed_json_string(&p["mentionInfo"])[0]["uid"], "222");
 }
 
+/// The server may have posted the reply although its answer is lost: no second, plain copy.
+#[tokio::test]
+async fn send_text_quote_with_a_lost_answer_is_not_sent_again_as_plain() {
+    let api = api_with(|_| Err(NetError::network(olaz_net::NetworkErrorKind::Timeout, "t")));
+    api.send_text(&SendTextArgs {
+        conv_id: "200",
+        text: "t",
+        cli_msg_id: "10",
+        quote_msg_id: Some("9001"),
+        ..SendTextArgs::default()
+    })
+    .await
+    .unwrap_err();
+    let paths: Vec<String> = sent(&api).iter().map(RequestSpec::path).collect();
+    assert_eq!(paths, ["/api/message/quote"]);
+}
+
 #[tokio::test]
 async fn send_text_quote_failure_falls_back_to_plain_and_zero_quote_is_plain() {
     let api = api_with(|req| {
@@ -2554,7 +2571,10 @@ async fn fetch_full_avatar_reads_full_avatar() {
     });
     let full = api.fetch_full_avatar("u3001").await.unwrap().unwrap();
     assert_eq!(full.url, "https://f1.example.invalid/full.jpg");
-    assert_eq!(full.backup.as_deref(), Some("https://f2.example.invalid/full.jpg"));
+    assert_eq!(
+        full.backup.as_deref(),
+        Some("https://f2.example.invalid/full.jpg")
+    );
     let req = last(&api);
     assert_service(&api, &req, "profile");
     assert_eq!(req.path(), "/api/social/profile/avatar");

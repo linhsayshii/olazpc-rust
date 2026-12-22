@@ -400,7 +400,9 @@ impl<T: Transport> SessionClient<T> {
     ///
     /// Tries `domains.candidates(service)` in order. Moves to the next host only on HTTP 404,
     /// HTTP >= 500 or a network error. A 2xx answer carrying a non-zero `error_code`, any other
-    /// 4xx, bad JSON and crypto errors abort at once. The first host that answers is remembered
+    /// 4xx, bad JSON and crypto errors abort at once. A POST also aborts when the server may have
+    /// processed it ([`NetError::is_safe_to_resend`]), or a slow network would post a message
+    /// twice; the next request then starts at another host. The first host that answers is remembered
     /// as the preferred one. When every host failed the last failover error is returned
     /// (`InvalidUrl(service)` if there were no usable hosts).
     #[allow(clippy::too_many_arguments)]
@@ -426,22 +428,24 @@ impl<T: Transport> SessionClient<T> {
                 timeout: None,
                 extra_headers: extra_headers.to_vec(),
             };
-            let outcome = match self.raw_request(options).await {
-                Ok(o) => o,
-                Err(NetError::InvalidUrl(_)) => continue,
-                Err(e) if e.should_failover() => {
-                    last_error = e;
-                    continue;
+            let result = match self.raw_request(options).await {
+                Ok(outcome) => {
+                    let key = self.secret_key();
+                    decode_response(&outcome.response, &url_path(&url), key.as_deref(), decrypt)
                 }
-                Err(e) => return Err(e),
+                Err(NetError::InvalidUrl(_)) => continue,
+                Err(e) => Err(e),
             };
-            let key = self.secret_key();
-            match decode_response(&outcome.response, &url_path(&url), key.as_deref(), decrypt) {
+            match result {
                 Ok(result) => {
                     self.lock().domains.remember_winner(service, &host);
                     return Ok(result);
                 }
                 Err(e) if e.should_failover() => {
+                    if method == Method::Post && !e.is_safe_to_resend() {
+                        self.lock().domains.switch_host(service, &host);
+                        return Err(e);
+                    }
                     last_error = e;
                 }
                 Err(e) => return Err(e),
