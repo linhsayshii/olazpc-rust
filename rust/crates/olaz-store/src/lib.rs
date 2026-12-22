@@ -18,10 +18,10 @@ pub use model::{
     CloudMediaQuery, MessagesAround, SaveOptions, SharedMediaPage, StoredCloudConversationSummary,
     StoredCloudMediaItem, StoredConversation, StoredMessage,
 };
-pub use search_index::SearchIndex;
+pub use search_index::{SearchIndex, SharedSearchIndex};
 pub use search_text::{
-    fold_search_text, folded_contains, is_swift_whitespace_or_newline, message_search_fields,
-    search_snippet, search_text_contains_folded, trim_search_query,
+    SearchQuery, fold_search_text, folded_contains, is_swift_whitespace_or_newline,
+    message_search_fields, search_snippet, search_text_contains_folded, trim_search_query,
 };
 pub use store::{ReadOnlyStore, Store};
 

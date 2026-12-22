@@ -2335,7 +2335,7 @@ pub enum Input {
     GroupInvitePreviewDone {
         op_id: u64,
         url: String,
-        resp: Option<Map<String, Value>>,
+        result: Result<Map<String, Value>, olaz_api::ApiError>,
     },
     JoinGroupDone {
         op_id: u64,
@@ -3493,10 +3493,10 @@ impl fmt::Debug for Input {
                 .field("op_id", op_id)
                 .field("ok", ok)
                 .finish(),
-            Self::GroupInvitePreviewDone { op_id, resp, .. } => f
+            Self::GroupInvitePreviewDone { op_id, result, .. } => f
                 .debug_struct("GroupInvitePreviewDone")
                 .field("op_id", op_id)
-                .field("has_resp", &resp.is_some())
+                .field("ok", &result.is_ok())
                 .finish(),
             Self::JoinGroupDone { op_id, result, .. } => f
                 .debug_struct("JoinGroupDone")
