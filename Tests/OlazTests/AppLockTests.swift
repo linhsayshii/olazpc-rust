@@ -127,7 +127,9 @@ import UserNotifications
         lock.lock(keepingShell: true)
         #expect(await becomesTrue { content.isHidden })
         let cover = try #require(anchor.cover)
-        #expect(cover.superview === content.superview && content.superview?.subviews.last === cover && !cover.isHidden)
+        let frameView = try #require(content.superview)
+        #expect(cover.superview === frameView && !cover.isHidden)
+        #expect(frameView.subviews.allSatisfy { $0 === cover || $0.isHidden })
         #expect(lock.keepsShell)
         // A sheet would show what is under the cover: the shell goes, the cover stays.
         NotificationCenter.default.post(name: NSWindow.willBeginSheetNotification, object: window)
