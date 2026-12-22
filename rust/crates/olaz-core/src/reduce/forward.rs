@@ -478,6 +478,7 @@ fn on_client_id_allocated(
                     now_ms,
                     is_e2ee_override: None,
                     ttl_ms_override: None,
+                    link: None,
                     completion: SendCompletion::Forward(forward_id),
                 },
                 out,

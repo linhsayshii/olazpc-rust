@@ -23,6 +23,7 @@ pub mod features;
 pub mod forward;
 pub mod groups;
 pub mod input;
+pub mod links;
 pub mod media;
 pub mod messages;
 pub mod notify;

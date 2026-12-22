@@ -742,14 +742,16 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
         convId: String,
         text: String,
         clientId: String,
-        quote: E2eeQuoteArgRecord?
+        quote: E2eeQuoteArgRecord?,
+        link: E2eeLinkRecord?
     ) async -> E2eeSendOutcomeRecord {
         guard let engine else { return .aborted }
         return await engine.hostSendE2EEText(
             convId: convId,
             text: text,
             clientId: clientId,
-            quote: quote
+            quote: quote,
+            link: link
         )
     }
 
@@ -3027,7 +3029,8 @@ extension ZaloEngine {
         convId id: String,
         text: String,
         clientId cliId: String,
-        quote: E2eeQuoteArgRecord?
+        quote: E2eeQuoteArgRecord?,
+        link: E2eeLinkRecord?
     ) async -> E2eeSendOutcomeRecord {
         do {
             let res: SendMessageResult
@@ -3093,14 +3096,18 @@ extension ZaloEngine {
                     let isMineQuote = !myUid.isEmpty && (senderClean == myUid || $0.senderId == myUid)
                     return isMineQuote ? (profile?.displayName ?? $0.senderName) : $0.senderName
                 } ?? ""
-                let encryptedDevices = await e2eeManager.encryptTextMessage(
-                    peerUid: id,
-                    myUid: myUid,
-                    text: text,
-                    quoteText: quotePlain,
-                    quoteExtras: hasValidQuote ? ["{}", "", ownerName, ownerGlobalId] : [],
-                    store: sqliteStore
-                )
+                let encryptedDevices = if let link {
+                    await e2eeManager.encryptLinkMessage(peerUid: id, myUid: myUid, text: text, link: link, store: sqliteStore)
+                } else {
+                    await e2eeManager.encryptTextMessage(
+                        peerUid: id,
+                        myUid: myUid,
+                        text: text,
+                        quoteText: quotePlain,
+                        quoteExtras: hasValidQuote ? ["{}", "", ownerName, ownerGlobalId] : [],
+                        store: sqliteStore
+                    )
+                }
                 guard !encryptedDevices.isEmpty else {
                     EngineLog.shared.write("sendText e2ee failed: encryption produced no peer payloads for peer=\(id)")
                     return .aborted
@@ -3111,7 +3118,10 @@ extension ZaloEngine {
                 let listParams: [E2EEListParamEntry] = encryptedDevices.compactMap { dev in
                     guard let msgCipher = dev.ciphers.first else { return nil }
                     var extra: [String: Any] = ["message": msgCipher]
-                    if hasValidQuote, let qMsgInt, let quote {
+                    if let link {
+                        guard let fields = Self.e2eeLinkFields(ciphers: dev.ciphers, mediaType: link.mediaType) else { return nil }
+                        extra = fields
+                    } else if hasValidQuote, let qMsgInt, let quote {
                         guard let fields = Self.e2eeQuoteFields(
                             ciphers: dev.ciphers,
                             msgId: qMsgInt,
@@ -3135,7 +3145,7 @@ extension ZaloEngine {
                     return .aborted
                 }
                 res = try await sessionClient.sendE2EEMessageAPI(
-                    endpoint: hasValidQuote ? "quote" : "sms",
+                    endpoint: link != nil ? "link" : hasValidQuote ? "quote" : "sms",
                     threadId: id,
                     isGroup: false,
                     clientId: cliInt,
