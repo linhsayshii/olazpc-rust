@@ -88,8 +88,8 @@ nothing about the changes above.
 
 ## Tests to run
 
-`swift test` in its default parallel mode can stop in the Swift Testing part with exit code 0 and no summary. Run the
-suite the way `scripts/gate-core.sh` does: `swift test --no-parallel --skip "$TIMING_SWIFT"`, check the log with
+`swift test` can stop in the Swift Testing part with exit code 0 and no summary (see `CLAUDE.md`). Run the suite the
+way `scripts/gate-core.sh` and CI do: `swift test --no-parallel --skip "$TIMING_SWIFT"`, check the log with
 `scripts/check-test-summary.py`, then run the timing tests alone on a quiet machine.
 
 ## Not done

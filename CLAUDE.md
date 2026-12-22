@@ -26,7 +26,7 @@ CI/release workflows live in `.github/workflows/` (`ci.yml`, `release.yml`; see 
 Running the tests:
 
 - The scripts pick Xcode by themselves; a bare `swift build` / `swift test` does not. When `xcode-select -p` is the CommandLineTools, set `DEVELOPER_DIR` to an Xcode first (`export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`), or the SwiftUI macros fail to load.
-- A full `swift test` in its default parallel mode can stop in the Swift Testing part with exit code 0 and no summary. Run it the way `scripts/gate-core.sh` does: `swift test --no-parallel --skip "$TIMING_SWIFT"`, check the log with `scripts/check-test-summary.py`, then run the timing tests alone on a quiet machine. The 19 XCTest recorder suites take about 20 minutes.
+- A test that reads the real AppKit event queue (`NSApp.nextEvent`, a mouse tracking loop) can stop the helper's main run loop, and the run then ends with exit code 0 and no summary; feed such a loop its events with `trackMouse` (`SelectableMessageTextTests`). Exit code 0 alone is no proof: run the full suite the way `scripts/gate-core.sh` and CI do: `swift test --no-parallel --skip "$TIMING_SWIFT"`, check the log with `scripts/check-test-summary.py`, then run the timing tests alone on a quiet machine. The 19 XCTest recorder suites take about 20 minutes.
 
 Run the bundled app (not the bare binary) for real use: the JIT entitlement in `scripts/Olaz.entitlements` is required for JavaScriptCore, and the SwiftPM resource bundle `Olaz_Olaz.bundle` (JSModules/, Resources/) is copied into the .app and located by `JSBridge/ResourceLocator.swift`.
 

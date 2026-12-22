@@ -44,19 +44,25 @@ import Testing
         return (window, composer, overlay)
     }
 
-    /// Runs `body` inside a private nested `CFRunLoopRunInMode` so `NSApp.postEvent` (which calls
-    /// `CFRunLoopStop(CFRunLoopGetMain())`) only stops our nested mode and never prematurely exits
-    /// `swiftpm-testing-helper`'s outer `CFRunLoopRun()`.
-    private func runInIsolatedMouseTrackingMode(_ body: @escaping @MainActor () -> Void) {
-        let mode = CFRunLoopMode("OlazTestMouseTracking" as CFString)
-        let mainLoop = CFRunLoopGetMain()
-        CFRunLoopPerformBlock(mainLoop, mode.rawValue) {
-            MainActor.assumeIsolated {
-                body()
-            }
-            CFRunLoopStop(mainLoop)
+    /// Runs `body` with `events` as everything `NSTextView`'s mouse tracking loop gets from `NSApp.nextEvent`.
+    /// The real event queue must stay out of the test process: reading it from the drag's tracking loop starts
+    /// HIToolbox's event thread, which then calls `CFRunLoopStop` on the main run loop when window server events come
+    /// in. That ends the async `main` of `swiftpm-testing-helper`, which calls `exit(0)`: the run stops with no
+    /// summary and looks passed.
+    private func trackMouse(_ events: [NSEvent], _ body: () -> Void) throws {
+        let real = try #require(class_getInstanceMethod(
+            NSApplication.self, #selector(NSApplication.nextEvent(matching:until:inMode:dequeue:))))
+        let scripted = try #require(class_getInstanceMethod(
+            NSApplication.self, #selector(NSApplication.scriptedNextEvent(matching:until:inMode:dequeue:))))
+        _ = NSApplication.shared
+        NSApplication.scriptedEvents = events
+        method_exchangeImplementations(real, scripted)
+        defer {
+            method_exchangeImplementations(real, scripted)
+            NSApplication.scriptedEvents = []
         }
-        CFRunLoopRunInMode(mode, 1.0, false)
+        body()
+        #expect(NSApplication.scriptedEvents.isEmpty, "the tracking loop did not read every event")
     }
 
     @Test func heightMatchesSwiftUIText() {
@@ -119,10 +125,7 @@ import Testing
             clickCount: 2,
             pressure: 0
         ))
-        runInIsolatedMouseTrackingMode {
-            NSApp.postEvent(up, atStart: true)
-            overlay.mouseDown(with: down)
-        }
+        try trackMouse([up]) { overlay.mouseDown(with: down) }
 
         let tv = try #require(overlay.textView)
         #expect(tv.selectedRange().length > 0)
@@ -189,12 +192,7 @@ import Testing
             clickCount: 1,
             pressure: 0
         ))
-        // Queue drag then up (atStart reverses insertion order, so post up first then drag).
-        runInIsolatedMouseTrackingMode {
-            NSApp.postEvent(up, atStart: true)
-            NSApp.postEvent(drag, atStart: true)
-            overlay.mouseDown(with: down)
-        }
+        try trackMouse([drag, up]) { overlay.mouseDown(with: down) }
 
         let tv = try #require(overlay.textView)
         #expect(tv.selectedRange().length > 0)
@@ -290,5 +288,16 @@ import Testing
 
         tv.finishMouseTracking()
         #expect(window.firstResponder === composer)
+    }
+}
+
+extension NSApplication {
+    fileprivate static var scriptedEvents: [NSEvent] = []
+
+    /// Swapped with `nextEvent(matching:until:inMode:dequeue:)` by `trackMouse`: never waits, never reads the real queue.
+    @objc fileprivate func scriptedNextEvent(matching mask: NSEvent.EventTypeMask, until expiration: Date?,
+                                             inMode mode: RunLoop.Mode, dequeue: Bool) -> NSEvent? {
+        guard let index = Self.scriptedEvents.firstIndex(where: { mask.contains(.init(type: $0.type)) }) else { return nil }
+        return dequeue ? Self.scriptedEvents.remove(at: index) : Self.scriptedEvents[index]
     }
 }
