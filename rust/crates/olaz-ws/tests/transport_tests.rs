@@ -135,13 +135,22 @@ impl Server {
 
 fn fast() -> WsTimings {
     WsTimings {
-        ping_interval: Duration::from_millis(100),
+        // Most servers here never answer pings, which ends the session after a few intervals.
+        ping_interval: Duration::from_secs(5),
         request_timeout: Duration::from_millis(150),
         file_timeout: Duration::from_millis(150),
         connect_timeout: Duration::from_secs(5),
         backoff_initial: Duration::from_millis(50),
         backoff_max: Duration::from_millis(400),
         stable_session: Duration::from_secs(30),
+    }
+}
+
+/// [`fast`] with pings quick enough to test cadence and the dead-connection check.
+fn fast_ping() -> WsTimings {
+    WsTimings {
+        ping_interval: Duration::from_millis(100),
+        ..fast()
     }
 }
 
@@ -200,7 +209,7 @@ async fn connect_sends_handshake_and_surfaces_auth_event() {
 #[tokio::test]
 async fn ping_cadence_uses_interval_after_auth() {
     let mut srv = Server::start().await;
-    let (_h, mut ev) = start(vec![srv.addr.clone()], fast());
+    let (_h, mut ev) = start(vec![srv.addr.clone()], fast_ping());
     let mut c = srv.accept().await;
     c.auth_ok().await;
     next_event(&mut ev).await;
@@ -211,6 +220,8 @@ async fn ping_cadence_uses_interval_after_auth() {
         assert_eq!((f.cmd, f.sub_cmd), (CMD_PING, SUB_KEEP_CONNECTION));
         assert!(f.envelope["eventId"].as_i64().unwrap() > 1_000_000_000_000);
         stamps.push(t0.elapsed());
+        c.send(CMD_PING, SUB_KEEP_CONNECTION, json!({"error_code": 0}))
+            .await;
     }
     // ~100 ms apart; the first one not before one interval (Swift sleeps first).
     assert!(stamps[0] >= Duration::from_millis(60), "{stamps:?}");
@@ -400,6 +411,65 @@ async fn server_close_reconnects_to_next_endpoint_with_backoff() {
         "{:?}",
         dropped.elapsed()
     );
+}
+
+/// The peer vanished without closing (Wi-Fi gone, Mac slept): TCP reports nothing, only the missing pongs tell.
+#[tokio::test]
+async fn unanswered_pings_drop_the_session_and_reconnect() {
+    let mut srv = Server::start().await;
+    let (h, mut ev) = start(vec![srv.addr.clone()], fast_ping());
+    let mut c = srv.accept().await;
+    c.auth_ok().await;
+    next_event(&mut ev).await;
+    assert!(h.is_authed().await);
+
+    // `c` stays open and silent.
+    let _c2 = srv.accept().await;
+    assert!(!h.is_authed().await);
+}
+
+#[tokio::test]
+async fn answered_pings_keep_a_quiet_session_open() {
+    let mut srv = Server::start().await;
+    let (h, mut ev) = start(vec![srv.addr.clone()], fast_ping());
+    let mut c = srv.accept().await;
+    c.auth_ok().await;
+    next_event(&mut ev).await;
+    for _ in 0..6 {
+        assert_eq!(c.recv_frame().await.cmd, CMD_PING);
+        c.send(CMD_PING, SUB_KEEP_CONNECTION, json!({"error_code": 0}))
+            .await;
+    }
+    assert!(h.is_authed().await);
+    assert!(srv.conns.try_recv().is_err(), "no second connection");
+}
+
+#[tokio::test]
+async fn reconnect_skips_the_backoff_and_replaces_a_live_session() {
+    let mut srv = Server::start().await;
+    let slow = WsTimings {
+        backoff_initial: Duration::from_secs(60),
+        backoff_max: Duration::from_secs(60),
+        ..fast()
+    };
+    let (h, mut ev) = start(vec![srv.addr.clone()], slow);
+    let mut c = srv.accept().await;
+    c.auth_ok().await;
+    next_event(&mut ev).await;
+
+    // Live session: replaced at once.
+    h.reconnect().await;
+    let mut c2 = srv.accept().await;
+
+    // Waiting out a backoff: cut short.
+    let mut authed = h.watch_authed();
+    c2.auth_ok().await;
+    next_event(&mut ev).await;
+    timeout(T, authed.wait_for(|a| *a)).await.unwrap().unwrap();
+    drop(c2);
+    timeout(T, authed.wait_for(|a| !*a)).await.unwrap().unwrap();
+    h.reconnect().await;
+    let _c3 = srv.accept().await;
 }
 
 #[tokio::test]

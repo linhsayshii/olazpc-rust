@@ -53,6 +53,11 @@ impl ReconnectPolicy {
         (self.endpoint_count > 0).then(|| self.endpoint_idx % self.endpoint_count)
     }
 
+    /// Forget earlier failures (the Mac woke up or the network came back).
+    pub fn reset_backoff(&mut self) {
+        self.backoff_secs = self.initial_backoff_secs;
+    }
+
     /// Call when a session ended (not by `stop`); returns how long to wait before reconnecting.
     pub fn on_session_ended(&mut self, connected_for: Duration) -> Duration {
         if connected_for.as_secs_f64() > self.stable_session_secs {
