@@ -176,6 +176,7 @@ pub fn reduce_session(state: &mut CoreState, input: Input, out: &mut ReduceOutpu
                     });
                     transport::start_transport(state, ws_endpoints, out);
                     out.effects.push(Effect::Host(HostCall::StartBootstrap));
+                    out.effects.push(Effect::WatchServerInfo);
                     out.effects
                         .push(Effect::Host(HostCall::OfferFirstLoginTransfer {
                             force: need_sync_msg,
@@ -211,6 +212,7 @@ pub fn reduce_session(state: &mut CoreState, input: Input, out: &mut ReduceOutpu
                     let endpoints = state.session.boot_ws_endpoints.clone();
                     transport::start_transport(state, endpoints, out);
                     out.effects.push(Effect::Host(HostCall::StartBootstrap));
+                    out.effects.push(Effect::WatchServerInfo);
                 }
             }
         }
@@ -233,6 +235,7 @@ pub fn reduce_session(state: &mut CoreState, input: Input, out: &mut ReduceOutpu
             }
             transport::start_transport(state, ws_endpoints, out);
             out.effects.push(Effect::Host(HostCall::StartBootstrap));
+            out.effects.push(Effect::WatchServerInfo);
         }
 
         Input::QrRequested { qr_gen, result } => {
@@ -326,8 +329,8 @@ pub fn reduce_session(state: &mut CoreState, input: Input, out: &mut ReduceOutpu
 
         Input::ServerSettingsReceived { source, payload } => {
             apply_upload_settings(&mut state.session, source, &payload, out);
-            apply_server_settings(&mut state.session, source, &payload, out);
-            apply_bank_parser(&mut state.session, &payload);
+            apply_server_settings(&mut state.session, &payload, out);
+            apply_bank_parser(&mut state.session, &payload, out);
         }
 
         _ => {}
@@ -554,17 +557,12 @@ pub(crate) fn enter_session_expired(state: &mut CoreState, reason: String, out: 
 
 fn apply_server_settings(
     state: &mut SessionState,
-    source: ServerSettingsSource,
     payload: &serde_json::Map<String, serde_json::Value>,
     out: &mut ReduceOutput,
 ) {
     let attest_obj = AttestFlags::find_in_payload(payload);
-    // A post-login payload without `features.attest` must not clear flags already learned from
-    // `getServerInfo`.
-    if source == ServerSettingsSource::LoginInfo
-        && attest_obj.is_none()
-        && state.last_attest_flags.is_some()
-    {
+    // A payload without `features.attest` must not clear flags an earlier one set.
+    if attest_obj.is_none() && state.last_attest_flags.is_some() {
         return;
     }
     let flags = AttestFlags::from_attest_map(attest_obj);
@@ -583,6 +581,7 @@ fn apply_server_settings(
 fn apply_bank_parser(
     state: &mut SessionState,
     payload: &serde_json::Map<String, serde_json::Value>,
+    out: &mut ReduceOutput,
 ) {
     let root = payload
         .get("data")
@@ -605,7 +604,14 @@ fn apply_bank_parser(
             .and_then(|v| olaz_json::bool_value(Some(v)))
             .unwrap_or(false)
     };
-    state.bank_parser = (flag("enable"), flag("enable_e2ee"));
+    let flags = (flag("enable"), flag("enable_e2ee"));
+    if state.bank_parser != flags {
+        state.bank_parser = flags;
+        out.effects.push(Effect::EngineLog(format!(
+            "bankparser: enable={} enable_e2ee={}",
+            flags.0, flags.1
+        )));
+    }
 }
 
 /// ADR-035: merges the payload's upload settings and logs one shape-only line per distinct
@@ -946,6 +952,7 @@ mod tests {
                     ..
                 },
                 Effect::Host(HostCall::StartBootstrap),
+                Effect::WatchServerInfo,
                 Effect::Host(HostCall::OfferFirstLoginTransfer { force: true }),
             ]
         ));

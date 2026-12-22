@@ -1079,3 +1079,59 @@ async fn attest_flags_from_get_server_info_and_post_login_settings() -> Result<(
     );
     Ok(())
 }
+
+/// A restored session never asked `getServerInfo`, so `bank_parser` stayed off and no card was posted.
+#[tokio::test(start_paused = true)]
+async fn restored_session_learns_bank_parser_and_posts_the_card() -> Result<(), String> {
+    let mut saved = saved_session_json("100", "Minh", "100");
+    saved["domains"]["serviceCandidates"] = json!({
+        "profile": ["http://fake"], "chat": ["http://fake"], "zimsg": ["http://fake"]
+    });
+    let mut case = base_case(
+        "restored_session_bank_card",
+        Seed {
+            saved_session: Some(saved),
+            suppress: vec!["ws".to_owned(), "long_poll".to_owned()],
+            ..Seed::default()
+        },
+        vec![
+            login_info_ok("100", false),
+            profile_me_ok("100", "Minh"),
+            http_ok(
+                "/api/login/getServerInfo",
+                json!({
+                    "error_code": 0,
+                    "data": { "setttings": { "features": { "bank_parser": { "enable": 1 } } } }
+                }),
+            ),
+        ],
+        vec![
+            cmd("start"),
+            await_phase("ready", None),
+            Step::Cmd {
+                cmd: "advance_ms".to_owned(),
+                args: json!({ "ms": 0 }),
+                now_ms: None,
+                rand4: None,
+                timeout_ms: None,
+            },
+            Step::Cmd {
+                cmd: "send_text".to_owned(),
+                args: json!({ "id": "3000501", "text": "0123456789 MBBank" }),
+                now_ms: None,
+                rand4: None,
+                timeout_ms: None,
+            },
+        ],
+    );
+    case.domain = "send".to_owned();
+    let res = run_case(&case).await?;
+    let card = res
+        .requests
+        .iter()
+        .find(|r| r["path"] == "/api/transfer/card")
+        .ok_or("no bank card request")?;
+    assert_eq!(card["params"]["binBank"], json!(970_422));
+    assert_eq!(card["params"]["numAccBank"], json!("0123456789"));
+    Ok(())
+}

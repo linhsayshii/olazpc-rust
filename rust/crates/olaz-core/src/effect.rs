@@ -1145,6 +1145,8 @@ pub enum Effect {
     CheckSessionStatus {
         boot_gen: u64,
     },
+    /// Fetches `getServerInfo` now and then every hour, as the official client does.
+    WatchServerInfo,
     /// Refreshes the signed-in user's profile (`sync_profile_me`).
     SyncProfileMe {
         boot_gen: u64,
@@ -1970,6 +1972,7 @@ impl fmt::Debug for Effect {
                 .debug_struct("CheckSessionStatus")
                 .field("boot_gen", boot_gen)
                 .finish(),
+            Self::WatchServerInfo => f.write_str("WatchServerInfo"),
             Self::SyncProfileMe { boot_gen } => f
                 .debug_struct("SyncProfileMe")
                 .field("boot_gen", boot_gen)
