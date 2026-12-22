@@ -18,7 +18,7 @@ Olaz is a SwiftUI app on top of a protocol engine whose core subsystems live in 
 Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao diện SwiftUI, lõi giao thức bằng Rust qua UniFFI, một số module JS chạy trong JavaScriptCore). Dự án nghiên cứu khả năng tương tác, không liên kết với VNG; dùng với tài khoản của bạn và tự chịu rủi ro.
 
 - Yêu cầu macOS 26 (Tahoe) trở lên. Bản phát hành là universal (Apple Silicon và Intel).
-- Cài đặt: tải file DMG mới nhất ở [Releases](https://github.com/linhsayshii/olazpc-rust/releases/latest), kéo Olaz vào Applications. Bản phát hành được ký bằng chứng chỉ cố định của Olaz (giữ quyền Keychain, micro, camera qua các lần cập nhật) nhưng chưa notarize, nên lần mở đầu sẽ bị Gatekeeper chặn. Chạy `xattr -dr com.apple.quarantine /Applications/Olaz.app`, hoặc mở app một lần rồi vào System Settings → Privacy & Security → Open Anyway. Mỗi file DMG/ZIP tải mới cần làm lại bước này.
+- Cài đặt: tải file DMG mới nhất ở [Releases](https://github.com/linhsayshii/olazpc-rust/releases/latest), kéo Olaz vào Applications. Bản phát hành được ký bằng chứng chỉ cố định của Olaz (giữ quyền micro, camera qua các lần cập nhật) nhưng chưa notarize, nên lần mở đầu sẽ bị Gatekeeper chặn. Chạy `xattr -dr com.apple.quarantine /Applications/Olaz.app`, hoặc mở app một lần rồi vào System Settings → Privacy & Security → Open Anyway. Mỗi file DMG/ZIP tải mới cần làm lại bước này.
 - Zalo chỉ cho một phiên PC trên mỗi tài khoản: hãy tắt Zalo PC chính thức khi dùng Olaz.
 - Tính năng chính: chat, nhóm và cộng đồng, mã hóa đầu cuối 1-1, gọi thoại và video, sticker, GIF, bình chọn, nhắc hẹn, thẻ phân loại, trò chuyện ẩn, zCloud, đồng bộ tin nhắn từ điện thoại.
 - Mới từ sau bản 0.1.0-beta.12.1 (có trên `main` cho beta 13, chưa phát hành, phần lớn chưa thử trên tài khoản thật):
@@ -62,7 +62,7 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
 
 1. Download the latest DMG from [GitHub Releases](https://github.com/linhsayshii/olazpc-rust/releases/latest).
 2. Open it and drag **Olaz** to **Applications**.
-3. Releases are signed with Olaz's own fixed certificate ("Olaz Release Signing"), so Keychain access and permissions carry over between updates, but they are not notarized by Apple. macOS blocks the first launch (right-click → Open no longer bypasses Gatekeeper since macOS 15). Either run:
+3. Releases are signed with Olaz's own fixed certificate ("Olaz Release Signing"), so microphone and camera permissions carry over between updates, but they are not notarized by Apple. macOS blocks the first launch (right-click → Open no longer bypasses Gatekeeper since macOS 15). Either run:
 
    ```bash
    xattr -dr com.apple.quarantine /Applications/Olaz.app
@@ -101,7 +101,7 @@ Releases list SHA-256 sums for every artifact.
 
 **Privacy and data**
 - App lock (`⌘L`): a 4-digit code covers the window and is asked for at every launch. It hides the app; it does not encrypt the local database
-- QR login with the session sealed in the Keychain, Zalo's privacy settings, blocked list
+- QR login with the session sealed on disk, Zalo's privacy settings, blocked list
 - History sync from the phone, text backup for the phone to restore, export and import
 
 **Connection**

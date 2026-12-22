@@ -76,7 +76,7 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 
 ### 3.12 App lock (`AppLock.swift`)
 - Local only, no server call. Official: `⌘L`, a 4-character code, PBKDF2-SHA256 with 210,000 rounds, locked at every start, no idle lock; six wrong tries block for 3 minutes, then 6, 9…
-- Olaz: 4 digits, kept in the Keychain; the block survives a restart (the official one does not). "Đăng xuất" on the lock screen is the way out of a forgotten code.
+- Olaz: 4 digits, kept in the preferences as salted PBKDF2; the block survives a restart (the official one does not). "Đăng xuất" on the lock screen is the way out of a forgotten code.
 
 ## 4. Sao lưu tin nhắn từ máy tính (PC → mobile backup)
 
