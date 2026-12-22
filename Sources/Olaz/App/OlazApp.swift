@@ -91,8 +91,7 @@ struct OlazApp: App {
                     .disabled(!engine.phase.isLogin)
                 Button("Khóa màn hình") {
                     if engine.appLock.hasCode {
-                        // Without a window on screen nothing would take the shell down again.
-                        engine.lockApp(coveringShell: shell.window?.isVisible == true)
+                        engine.lockApp(keepingShell: shell.canStayUnderLock)
                     } else {
                         openWindow(id: "main")
                         shell.showAppLockSetup = true

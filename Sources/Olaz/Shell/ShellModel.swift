@@ -191,6 +191,13 @@ final class ShellModel {
         heldComposer = nil
     }
 
+    /// Whether the lock screen can hide the whole window over the shell. Not with a sheet or popover (windows of their own), nor
+    /// in full screen (the toolbar is in another window): there the shell is taken down.
+    var canStayUnderLock: Bool {
+        guard let window, window.isVisible, !window.styleMask.contains(.fullScreen) else { return false }
+        return window.attachedSheet == nil && (window.childWindows ?? []).isEmpty
+    }
+
     func toggleSidebar() {
         withAnimation(.smooth(duration: 0.3)) { columns = columns == .all ? .doubleColumn : .all }
     }

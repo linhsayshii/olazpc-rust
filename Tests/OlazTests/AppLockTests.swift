@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 import UserNotifications
 @testable import Olaz
@@ -27,19 +27,8 @@ import UserNotifications
         lock.lock()
         #expect(lock.unlock("4321") == .wrong)
         #expect(lock.isLocked)
-        #expect(!lock.coversShell)
         #expect(lock.unlock("1234") == .ok)
         #expect(!lock.isLocked)
-
-        // The lock screen covers the shell while it is built or taken down.
-        #expect(lock.coversShell)
-        lock.lock(coveringShell: true)
-        #expect(lock.isLocked && lock.coversShell)
-        lock.uncoverShell()
-        #expect(lock.isLocked)
-        #expect(lock.unlock("1234") == .ok)
-        lock.uncoverShell()
-        #expect(!lock.coversShell)
 
         #expect(lock.removeCode("0000") == .wrong)
         #expect(lock.hasCode)
@@ -110,10 +99,48 @@ import UserNotifications
         engine.lockApp()
         #expect(engine.appLock.isLocked)
         #expect(engine.openConversationId == nil)
+        // The shell may still be there and ask for a chat (a clicked banner).
+        engine.openConversation("300")
+        #expect(engine.openConversationId == nil)
         #expect(engine.unlockApp("0000") == .wrong)
         #expect(engine.openConversationId == nil)
         #expect(engine.unlockApp("1234") == .ok)
         #expect(engine.openConversationId == "200")
+    }
+
+    @Test func theLockScreenHidesTheWindowAndGivesItBack() async throws {
+        defer { done() }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let engine = ZaloEngine(dataDirectory: folder, useKeychain: false, userDefaultsSuiteName: suite)
+        let lock = engine.appLock
+        try lock.setCode("1234", uid: "me")
+        engine.applySessionMirror(phase: .ready, profile: .init(userId: "me", displayName: "Bạn", avatar: nil, phone: nil),
+                                  signOutNotice: nil, selfConversationId: nil, clientVersion: nil)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let content = try #require(window.contentView)
+        let anchor = AppLockAnchor(engine: engine, shell: ShellModel())
+        content.addSubview(anchor)
+        #expect(anchor.cover == nil)
+
+        lock.lock(keepingShell: true)
+        #expect(await becomesTrue { content.isHidden })
+        let cover = try #require(anchor.cover)
+        #expect(cover.superview === content.superview && content.superview?.subviews.last === cover && !cover.isHidden)
+        #expect(lock.keepsShell)
+        // A sheet would show what is under the cover: the shell goes, the cover stays.
+        NotificationCenter.default.post(name: NSWindow.willBeginSheetNotification, object: window)
+        #expect(!lock.keepsShell && cover.superview != nil)
+
+        #expect(lock.unlock("1234") == .ok)
+        #expect(await becomesTrue { !content.isHidden && cover.superview == nil })
+        #expect(anchor.cover == nil)
+    }
+
+    private func becomesTrue(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        return condition()
     }
 
     @Test func aBannerOfALockedAppNamesNobody() {

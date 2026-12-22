@@ -32,9 +32,8 @@ final class AppLock {
 
     private(set) var hasCode: Bool
     private(set) var isLocked = false
-    /// The shell is in the window under the lock screen: just locked, not taken down yet, or just unlocked and being built.
-    /// Both take longer than a frame, so they happen behind a lock screen that is not moving (`AppLockCover`).
-    private(set) var coversShell = false
+    /// The shell stays in the window, hidden under the lock screen (`AppLockCover`): building it again takes almost half a second.
+    private(set) var keepsShell = false
     /// Unlike the official client this survives a restart: quitting must not give six new tries.
     private(set) var lockout: Lockout {
         didSet { defaults.set(try? JSONEncoder().encode(lockout), forKey: Self.lockoutKey) }
@@ -56,21 +55,24 @@ final class AppLock {
         lockout = defaults.data(forKey: Self.lockoutKey).flatMap { try? JSONDecoder().decode(Lockout.self, from: $0) } ?? Lockout()
     }
 
-    /// `coveringShell`: the shell is on screen, so the lock screen fades in over it first.
-    func lock(coveringShell: Bool = false) {
+    /// Posted when the app locks, for what goes on without being seen (a playing voice message).
+    static let didLock = Notification.Name("olaz.appLock.didLock")
+
+    func lock(keepingShell: Bool = false) {
         guard hasCode else { return }
         isLocked = true
-        coversShell = coveringShell
+        keepsShell = keepingShell
+        NotificationCenter.default.post(name: Self.didLock, object: nil)
     }
 
-    func uncoverShell() { coversShell = false }
+    /// The shell can no longer stay hidden under the lock screen: it is taken down instead.
+    func dropShell() {
+        if isLocked { keepsShell = false }
+    }
 
     func unlock(_ code: String, now: Date = .now) -> Verdict {
         let verdict = verify(code, now: now)
-        if verdict == .ok {
-            coversShell = isLocked
-            isLocked = false
-        }
+        if verdict == .ok { isLocked = false }
         return verdict
     }
 
@@ -164,9 +166,9 @@ final class AppLock {
 
 extension ZaloEngine {
     /// Locks and closes the open chat: the core neither counts nor announces messages of an open one.
-    func lockApp(coveringShell: Bool = false) {
+    func lockApp(keepingShell: Bool = false) {
         guard appLock.hasCode, !appLock.isLocked else { return }
-        appLock.lock(coveringShell: coveringShell)
+        appLock.lock(keepingShell: keepingShell)
         appLock.conversationToReopen = openConversationId
         if openConversationId != nil { closeConversation() }
     }

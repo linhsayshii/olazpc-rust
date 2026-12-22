@@ -18,7 +18,7 @@ private struct AppLockCodeEntry: View {
                 } else {
                     PINEntryField { code in
                         verdict = submit(code)
-                        // Not after the right code: a new field would take the focus from the chat being opened.
+                        // Not after the right code: a new field would take the focus back from the chat.
                         if verdict != .ok { entries += 1 }
                     }
                     .id(entries)
@@ -45,35 +45,8 @@ private struct AppLockCodeEntry: View {
     }
 }
 
-/// Fades the lock screen in and out. Locked, the shell is taken down once the lock screen is opaque, so nothing behind it can
-/// be read, focused or clicked; unlocked, the lock screen waits until the new shell is laid out.
-struct AppLockCover: View {
-    @Environment(ZaloEngine.self) private var engine
-
-    private static let fade = 0.2
-
-    var body: some View {
-        let lock = engine.appLock
-        let shows = (engine.phase == .ready || engine.phase == .signingIn) && (lock.isLocked || lock.coversShell)
-        ZStack {
-            if shows {
-                AppLockScreen()
-                    .allowsHitTesting(lock.isLocked)
-                    .transition(.opacity)
-            }
-        }
-        // At launch there is nothing to fade from.
-        .animation(lock.isLocked && !lock.coversShell ? nil : .smooth(duration: Self.fade), value: shows)
-        .task(id: [lock.isLocked, lock.coversShell]) {
-            guard lock.coversShell else { return }
-            try? await Task.sleep(for: .seconds(lock.isLocked ? Self.fade + 0.05 : 0.1))
-            if !Task.isCancelled { lock.uncoverShell() }
-        }
-    }
-}
-
-/// The locked window.
-private struct AppLockScreen: View {
+/// What `AppLockCover` shows over the whole window.
+struct AppLockScreen: View {
     @Environment(ZaloEngine.self) private var engine
     @State private var confirmsSignOut = false
 

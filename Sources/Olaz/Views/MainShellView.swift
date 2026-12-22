@@ -78,15 +78,12 @@ struct MainShellView: View {
             resignedAt = nil
         }
         // `ShellModel` outlives the window (⌘W, reopen hours later), the minute counter above does not: lock everything on the way out.
-        .onDisappear {
-            // The media viewer is a window of its own: it must not outlive the shell (and keep the Dock icon from reopening it).
-            MediaViewer.shared.close()
-            engine.conversationUI.relock()
-            shell.unlockedHiddenIds = nil
-            if let selected = shell.selection, engine.conversationActions.isHidden(selected) {
-                closeIfLocked()
-                shell.selection = nil
-            }
+        .onDisappear { putAway() }
+        // The app lock leaves the shell where it is, out of sight.
+        .onChange(of: engine.appLock.isLocked) { _, locked in
+            if locked { putAway(); return }
+            if engine.openConversationId != shell.selection { openSelection(shell.selection) }
+            consumeNavigationRequest(engine.navigationRequest)
         }
         // Other views (contacts, notifications…) ask to show a conversation.
         .onChange(of: engine.navigationRequest) { _, id in consumeNavigationRequest(id) }
@@ -134,13 +131,26 @@ struct MainShellView: View {
         }
     }
 
+    /// Nothing private stays reachable while the shell is off the screen.
+    private func putAway() {
+        // The media viewer is a window of its own: it must not outlive the shell (and keep the Dock icon from reopening it).
+        MediaViewer.shared.close()
+        engine.conversationUI.relock()
+        shell.unlockedHiddenIds = nil
+        if let selected = shell.selection, engine.conversationActions.isHidden(selected) {
+            closeIfLocked()
+            shell.selection = nil
+        }
+    }
+
     private func closeIfLocked() {
         // Never under a running call (closing the chat box would disturb it); retried when the call ends.
         if let selected = shell.selection, engine.conversationActions.hiddenKnown, engine.isConversationLocked(selected), !engine.isInCall { engine.closeConversation() }
     }
 
     private func consumeNavigationRequest(_ id: String?) {
-        guard let id, !id.isEmpty else { return }
+        // Locked: it waits for the code.
+        guard let id, !id.isEmpty, !engine.appLock.isLocked else { return }
         // Back to the unfiltered default list so the requested conversation is visible.
         shell.destination = .inbox
         shell.search = ""

@@ -771,7 +771,7 @@ extension ScrollBench {
             log(String(format: "%@ call=%.0fms", name, returned) + " late(ms@end)=" + late.joined(separator: " ") + " passes=" + passes.joined(separator: " "))
         }
         for _ in 0..<6 {
-            await measure("LOCK") { engine.lockApp(coveringShell: true) }
+            await measure("LOCK") { engine.lockApp(keepingShell: shell.canStayUnderLock) }
             await measure("UNLOCK") { _ = engine.unlockApp("1234") }
         }
         log("after msgs=\(engine.messages[conversationId]?.count ?? 0) toolbar=\(window.toolbar?.items.count ?? -1)")
