@@ -717,6 +717,7 @@ final class ZaloEngine {
             )
 
             await loadLocalAccountState(from: store, account: account)
+            prepareMessageSearch(in: store)
 
             if let migResult, let cursor = migResult.remainingCursorRecordID {
                 let profilesCopy = self.cachedProfiles

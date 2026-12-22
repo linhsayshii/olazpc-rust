@@ -21,6 +21,10 @@ enum ConversationTableEntry: Equatable, Identifiable {
     case strangerBox
     /// The person found by the phone number typed in the search field; the key changes with the lookup state (height re-measured).
     case phoneLookup(String)
+    /// A message found in any conversation while searching.
+    case message(MessageSearchRowModel)
+    /// "Xem thêm" under the found messages.
+    case moreMessages
 
     var id: String {
         switch self {
@@ -30,6 +34,8 @@ enum ConversationTableEntry: Equatable, Identifiable {
         case .conversation(let m): m.conversation.id
         case .strangerBox: ConversationExtras.strangerBoxId
         case .phoneLookup(let key): "\u{1}phone-" + key
+        case .message(let m): "\u{1}message-" + m.message.conversationId + "|" + m.message.id
+        case .moreMessages: "\u{1}more-messages"
         }
     }
 
@@ -40,13 +46,15 @@ enum ConversationTableEntry: Equatable, Identifiable {
     /// Lines above the rows (no row padding, no separator).
     var isHeader: Bool {
         switch self {
-        case .banner, .pins, .section, .phoneLookup: true
-        case .conversation, .strangerBox: false
+        case .banner, .pins, .section, .phoneLookup, .moreMessages: true
+        case .conversation, .strangerBox, .message: false
         }
     }
 
     /// Lines that read column or engine state the entry does not carry: re-rooted (and re-measured) on every update.
-    var refreshesAlways: Bool { conversationId == nil }
+    var refreshesAlways: Bool {
+        if case .message = self { false } else { conversationId == nil }
+    }
 }
 
 /// The data of one conversation row (what `ConversationListRow` compares on).
@@ -213,8 +221,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private var environment = EnvironmentValues()
     /// What of `environment` the rows were last drawn and measured with (see `RowEnvironment`).
     private var rowEnvironment: RowEnvironment?
-    /// Height of a conversation line (they all reserve two preview lines) and of each header line, for `measuredWidth`.
+    /// Height of a conversation line and of a found message (each kind reserves two preview lines) and of each header line, for
+    /// `measuredWidth`.
     private var conversationHeight: CGFloat?
+    private var messageHeight: CGFloat?
     private var headerHeights: [String: CGFloat] = [:]
     private var measuredWidth: CGFloat = 0
     private var applyingSelection = false
@@ -260,7 +270,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let sizeChanged = key.dynamicTypeSize != rowEnvironment?.dynamicTypeSize
         rowEnvironment = key
         self.environment = environment
-        if sizeChanged { conversationHeight = nil; headerHeights = [:] }
+        if sizeChanged { conversationHeight = nil; messageHeight = nil; headerHeights = [:] }
         let old = entries
         let oldIds = old.map(\.id)
         let newIds = next.map(\.id)
@@ -354,6 +364,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let width = tableView.bounds.width
         guard abs(width - measuredWidth) > 0.5 else { return }
         conversationHeight = nil
+        messageHeight = nil
         headerHeights = [:]
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0
@@ -368,6 +379,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if abs(width - measuredWidth) > 0.5 {
             measuredWidth = width
             conversationHeight = nil
+            messageHeight = nil
             headerHeights = [:]
         }
         switch entry {
@@ -375,6 +387,11 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             if let h = conversationHeight { return h }
             let h = measure(entry, width: width)
             conversationHeight = h
+            return h
+        case .message:
+            if let h = messageHeight { return h }
+            let h = measure(entry, width: width)
+            messageHeight = h
             return h
         default:
             if let h = headerHeights[entry.id] { return h }
@@ -414,6 +431,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         var separator = false
         if row < entries.count, case .conversation = entries[row] { separator = true }
         if row < entries.count, case .strangerBox = entries[row] { separator = true }
+        if row < entries.count, case .message = entries[row] { separator = true }
         view.drawsSeparatorLine = separator
         view.selectionTint = selectionTint
         view.needsDisplay = true

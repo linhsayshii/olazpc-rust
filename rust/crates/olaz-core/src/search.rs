@@ -5,8 +5,10 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use olaz_store::{fold_search_text, search_text_contains_folded, trim_search_query};
-use olaz_wire::{ChatMessage, Kind};
+use olaz_store::{
+    fold_search_text, message_search_fields, search_text_contains_folded, trim_search_query,
+};
+use olaz_wire::ChatMessage;
 
 use crate::effect::{Effect, OpResult};
 use crate::reduce::ReduceOutput;
@@ -27,68 +29,11 @@ pub fn message_matches_search_query(message: &ChatMessage, query: &str) -> bool 
 /// [`olaz_store::fold_search_text`]).
 #[must_use]
 pub fn message_matches_folded_needle(message: &ChatMessage, folded_needle: &str) -> bool {
-    if folded_needle.is_empty() {
-        return false;
-    }
-    if matches!(message.kind, Kind::Recalled) {
-        return false;
-    }
-    if matches!(message.kind, Kind::Placeholder { .. }) && message.is_e2ee {
-        return false;
-    }
-
-    if search_text_contains_folded(&message.text, folded_needle) {
-        return true;
-    }
-
-    match &message.kind {
-        Kind::File { name, .. } => search_text_contains_folded(name, folded_needle),
-        Kind::Link {
-            title, description, ..
-        } => {
-            search_text_contains_folded(title, folded_needle)
-                || search_text_contains_folded(description, folded_needle)
-        }
-        Kind::ContactCard(card) => search_text_contains_folded(&card.name, folded_needle),
-        Kind::Location(info) => {
-            search_text_contains_folded(&info.title, folded_needle)
-                || search_text_contains_folded(&info.address, folded_needle)
-        }
-        Kind::Call { title, detail, .. } => {
-            search_text_contains_folded(title, folded_needle)
-                || search_text_contains_folded(detail, folded_needle)
-        }
-        Kind::Ecard(card) => {
-            search_text_contains_folded(&card.title, folded_needle)
-                || search_text_contains_folded(&card.description, folded_needle)
-                || search_text_contains_folded(&card.reminder_title, folded_needle)
-        }
-        Kind::OaMessage(parts) => parts.iter().any(|part| {
-            search_text_contains_folded(&part.title, folded_needle)
-                || search_text_contains_folded(&part.description, folded_needle)
-        }),
-        Kind::Poll(poll) => {
-            search_text_contains_folded(&poll.question, folded_needle)
-                || search_text_contains_folded(&poll.header, folded_needle)
-        }
-        Kind::StickerSet { title, .. } => search_text_contains_folded(title, folded_needle),
-        Kind::Zinstant { title, text, .. } => {
-            search_text_contains_folded(title, folded_needle)
-                || search_text_contains_folded(text, folded_needle)
-        }
-        Kind::Notice { text, .. } => search_text_contains_folded(text, folded_needle),
-        Kind::Text
-        | Kind::Photo { .. }
-        | Kind::Sticker { .. }
-        | Kind::Gif { .. }
-        | Kind::Video { .. }
-        | Kind::Voice { .. }
-        | Kind::BankCard { .. }
-        | Kind::Placeholder { .. }
-        | Kind::System
-        | Kind::Recalled
-        | Kind::Unsupported { .. } => false,
-    }
+    message_search_fields(message).is_some_and(|fields| {
+        fields
+            .iter()
+            .any(|field| search_text_contains_folded(field, folded_needle))
+    })
 }
 
 /// Active state for an in-flight cursor-paged `SearchMessages` request.

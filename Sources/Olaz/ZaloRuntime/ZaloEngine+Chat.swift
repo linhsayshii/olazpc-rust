@@ -66,9 +66,9 @@ extension ZaloEngine {
     // MARK: - Send Text / Mentions
 
     func sendText(_ text: String, to id: String, quoting quoteId: String? = nil, mentions: [Mention] = [],
-                  styles: [TextStyle] = [], urgency: Int = 0) async -> Bool {
+                  styles: [TextStyle] = [], urgency: Int = 0, link: LinkCardRecord? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !id.isEmpty else { return false }
+        guard !trimmed.isEmpty || link != nil, !id.isEmpty else { return false }
         guard let core = coreLifecycle.core else { return false }
         let cliInt = core.nextClientId()
         let cliId = "\(cliInt)"
@@ -91,8 +91,11 @@ extension ZaloEngine {
             senderName: profile?.displayName ?? "Bạn",
             senderAvatar: profile?.avatar,
             isMine: true,
-            kind: .text,
-            text: text,
+            kind: link.map {
+                .link(title: $0.title.isEmpty ? $0.href : $0.title, url: WebLink.sanitized(URL(string: $0.href)),
+                      thumbnail: $0.thumb.isEmpty ? nil : URL(string: $0.thumb), description: $0.desc, source: $0.src)
+            } ?? .text,
+            text: trimmed.isEmpty ? link?.href ?? text : text,
             date: Date(timeIntervalSince1970: Double(tsMs) / 1000.0),
             status: .sending,
             quote: quoteBlock,
@@ -136,7 +139,8 @@ extension ZaloEngine {
             clientId: cliInt,
             nowMs: tsMs,
             isE2ee: isE2EE,
-            ttlMs: ttlMs
+            ttlMs: ttlMs,
+            link: link
         ) else {
             isSuppressingDirectMessageSync = true
             if var list = messages[id] {
@@ -148,6 +152,13 @@ extension ZaloEngine {
         }
         await waitForMirrorVersion(outcome.version)
         return outcome.ok
+    }
+
+    /// What the server knows about a link typed in the message box; nil when the page has no preview.
+    func loadLinkCard(_ link: String) async -> LinkCardRecord? {
+        guard let core = coreLifecycle.core, let loaded = try? await core.loadLinkCard(link: link) else { return nil }
+        if let log = loaded.log { EngineLog.shared.write(log) }
+        return loaded.card
     }
 
     func mentionCandidates(in id: String, query: String, excluding: [String] = []) async -> [MentionCandidate] {
@@ -524,6 +535,17 @@ extension ZaloEngine {
             "qmsgTs": ts,
         ]
         if !ciphers[3].isEmpty { fields["textProperties"] = ciphers[3] }
+        return fields
+    }
+
+    /// Link fields of one device's E2EE `/api/e2ee/pc/message/link` entry, from the ciphers of `encryptLinkMessage`.
+    /// The kind of page (`type`) goes in the clear, as in the official client.
+    nonisolated static func e2eeLinkFields(ciphers: [String], mediaType: Int64) -> [String: Any]? {
+        let names = ["msg", "href", "src", "title", "desc", "thumb", "prmE2EE"]
+        guard ciphers.count == names.count else { return nil }
+        var fields: [String: Any] = Dictionary(uniqueKeysWithValues: zip(names, ciphers))
+        fields["type"] = mediaType
+        fields["mentionInfo"] = ""
         return fields
     }
 }
