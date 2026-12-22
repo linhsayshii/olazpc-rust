@@ -44,8 +44,20 @@ struct RootView: View {
                     .composerPrompts()
                     .transition(.opacity)
             case .locked:
-                // No fade: what is locked must leave the screen at once.
-                AppLockScreen().transition(.identity).fullBleedWindow()
+                Color.clear.transition(.identity).fullBleedWindow()
+            }
+            // Building the shell takes longer than a frame. Fading it in at the same time dropped most of the fade, so
+            // the lock screen stays until the shell under it is laid out, and only then fades.
+            if route == .locked || engine.appLock.coversShell {
+                AppLockScreen()
+                    .allowsHitTesting(route == .locked)
+                    .zIndex(1)
+                    .transition(.opacity)
+                    .task(id: engine.appLock.coversShell) {
+                        guard engine.appLock.coversShell else { return }
+                        try? await Task.sleep(for: .milliseconds(100))
+                        withAnimation(.smooth(duration: 0.25)) { engine.appLock.uncoverShell() }
+                    }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -53,7 +65,8 @@ struct RootView: View {
                 AttestEnforcedBanner()
             }
         }
-        .animation(route == .locked ? nil : .smooth(duration: 0.4), value: route)
+        // No animation into the lock (what is locked must leave the screen at once) nor for the shell built under it.
+        .animation(route == .locked || engine.appLock.coversShell ? nil : .smooth(duration: 0.4), value: route)
         // Incoming calls also ring during the first-run setup, so the banner / alerts sit around every route.
         .callOverlay()
         // ⌘L without a code yet: creating one locks at once, like the official client.

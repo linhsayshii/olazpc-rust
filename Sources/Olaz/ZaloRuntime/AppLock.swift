@@ -32,6 +32,8 @@ final class AppLock {
 
     private(set) var hasCode: Bool
     private(set) var isLocked = false
+    /// Just unlocked: the lock screen stays on top while the shell is built under it, then fades (`RootView`).
+    private(set) var coversShell = false
     /// Unlike the official client this survives a restart: quitting must not give six new tries.
     private(set) var lockout: Lockout {
         didSet { defaults.set(try? JSONEncoder().encode(lockout), forKey: Self.lockoutKey) }
@@ -54,12 +56,19 @@ final class AppLock {
     }
 
     func lock() {
-        if hasCode { isLocked = true }
+        guard hasCode else { return }
+        isLocked = true
+        coversShell = false
     }
+
+    func uncoverShell() { coversShell = false }
 
     func unlock(_ code: String, now: Date = .now) -> Verdict {
         let verdict = verify(code, now: now)
-        if verdict == .ok { isLocked = false }
+        if verdict == .ok {
+            coversShell = isLocked
+            isLocked = false
+        }
         return verdict
     }
 

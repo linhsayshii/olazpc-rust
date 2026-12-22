@@ -18,7 +18,8 @@ private struct AppLockCodeEntry: View {
                 } else {
                     PINEntryField { code in
                         verdict = submit(code)
-                        entries += 1
+                        // Not after the right code: a new field would take the focus from the chat being opened.
+                        if verdict != .ok { entries += 1 }
                     }
                     .id(entries)
                     .accessibilityLabel("Nhập mã khóa")
