@@ -5,16 +5,17 @@ mod hug;
 mod images;
 mod rows;
 mod style;
+mod tray;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
+use olaz_core::composer::ComposerOutcome;
 use olaz_core::conversations::ConversationSummary;
 use olaz_core::state::{LoginState, LoginStep};
 use olaz_core::{Command, Phase};
-use olaz_wire::Status;
 
 pub use style::Look;
 
@@ -24,6 +25,7 @@ use crate::model::{Mailbox, MessageRow, Model, diff};
 use crate::{Options, demo};
 use images::Images;
 use rows::Paint;
+use tray::{Tray, Waiting};
 
 /// What a conversation row shows; compared to redraw only the rows that changed.
 #[derive(Clone, PartialEq)]
@@ -70,6 +72,10 @@ struct Ui {
     composer: gtk::TextView,
     placeholder: gtk::Label,
     send: gtk::Button,
+    attach: gtk::Button,
+    tray: Rc<Tray>,
+    /// Files dropped here join the tray.
+    canvas: gtk::Overlay,
     toast: gtk::Revealer,
     toast_text: gtk::Label,
 }
@@ -306,21 +312,28 @@ impl Ui {
         let send = icon_button("go-up-symbolic", "Gửi");
         send.add_css_class("send");
         send.set_valign(gtk::Align::End);
-        let compose_row = composer_row(look, &composer, &placeholder, &send);
+        let attach = icon_button(
+            if look == Look::Telegram { "mail-attachment-symbolic" } else { "list-add-symbolic" },
+            "Gửi ảnh hoặc file",
+        );
+        let tray = Tray::new();
+        let compose_row = composer_row(&attach, &composer, &placeholder, &send);
         let toast_text = gtk::Label::builder().css_classes(["toast-line"]).wrap(true).build();
         let toast = gtk::Revealer::builder()
             .child(&toast_text)
             .halign(gtk::Align::Center)
             .valign(gtk::Align::End)
-            .margin_bottom(70)
+            .margin_bottom(12)
             .can_target(false)
             .build();
         let over = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        over.append(&message_scroll);
+        let list_and_toast = gtk::Overlay::builder().child(&message_scroll).build();
+        list_and_toast.add_overlay(&toast);
+        over.append(&list_and_toast);
+        over.append(&tray.root);
         over.append(&compose_row);
-        let canvas = gtk::Overlay::builder().child(&wallpaper).vexpand(true).build();
+        let canvas = gtk::Overlay::builder().child(&wallpaper).vexpand(true).css_classes(["canvas"]).build();
         canvas.add_overlay(&over);
-        canvas.add_overlay(&toast);
         let open_chat = gtk::Box::new(gtk::Orientation::Vertical, 0);
         open_chat.append(&gtk::WindowHandle::builder().child(&header).build());
         open_chat.append(&canvas);
@@ -386,6 +399,9 @@ impl Ui {
             composer,
             placeholder,
             send,
+            attach,
+            tray,
+            canvas,
             toast,
             toast_text,
         });
@@ -477,7 +493,7 @@ impl Ui {
         self.composer.buffer().connect_changed(on!(|ui, buffer| {
             let has_text = buffer.char_count() > 0;
             ui.placeholder.set_visible(!has_text);
-            ui.send.set_sensitive(has_text);
+            ui.refresh_send();
             if has_text
                 && let Some(engine) = &ui.engine
                 && let Some(id) = ui.selected.borrow().clone()
@@ -487,6 +503,28 @@ impl Ui {
         }));
         self.send.set_sensitive(false);
         self.send.connect_clicked(on!(|ui, _| ui.send_draft()));
+        self.tray.on_change(on!(|ui| ui.refresh_send()));
+        self.attach.connect_clicked(on!(|ui, _| ui.pick_files()));
+        self.composer.connect_paste_clipboard(on!(|ui, view| {
+            let clipboard = view.clipboard();
+            // The types GTK can make of what the other program offers.
+            let formats = clipboard.formats().union_deserialize_types();
+            let text = formats.contains_type(glib::Type::STRING);
+            if formats.contains_type(gdk::FileList::static_type())
+                || (!text && formats.contains_type(gdk::Texture::static_type()))
+            {
+                view.stop_signal_emission_by_name("paste-clipboard");
+                ui.paste(clipboard);
+            }
+        }));
+        let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        // Before the text field, which would take the files' names as text.
+        drop.set_propagation_phase(gtk::PropagationPhase::Capture);
+        drop.connect_drop(on!(or false, |ui, _, value, _, _| {
+            let files = value.get::<gdk::FileList>().map(|list| list.files()).unwrap_or_default();
+            ui.attach_files(files)
+        }));
+        self.canvas.add_controller(drop);
         self.login.button.connect_clicked(on!(|ui, _| {
             if let Some(engine) = &ui.engine {
                 engine.core.send(Command::RefreshQr);
@@ -650,6 +688,7 @@ impl Ui {
         self.messages.remove_all();
         self.shown_messages.borrow_mut().clear();
         self.composer.buffer().set_text("");
+        self.tray.take();
         if let Some(engine) = &self.engine {
             engine.core.send(Command::OpenConversation {
                 id: id.to_owned(),
@@ -747,19 +786,122 @@ impl Ui {
         }
     }
 
-    fn send_draft(&self) {
+    fn draft(&self) -> String {
         let buffer = self.composer.buffer();
-        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).trim().to_owned();
-        let Some(id) = self.selected.borrow().clone().filter(|_| !text.is_empty()) else { return };
-        buffer.set_text("");
-        if let Some(engine) = &self.engine {
-            return engine.send_text(id, text);
+        buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).trim().to_owned()
+    }
+
+    fn refresh_send(&self) {
+        self.send.set_sensitive(self.composer.buffer().char_count() > 0 || !self.tray.is_empty());
+    }
+
+    fn send_draft(self: &Rc<Self>) {
+        let text = self.draft();
+        let Some(id) = self.selected.borrow().clone().filter(|_| !text.is_empty() || !self.tray.is_empty()) else {
+            return;
+        };
+        self.composer.buffer().set_text("");
+        let items = self.tray.take();
+        let caption = tray::text_is_caption(&items, &text);
+        if self.engine.is_none() {
+            return self.send_demo(&id, &text, &items);
         }
+        let ui = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            let Some(engine) = &ui.engine else { return };
+            if !caption && !text.is_empty() && !engine.send_text(id.clone(), text.clone()).await {
+                ui.give_back(&id, &text);
+            }
+            for item in items {
+                let caption = if caption { text.clone() } else { String::new() };
+                match engine.send_file(id.clone(), &item.path, item.photo, caption).await {
+                    ComposerOutcome::Failed(why) => {
+                        ui.show_toast(&why);
+                    }
+                    // The upload still reads our copy; the next start removes it.
+                    ComposerOutcome::Pending(_) => item.ours.set(false),
+                    ComposerOutcome::Done | ComposerOutcome::Cancelled => {}
+                }
+            }
+        });
+    }
+
+    /// Text that was not sent goes back into the field, unless something else was started there.
+    // shortcut: lost when another chat is open by then; keep drafts per chat as the Mac's `failedDrafts` does.
+    fn give_back(&self, id: &str, text: &str) {
+        if self.selected.borrow().as_deref() == Some(id) && self.draft().is_empty() {
+            self.composer.buffer().set_text(text);
+        }
+    }
+
+    fn send_demo(&self, id: &str, text: &str, items: &[Rc<Waiting>]) {
         let now = crate::now_ms();
-        let mut sent = demo::message(&id, &format!("sent{now}"), ("1", "Tôi"), now, &text);
-        sent.status = Status::Sent;
-        self.model.borrow_mut().windows.entry(id).or_default().push(sent);
+        let caption = tray::text_is_caption(items, text);
+        let mut model = self.model.borrow_mut();
+        let window = model.windows.entry(id.to_owned()).or_default();
+        if !caption && !text.is_empty() {
+            window.push(demo::message(id, &format!("sent{now}"), ("1", "Tôi"), now, text));
+        }
+        for (i, item) in items.iter().enumerate() {
+            let mut sent =
+                demo::message(id, &format!("sent{now}-{i}"), ("1", "Tôi"), now, if caption { text } else { "" });
+            sent.kind = demo::attachment(&item.path, item.photo);
+            window.push(sent);
+            item.ours.set(false);
+        }
+        drop(model);
         self.refresh_chat();
+    }
+
+    fn pick_files(self: &Rc<Self>) {
+        let ui = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            let dialog = gtk::FileDialog::builder().title("Gửi ảnh hoặc file").modal(true).build();
+            let chat = ui.selected.borrow().clone();
+            // An error is the user closing the dialog.
+            let Ok(picked) = dialog.open_multiple_future(Some(&ui.window)).await else { return };
+            if *ui.selected.borrow() == chat {
+                ui.attach_files(picked.iter::<gio::File>().flatten().collect());
+            }
+        });
+    }
+
+    /// Whether any of them is a file on this computer.
+    fn attach_files(&self, files: Vec<gio::File>) -> bool {
+        let items: Vec<Waiting> = files.iter().filter_map(gio::File::path).map(|p| Waiting::new(p, false)).collect();
+        let any = !items.is_empty();
+        self.tray.add(items);
+        self.composer.grab_focus();
+        any
+    }
+
+    fn paste(self: &Rc<Self>, clipboard: gdk::Clipboard) {
+        let ui = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            let chat = ui.selected.borrow().clone();
+            let list = clipboard.read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT).await;
+            let files = list.ok().and_then(|v| v.get::<gdk::FileList>().ok()).map(|l| l.files()).unwrap_or_default();
+            if *ui.selected.borrow() != chat || ui.attach_files(files) {
+                return;
+            }
+            let formats = clipboard.formats().union_deserialize_types();
+            if formats.contains_type(glib::Type::STRING) {
+                // Links that are not files.
+                return ui.composer.buffer().paste_clipboard(&clipboard, None, true);
+            }
+            let Ok(Some(picture)) = clipboard.read_texture_future().await else { return };
+            let save = move || {
+                let dir = crate::host::make_outgoing_dir(&crate::data_dir()).ok()?;
+                let copy = Waiting::new(dir.join(format!("Ảnh chụp {}.png", crate::now_ms())), true);
+                picture.save_to_png(&copy.path).is_ok().then_some(copy)
+            };
+            // A copy that arrives after the chat was left is dropped, and its file with it.
+            match gio::spawn_blocking(save).await.ok().flatten() {
+                None => ui.show_toast("Không dán được ảnh này."),
+                Some(copy) if *ui.selected.borrow() == chat => ui.tray.add([copy]),
+                Some(_) => {}
+            }
+        });
     }
 
     fn show_toast(&self, text: &str) {
@@ -864,7 +1006,12 @@ fn nav_soon(row: gtk::ListBoxRow) -> gtk::ListBoxRow {
     row
 }
 
-fn composer_row(look: Look, composer: &gtk::TextView, placeholder: &gtk::Label, send: &gtk::Button) -> gtk::Box {
+fn composer_row(
+    attach: &gtk::Button,
+    composer: &gtk::TextView,
+    placeholder: &gtk::Label,
+    send: &gtk::Button,
+) -> gtk::Box {
     let grows = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         // No scrollbar: it would force the field to be 46 px high. The wheel and the caret still scroll it.
@@ -881,13 +1028,9 @@ fn composer_row(look: Look, composer: &gtk::TextView, placeholder: &gtk::Label, 
     let sticker = pending(icon_button("face-smile-symbolic", "Gửi Sticker"));
     sticker.set_valign(gtk::Align::End);
     let out = gtk::Box::builder().css_classes(["composer"]).spacing(8).build();
-    let plus = pending(icon_button(
-        if look == Look::Telegram { "mail-attachment-symbolic" } else { "list-add-symbolic" },
-        "Đính kèm",
-    ));
-    plus.add_css_class("round");
-    plus.set_valign(gtk::Align::End);
-    out.append(&plus);
+    attach.add_css_class("round");
+    attach.set_valign(gtk::Align::End);
+    out.append(attach);
     field.append(&input);
     field.append(&sticker);
     out.append(&field);

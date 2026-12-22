@@ -50,3 +50,9 @@
 .olaz .toast-line { background: rgba(20,24,30,0.88); color: white; border-radius: 16px; padding: 7px 14px; }
 .olaz .qr { background: white; border-radius: 18px; padding: 16px; }
 .olaz .group-badge { background: @o_accent; color: white; border-radius: 99px; padding: 3px; border: 2px solid @o_list; }
+.olaz .tray { background: @o_bar; border: 1px solid @o_line; border-radius: 16px; padding: 8px 10px; margin: 0 14px; }
+.olaz .tray .name { font-size: 9pt; font-weight: 600; }
+.olaz .tray .clear { color: @o_accent; font-size: 9pt; padding: 0 4px; min-height: 22px; }
+.olaz .tile { border-radius: 8px; background: @o_field; }
+.olaz .tile .remove { background: rgba(0,0,0,0.55); color: white; border-radius: 99px; min-width: 20px; min-height: 20px; padding: 0; margin: 3px; -gtk-icon-size: 11px; }
+.olaz .canvas:drop(active) { outline: 3px solid @o_accent; outline-offset: -3px; }

@@ -1,8 +1,10 @@
 //! Starts `olaz-core` on its own threads and carries its changes to the GTK thread.
 
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
+use olaz_core::composer::ComposerOutcome;
 use olaz_core::{Command, CoreChanges, CoreHandle, EffectRunner, SessionEffectRunner};
 use olaz_e2ee::LiveServer;
 use olaz_media::{MediaConfig, MediaCore, MediaOptions};
@@ -66,8 +68,9 @@ impl Engine {
         self.runtime.handle().clone()
     }
 
-    pub fn send_text(&self, conv_id: String, text: String) {
-        self.core.send(Command::SendText {
+    /// False when nothing was sent.
+    pub async fn send_text(&self, conv_id: String, text: String) -> bool {
+        let command = Command::SendText {
             conv_id,
             text,
             quote_id: None,
@@ -79,6 +82,19 @@ impl Engine {
             is_e2ee: None,
             ttl_ms: None,
             link: None,
-        });
+        };
+        self.core.request_bool(command).await
+    }
+
+    pub async fn send_file(&self, conv_id: String, path: &Path, photo: bool, caption: String) -> ComposerOutcome {
+        // shortcut: the core takes paths as text, so a name that is not UTF-8 is reported as missing; rename it first.
+        let (paths, now_ms) = (vec![path.to_string_lossy().into_owned()], crate::now_ms());
+        self.core
+            .request_composer_outcome(if photo {
+                Command::SendMedia { conv_id, paths, caption, now_ms }
+            } else {
+                Command::SendFiles { conv_id, paths, now_ms }
+            })
+            .await
     }
 }

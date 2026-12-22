@@ -30,6 +30,8 @@ pub fn picture(name: &str) -> Option<gdk::Texture> {
             "wallpaper-lotus" => asset!("wallpaper-lotus.jpg"),
             "wallpaper-night" => asset!("wallpaper-night.jpg"),
             "icon" => asset!("AppIcon-c.png"),
+            // A photo attached in the demo.
+            path if path.starts_with('/') => return gdk::Texture::from_filename(path).ok(),
             _ => return None,
         };
         let texture = gdk::Texture::from_bytes(&glib::Bytes::from_static(bytes)).ok()?;
@@ -50,6 +52,16 @@ impl Chat {
         let last = self.messages.len() - 1;
         &mut self.messages[last]
     }
+}
+
+/// A file "sent" in the demo.
+pub fn attachment(path: &std::path::Path, photo: bool) -> Kind {
+    if photo {
+        let (width, height) = crate::picture::size(path).unwrap_or((800, 600));
+        return Kind::Photo { url: Some(format!("demo:{}", path.display())), width, height };
+    }
+    let size = path.metadata().map_or(0, |m| i64::try_from(m.len()).unwrap_or(0));
+    Kind::File { name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(), size, url: None }
 }
 
 pub fn message(conv: &str, id: &str, from: (&str, &str), date_ms: i64, text: &str) -> ChatMessage {

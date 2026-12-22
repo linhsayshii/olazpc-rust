@@ -54,7 +54,7 @@ impl LinuxHost {
     pub fn new(dir: PathBuf, events: UnboundedSender<HostEvent>) -> io::Result<Self> {
         // Zipped folders and pasted pictures that a crash left behind.
         let _ = std::fs::remove_dir_all(outgoing_dir(&dir));
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(outgoing_dir(&dir))?;
+        make_outgoing_dir(&dir)?;
         Ok(Self {
             dir,
             events,
@@ -155,8 +155,14 @@ impl Drop for Zip {
 }
 
 /// Private copies of what is being sent.
-pub fn outgoing_dir(dir: &Path) -> PathBuf {
+fn outgoing_dir(dir: &Path) -> PathBuf {
     dir.join("outgoing")
+}
+
+pub fn make_outgoing_dir(dir: &Path) -> io::Result<PathBuf> {
+    let out = outgoing_dir(dir);
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&out)?;
+    Ok(out)
 }
 
 fn probe(path: &Path, mode: OutgoingFileMode) -> OutgoingFileProbe {
@@ -561,6 +567,29 @@ mod tests {
 
     fn mode(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[tokio::test]
+    async fn what_can_be_sent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (host, _rx) = host(tmp.path());
+        let at = |name: &str| tmp.path().join(name).to_string_lossy().into_owned();
+        std::fs::write(at("a.png"), [1; 30]).unwrap();
+        std::fs::create_dir(at("d.png")).unwrap();
+        std::fs::write(at("d.png/x"), [1; 7]).unwrap();
+        let read = async |name: &str, mode| {
+            let p = host.media_read_outgoing_file(1, at(name), name.to_owned(), mode).await;
+            (p.exists, p.is_dir, p.readable, p.size)
+        };
+        assert_eq!(read("a.png", OutgoingFileMode::Media).await, (true, false, true, 30));
+        assert_eq!(read("d.png", OutgoingFileMode::File).await, (true, true, true, 7));
+        // A folder never goes out as a photo, whatever its name.
+        assert!(!read("d.png", OutgoingFileMode::Media).await.2);
+        assert_eq!(read("none", OutgoingFileMode::File).await, (false, false, false, 0));
+        assert_eq!(host.outgoing.lock().unwrap().len(), 1);
+        host.media_release_outgoing_file(1).await;
+        assert!(host.upload_of(1).is_err());
+        assert_eq!(mode(&outgoing_dir(&host.dir)), 0o700);
     }
 
     #[tokio::test]
