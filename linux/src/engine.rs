@@ -1,0 +1,79 @@
+//! Starts `olaz-core` on its own threads and carries its changes to the GTK thread.
+
+use std::io;
+use std::sync::Arc;
+
+use olaz_core::{Command, CoreChanges, CoreHandle, EffectRunner, SessionEffectRunner};
+use olaz_media::{MediaConfig, MediaCore, MediaOptions};
+use olaz_net::{ReqwestTransport, SessionClient};
+use tokio::runtime::{Handle, Runtime};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+use crate::host::{HostEvent, LinuxHost};
+
+pub enum Event {
+    Changes(Box<CoreChanges>),
+    Host(HostEvent),
+}
+
+pub struct Engine {
+    pub core: Arc<CoreHandle>,
+    pub media: Arc<MediaCore>,
+    client: Arc<SessionClient<ReqwestTransport>>,
+    runtime: Runtime,
+}
+
+impl Engine {
+    pub fn start(dir: std::path::PathBuf) -> io::Result<(Self, UnboundedReceiver<Event>)> {
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+        let (host_tx, mut host_rx) = unbounded_channel();
+        let host = Arc::new(LinuxHost::new(dir.clone(), host_tx)?);
+        let languages = vec!["vi-VN".to_owned(), "vi".to_owned()];
+        let transport = ReqwestTransport::with_preferred_languages(languages).map_err(io::Error::other)?;
+        // The name other devices show for this login; the machine's own name stays private.
+        let client = Arc::new(SessionClient::new(transport, olaz_net::generate_imei(), "Olaz Linux".to_owned()));
+        let runner = Arc::new(SessionEffectRunner::new(Arc::clone(&client), Arc::clone(&host) as _, runtime.handle().clone()));
+        let core = Arc::new(CoreHandle::start(Arc::clone(&runner) as Arc<dyn EffectRunner>, runtime.handle().clone()));
+        host.attach(runner.shared_store_slot(), &core);
+
+        let (tx, rx) = unbounded_channel();
+        let (changes, changes_tx) = (Arc::clone(&core), tx.clone());
+        runtime.spawn(async move {
+            while let Some(batch) = changes.next_changes().await {
+                if changes_tx.send(Event::Changes(Box::new(batch))).is_err() {
+                    break;
+                }
+            }
+        });
+        runtime.spawn(async move {
+            while let Some(event) = host_rx.recv().await {
+                if tx.send(Event::Host(event)).is_err() {
+                    break;
+                }
+            }
+        });
+        let media = MediaCore::new(MediaConfig::default(), MediaOptions::new(dir.join("files")), None);
+        core.send(Command::Start);
+        Ok((Self { core, media, client, runtime }, rx))
+    }
+
+    pub fn handle(&self) -> Handle {
+        self.runtime.handle().clone()
+    }
+
+    pub fn send_text(&self, conv_id: String, text: String) {
+        self.core.send(Command::SendText {
+            conv_id,
+            text,
+            quote_id: None,
+            mentions: Vec::new(),
+            styles: Vec::new(),
+            urgency: 0,
+            client_id: self.client.next_client_id(),
+            now_ms: crate::now_ms(),
+            is_e2ee: None,
+            ttl_ms: None,
+            link: None,
+        });
+    }
+}

@@ -1,0 +1,52 @@
+/* Shared by the three looks. Sizes are in pt, so they follow the desktop's text size setting (1 pt = 1.33 px). */
+.olaz { color: @o_text; font-size: 10.1pt; }
+.olaz .dim { color: @o_dim; }
+.olaz .sidebar-pane { background: @o_side; }
+.olaz .list-pane { background: @o_list; border-right: 1px solid @o_line; }
+.olaz .chat-pane { background: @o_chat; }
+.olaz listview, .olaz scrolledwindow, .olaz flowbox, .olaz textview, .olaz textview text { background: transparent; }
+.olaz textview, .olaz textview text { font-size: 10.5pt; color: @o_text; }
+
+.olaz .badge { background: @o_accent; color: white; font-size: 8.3pt; font-weight: 700; border-radius: 9px;
+  padding: 0 5px; min-width: 8px; min-height: 18px; }
+.olaz .badge.muted { background: #8E8E93; }
+
+.olaz .conversations > row { padding: 0; background: transparent; }
+.olaz .conv { padding: 7px 10px; }
+.olaz .conv .name { font-size: 10.1pt; font-weight: 500; }
+.olaz .conv.unread .name { font-weight: 700; }
+.olaz .conv .time { font-size: 8.6pt; }
+.olaz .conv .preview { font-size: 9.4pt; }
+.olaz .conversations > row:selected .conv { background: @o_accent; }
+.olaz .conversations > row:selected .conv, .olaz .conversations > row:selected .dim { color: white; }
+.olaz .conversations > row:selected .badge { background: white; color: @o_accent; }
+
+.olaz .messages > row { padding: 0; background: transparent; outline: none; }
+.olaz .bubble { padding: 8px 12px; font-size: 10.1pt; }
+.olaz .bubble.mine { padding-right: 17px; color: @o_mine; }
+.olaz .bubble.theirs { padding-left: 17px; }
+.olaz .bubble.photo { padding: 0; }
+.olaz .bubble label selection { background: alpha(@o_accent,0.35); }
+.olaz .bubble.mine label selection { background: rgba(255,255,255,0.35); }
+.olaz .photo-frame { border-radius: 16px; }
+.olaz .sender { font-size: 8.6pt; font-weight: 500; }
+.olaz .status { font-size: 7.9pt; }
+.olaz .quote { border-left: 3px solid @o_accent; border-radius: 3px; padding: 1px 8px; }
+.olaz .mine .quote { border-left-color: alpha(currentColor,0.75); }
+.olaz .quote .who { font-weight: 600; font-size: 8.8pt; }
+.olaz .quote .what { font-size: 8.8pt; opacity: 0.8; }
+.olaz .file-icon { background: @o_accent; color: white; border-radius: 9px; min-width: 38px; min-height: 38px; }
+.olaz .mine .file-icon { background: rgba(255,255,255,0.22); }
+.olaz .reaction { background: @o_list; border: 1px solid @o_line; border-radius: 11px; padding: 1px 7px; font-size: 8.6pt; }
+.olaz .reaction.me { border-color: @o_accent; }
+.olaz .day { background: @o_bar; border-radius: 11px; padding: 3px 11px; font-size: 8.3pt; color: @o_dim; }
+.olaz .notice { font-size: 8.8pt; background: @o_bar; border-radius: 11px; padding: 3px 11px; color: @o_dim; }
+
+.olaz .chat-header .title { font-size: 10.5pt; font-weight: 600; }
+.olaz .chat-header .subtitle { font-size: 8.6pt; }
+.olaz .typing { color: @o_accent; }
+.olaz .send { background: @o_accent; color: white; border-radius: 99px; min-width: 36px; min-height: 36px; padding: 0; }
+.olaz .send:disabled { opacity: 0.45; }
+.olaz .toast-line { background: rgba(20,24,30,0.88); color: white; border-radius: 16px; padding: 7px 14px; }
+.olaz .qr { background: white; border-radius: 18px; padding: 16px; }
+.olaz .group-badge { background: @o_accent; color: white; border-radius: 99px; padding: 3px; border: 2px solid @o_list; }
