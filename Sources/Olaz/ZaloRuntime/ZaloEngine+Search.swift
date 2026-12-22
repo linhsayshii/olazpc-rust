@@ -31,13 +31,8 @@ extension ZaloEngine {
         let chats = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return GlobalMessageSearch(query: query, hits: hits.map { hit in
             let message = ChatMessage(record: hit.message)
-            let chat = chats[message.conversationId]
-            return MessageSearchRowModel(
-                message: message,
-                conversationName: message.conversationId == selfConversationId ? "Cloud của tôi" : chat?.displayName ?? message.senderName,
-                conversationAvatar: chat?.avatar,
-                isGroup: chat?.isGroup ?? false,
-                snippet: hit.snippet)
+            return MessageSearchRowModel(message: message, conversation: chats[message.conversationId]?.withoutActivity,
+                                         isSelf: message.conversationId == selfConversationId, snippet: hit.snippet)
         }, hasMore: hits.count == limit)
     }
 
@@ -96,9 +91,9 @@ struct GlobalMessageSearch: Equatable {
 /// One found message, as its line in the conversation list shows it.
 struct MessageSearchRowModel: Equatable {
     var message: ChatMessage
-    var conversationName: String
-    var conversationAvatar: URL?
-    var isGroup: Bool
+    /// Without its activity; nil when the chat is not in the list.
+    var conversation: ZaloEngine.ConversationSummary?
+    var isSelf: Bool
     /// The text around the match; empty when only the preview label can be shown.
     var snippet: [SearchSnippetPart]
 }

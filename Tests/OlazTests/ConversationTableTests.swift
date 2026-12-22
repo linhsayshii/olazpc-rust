@@ -1,4 +1,5 @@
 import AppKit
+import OlazCore
 import SwiftUI
 import Testing
 @testable import Olaz
@@ -54,7 +55,7 @@ import Testing
     private func hit(_ id: String, isMine: Bool = false, snippet: [SearchSnippetPart] = []) -> MessageSearchRowModel {
         .init(message: ChatMessage(id: id, conversationId: "g1", senderId: "u1", senderName: "Lan", senderAvatar: nil, isMine: isMine, kind: .text,
                                    text: "Họp nhóm lúc 9h", date: Date(timeIntervalSince1970: 1_000), status: .sent, quote: nil, reactions: [], isE2EE: false),
-              conversationName: "Nhóm", conversationAvatar: nil, isGroup: true, snippet: snippet)
+              conversation: summary("g1"), isSelf: false, snippet: snippet)
     }
 
     @Test func foundMessagesFollowTheChatsAndOpenByClick() {

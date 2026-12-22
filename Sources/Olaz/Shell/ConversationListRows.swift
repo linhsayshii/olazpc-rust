@@ -128,13 +128,21 @@ struct MessageSearchRow: View {
     let model: MessageSearchRowModel
     let open: () -> Void
 
+    private var name: String {
+        model.isSelf ? "Cloud của tôi" : model.conversation?.displayName ?? model.message.senderName
+    }
+
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: 10) {
-                RemoteAvatar(url: model.conversationAvatar, name: model.conversationName, size: 44)
+                if let conversation = model.conversation {
+                    ConversationListAvatar(conversation: conversation, size: 44, isSelf: model.isSelf)
+                } else {
+                    RemoteAvatar(url: nil, name: name, size: 44)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        Text(model.conversationName).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
+                        Text(name).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
                         Spacer(minLength: 4)
                         Text(ConversationListTime.string(for: model.message.date))
                             .font(.system(size: 11.5))
@@ -159,7 +167,7 @@ struct MessageSearchRow: View {
     /// "Lan: … họp **nhóm** …": who wrote it (in a group, or me), then the text with the matched words set off.
     static func line(_ model: MessageSearchRowModel) -> AttributedString {
         let message = model.message
-        var out = AttributedString(message.isMine ? "Bạn: " : model.isGroup ? "\(message.senderName): " : "")
+        var out = AttributedString(message.isMine ? "Bạn: " : model.conversation?.isGroup == true ? "\(message.senderName): " : "")
         if model.snippet.isEmpty { out += AttributedString(ZaloEngine.messagePreviewLabel(message)) }
         for part in model.snippet {
             var text = AttributedString(part.text)
