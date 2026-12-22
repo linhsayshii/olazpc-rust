@@ -27,6 +27,13 @@ struct ComposerAttachment: Identifiable, Equatable {
 
     static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.caption == b.caption }
 
+    /// The waiting photo in the media viewer; nil for videos and files.
+    func viewerItem(conversationId: String) -> MediaViewerItem? {
+        guard isPhoto else { return nil }
+        return MediaViewerItem(media: .staged(file: url, size: thumbnail?.size), conversationId: conversationId,
+                               messageId: id.uuidString, senderName: url.lastPathComponent, date: Date())
+    }
+
     private static func thumbnail(of url: URL) -> NSImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -66,9 +73,12 @@ struct ComposerAttachment: Identifiable, Equatable {
 }
 
 /// The official input preview area: "N ảnh, M file · Xoá tất cả", then one tile per item with its edit-description
-/// (photos) and delete buttons.
+/// (photos) and delete buttons. A click on a photo opens it in the media viewer.
 struct ComposerAttachmentTray: View {
     @Binding var items: [ComposerAttachment]
+    let conversationId: String
+    @Environment(ZaloEngine.self) private var engine
+    @Environment(ShellModel.self) private var shell: ShellModel?
     @State private var editing: UUID?
 
     private var photoCount: Int { items.filter(\.isMedia).count }
@@ -92,41 +102,66 @@ struct ComposerAttachmentTray: View {
         }
         .padding(10)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // Sent, or the conversation changed.
+        .onDisappear { MediaViewer.shared.closeStaged() }
+    }
+
+    @ViewBuilder private func thumbnail(_ value: ComposerAttachment) -> some View {
+        let picture = ZStack(alignment: .bottomLeading) {
+            if let image = value.thumbnail {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: value.url.path)).resizable().scaledToFit().padding(10)
+            }
+            if !value.caption.isEmpty {
+                Text(value.caption).font(.system(size: 10)).lineLimit(1)
+                    .padding(.horizontal, 4).padding(.vertical, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.black.opacity(0.55)).foregroundStyle(.white)
+            }
+        }
+        .frame(width: 72, height: 72)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        // The filled image reaches past its frame: without this a click on the next tile could land here.
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        if value.isPhoto {
+            picture
+                .onTapGesture { preview(value) }
+                .pointerStyle(.link)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Xem trước ảnh \(value.url.lastPathComponent)")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { preview(value) }
+        } else {
+            picture
+        }
+    }
+
+    private func preview(_ value: ComposerAttachment) {
+        guard let item = value.viewerItem(conversationId: conversationId) else { return }
+        MediaViewer.shared.show(item, staged: items.compactMap { $0.viewerItem(conversationId: conversationId) },
+                                engine: engine, shell: shell)
     }
 
     private func tile(_ item: Binding<ComposerAttachment>) -> some View {
         let value = item.wrappedValue
         return VStack(spacing: 4) {
-            ZStack(alignment: .bottomLeading) {
-                if let image = value.thumbnail {
-                    Image(nsImage: image).resizable().scaledToFill()
-                } else {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: value.url.path)).resizable().scaledToFit().padding(10)
-                }
-                if !value.caption.isEmpty {
-                    Text(value.caption).font(.system(size: 10)).lineLimit(1)
-                        .padding(.horizontal, 4).padding(.vertical, 2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.black.opacity(0.55)).foregroundStyle(.white)
-                }
-            }
-            .frame(width: 72, height: 72)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(alignment: .topTrailing) {
-                HStack(spacing: 2) {
-                    if value.isPhoto {
-                        Button("Chỉnh sửa mô tả ảnh", systemImage: "pencil") { editing = value.id }
-                            .popover(isPresented: Binding(get: { editing == value.id }, set: { if !$0 { editing = nil } }),
-                                     arrowEdge: .top) {
-                                CaptionEditor(caption: item.caption) { editing = nil }
-                            }
+            thumbnail(value)
+                .overlay(alignment: .topTrailing) {
+                    HStack(spacing: 2) {
+                        if value.isPhoto {
+                            Button("Chỉnh sửa mô tả ảnh", systemImage: "pencil") { editing = value.id }
+                                .popover(isPresented: Binding(get: { editing == value.id }, set: { if !$0 { editing = nil } }),
+                                         arrowEdge: .top) {
+                                    CaptionEditor(caption: item.caption) { editing = nil }
+                                }
+                        }
+                        Button(value.isPhoto ? "Xoá ảnh" : "Xoá file", systemImage: "xmark") { remove([value]) }
                     }
-                    Button(value.isPhoto ? "Xoá ảnh" : "Xoá file", systemImage: "xmark") { remove([value]) }
+                    .labelStyle(.iconOnly).buttonStyle(.plain)
+                    .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                    .padding(3).background(.black.opacity(0.5), in: Capsule()).padding(3)
                 }
-                .labelStyle(.iconOnly).buttonStyle(.plain)
-                .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                .padding(3).background(.black.opacity(0.5), in: Capsule()).padding(3)
-            }
             if !value.isPhoto {
                 Text(value.url.lastPathComponent).font(.system(size: 10)).lineLimit(1).frame(width: 72)
             }
@@ -135,6 +170,7 @@ struct ComposerAttachmentTray: View {
     }
 
     private func remove(_ removed: [ComposerAttachment]) {
+        MediaViewer.shared.closeStaged()
         let ids = Set(removed.map(\.id))
         items.removeAll { ids.contains($0.id) }
         ChatDropLoader.cleanup(removed.map(\.file))

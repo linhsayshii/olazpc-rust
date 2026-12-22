@@ -11,6 +11,8 @@ struct MediaViewerItem: Identifiable, Equatable {
         /// A profile or group avatar (no message behind it: no gallery, no resolver). `uid`: a user whose full-size
         /// avatar the server can give (official `getFullAvatar`); nil for groups.
         case avatar(url: URL, uid: String?)
+        /// A photo waiting in the composer's tray, read straight from the user's file. `size` only sizes the window.
+        case staged(file: URL, size: CGSize?)
     }
 
     let id = UUID()
@@ -25,23 +27,28 @@ struct MediaViewerItem: Identifiable, Equatable {
         switch media {
         case .photo(_, let width, let height, _):
             width > 0 && height > 0 ? CGSize(width: width, height: height) : nil
-        case .video(_, let size):
+        case .video(_, let size), .staged(_, let size):
             size
         case .avatar:
             CGSize(width: AvatarURL.viewerSize, height: AvatarURL.viewerSize)
         }
     }
 
-    /// A still image (chat photo or avatar): zoom, top band, no player.
+    /// A still image (chat photo, avatar or waiting photo): zoom, top band, no player.
     var isPhoto: Bool {
         switch media {
-        case .photo, .avatar: true
+        case .photo, .avatar, .staged: true
         case .video: false
         }
     }
 
     var isAvatar: Bool {
         if case .avatar = media { return true }
+        return false
+    }
+
+    var isStaged: Bool {
+        if case .staged = media { return true }
         return false
     }
 
@@ -122,7 +129,7 @@ final class MediaViewerState {
     private(set) var item: MediaViewerItem?
     private(set) var zoom = ZoomController()
     private(set) var playback: VideoPlayback?
-    /// The conversation's photos for the arrow keys; nil while a video is shown.
+    /// The conversation's photos (or the tray's waiting ones) for the arrow keys; nil while a video is shown.
     private(set) var gallery: PhotoGallery?
     private var galleryTask: Task<Void, Never>?
     private var galleryLoading = false
@@ -156,6 +163,11 @@ final class MediaViewerState {
             }
             if !Task.isCancelled { self?.galleryLoading = false }
         }
+    }
+
+    /// Browses the composer's waiting photos, in tray order, from `item` (already presented).
+    func browse(staged: [MediaViewerItem], from item: MediaViewerItem) {
+        gallery = PhotoGallery(staged: staged, current: item)
     }
 
     /// Up / Left (`older`) or Down / Right. Swaps the shown photo; false when there is none that way.
@@ -224,7 +236,8 @@ final class MediaViewer: NSObject, NSWindowDelegate {
     /// A swap that happened in full screen: the frame to take when leaving it.
     private var pendingFrame: NSRect?
 
-    func show(_ item: MediaViewerItem, engine: ZaloEngine, shell: ShellModel?) {
+    /// `staged`: the composer's waiting photos `item` is one of; the arrow keys then step through them, not the conversation.
+    func show(_ item: MediaViewerItem, staged: [MediaViewerItem] = [], engine: ZaloEngine, shell: ShellModel?) {
         // Privacy: a locked hidden chat must never get as far as ordering the window front, not even for a frame.
         guard !MediaViewer.mustClose(conversationId: item.conversationId, engine: engine) else { return }
         let screen = (window?.isVisible == true ? window?.screen : nil) ?? NSApp.keyWindow?.screen ?? NSApp.mainWindow?.screen ?? NSScreen.main
@@ -238,7 +251,7 @@ final class MediaViewer: NSObject, NSWindowDelegate {
         hosting?.rootView = AnyView(MediaViewerRoot(state: state, engine: engine, shell: shell))
         state.present(item)
         self.engine = engine
-        state.beginGallery(for: item, source: engine)
+        if staged.isEmpty { state.beginGallery(for: item, source: engine) } else { state.browse(staged: staged, from: item) }
         window.title = item.windowTitle
 
         if window.styleMask.contains(.fullScreen) {
@@ -256,6 +269,11 @@ final class MediaViewer: NSObject, NSWindowDelegate {
 
     func close() {
         window?.close()
+    }
+
+    /// The waiting photos were sent or removed: their staged files may be gone.
+    func closeStaged() {
+        if state.item?.isStaged == true { close() }
     }
 
     /// The viewer may only stay open while its conversation is readable: not locked (hidden chat without its PIN), hidden
@@ -470,6 +488,44 @@ private struct MediaViewerContent: View {
             AvatarViewerImage(thumbnail: url, uid: uid, zoom: state.zoom, name: item.senderName)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.top, MediaViewerLayout.photoTopBar)
+        case .staged(let file, _):
+            StagedPhotoImage(file: file, zoom: state.zoom)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.top, MediaViewerLayout.photoTopBar)
+        }
+    }
+}
+
+/// A waiting photo from the user's own file. Not `RemoteImage`: `MediaLoader` only reads files under Olaz's own folders.
+private struct StagedPhotoImage: View {
+    let file: URL
+    let zoom: ZoomController
+    @State private var image: NSImage?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            if let image {
+                ZoomableImageView(image: image, zoom: zoom)
+            } else if failed {
+                MediaFailureView(failure: .unavailable) { attempt += 1 }
+                    .frame(width: 340, height: 220)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else {
+                ProgressView().controlSize(.large)
+            }
+        }
+        .task(id: attempt) {
+            failed = false
+            let file = file
+            let loaded = await Task.detached(priority: .userInitiated) {
+                (try? Data(contentsOf: file, options: .mappedIfSafe))
+                    .flatMap { MediaLoader.decode($0, maxPixelSize: 6144) }.map(SendableImage.init(image:))
+            }.value
+            guard !Task.isCancelled else { return }
+            image = loaded?.image
+            failed = loaded == nil
         }
     }
 }
@@ -605,6 +661,7 @@ private extension MediaViewerContent {
     /// "Hôm nay · 14:32", plus the group's name when it differs from the sender (in a 1-1 chat it is the same person).
     private var subtitle: String {
         if item.isAvatar { return "Ảnh đại diện" }
+        if item.isStaged { return "Đang chờ gửi" }
         var parts = ["\(ChatFormat.daySeparator(item.date)) · \(ChatFormat.time(item.date))"]
         // Through `ConversationDetail.summary` so the self conversation reads "Cloud của tôi", not the official "My Documents".
         if let name = ConversationDetail.summary(for: item.conversationId, engine: engine)?.displayName, name != item.senderName {
