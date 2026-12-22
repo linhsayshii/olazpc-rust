@@ -6,7 +6,10 @@ use std::net::TcpListener;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use olaz_net::{Method, NetError, NetworkErrorKind, RequestSpec, ReqwestTransport, Transport};
+use olaz_net::{
+    ApiRequest, LoginAccount, Method, NetError, NetworkErrorKind, RequestSpec, ReqwestTransport,
+    SessionClient, Transport, ZaloDomains,
+};
 
 fn serve_once(response: &'static str) -> (String, mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -101,7 +104,16 @@ async fn slow_server_maps_to_timeout_and_closed_port_to_network_error() {
         .send(spec(format!("http://{addr}/closed"), Method::Get, None))
         .await
         .unwrap_err();
-    assert!(matches!(err, NetError::Network { .. }), "{err:?}");
+    assert!(
+        matches!(
+            err,
+            NetError::Network {
+                kind: NetworkErrorKind::Connect,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
     // The error text must not leak the URL (it can carry signed params).
     assert!(!err.to_string().contains("/closed"), "{err}");
 }
@@ -172,4 +184,55 @@ async fn silence_mid_body_times_out() {
         "{err:?}"
     );
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// Reads one request, then drops the connection without an answer.
+fn serve_and_hang_up() -> (String, mpsc::Receiver<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 8192];
+            if stream.read(&mut buf).unwrap_or(0) > 0 {
+                let _ = tx.send(());
+            }
+        }
+    });
+    (format!("http://{addr}"), rx)
+}
+
+/// The slow-network case over real sockets: the first host is down (never connected, so the next
+/// one is tried), the second takes the message and the answer is lost. The third must not get it.
+#[tokio::test]
+async fn a_message_whose_answer_was_lost_is_not_posted_to_another_host() {
+    let closed = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    let (took_it, first_rx) = serve_and_hang_up();
+    let (other, second_rx) = serve_and_hang_up();
+    let client = SessionClient::new(
+        ReqwestTransport::new().unwrap(),
+        "imei".to_owned(),
+        "Mac".to_owned(),
+    );
+    let mut domains = ZaloDomains {
+        isolated: true,
+        ..ZaloDomains::default()
+    };
+    domains
+        .service_candidates
+        .insert("chat".to_owned(), vec![closed, took_it, other]);
+    client.update_credentials(
+        LoginAccount::default(),
+        b"0123456789abcdef".to_vec(),
+        "a.b".to_owned(),
+        Some(domains),
+    );
+    let req = ApiRequest::new("chat", "/api/message/sms").payload(serde_json::json!({"a": 1}));
+    let err = client.post(&req).await.unwrap_err();
+    assert!(!err.is_safe_to_resend(), "{err:?}");
+    assert_eq!(first_rx.try_iter().count(), 1);
+    assert_eq!(second_rx.try_iter().count(), 0);
 }

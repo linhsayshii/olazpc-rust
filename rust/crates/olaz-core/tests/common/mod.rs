@@ -123,7 +123,7 @@ pub fn render_core_fail_en(kind: &CoreFailKind) -> String {
         CoreFailKind::Network(NetworkErrorKind::ConnectionLost) => {
             "The operation couldn\u{2019}t be completed. (NSURLErrorDomain error -1005.)".to_owned()
         }
-        CoreFailKind::Network(NetworkErrorKind::Other) => {
+        CoreFailKind::Network(NetworkErrorKind::Connect | NetworkErrorKind::Other) => {
             "The operation couldn\u{2019}t be completed. (NSURLErrorDomain error -1004.)".to_owned()
         }
         CoreFailKind::Session { code, message, url } => ZaloSessionError {

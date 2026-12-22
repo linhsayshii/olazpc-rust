@@ -71,7 +71,7 @@ impl From<olaz_net::NetError> for CoreError {
                 kind: match kind {
                     NetworkErrorKind::Timeout => NetworkKind::Timeout,
                     NetworkErrorKind::ConnectionLost => NetworkKind::ConnectionLost,
-                    NetworkErrorKind::Other => NetworkKind::Other,
+                    NetworkErrorKind::Connect | NetworkErrorKind::Other => NetworkKind::Other,
                 },
                 message,
             },

@@ -42,7 +42,9 @@ pub enum NetworkErrorKind {
     Timeout,
     /// `URLError.networkConnectionLost`.
     ConnectionLost,
-    /// Anything else (DNS, TLS, refused, ...).
+    /// No connection was made (DNS, TLS, refused, connect timeout): the request never left.
+    Connect,
+    /// Anything else.
     Other,
 }
 
@@ -95,12 +97,28 @@ impl NetError {
         }
     }
 
-    /// `URLError.timedOut` / `.networkConnectionLost`, the two the QR long-poll retries.
+    /// False when the server may have processed the request although no usable answer came back
+    /// (timeout or lost connection after sending, HTTP 5xx, unreadable answer). Repeating a write
+    /// then can do it twice, e.g. post a message twice. The official client (`_shouldRetry`) also
+    /// leaves out `ERR_CONNECTION_TIMED_OUT_SENT` and HTTP 5xx.
+    pub fn is_safe_to_resend(&self) -> bool {
+        match self {
+            Self::Http { status, .. } => (400..500).contains(status),
+            Self::Network { kind, .. } => *kind == NetworkErrorKind::Connect,
+            Self::Session(_) | Self::NotAuthenticated | Self::InvalidUrl(_) => true,
+            _ => false,
+        }
+    }
+
+    /// `URLError.timedOut` / `.networkConnectionLost`, the two the QR long-poll retries, plus a
+    /// connection that could not be made (it used to end as a timeout).
     pub fn is_timeout_or_connection_lost(&self) -> bool {
         matches!(
             self,
             Self::Network {
-                kind: NetworkErrorKind::Timeout | NetworkErrorKind::ConnectionLost,
+                kind: NetworkErrorKind::Timeout
+                    | NetworkErrorKind::ConnectionLost
+                    | NetworkErrorKind::Connect,
                 ..
             }
         )
