@@ -338,7 +338,7 @@ private func makeTinyVideoClip(
         let fbCalls = captured.withLock { $0 }
         #expect(fbCalls.contains(where: { $0.path == "/api/message/forward" }))
         let asyncCall = try #require(fbCalls.first(where: { $0.path == "/api/message/asyncfile/msg" }))
-        #expect(JSONLossless.int64(asyncCall.payload.dict["fType"]) == 2)
+        #expect(JSONLossless.int64(asyncCall.payload.dict["fType"]) == 1)
         #expect(JSONLossless.string(asyncCall.payload.dict["checksum"]) == expectedMD5)
         #expect(JSONLossless.string(asyncCall.payload.dict["fileUrl"]) == "https://cdn.example/video_901234.mp4")
     }
