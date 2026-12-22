@@ -1578,7 +1578,8 @@ impl ConversationsState {
                 self_conv_id,
             );
             if let Some(summary) = existing.get_mut(&id) {
-                if !info.0.is_empty() && summary.name != info.0 {
+                // The lookup answers the id for a group I am no longer in: keep the name we have.
+                if !info.0.is_empty() && info.0 != id {
                     summary.name = info.0;
                 }
                 if let Some(av) = info.1 {
@@ -1633,7 +1634,7 @@ impl ConversationsState {
                 from_me: upd.preview_from_me,
             };
             let existing = by_id.get(&upd.conv_id);
-            let best_name = if !info.0.is_empty() {
+            let best_name = if !info.0.is_empty() && info.0 != upd.conv_id {
                 info.0
             } else if !upd.is_mine && !is_grp {
                 upd.sender_name.clone()

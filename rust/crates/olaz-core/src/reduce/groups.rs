@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use olaz_api::clean_group_member_ids;
 use olaz_wire::{
     ChatMessage, Kind, MessageMenu, Status, clean_group_id, encode_chat_message, group_conv_id,
-    group_event_notice, is_group_event_member_act, is_group_id, lossless, normalize_contact_uid,
-    strip_user_prefix,
+    group_event_notice, is_group_event_member_act, is_group_id, is_own_group_exit,
+    is_own_group_join, lossless, normalize_contact_uid, strip_user_prefix,
 };
 use serde_json::{Map, Value};
 
@@ -305,6 +305,32 @@ pub(crate) fn handle_group_event_notice(
     let (my_uid_raw, my_avatar) = my_profile_info(state);
     let my_uid = my_uid_raw.to_owned();
     let my_avatar_owned = my_avatar.map(str::to_owned);
+
+    // Leaving from Olaz removed the chat already: the event for it must not bring the row back.
+    // Out of the group any other way, the chat and its history stay (the user's choice; Zalo PC
+    // deletes them).
+    if is_own_group_exit(act, data, &my_uid)
+        && !state
+            .conversations
+            .conversations
+            .iter()
+            .any(|c| c.id == conv_id)
+    {
+        return false;
+    }
+    if is_own_group_join(act, data, &my_uid)
+        && !state.contacts.groups.iter().any(|g| g.id == conv_id)
+    {
+        // A group new to this Mac has no name yet: without this the row shows its id.
+        out.effects.push(Effect::FetchGroupDetailApi {
+            gid: conv_id.clone(),
+            purpose: GroupDetailPurpose::Refresh {
+                op_id: None,
+                now_ms,
+            },
+        });
+    }
+
     let Some(text) = group_event_notice(act, data, &my_uid, |uid| {
         state
             .conversations
@@ -1424,6 +1450,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::conversations::ConversationSummary;
     use crate::messages::FriendEntry;
     use crate::reduce::reduce;
     use crate::state::Profile;
@@ -1790,6 +1817,125 @@ mod tests {
             ws(&mut state, 1_700_000_456),
             vec!["gevt-500880-join-1700000456000-3001001"]
         );
+    }
+
+    fn notice(state: &mut CoreState, act: &str, data: serde_json::Value, ts: i64) -> ReduceOutput {
+        let mut out = ReduceOutput::default();
+        let data = data.as_object().unwrap();
+        handle_group_event_notice(state, act, data, ts, ts, &mut out);
+        out
+    }
+
+    fn row<'a>(state: &'a CoreState, id: &str) -> Option<&'a ConversationSummary> {
+        state
+            .conversations
+            .conversations
+            .iter()
+            .find(|c| c.id == id)
+    }
+
+    fn my_exit(gid: &str) -> serde_json::Value {
+        json!({ "groupId": gid, "sourceId": "2001001",
+            "updateMembers": [{ "id": "2001001", "dName": "Me" }] })
+    }
+
+    fn state_in_group(gid: &str) -> CoreState {
+        let mut state = state_with_profile("2001001");
+        state.conversations.conversations.push(ConversationSummary {
+            id: gid.to_owned(),
+            is_group: true,
+            name: "test".to_owned(),
+            avatar: None,
+            pinned: false,
+            members: 3,
+            unread: 0,
+            preview: None,
+        });
+        state
+    }
+
+    #[test]
+    fn exit_event_after_leaving_from_olaz_does_not_bring_the_chat_back() {
+        let mut state = state_in_group("g500890");
+        reduce(
+            &mut state,
+            Input::GroupLeftApi {
+                op_id: Some(5),
+                gid: "g500890".to_owned(),
+                disperse: false,
+                result: Ok(()),
+            },
+        );
+        let out = notice(&mut state, "leave", my_exit("500890"), 1_700_000_000_000);
+        assert!(row(&state, "g500890").is_none());
+        assert!(!state.messages.windows.contains_key("g500890"));
+        assert!(out.effects.is_empty());
+    }
+
+    #[test]
+    fn exit_from_elsewhere_keeps_the_chat_and_its_name() {
+        for act in ["leave", "remove_member", "block_member"] {
+            let mut state = state_in_group("g500890");
+            let out = notice(&mut state, act, my_exit("500890"), 1_700_000_000_000);
+            assert_eq!(row(&state, "g500890").unwrap().name, "test");
+            assert_eq!(saved_message_ids(&out).len(), 1);
+            assert!(
+                !out.effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::Store(StoreOp::DeleteConversation { .. })))
+            );
+
+            // The next contacts sync no longer lists the group.
+            let CoreState {
+                conversations,
+                contacts,
+                groups,
+                ..
+            } = &mut state;
+            conversations.ensure_known_contacts(contacts, groups, None);
+            assert_eq!(row(&state, "g500890").unwrap().name, "test");
+        }
+    }
+
+    #[test]
+    fn own_join_of_an_unknown_group_fetches_its_name() {
+        let mut state = state_with_profile("2001001");
+        // Creating a group on the phone: no info line, the row comes from the fetched details.
+        let data = json!({ "groupId": "500891", "sourceId": "2001001", "creatorId": "2001001",
+            "updateMembers": [{ "id": "2001001", "dName": "Me" }] });
+        let out = notice(&mut state, "join", data.clone(), 1_700_000_000_000);
+        let Some(Effect::FetchGroupDetailApi { gid, purpose }) = out.effects.first().cloned()
+        else {
+            panic!("no fetch");
+        };
+        reduce(
+            &mut state,
+            Input::GroupDetailFetched {
+                gid,
+                purpose,
+                group_info: json!({ "groupId": "500891", "name": "test", "totalMember": 3 })
+                    .as_object()
+                    .cloned(),
+            },
+        );
+        assert_eq!(row(&state, "g500891").unwrap().name, "test");
+        // Known now: no second fetch.
+        let out = notice(&mut state, "join", data, 1_700_000_001_000);
+        assert!(out.effects.is_empty());
+    }
+
+    #[test]
+    fn new_link_event_moves_the_group_up() {
+        let mut state = state_with_profile("2001001");
+        let data = json!({ "groupId": "500892", "sourceId": "2001001",
+            "info": { "group_link": "https://zalo.me/g/abc" } });
+        notice(&mut state, "new_link", data, 1_700_000_000_000);
+        let preview = row(&state, "g500892").unwrap().preview.clone().unwrap();
+        assert_eq!(
+            preview.text,
+            "Link mời tham gia nhóm: https://zalo.me/g/abc"
+        );
+        assert_eq!(preview.date_ms, Some(1_700_000_000_000));
     }
 
     fn mention_result(out: &ReduceOutput, op: u64) -> Vec<MentionCandidate> {
