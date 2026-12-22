@@ -108,5 +108,6 @@ way `scripts/gate-core.sh` and CI do: `swift test --no-parallel --skip "$TIMING_
   Notification avatars are composed on the main actor. Pasting a large image encodes PNG on the main actor.
 - **Opening a chat** writes its whole window back to the core. Skipping the write could drop optimistic rows that are
   still being sent.
-- **Transport.** The long-poll ticks every 4 s with no back-off while offline. It also covers a half-open socket after
-  sleep, so it should change only together with a read deadline on the WebSocket.
+- **Transport.** The long-poll ticks every 4 s with no back-off while offline. It used to be the only cover for a half-open
+  socket after sleep. The WebSocket now ends a session after two unanswered pings and is replaced on wake and when the
+  network returns (PR #84), so the long-poll can be relaxed once that is confirmed on a live session.

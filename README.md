@@ -2,10 +2,10 @@
 
 **An unofficial, reverse-engineered native macOS client for [Zalo](https://zalo.me).**
 
-Olaz is a SwiftUI app on top of a protocol engine whose core subsystems live in Rust. There is no `WKWebView`, no Electron bundle (`app.asar`), no Node.js sidecar and no idle helper process.
+Olaz is a SwiftUI app on top of a protocol engine whose core subsystems live in Rust. There is no `WKWebView`, no Electron and no Node.js sidecar. The only helper process is VNG's signed `ZaloCall`, started once you are signed in so calls connect quickly, and stopped when Olaz quits.
 
 - **UI and app logic**: Swift 6 / SwiftUI (`Sources/Olaz/App`, `Shell`, `Views`, `ZaloRuntime`).
-- **Protocol core**: a Rust workspace (`rust/`, crates `olaz-api`, `olaz-crypto`, `olaz-ffi`, `olaz-json`, `olaz-media`, `olaz-net`, `olaz-signal`, `olaz-store`, `olaz-wire`, `olaz-ws`) exported to Swift through UniFFI (`Sources/OlazCore`, `rust/build/OlazCoreFFI.xcframework`). It unconditionally owns signing and `ParamCipher`, the `zpw_ws` WebSocket, HTTP with service-map failover, the SQLite store, wire batch parsing, and media download and cache, plus `olaz-signal` for 1-1 E2EE. The Swift protocol layer retains only features not yet ported (E2EE JS runtime/shadow comparison, phone sync WASM, calls, runtime installer; see `rust/MAP.md`).
+- **Protocol core**: a Rust workspace (`rust/`, crates `olaz-api`, `olaz-client`, `olaz-core`, `olaz-crypto`, `olaz-ffi`, `olaz-json`, `olaz-media`, `olaz-net`, `olaz-signal`, `olaz-store`, `olaz-wire`, `olaz-ws`) exported to Swift through UniFFI (`Sources/OlazCore`, `rust/build/OlazCoreFFI.xcframework`). It owns the app's state and decisions (`olaz-core`), signing and `ParamCipher`, the `zpw_ws` WebSocket, HTTP with service-map failover, the SQLite store, wire batch parsing, and media download and cache, plus `olaz-signal` for 1-1 E2EE. The Swift protocol layer retains only features not yet ported (E2EE JS runtime/shadow comparison, phone sync WASM, calls, runtime installer; see `rust/MAP.md`).
 - **JavaScriptCore**: still used in-process for two Zalo JS modules in `Sources/Olaz/JSModules/`: the Signal E2EE library (`zalo-e2ee.js`, being replaced by the Rust `olaz-signal`) and the phone-to-Mac history sync (`zalo-zproto-sync.js`, which runs Zalo's `libzproto` WASM).
 
 > [!IMPORTANT]
@@ -20,6 +20,18 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
 - Yêu cầu macOS 26 (Tahoe) trở lên. Bản phát hành là universal (Apple Silicon và Intel).
 - Cài đặt: tải file DMG mới nhất ở [Releases](https://github.com/linhsayshii/olazpc-rust/releases/latest), kéo Olaz vào Applications. Bản phát hành được ký bằng chứng chỉ cố định của Olaz (giữ quyền Keychain, micro, camera qua các lần cập nhật) nhưng chưa notarize, nên lần mở đầu sẽ bị Gatekeeper chặn. Chạy `xattr -dr com.apple.quarantine /Applications/Olaz.app`, hoặc mở app một lần rồi vào System Settings → Privacy & Security → Open Anyway. Mỗi file DMG/ZIP tải mới cần làm lại bước này.
 - Zalo chỉ cho một phiên PC trên mỗi tài khoản: hãy tắt Zalo PC chính thức khi dùng Olaz.
+- Tính năng chính: chat, nhóm và cộng đồng, mã hóa đầu cuối 1-1, gọi thoại và video, sticker, GIF, bình chọn, nhắc hẹn, thẻ phân loại, trò chuyện ẩn, zCloud, đồng bộ tin nhắn từ điện thoại.
+- Mới từ sau bản 0.1.0-beta.12.1 (có trên `main` cho beta 13, chưa phát hành):
+  - Tìm tin nhắn trên mọi cuộc trò chuyện, gõ không dấu cũng được.
+  - Gửi thư mục không cần tự nén.
+  - Xem trước ảnh đang chờ gửi.
+  - Thẻ xem trước link trước khi gửi.
+  - Xóa bạn.
+  - Khóa màn hình bằng mã 4 số (`⌘L`), hỏi mã mỗi lần mở app. Mã chỉ che ứng dụng, không mã hóa dữ liệu trên máy. "Đăng xuất" không còn phím tắt `⇧⌘L`.
+  - Thẻ ngân hàng kèm mã QR giống Zalo PC.
+  - Tự nối lại sau khi máy ngủ, đổi mạng hoặc mất kết nối ngầm.
+  - Sửa lỗi: gửi trùng tin khi mạng chậm, tin mã hóa đang đọc được bị khóa lại sau khi mở app, cuộn lên không tải tin cũ.
+  - Bỏ menu "Nhà phát triển".
 - Giấy phép GPL-3.0. Mã gốc và phần nghiên cứu giao thức do Quan Nguyen ([zalo-swift-re](https://github.com/qnguyen3/zalo-swift-re)); xem mục Credits.
 
 ## Supported platforms
@@ -52,14 +64,62 @@ Releases list SHA-256 sums for every artifact.
 
 ## Features
 
-- **Real QR login** (`reqqr`, long-poll scan and confirm, `getLoginInfo`, Keychain-sealed session)
-- **Chat**: SQLite-backed offline history and load older, text / quotes / `@mentions`, reactions, typing, read receipts, real-time `zpw_ws` sync
-- **1-1 E2EE** (Signal, Zalo's variant)
-- **Composer**: `⌘V` image/file paste, photo/file chunked upload, folders (sent as a .zip), contact card, reminders
-- **Message actions**: copy, forward, recall, delete with undo, pin board, star
-- **Voice / video calls**: on-demand VNG `ZaloCall`, terminated when idle
-- **Contacts, groups, polls, stickers, labels, hidden chats (PIN), app lock (`⌘L`), shared media, Cloud, native notifications**
-- **Phone to Mac history sync**
+**Chat**
+- Text with formatting, quotes, `@mentions`, reactions, stickers, GIFs, typing and read receipts, important / urgent messages, self-deleting messages
+- Offline history in SQLite, older messages loaded while scrolling up, search inside a chat
+- Search across every conversation from the field above the chat list: accents are optional, a click opens the chat at that message
+- Copy, forward, recall, delete with undo, pin, star, multi-select, swipe to reply
+- 1-1 end-to-end encryption (Signal, Zalo's variant)
+- One message to up to 10 friends ("Gửi tin đồng thời"), quick messages (`/`)
+
+**Sending**
+- Photos, videos and files up to the server's limit (1 GB), by picker, drag and drop or `⌘V`
+- Whole folders, zipped by Olaz while sending
+- Preview of the photos waiting in the message box before they are sent
+- Link card (title, description, thumbnail) shown before a link is sent
+- Contact cards, reminders, polls, saved bank accounts; an account number in a sent message is followed by the bank card with its QR code
+
+**People and groups**
+- Friends, friend requests and suggestions, phone number search, nicknames, remove friend ("Xóa bạn"), block, report
+- Groups and communities: create, members, permissions, join approval, invite links, notes, pinned board
+- Voice and video calls, 1-1 and group, through VNG's own `ZaloCall`
+
+**Organising**
+- Labels, pinned chats, "Khác", unread, strangers, hidden chats (PIN), shared media browser, Cloud của tôi and zCloud
+- Native notifications with inline reply, mute per conversation
+
+**Privacy and data**
+- App lock (`⌘L`): a 4-digit code covers the window and is asked for at every launch. It hides the app; it does not encrypt the local database
+- QR login with the session sealed in the Keychain, Zalo's privacy settings, blocked list
+- History sync from the phone, text backup for the phone to restore, export and import
+
+**Connection**
+- Reconnects by itself when the connection dies silently, when the Mac wakes and when the network returns
+- A message is not sent again when the server may already have it, so a slow network does not post it twice
+
+### New since 0.1.0-beta.12.1
+
+On `main` for 0.1.0-beta.13, not in a published release yet:
+
+- Search messages across every conversation
+- Send a folder without zipping it first
+- Preview a waiting photo before sending
+- Link card before sending
+- Remove a friend
+- App lock (`⌘L`); "Đăng xuất" no longer has the `⇧⌘L` shortcut
+- Bank card drawn like Zalo PC, with the bank's QR code
+- Reconnect after sleep, a network change or a silent disconnect
+- Fixed: a message posted twice on a slow network; readable E2EE messages and link cards replaced by locked ones after a relaunch; older messages not loading while scrolling up
+- Removed: the "Nhà phát triển" menu
+
+The first launch checks every stored message once to repair E2EE rows written by older builds (about 2 seconds on a 500 MB store).
+
+### Known limits
+
+- Group chats have no end-to-end encryption in Olaz.
+- A received folder is saved as its `.zip`, and a forwarded folder goes out as a plain `.zip` file. A folder of 4 GB or more is refused.
+- As in Zalo PC, a link typed in an end-to-end encrypted chat is sent to Zalo's server to read the page for its card.
+- The app lock has no Touch ID and does not lock when idle.
 
 ## Build from source
 
@@ -107,8 +167,8 @@ SwiftUI (Liquid Glass)                  Sources/Olaz/App, Shell, Views
 Protocol layer (Swift)                  Sources/Olaz/ZaloRuntime/Protocol/
         |  UniFFI                       Sources/OlazCore (generated) + rust/build/OlazCoreFFI.xcframework
         v
-Rust core                               rust/crates/olaz-*  (crypto, wire, ws, net, store, api, media, signal)
-JavaScriptCore                          Sources/Olaz/JSBridge + JSModules (E2EE fallback, phone sync WASM)
+Rust core                               rust/crates/olaz-*  (core, crypto, wire, ws, net, store, api, media, signal)
+JavaScriptCore                          Sources/Olaz/JSBridge + JSModules (1-1 E2EE, phone sync WASM)
 ```
 
 Rust port status and units: [rust/MAP.md](rust/MAP.md); decisions: [rust/DECISIONS.md](rust/DECISIONS.md); wire protocol: [REVERSE-ENGINEERING-NOTES.md](REVERSE-ENGINEERING-NOTES.md).
