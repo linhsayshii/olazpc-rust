@@ -9,7 +9,7 @@ import UserNotifications
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func makeLock(code: String? = "1234") throws -> AppLock {
-        let lock = AppLock(useKeychain: false, defaults: defaults)
+        let lock = AppLock(defaults: defaults)
         if let code { try lock.setCode(code, uid: "me") }
         return lock
     }
@@ -44,7 +44,7 @@ import UserNotifications
         #expect(lock.unlock("0000", now: t0) == .lockedOut)
         // Not even the right code while blocked, nor after quitting and reopening.
         #expect(lock.unlock("1234", now: t0 + 179) == .lockedOut)
-        #expect(AppLock(useKeychain: false, defaults: defaults).blockedFor(now: t0 + 100) == 80)
+        #expect(AppLock(defaults: defaults).blockedFor(now: t0 + 100) == 80)
 
         let second = t0 + 181
         #expect(lock.blockedFor(now: second) == nil)
@@ -56,17 +56,20 @@ import UserNotifications
         #expect(lock.lockout == AppLock.Lockout())
     }
 
-    /// The marker says "locked" but the code cannot be read (here: a new process without the Keychain): it stays closed.
-    @Test func anUnreadableCodeKeepsTheLockClosedUntilSignOut() throws {
+    /// A new process, also one of a newer build, asks for the same code.
+    @Test func theCodeSurvivesARelaunchUntilSignOut() throws {
         defer { done() }
         _ = try makeLock()
-        let relaunched = AppLock(useKeychain: false, defaults: defaults)
+        let relaunched = AppLock(defaults: defaults)
         relaunched.lock()
-        #expect(relaunched.unlock("1234") == .unreadable)
+        #expect(relaunched.unlock("4321") == .wrong)
         #expect(relaunched.isLocked)
+        #expect(relaunched.unlock("1234") == .ok)
+        relaunched.lock()
         relaunched.signOutStarted()
         relaunched.sessionEnded()
         #expect(!relaunched.isLocked && !relaunched.hasCode)
+        #expect(!AppLock(defaults: defaults).hasCode)
     }
 
     @Test func theCodeGoesWithSignOutOrAnotherAccountNotWithAnExpiredSession() throws {

@@ -4,10 +4,12 @@ import Observation
 
 /// "Khóa màn hình" (official Settings ▸ Bảo mật and ⌘L): a 4-digit code, kept on this Mac only (`pin-vault` scope
 /// `app-lock`, mode `local`), covers the window until it is typed. It locks on every launch while a code is set, never on
-/// idle. The code is stored as salted PBKDF2 in the Keychain. It hides the app, it does not encrypt the local database.
+/// idle. The code is stored as salted PBKDF2 in the preferences, not the Keychain: there an app signed without a Team ID may
+/// read an item only from the build that wrote it, so every update would stop at launch on a Keychain prompt. It hides the
+/// app, it does not encrypt the local database.
 @MainActor @Observable
 final class AppLock {
-    enum Verdict: Equatable { case ok, wrong, lockedOut, unreadable }
+    enum Verdict: Equatable { case ok, wrong, lockedOut }
 
     /// Official `pin-vault` lockout: the 6th wrong code blocks for 3 minutes, the next block for 6, then 9…
     struct Lockout: Codable, Equatable {
@@ -25,12 +27,12 @@ final class AppLock {
 
     static let maxAttempts = 6
     static let lockoutBase: TimeInterval = 180
-    static let enabledKey = "olaz.appLock.enabled"
+    static let credentialKey = "olaz.appLock.credential"
     static let lockoutKey = "olaz.appLock.lockout"
-    private static let account = "applock"
     private static let iterations = 210_000
 
-    private(set) var hasCode: Bool
+    private var credential: Credential?
+    var hasCode: Bool { credential != nil }
     private(set) var isLocked = false
     /// The shell stays in the window, hidden under the lock screen (`AppLockCover`): building it again takes almost half a second.
     private(set) var keepsShell = false
@@ -40,18 +42,14 @@ final class AppLock {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    /// Stands in for the Keychain where it may not be used (tests).
-    @ObservationIgnored private var memory: Data?
-    @ObservationIgnored private let useKeychain: Bool
     /// The user chose "Đăng xuất": the code goes once the session is really gone.
     @ObservationIgnored private var signOutRequested = false
     /// The chat that was open when the lock closed it.
     @ObservationIgnored var conversationToReopen: String?
 
-    init(useKeychain: Bool, defaults: UserDefaults) {
-        self.useKeychain = useKeychain
+    init(defaults: UserDefaults) {
         self.defaults = defaults
-        hasCode = defaults.bool(forKey: Self.enabledKey)
+        credential = defaults.data(forKey: Self.credentialKey).flatMap { try? JSONDecoder().decode(Credential.self, from: $0) }
         lockout = defaults.data(forKey: Self.lockoutKey).flatMap { try? JSONDecoder().decode(Lockout.self, from: $0) } ?? Lockout()
     }
 
@@ -80,11 +78,9 @@ final class AppLock {
         let salt = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
         let credential = Credential(uid: uid, salt: salt, hash: Self.derive(code, salt: salt, iterations: Self.iterations),
                                     iterations: Self.iterations)
-        let data = try JSONEncoder().encode(credential)
-        if useKeychain { try Keychain.write(account: Self.account, data: data) } else { memory = data }
+        defaults.set(try JSONEncoder().encode(credential), forKey: Self.credentialKey)
+        self.credential = credential
         lockout = Lockout()
-        defaults.set(true, forKey: Self.enabledKey)
-        hasCode = true
     }
 
     /// Removing the code asks for it first.
@@ -111,7 +107,7 @@ final class AppLock {
 
     /// The code belongs to the account that set it.
     func signedIn(uid: String) {
-        guard hasCode, let credential = storedCredential(), credential.uid != uid else { return }
+        guard let credential, credential.uid != uid else { return }
         clear()
     }
 
@@ -119,7 +115,7 @@ final class AppLock {
 
     private func verify(_ code: String, now: Date) -> Verdict {
         if blockedFor(now: now) != nil { return .lockedOut }
-        guard let credential = storedCredential() else { return .unreadable }
+        guard let credential else { return .wrong }
         var next = lockout
         if next.until != nil { next = Lockout(multiplier: next.multiplier + 1) }
         if Self.derive(code, salt: credential.salt, iterations: credential.iterations) == credential.hash {
@@ -132,24 +128,10 @@ final class AppLock {
         return next.until == nil ? .wrong : .lockedOut
     }
 
-    /// nil when the Keychain refuses or holds nothing: the lock then stays closed and only "Đăng xuất" leads out.
-    private func storedCredential() -> Credential? {
-        var data = memory
-        if useKeychain {
-            switch Keychain.read(account: Self.account) {
-            case .found(let found): data = found
-            case .notFound: EngineLog.shared.write("app lock: no code in the Keychain")
-            case .failed(let status): EngineLog.shared.write("app lock: Keychain read failed (\(status))")
-            }
-        }
-        return data.flatMap { try? JSONDecoder().decode(Credential.self, from: $0) }
-    }
-
     private func clear() {
-        if useKeychain { Keychain.delete(account: Self.account) } else { memory = nil }
-        defaults.removeObject(forKey: Self.enabledKey)
+        defaults.removeObject(forKey: Self.credentialKey)
+        credential = nil
         lockout = Lockout()
-        hasCode = false
         isLocked = false
         signOutRequested = false
         conversationToReopen = nil
