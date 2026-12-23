@@ -1,6 +1,6 @@
-//! Messages about an uploaded, already encrypted photo or file: the file keys travel as Signal ciphers.
+//! Messages about an uploaded, already encrypted photo, video or file, and GIFs: the file keys travel as Signal ciphers.
 
-use olaz_api::SendMessageResult;
+use olaz_api::{GifRow, SendMessageResult};
 use serde_json::{Value, json};
 
 use crate::wire::{JsonObject, object};
@@ -38,6 +38,21 @@ pub struct SealedFile {
     pub md5_hex: String,
     /// `fdata` of a zipped folder (`fType` 2).
     pub folder: Option<String>,
+}
+
+/// A video on the server. The keys are the base64 `e2esession` tokens of the video and of its poster.
+#[derive(Clone, Default)]
+pub struct SealedVideo {
+    pub url: String,
+    pub key: String,
+    /// Empty when there is no poster.
+    pub thumb_url: String,
+    pub thumb_key: String,
+    pub duration_ms: i64,
+    pub width: i64,
+    pub height: i64,
+    /// Size of the plain bytes.
+    pub size: i64,
 }
 
 /// `url` with a key (or its cipher) in the `e2esession` parameter.
@@ -135,6 +150,69 @@ impl E2ee {
             })))
         };
         let to = Endpoint::plain("file");
+        self.post(uid, conv_id, client_id, ttl, to, values, fields)
+            .await
+            .map_err(PostError::text)
+    }
+
+    /// Official `forwardMessage(…, MSGTYPE_FORWARD_VIDEO)`, 16012.
+    pub async fn send_video(
+        &self,
+        uid: &str,
+        conv_id: &str,
+        client_id: &str,
+        ttl: i64,
+        v: &SealedVideo,
+    ) -> Result<SendMessageResult, String> {
+        let params = json!({
+            "duration": v.duration_ms, "fileSize": v.size, "video_height": v.height, "video_rotation": 0,
+            "video_width": v.width,
+        });
+        let values = ["", v.key.as_str(), &v.thumb_key, &params.to_string()];
+        let values = values.map(bytes).to_vec();
+        let fields = |c: &[String]| -> Option<JsonObject> {
+            let [title, key, thumb, params] = c else {
+                return None;
+            };
+            let info = json!({
+                "videoUrl": with_session(&v.url, key), "thumbUrl": with_session(&v.thumb_url, thumb),
+                "prmE2EE": params, "title": title, "duration": v.duration_ms, "width": v.width,
+                "height": v.height, "fileSize": v.size,
+            });
+            Some(object(json!({"msgInfo": info.to_string()})))
+        };
+        let to = Endpoint {
+            path: "forward",
+            msg_type: Some(5),
+            version: 0,
+        };
+        self.post(uid, conv_id, client_id, ttl, to, values, fields)
+            .await
+            .map_err(PostError::text)
+    }
+
+    /// 16011. Nothing is uploaded: the link, its size and the still picture are encrypted.
+    pub async fn send_gif(
+        &self,
+        uid: &str,
+        conv_id: &str,
+        client_id: &str,
+        ttl: i64,
+        gif: &GifRow,
+    ) -> Result<SendMessageResult, String> {
+        let params = json!({"width": gif.width, "height": gif.height});
+        let values = [gif.url.as_str(), &params.to_string(), &gif.thumb];
+        let values = values.map(bytes).to_vec();
+        let fields = |c: &[String]| -> Option<JsonObject> {
+            let [href, params, thumb] = c else {
+                return None;
+            };
+            Some(object(json!({
+                "href": href, "prmE2EE": params, "thumb": thumb, "width": gif.width, "height": gif.height,
+                "msg": "", "type": 0, "src": -1, "action": "recommend.gif",
+            })))
+        };
+        let to = Endpoint::plain("gif");
         self.post(uid, conv_id, client_id, ttl, to, values, fields)
             .await
             .map_err(PostError::text)

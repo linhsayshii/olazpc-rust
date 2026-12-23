@@ -455,6 +455,75 @@ async fn stickers_and_contact_cards() {
     );
 }
 
+#[tokio::test]
+async fn gifs_and_videos_leave_as_ciphers() {
+    let w = world(&[ME, BOB]);
+    let gif = olaz_api::GifRow {
+        id: "a".to_owned(),
+        url: "https://g/o.gif".to_owned(),
+        thumb: "https://g/p.gif".to_owned(),
+        width: 480,
+        height: 270,
+    };
+    w.e2ee.send_gif(ME, BOB, "1", 0, &gif).await.unwrap();
+    let video = media::SealedVideo {
+        url: "https://v/1".to_owned(),
+        key: "KEY".to_owned(),
+        thumb_url: "https://v/t.jpg".to_owned(),
+        thumb_key: "THUMB".to_owned(),
+        duration_ms: 1500,
+        width: 40,
+        height: 30,
+        size: 99,
+    };
+    w.e2ee
+        .send_video(ME, BOB, "2", 60_000, &video)
+        .await
+        .unwrap();
+
+    let posts = w.server.posts.lock().unwrap();
+    let entry = |i: usize| posts[i].entries.iter().find(|e| e["toId"] == BOB).unwrap();
+    assert_eq!(
+        (posts[0].endpoint.as_str(), posts[0].msg_type),
+        ("gif", None)
+    );
+    let e = entry(0);
+    assert_eq!(
+        w.server.open(BOB, e["href"].as_str().unwrap()),
+        b"https://g/o.gif"
+    );
+    assert_eq!(
+        w.server.open(BOB, e["thumb"].as_str().unwrap()),
+        b"https://g/p.gif"
+    );
+    assert_eq!(
+        (&e["width"], &e["action"]),
+        (&json!(480), &json!("recommend.gif"))
+    );
+
+    assert_eq!(
+        (posts[1].endpoint.as_str(), posts[1].msg_type),
+        ("forward", Some(5))
+    );
+    let e = entry(1);
+    assert!(e["e2eeExt"].as_str().unwrap().contains("\"version\":0"));
+    assert_eq!(e["ttl"], 60_000);
+    let info: Value = serde_json::from_str(e["msgInfo"].as_str().unwrap()).unwrap();
+    for (field, start, key) in [
+        ("videoUrl", "https://v/1?e2esession=", "KEY"),
+        ("thumbUrl", "https://v/t.jpg?e2esession=", "THUMB"),
+    ] {
+        let cipher = info[field].as_str().unwrap().strip_prefix(start).unwrap();
+        assert_eq!(w.server.open(BOB, cipher), key.as_bytes());
+    }
+    let params = w.server.open(BOB, info["prmE2EE"].as_str().unwrap());
+    let params: Value = serde_json::from_slice(&params).unwrap();
+    assert_eq!(
+        (&params["duration"], &params["video_width"]),
+        (&json!(1500), &json!(40))
+    );
+}
+
 /// The phone reads the message the way this app reads one: the keys land in the links, the names in the clear.
 #[tokio::test]
 async fn photos_and_files_carry_their_keys() {

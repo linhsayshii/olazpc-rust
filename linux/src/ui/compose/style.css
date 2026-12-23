@@ -1,0 +1,41 @@
+.olaz .above { background: @o_bar; border: 1px solid @o_line; border-radius: 16px; padding: 8px 10px; margin: 0 14px 6px 14px; }
+.olaz .above .title { font-size: 9pt; font-weight: 600; }
+.olaz scrolledwindow.above { background: @o_bar; padding: 4px; }
+.olaz .above button { min-height: 28px; padding: 3px 8px; border-radius: 10px; }
+.olaz .members { background: transparent; }
+.olaz .members > row { border-radius: 10px; padding: 2px 8px; }
+.olaz .members > row:selected { background: alpha(@o_accent,0.16); color: @o_text; }
+.olaz .members .at { background: @o_accent; color: white; border-radius: 99px; min-width: 26px; min-height: 26px; font-weight: 700; }
+.olaz .link-card .thumb { background: alpha(@o_text,0.07); border-radius: 10px; }
+.olaz .blocked { padding: 10px 14px; margin-bottom: 12px; }
+.olaz .composer menubutton.round { padding: 0; border: none; background: transparent; box-shadow: none; }
+.olaz .composer menubutton.round > button { background: @o_field; border-radius: 99px; min-width: 36px; min-height: 36px; padding: 0;
+  border: 1px solid @o_line; box-shadow: 0 1px 2px rgba(8,27,58,0.06); }
+.olaz .composer button.like { font-size: 13pt; }
+.olaz .field menubutton > button { background: transparent; box-shadow: none; border: none; }
+.olaz .field button.gif { font-size: 7.9pt; font-weight: 700; padding: 0 5px; background: transparent; }
+.olaz .field button.gif:hover { background: alpha(@o_text,0.08); }
+.olaz .urgent { color: #E5342B; }
+.olaz .important { color: #F27806; }
+.olaz .format-bar button { min-width: 30px; min-height: 30px; padding: 0 6px; border-radius: 8px; }
+.olaz .format-bar button.swatch { min-width: 20px; min-height: 20px; padding: 0; margin: 5px; border-radius: 99px; background: @o_text; }
+.olaz .format-bar button.c_db342e { background: #DB342E; }
+.olaz .format-bar button.c_f27806 { background: #F27806; }
+.olaz .format-bar button.c_f7b503 { background: #F7B503; }
+.olaz .format-bar button.c_15a85f { background: #15A85F; }
+.olaz .gif-picker { padding: 8px; }
+.olaz .gif-tile { border-radius: 8px; background: alpha(@o_text,0.07); }
+.olaz .waiting { border-radius: 8px; background: @o_field; }
+.olaz .tray .remove { background: rgba(0,0,0,0.55); color: white; border-radius: 99px; min-width: 20px; min-height: 20px; padding: 0; margin: 3px; -gtk-icon-size: 11px; }
+.olaz .tray menubutton.remove { background: transparent; }
+.olaz .tray menubutton.remove > button { background: rgba(0,0,0,0.55); color: white; border-radius: 99px; min-width: 20px; min-height: 20px; padding: 0; }
+.olaz .caption-form { padding: 8px; }
+.olaz.sheet { padding: 12px 18px 18px 18px; }
+.olaz.sheet .danger { color: #E5342B; }
+.olaz .card-preview { background: alpha(@o_text,0.05); border-radius: 14px; padding: 14px; }
+.olaz .bank-line { padding: 6px 2px; }
+.olaz .upload progressbar trough { min-height: 4px; background: alpha(currentColor,0.25); }
+.olaz .upload progressbar progress { min-height: 4px; background: @o_accent; }
+.olaz .mine .upload progressbar progress { background: white; }
+.olaz .upload button { min-width: 28px; min-height: 28px; padding: 0 6px; border-radius: 99px; background: transparent; color: inherit; box-shadow: none; border: none; }
+.olaz .upload button:hover { background: alpha(currentColor,0.15); }

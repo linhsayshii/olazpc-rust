@@ -10,6 +10,7 @@ use olaz_core::conversations::{ConversationSummary, message_preview_label};
 use olaz_wire::{ChatMessage, Kind, Status};
 
 use super::bubble::{Bubble, Shape};
+use super::compose::emoticon;
 use super::hug::Hug;
 use super::images::Images;
 use super::style;
@@ -175,8 +176,8 @@ pub fn conversation(c: &ConversationSummary, extra: &ConversationExtrasOfRow, pa
     let bottom = row(6);
     let preview = match (&extra.typing, &c.preview) {
         (Some(who), _) => label(who, &["preview", "typing"]),
-        (None, Some(p)) if p.from_me => label(&format!("Bạn: {}", p.text), &["preview", "dim"]),
-        (None, Some(p)) => label(&p.text, &["preview", "dim"]),
+        (None, Some(p)) if p.from_me => label(&format!("Bạn: {}", emoticon::replacing(&p.text)), &["preview", "dim"]),
+        (None, Some(p)) => label(&emoticon::replacing(&p.text), &["preview", "dim"]),
         (None, None) => label("", &["preview"]),
     };
     preview.set_ellipsize(pango::EllipsizeMode::End);
@@ -268,7 +269,7 @@ pub fn markup(m: &ChatMessage, link: &str) -> String {
 fn text_label(m: &ChatMessage, paint: &Paint) -> gtk::Label {
     let view = gtk::Label::builder()
         .use_markup(true)
-        .label(markup(m, style::link(m.is_mine, paint.dark)))
+        .label(markup(&emoticon::dressed(m), style::link(m.is_mine, paint.dark)))
         .wrap(true)
         .wrap_mode(pango::WrapMode::WordChar)
         .natural_wrap_mode(gtk::NaturalWrapMode::None)
@@ -417,6 +418,9 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
         }
         Kind::Sticker { url: Some(url) } | Kind::Gif { url: Some(url) } => {
             return picture(url, (130, 130), (130.0, 130.0), paint);
+        }
+        Kind::File { name, size, .. } if let Some(going) = super::compose::uploads::card(m, name, *size, paint) => {
+            going
         }
         Kind::File { name, size, .. } => {
             let (file, tip) = file_card(name, *size, r.received.as_ref());

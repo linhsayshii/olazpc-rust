@@ -27,7 +27,6 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use olaz_core::composer::ComposerOutcome;
 use olaz_core::conversations::{ConversationPrompt, ConversationSummary, PIN_LIMIT};
 use olaz_core::state::{LoginState, LoginStep};
 use olaz_core::{Command, Phase};
@@ -45,7 +44,7 @@ use info::Info;
 use places::{Place, Places};
 use rows::Paint;
 use search::Find;
-use tray::{Tray, Waiting};
+use tray::Tray;
 
 /// What a conversation row shows; compared to redraw only the rows that changed.
 #[derive(Clone, PartialEq)]
@@ -93,7 +92,7 @@ struct Ui {
     composer: gtk::TextView,
     placeholder: gtk::Label,
     send: gtk::Button,
-    attach: gtk::Button,
+    attach: gtk::MenuButton,
     smile: gtk::Button,
     tray: Rc<Tray>,
     find: Find,
@@ -201,6 +200,7 @@ pub fn open(app: &adw::Application, options: &Options) {
                         }
                         Event::Host(HostEvent::Card(text)) => ui.show_toast(&text),
                         Event::Host(HostEvent::Banner(b)) => ui.notify(&b),
+                        Event::Host(HostEvent::Upload(id, part)) => ui.upload_went(&id, part),
                         Event::Call(news) => ui.on_call(news),
                     }
                     next = events.try_recv().ok();
@@ -336,7 +336,12 @@ impl Ui {
         let send = icon_button("go-up-symbolic", "Gửi");
         send.add_css_class("send");
         send.set_valign(gtk::Align::End);
-        let attach = icon_button("list-add-symbolic", "Gửi ảnh hoặc file");
+        let attach = gtk::MenuButton::builder()
+            .icon_name("list-add-symbolic")
+            .tooltip_text("Thêm")
+            .direction(gtk::ArrowType::Up)
+            .build();
+        attach.update_property(&[gtk::accessible::Property::Label("Thêm")]);
         let tray = Tray::new();
         let smile = icon_button("face-smile-symbolic", "Gửi Sticker");
         let compose_row = composer_row(&attach, &composer, &placeholder, &smile, &send);
@@ -539,6 +544,9 @@ impl Ui {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         keys.connect_key_pressed(on!(or glib::Propagation::Proceed, |ui, keys, key, _, modifiers| {
+            if !matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) && ui.compose_key(key, modifiers) {
+                return glib::Propagation::Stop;
+            }
             if key == gdk::Key::Escape && ui.reply.borrow().is_some() {
                 ui.set_reply(None);
                 return glib::Propagation::Stop;
@@ -556,31 +564,19 @@ impl Ui {
                 buffer.delete_selection(true, true);
                 buffer.insert_at_cursor("\n");
                 ui.composer.scroll_mark_onscreen(&buffer.get_insert());
-            } else {
+            } else if !ui.compose_key(key, modifiers) {
                 ui.send_draft();
             }
             glib::Propagation::Stop
         }));
         self.composer.add_controller(keys);
-        self.composer.buffer().connect_changed(on!(|ui, buffer| {
-            let has_text = buffer.char_count() > 0;
-            ui.placeholder.set_visible(!has_text);
-            ui.refresh_send();
-            if has_text
-                && let Some(engine) = &ui.engine
-                && let Some(id) = ui.selected.borrow().clone()
-            {
-                engine.core.send(Command::NotifyTyping { conv_id: id, now_ms: crate::now_ms() });
-            }
-        }));
-        self.send.set_sensitive(false);
-        self.send.connect_clicked(on!(|ui, _| ui.send_draft()));
+        self.composer.buffer().connect_changed(on!(|ui, _| ui.draft_changed()));
+        self.send.connect_clicked(on!(|ui, _| ui.press_send()));
         self.newest.connect_clicked(on!(|ui, _| {
             ui.set_at_end(true);
             ui.scroll_to_end();
         }));
         self.tray.on_change(on!(|ui| ui.refresh_send()));
-        self.attach.connect_clicked(on!(|ui, _| ui.pick_files()));
         self.smile.connect_clicked(on!(|ui, button| ui.pick_sticker(button)));
         self.composer.connect_paste_clipboard(on!(|ui, view| {
             let clipboard = view.clipboard();
@@ -599,7 +595,7 @@ impl Ui {
         drop.set_propagation_phase(gtk::PropagationPhase::Capture);
         drop.connect_drop(on!(or false, |ui, _, value, _, _| {
             let files = value.get::<gdk::FileList>().map(|list| list.files()).unwrap_or_default();
-            ui.attach_files(files)
+            ui.attach_files(&files)
         }));
         self.canvas.add_controller(drop);
         self.login.button.connect_clicked(on!(|ui, _| {
@@ -726,6 +722,7 @@ impl Ui {
         } else {
             // Another account may sign in next: do not come back to a chat of this one.
             self.leave_chat();
+            self.forget_drafts();
             self.model.borrow_mut().newcomer = None;
             let notice = self.model.borrow().session.sign_out_notice.clone();
             self.login.show(&phase, notice.as_deref());
@@ -805,13 +802,12 @@ impl Ui {
         if self.selected.borrow().as_deref() == Some(id) {
             return;
         }
+        self.keep_draft();
         self.selected.replace(Some(id.to_owned()));
         self.set_at_end(true);
         self.messages.remove_all();
         self.shown_messages.borrow_mut().clear();
-        self.composer.buffer().set_text("");
-        self.tray.take();
-        self.set_reply(None);
+        self.restore_draft(id);
         self.close_find();
         if let Some(engine) = &self.engine {
             engine.core.send(Command::OpenConversation {
@@ -861,7 +857,7 @@ impl Ui {
         let typing = model.typing_text(&conversation);
         drop(model);
         self.chat.set_visible_child_name("chat");
-        self.placeholder.set_label(&format!("Tin nhắn tới {}", conversation.name));
+        self.dress_composer(&conversation);
         self.refresh_header(&conversation, typing.as_deref());
 
         let newest_is_new_and_mine = rows.last().is_some_and(|r| r.message.is_mine)
@@ -954,139 +950,6 @@ impl Ui {
         }
     }
 
-    fn draft(&self) -> String {
-        let buffer = self.composer.buffer();
-        buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).trim().to_owned()
-    }
-
-    fn refresh_send(&self) {
-        self.send.set_sensitive(self.composer.buffer().char_count() > 0 || !self.tray.is_empty());
-    }
-
-    fn send_draft(self: &Rc<Self>) {
-        let text = self.draft();
-        let Some(id) = self.selected.borrow().clone().filter(|_| !text.is_empty() || !self.tray.is_empty()) else {
-            return;
-        };
-        self.composer.buffer().set_text("");
-        let items = self.tray.take();
-        let reply = self.reply.borrow().clone();
-        self.set_reply(None);
-        // A caption cannot carry an answer: the text then goes on its own, before the photo.
-        let caption = reply.is_none() && tray::text_is_caption(&items, &text);
-        if self.engine.is_none() {
-            return self.send_demo(&id, &text, &items, caption, reply);
-        }
-        let ui = Rc::clone(self);
-        glib::spawn_future_local(async move {
-            let Some(engine) = &ui.engine else { return };
-            if !caption
-                && !text.is_empty()
-                && !engine.send_text(id.clone(), text.clone(), reply.as_ref().map(|m| m.id.clone())).await
-            {
-                ui.give_back(&id, &text, reply);
-            }
-            for item in items {
-                let caption = if caption { text.clone() } else { String::new() };
-                match engine.send_file(id.clone(), &item.path, item.photo, caption).await {
-                    ComposerOutcome::Failed(why) => {
-                        ui.show_toast(&why);
-                    }
-                    // The upload still reads our copy; the next start removes it.
-                    ComposerOutcome::Pending(_) => item.ours.set(false),
-                    ComposerOutcome::Done | ComposerOutcome::Cancelled => {}
-                }
-            }
-        });
-    }
-
-    /// Text that was not sent goes back into the field, unless something else was started there.
-    // shortcut: lost when another chat is open by then; keep drafts per chat as the Mac's `failedDrafts` does.
-    fn give_back(&self, id: &str, text: &str, reply: Option<ChatMessage>) {
-        if self.selected.borrow().as_deref() == Some(id) && self.draft().is_empty() {
-            self.composer.buffer().set_text(text);
-            self.set_reply(reply);
-        }
-    }
-
-    fn send_demo(
-        self: &Rc<Self>,
-        id: &str,
-        text: &str,
-        items: &[Rc<Waiting>],
-        caption: bool,
-        reply: Option<ChatMessage>,
-    ) {
-        let now = crate::now_ms();
-        let mut model = self.model.borrow_mut();
-        let window = model.windows.entry(id.to_owned()).or_default();
-        if !caption && !text.is_empty() {
-            let mut sent = demo::message(id, &format!("sent{now}"), ("1", "Tôi"), now, text);
-            sent.quote = reply.as_ref().map(demo::quote);
-            window.push(sent);
-        }
-        for (i, item) in items.iter().enumerate() {
-            let mut sent =
-                demo::message(id, &format!("sent{now}-{i}"), ("1", "Tôi"), now, if caption { text } else { "" });
-            sent.kind = demo::attachment(&item.path, item.photo);
-            window.push(sent);
-            item.ours.set(false);
-        }
-        drop(model);
-        self.refresh_chat();
-    }
-
-    fn pick_files(self: &Rc<Self>) {
-        let ui = Rc::clone(self);
-        glib::spawn_future_local(async move {
-            let dialog = gtk::FileDialog::builder().title("Gửi ảnh hoặc file").modal(true).build();
-            let chat = ui.selected.borrow().clone();
-            // An error is the user closing the dialog.
-            let Ok(picked) = dialog.open_multiple_future(Some(&ui.window)).await else { return };
-            if *ui.selected.borrow() == chat {
-                ui.attach_files(picked.iter::<gio::File>().flatten().collect());
-            }
-        });
-    }
-
-    /// Whether any of them is a file on this computer.
-    fn attach_files(&self, files: Vec<gio::File>) -> bool {
-        let items: Vec<Waiting> = files.iter().filter_map(gio::File::path).map(|p| Waiting::new(p, false)).collect();
-        let any = !items.is_empty();
-        self.tray.add(items);
-        self.composer.grab_focus();
-        any
-    }
-
-    fn paste(self: &Rc<Self>, clipboard: gdk::Clipboard) {
-        let ui = Rc::clone(self);
-        glib::spawn_future_local(async move {
-            let chat = ui.selected.borrow().clone();
-            let list = clipboard.read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT).await;
-            let files = list.ok().and_then(|v| v.get::<gdk::FileList>().ok()).map(|l| l.files()).unwrap_or_default();
-            if *ui.selected.borrow() != chat || ui.attach_files(files) {
-                return;
-            }
-            let formats = clipboard.formats().union_deserialize_types();
-            if formats.contains_type(glib::Type::STRING) {
-                // Links that are not files.
-                return ui.composer.buffer().paste_clipboard(&clipboard, None, true);
-            }
-            let Ok(Some(picture)) = clipboard.read_texture_future().await else { return };
-            let save = move || {
-                let dir = crate::host::make_outgoing_dir(&crate::data_dir()).ok()?;
-                let copy = Waiting::new(dir.join(format!("Ảnh chụp {}.png", crate::now_ms())), true);
-                picture.save_to_png(&copy.path).is_ok().then_some(copy)
-            };
-            // A copy that arrives after the chat was left is dropped, and its file with it.
-            match gio::spawn_blocking(save).await.ok().flatten() {
-                None => ui.show_toast("Không dán được ảnh này."),
-                Some(copy) if *ui.selected.borrow() == chat => ui.tray.add([copy]),
-                Some(_) => {}
-            }
-        });
-    }
-
     fn show_toast(&self, text: &str) {
         self.toast_text.set_label(text);
         self.toast.set_reveal_child(true);
@@ -1134,7 +997,7 @@ impl Ui {
 }
 
 fn composer_row(
-    attach: &gtk::Button,
+    attach: &gtk::MenuButton,
     composer: &gtk::TextView,
     placeholder: &gtk::Label,
     smile: &gtk::Button,

@@ -10,6 +10,7 @@ mod picture;
 mod prefs;
 mod ui;
 mod upload;
+mod video;
 mod watchdog;
 
 use std::path::PathBuf;
