@@ -109,10 +109,7 @@ impl CallAudio {
             let frame = self.next_frame(deadline);
             deadline = match frame {
                 Some(_) => Instant::now() + MICROPHONE_GAP,
-                // Counted from the last deadline, so that silence keeps the pace too. A thread
-                // that woke late catches up, but not on a whole pause of the machine.
-                None if deadline.elapsed() < MAX_LATE => deadline + FRAME,
-                None => Instant::now(),
+                None => after_silence(deadline, Instant::now()),
             };
             let frame = frame
                 .filter(|_| !self.muted.load(Ordering::Relaxed))
@@ -121,6 +118,16 @@ impl CallAudio {
             send(&packet[..len]);
         }
         Ok(())
+    }
+}
+
+/// The next deadline when nothing came by the last one. Counted from that one, so that silence
+/// keeps the pace too. A thread that woke late catches up, but not on a whole pause of the machine.
+fn after_silence(deadline: Instant, now: Instant) -> Instant {
+    if now.saturating_duration_since(deadline) < MAX_LATE {
+        deadline + FRAME
+    } else {
+        now
     }
 }
 
@@ -437,32 +444,27 @@ mod tests {
         }
     }
 
+    /// On a clock of its own: a busy machine must not decide this.
     #[test]
     fn the_sender_keeps_its_pace_without_a_microphone() {
-        let audio = CallAudio::new().unwrap();
-        let stop = AtomicBool::new(false);
-        let mut sent = 0;
-        let started = Instant::now();
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                audio
-                    .run_sender(&stop, |_| {
-                        sent += 1;
-                        // The machine is busy with something else for a moment.
-                        if sent == 5 {
-                            std::thread::sleep(Duration::from_millis(250));
-                        }
-                    })
-                    .unwrap();
-            });
-            std::thread::sleep(Duration::from_millis(600));
-            stop.store(true, Ordering::Relaxed);
-        });
-        let due = started.elapsed().as_millis() / FRAME.as_millis();
-        assert!(
-            (due - 5..=due + 1).contains(&sent),
-            "{sent} packets, not {due}"
-        );
+        let packets_in_a_second = |busy: Duration| {
+            let started = Instant::now();
+            let (mut now, mut deadline, mut sent) = (started, started + FRAME, 0);
+            while now < started + busy + Duration::from_secs(1) {
+                now = now.max(deadline);
+                deadline = after_silence(deadline, now);
+                sent += 1;
+                // The machine does something else for a moment.
+                if sent == 5 {
+                    now += busy;
+                }
+            }
+            sent
+        };
+        assert_eq!(packets_in_a_second(Duration::ZERO), 50);
+        assert_eq!(packets_in_a_second(Duration::from_millis(400)), 70);
+        let after_a_pause = packets_in_a_second(Duration::from_secs(60));
+        assert!((49..=52).contains(&after_a_pause), "{after_a_pause}");
     }
 
     #[test]
