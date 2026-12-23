@@ -89,6 +89,8 @@ Run it before and after a change to the rows of the chat or of the list of chats
   Otherwise GTK works out the styles of all 200 rows again whenever one moves.
 - The text of a message is a `Paragraph` (`ui/paragraph.rs`): laid out once for its size, not three or four times.
 - A path is drawn on the processor; the bubble is a clipped colour.
+- `ui/wheel.rs` spreads the step of a mouse wheel over the next frames; GTK itself jumps. A virtual machine sends the
+  trackpad of its host as a wheel too. A new window needs its own `wheel::smooth`; popovers still jump.
 
 Typing Vietnamese with fcitx5 and ibus is easy to break: after a change to the composer, type a word and press Enter at
 once with both.

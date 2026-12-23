@@ -26,6 +26,7 @@ mod search;
 mod stickers;
 mod style;
 mod tray;
+mod wheel;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -455,6 +456,7 @@ impl Ui {
         });
         ui.connect(&conversation_view);
         ui.restyle();
+        wheel::smooth(&ui.window);
         ui
     }
 

@@ -189,6 +189,7 @@ impl Ui {
             .content(&toasts)
             .build();
         window.set_application(self.window.application().as_ref());
+        crate::ui::wheel::smooth(&window);
         let ui = Rc::downgrade(self);
         window.connect_close_request(move |_| {
             if let Some(ui) = ui.upgrade() {
