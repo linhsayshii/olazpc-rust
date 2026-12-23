@@ -153,7 +153,7 @@ fn field_names(value: &Value, out: &mut Vec<String>) {
     match value {
         Value::Object(map) => {
             for (name, v) in map {
-                if out.len() >= 60 {
+                if out.len() >= 200 {
                     return;
                 }
                 if name.len() <= 24
