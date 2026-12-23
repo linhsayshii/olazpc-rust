@@ -305,6 +305,7 @@ async fn a_voice_call_becomes_a_video_call() {
     b.until(CallPhase::PeerCamera(true)).await;
     // B agrees.
     eventually(|| server.sent(1).contains(&12056)).await;
+    assert_eq!(server.params(1, 12056)["status"], 1);
     assert!(lock(&b.app.camera).is_none(), "but its camera stays off");
 }
 

@@ -542,11 +542,11 @@ private final class CallHarness {
     @Test func stubsAreReplacedByRealState() {
         let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
-        #expect(!engine.canUseZaloCall)               // nothing reported yet
+        #expect(!engine.canCall)               // nothing reported yet
         status(engine)
-        #expect(engine.canUseZaloCall)
+        #expect(engine.canCall)
         engine.call.helperProblem = "x"
-        #expect(!engine.canUseZaloCall)
+        #expect(!engine.canCall)
     }
 
     @Test func headerAvailabilityFollowsOfficialRules() {
@@ -711,7 +711,7 @@ private final class CallHarness {
     }
 
     @Test func confirmWithoutRendererStillClosesPicker() {
-        let engine = ZaloEngine.isolated()
+        let engine = ZaloEngine.isolatedWithZaloCall()
         let picker = GroupCallPicker(id: "t", adding: false, video: true, groupName: "G", maxSelectable: 2,
                                      members: [.init(id: "a", name: "A", avatar: nil)])
         engine.call.picker = picker

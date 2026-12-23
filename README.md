@@ -95,7 +95,7 @@ Releases list SHA-256 sums for every artifact.
 - Group invite links open in the app
 - Friends, friend requests and suggestions, phone number search, nicknames, remove friend ("Xóa bạn"), block, report
 - Groups and communities: create, members, permissions, join approval, invite links, notes, pinned board
-- Voice and video calls, 1-1 and group: 1-1 calls run on Olaz's own Rust engine (Settings ▸ Chung switches back to VNG's `ZaloCall`), group calls through `ZaloCall`
+- Voice and video calls, 1-1 and group: they run on Olaz's own Rust engine (Settings ▸ Chung switches back to VNG's `ZaloCall`)
 
 **Organising**
 - Labels, pinned chats, "Khác", unread, strangers, hidden chats (PIN), shared media browser, Cloud của tôi and zCloud

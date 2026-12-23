@@ -24,7 +24,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::audio::CallAudio;
-use crate::event::{CallEvent, CallGrant, Offer, PeerMedia, describe_self, shape};
+use crate::event::{CallEvent, CallGrant, Offer, PeerMedia, describe_self, find, shape, text};
 use crate::group::room::{GroupMember, Person};
 use crate::h264::VideoFrame;
 use crate::link::{Link, RelayError, lock};
@@ -399,8 +399,15 @@ impl CallEngine {
         // Signals nobody waits for, in order. Goes on after the call until the last one is out.
         self.runtime.spawn(async move {
             while let Some((command, params)) = queued.recv().await {
-                if let Err(error) = signals.signal(command, params).await {
-                    tracing::warn!(command, error, "call signal failed");
+                match signals.signal(command, params).await {
+                    Ok(reply) if command == command::TO_VIDEO => {
+                        let reply = Value::Object(reply);
+                        // An empty text means "this version cannot" on a phone.
+                        let says_why = find(&reply, &["msg"], &text).is_some_and(|t| !t.is_empty());
+                        tracing::info!(says_why, fields = shape(&reply), "answer to video");
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::warn!(command, error, "call signal failed"),
                 }
             }
         });
@@ -972,6 +979,9 @@ impl Call {
             call: Arc::clone(&self),
             camera: OwnCamera::new(&self, Arc::clone(&talk.media) as Arc<dyn VideoOut>),
             talk,
+            voice: !video,
+            asks: 0,
+            agreed: false,
         };
         let end = match opened {
             Ok(Ok(())) => {
@@ -1022,6 +1032,11 @@ struct Talking {
     call: Arc<Call>,
     talk: Talk,
     camera: OwnCamera,
+    /// Began as a voice call.
+    voice: bool,
+    /// How often we asked for video.
+    asks: u32,
+    agreed: bool,
 }
 
 /// A camera on its way. Its `on` says whether it is still wanted.
@@ -1192,8 +1207,9 @@ impl Talking {
         self.camera.opened(ok);
         let on = self.camera.is_on();
         self.talk.flags.own_camera.store(on, Ordering::Relaxed);
-        if on && !self.talk.flags.video.load(Ordering::Relaxed) {
-            self.request_video();
+        if on && self.voice && !self.talk.flags.peer_camera.load(Ordering::Relaxed) {
+            self.asks += 1;
+            self.request_video(self.asks.is_multiple_of(2));
             self.show_video();
         }
         self.tell_camera();
@@ -1206,11 +1222,14 @@ impl Talking {
         }
     }
 
-    /// Turns the call into a video call, or agrees when the peer asked.
-    fn request_video(&self) {
+    /// Asks for a video call, or agrees when the peer asked. Trial: phones ask with 0, we always
+    /// sent 1, so switching the camera on again asks the other way.
+    fn request_video(&self, agree: bool) {
+        let status = u8::from(agree);
+        tracing::info!(status, "to video");
         self.call.queue(
             command::TO_VIDEO,
-            json!({"calleeId": self.call.peer_id, "callId": self.call.id, "status": 1}),
+            json!({"calleeId": self.call.peer_id, "callId": self.call.id, "status": status}),
         );
     }
 
@@ -1229,7 +1248,7 @@ impl Talking {
         self.call.update(CallPhase::PeerCamera(on));
     }
 
-    fn handle(&self, event: &CallEvent) {
+    fn handle(&mut self, event: &CallEvent) {
         // The key can come after the answer.
         if let Some(key) = event.key() {
             self.talk.media.add_key(&key);
@@ -1258,7 +1277,10 @@ impl Talking {
             // From zalux-r. Phones were not seen to ask: they refuse by themselves (ADR-039).
             "requestaudio2video" | "req_audio2video" | "audio2video" | "switch_video"
             | "change_call_type" => {
-                self.request_video();
+                // Once: what we send may come back to us from a peer that does the same.
+                if !std::mem::replace(&mut self.agreed, true) {
+                    self.request_video(true);
+                }
                 self.set_peer_camera(true);
             }
             "accept_audio2video" | "resp_audio2video" => self.set_peer_camera(true),

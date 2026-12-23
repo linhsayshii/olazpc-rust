@@ -69,8 +69,8 @@ private struct GeneralSettings: View {
         Section("Cuộc gọi") {
             Toggle(isOn: $rustCalls) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Gọi 1-1 bằng \(AppBrand.name)")
-                    Text("Tắt để gọi bằng trình gọi của Zalo nếu cuộc gọi gặp lỗi. Gọi nhóm luôn dùng trình gọi của Zalo.").font(.caption).foregroundStyle(.secondary)
+                    Text("Gọi điện bằng \(AppBrand.name)")
+                    Text("Tắt để gọi bằng trình gọi của Zalo nếu cuộc gọi gặp lỗi.").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

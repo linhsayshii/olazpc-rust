@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import OlazCore
 import SwiftUI
 
 /// The window of a call in Rust (`RustCalls`). Closing it hangs up.
@@ -23,7 +24,7 @@ final class CallWindow: NSObject, NSWindowDelegate {
         window.title = call.name
         // A ringing call stays above other apps; a running one is a window like any other.
         window.level = call.stage == .incoming ? .floating : .normal
-        if call.video, !showsVideo {
+        if call.needsRoom, !showsVideo {
             showsVideo = true
             let old = window.frame
             let size = window.frameRect(forContentRect: NSRect(origin: .zero, size: Self.videoSize)).size
@@ -33,6 +34,7 @@ final class CallWindow: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        if let sheet = window?.attachedSheet { window?.endSheet(sheet) }
         window?.delegate = nil
         window?.close()
         window = nil
@@ -40,8 +42,8 @@ final class CallWindow: NSObject, NSWindowDelegate {
 
     private func open(_ call: RustCall) {
         callId = call.id
-        showsVideo = call.video
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: call.video ? Self.videoSize : Self.voiceSize),
+        showsVideo = call.needsRoom
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: call.needsRoom ? Self.videoSize : Self.voiceSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -53,7 +55,7 @@ final class CallWindow: NSObject, NSWindowDelegate {
         // Not quite opaque, or its shadow flickers over the glass sidebar behind it, frame by frame, while a picture moves.
         window.alphaValue = 0.999
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
-        window.contentView = NSHostingView(rootView: CallWindowView(calls: calls))
+        window.contentView = NSHostingView(rootView: CallWindowView(calls: calls).environment(calls.engine))
         window.delegate = self
         window.center()
         self.window = window
@@ -82,16 +84,18 @@ struct CallWindowView: View {
                                startPoint: .top, endPoint: .bottom)
                 if call.showsPeerPicture {
                     LayerView(layer: calls.peerLayer).background(.black)
+                } else if call.showsMembers {
+                    CallTiles(calls: calls, call: call)
                 } else {
                     person(call)
                 }
                 VStack(spacing: 0) {
-                    if call.showsPeerPicture { caption(call) }
+                    if call.showsPeerPicture || call.showsMembers { caption(call) }
                     Spacer()
                     CallControls(calls: calls, call: call)
                         .padding(.bottom, 28)
                 }
-                if call.cameraOn {
+                if call.cameraOn, !call.isGroup {
                     CameraPreview(session: calls.cameraSession)
                         .frame(width: 160, height: 120)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -104,9 +108,11 @@ struct CallWindowView: View {
                 }
             }
             // The window's smallest size, 300 × 400 with the title bar. The hosting view overwrites `contentMinSize`.
-            .frame(minWidth: 300, minHeight: 368)
+            // A group call has one more button.
+            .frame(minWidth: call.isGroup ? 360 : 300, minHeight: 368)
             .ignoresSafeArea()
             .foregroundStyle(.white)
+            .sheet(item: Binding(get: { calls.picker }, set: { _ in })) { GroupCallPickerSheet(picker: $0) }
             .environment(\.locale, Locale(identifier: "vi_VN"))
         }
     }
@@ -137,13 +143,120 @@ struct CallWindowView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(.black.opacity(0.45), in: Capsule())
+        .padding(.horizontal, 12)
         // Below the window's buttons, which a long name would reach in a narrow window.
         .padding(.top, 36)
     }
 }
 
 extension RustCall {
-    var showsPeerPicture: Bool { stage == .talking && peerCameraOn }
+    var showsPeerPicture: Bool { !isGroup && stage == .talking && peerCameraOn }
+    /// A tile for each member instead of one person.
+    var showsMembers: Bool { isGroup && ![.incoming, .ended].contains(stage) && !members.isEmpty }
+    var needsRoom: Bool { video || isGroup }
+}
+
+/// Everybody in a group call, with a camera's picture or the avatar.
+private struct CallTiles: View {
+    let calls: RustCalls
+    let call: RustCall
+
+    var body: some View {
+        TileLayout {
+            // Until the server names them, all have the id 0.
+            ForEach(call.members, id: \.tileId) { tile($0) }
+        }
+        .padding(.horizontal, 12)
+        // Below the caption, above the buttons.
+        .padding(.top, 72)
+        .padding(.bottom, 94)
+    }
+
+    private func tile(_ member: CallMemberRecord) -> some View {
+        ZStack {
+            Color.white.opacity(0.1)
+            if member.own, call.cameraOn {
+                CameraPreview(session: calls.cameraSession)
+            } else if !member.own, member.camera, let layer = calls.layer(of: member.id) {
+                LayerView(layer: layer)
+            } else {
+                GeometryReader { tile in
+                    // Above the name, which takes the lowest 34 points.
+                    let size = max(24, min(64, tile.size.width - 12, tile.size.height - 42))
+                    RemoteAvatar(url: member.avatar.isEmpty ? nil : URL(string: member.avatar), name: member.shownName, size: size)
+                        .position(x: tile.size.width / 2, y: min(tile.size.height / 2, tile.size.height - 34 - size / 2))
+                }
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            HStack(spacing: 5) {
+                if member.muted { Image(systemName: "mic.slash.fill").accessibilityLabel("Đã tắt micro") }
+                if member.ringing {
+                    // In a small tile a sign stands for the words.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 5) {
+                            Text(member.shownName)
+                            Text("Đang đổ chuông…").foregroundStyle(.white.opacity(0.8))
+                        }
+                        HStack(spacing: 5) {
+                            Image(systemName: "phone.connection.fill").accessibilityLabel("Đang đổ chuông…")
+                            Text(member.shownName)
+                        }
+                    }
+                } else {
+                    Text(member.own ? "Bạn" : member.shownName)
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.45), in: Capsule())
+            .padding(8)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            if call.speaking.contains(member.id) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.green, lineWidth: 3)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private extension CallMemberRecord {
+    var tileId: String { id == 0 ? "?\(userId)" : "\(id)" }
+    var shownName: String { name.isEmpty ? "Người dùng Zalo" : name }
+}
+
+/// Tiles of one size that fill the space, the last row in the middle.
+struct TileLayout: Layout {
+    private static let gap: CGFloat = 8
+
+    static func frames(_ count: Int, in bounds: CGRect) -> [CGRect] {
+        guard count > 0 else { return [] }
+        let longer = Int(Double(count).squareRoot().rounded(.up)), shorter = (count + longer - 1) / longer
+        // Pictures are 4:3, so two in a narrow window stand one above the other, not as two strips.
+        let (columns, rows) = bounds.height > bounds.width * 0.75 ? (shorter, longer) : (longer, shorter)
+        let width = max(0, (bounds.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
+        let height = max(0, (bounds.height - gap * CGFloat(rows - 1)) / CGFloat(rows))
+        return (0..<count).map { index in
+            let (row, column) = index.quotientAndRemainder(dividingBy: columns)
+            let missing = row == rows - 1 ? rows * columns - count : 0
+            return CGRect(x: bounds.minX + (CGFloat(column) + CGFloat(missing) / 2) * (width + gap),
+                          y: bounds.minY + CGFloat(row) * (height + gap), width: width, height: height)
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, Self.frames(subviews.count, in: bounds)) {
+            view.place(at: frame.origin, proposal: ProposedViewSize(frame.size))
+        }
+    }
 }
 
 /// What the call is doing, or how long it has run.
@@ -182,16 +295,21 @@ private struct CallControls: View {
                 HStack(spacing: 2) {
                     button(call.isMuted ? "Bật micro" : "Tắt micro", symbol: call.isMuted ? "mic.slash.fill" : "mic.fill",
                            isOff: call.isMuted, action: calls.toggleMute)
-                    CallDeviceMenu(title: "Chọn micro và loa", kinds: [.microphone, .speaker], calls: calls)
+                    CallDeviceMenu(title: "Chọn micro và loa", kinds: [.microphone, .speaker], calls: calls, overPicture: call.showsPeerPicture)
                 }
                 // Phones refuse to turn a voice call with a computer into a video call; Zalo PC locks its button too.
                 HStack(spacing: 2) {
                     button(!call.video ? "Camera chỉ dành cho cuộc gọi video" : call.cameraOn ? "Tắt camera" : "Bật camera",
                            symbol: call.cameraOn ? "video.fill" : "video.slash.fill",
                            isOff: call.video && !call.cameraOn) { calls.setCamera(!call.cameraOn) }
-                        .disabled(!call.video)
-                        .opacity(call.video ? 1 : 0.5)
-                    if call.video { CallDeviceMenu(title: "Chọn camera", kinds: [.camera], calls: calls) }
+                        .disabled(!call.video && !calls.triesVideo)
+                        .opacity(call.video || calls.triesVideo ? 1 : 0.5)
+                    if call.video { CallDeviceMenu(title: "Chọn camera", kinds: [.camera], calls: calls, overPicture: call.showsPeerPicture) }
+                }
+                if call.isGroup {
+                    button("Thêm người vào cuộc gọi", symbol: "person.badge.plus", action: calls.pickMorePeople)
+                        .disabled(!calls.canAddPeople)
+                        .opacity(calls.canAddPeople ? 1 : 0.5)
                 }
                 button("Kết thúc", symbol: "phone.down.fill", color: .red, action: calls.hangUp)
             case .ended:
@@ -224,6 +342,7 @@ private struct CallDeviceMenu: View {
     let title: String
     let kinds: [CallDevice.Kind]
     let calls: RustCalls
+    let overPicture: Bool
 
     var body: some View {
         Menu {
@@ -238,8 +357,10 @@ private struct CallDeviceMenu: View {
             Image(systemName: "chevron.down")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.6), radius: 2)
-                .frame(width: 22, height: 54)
+                .frame(width: 22, height: 22)
+                // A white arrow alone is lost on a bright picture.
+                .background(overPicture ? Color(white: 0.25).opacity(0.85) : .clear, in: Circle())
+                .frame(height: 54)
                 .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -248,7 +369,6 @@ private struct CallDeviceMenu: View {
         .fixedSize()
         .help(title)
         .accessibilityLabel(title)
-        .task { await calls.findDevices() }
         // Something may have been plugged in since.
         .onHover { if $0 { Task { await calls.findDevices() } } }
     }
