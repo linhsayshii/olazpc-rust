@@ -16,8 +16,8 @@ use olaz_core::composer::ComposerOutcome;
 use olaz_core::forward::ComposerSendOutcome;
 use olaz_core::input::E2eeQuoteArg;
 use olaz_core::media::{
-    FileFetchOutcome, FileLoadError, MediaFetchOutcome, MediaKind, OutgoingFileMode, OutgoingFileProbe,
-    UploadFileError, UploadedFileResult, UploadedPhotoResult,
+    FileFetchOutcome, FileLoadError, FileResolution, MediaFetchOutcome, MediaKind, MediaResolution, OutgoingFileMode,
+    OutgoingFileProbe, UploadFileError, UploadedFileResult, UploadedPhotoResult,
 };
 use olaz_core::notify::{CardActionOutcomeData, NotifAuthorization, NotifyBannerPayload};
 use olaz_core::phone_sync::{PhoneSyncRunner, TransferState};
@@ -662,6 +662,50 @@ impl Host for LinuxHost {
 
     async fn show_batch_typing(&self, chat: String, sender: String) {
         let _ = self.events.send(HostEvent::Typing { chat, sender });
+    }
+
+    async fn media_loader_fetch_media(
+        &self,
+        url: String,
+        kind: MediaKind,
+        _: String,
+        force: bool,
+    ) -> MediaFetchOutcome {
+        let Some(media) = self.media.get() else { return MediaFetchOutcome::Transient };
+        // The server's JPEG copy of a JPEG XL photo: nothing here can decode the original.
+        let jpeg = (kind == MediaKind::Photo).then(|| olaz_media::MediaLink::parse(&url)?.jpg_twin).flatten();
+        match crate::download::fetch(media, jpeg.as_deref().unwrap_or(&url), force).await {
+            FileFetchOutcome::Fetched { cached_path: path, .. } => {
+                MediaFetchOutcome::Cached { path, is_video: kind == MediaKind::Video }
+            }
+            FileFetchOutcome::Error(e) if e.is_permanent_gone() => MediaFetchOutcome::PermanentGone,
+            FileFetchOutcome::Error(_) => MediaFetchOutcome::Transient,
+        }
+    }
+
+    // What zCloud keeps are messages: their photos and files come the way a chat gets them.
+    async fn resolve_media(&self, conv_id: String, msg_id: String, kind: String) -> MediaResolution {
+        let Some((core, kind)) = self.core().zip(MediaKind::from_str_tag(&kind)) else {
+            return MediaResolution::Unavailable;
+        };
+        let (now_ms, request_token) = (crate::now_ms(), 0);
+        core.request_resolve_media(Command::ResolveMedia { conv_id, msg_id, kind, force: false, now_ms, request_token })
+            .await
+    }
+
+    async fn resolve_file(&self, conv_id: String, msg_id: String, name: String, url: Option<String>) -> FileResolution {
+        let Some(core) = self.core() else {
+            return FileResolution::Failed(FileLoadError::Other.user_message());
+        };
+        let (force, request_token) = (false, 0);
+        core.request_resolve_file(Command::ResolveFile { conv_id, msg_id, name, url, force, request_token }).await
+    }
+
+    async fn refresh_cloud(&self) {
+        if let Some(core) = self.core() {
+            core.send(Command::RefreshCloud);
+            core.send(Command::StartCloudBackfill);
+        }
     }
 
     async fn mark_read_boundary(&self, conv_id: String, seen_target: Option<olaz_core::SeenTarget>) {

@@ -75,8 +75,8 @@ impl Strangers {
 impl Ui {
     pub(super) fn connect_strangers(self: &Rc<Self>) {
         let strangers = &self.people.strangers;
-        if let Some(pane) = self.tiles.parent().and_downcast::<gtk::Box>() {
-            pane.insert_child_after(&strangers.note, Some(&self.tiles));
+        if let Some(pane) = self.lists.under.parent().and_downcast::<gtk::Box>() {
+            pane.insert_child_after(&strangers.note, Some(&self.lists.under));
         }
         if let Some(over) = self.find.root.parent().and_downcast::<gtk::Box>() {
             over.insert_child_after(&strangers.strip.root, Some(&self.find.root));

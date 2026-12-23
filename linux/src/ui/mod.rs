@@ -28,7 +28,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use olaz_core::composer::ComposerOutcome;
-use olaz_core::conversations::{ConversationPrompt, ConversationSummary, PIN_LIMIT};
+use olaz_core::conversations::ConversationSummary;
 use olaz_core::state::{LoginState, LoginStep};
 use olaz_core::{Command, Phase};
 use olaz_wire::{ChatMessage, strip_user_prefix};
@@ -46,15 +46,6 @@ use places::{Place, Places};
 use rows::Paint;
 use search::Find;
 use tray::{Tray, Waiting};
-
-/// What a conversation row shows; compared to redraw only the rows that changed.
-#[derive(Clone, PartialEq)]
-struct ConversationRow {
-    conversation: ConversationSummary,
-    pinned: bool,
-    muted: bool,
-    typing: Option<String>,
-}
 
 struct Ui {
     window: adw::ApplicationWindow,
@@ -78,9 +69,8 @@ struct Ui {
     account: gtk::Box,
     search: gtk::SearchEntry,
     list_title: gtk::Label,
-    tiles: gtk::FlowBox,
     conversations: gio::ListStore,
-    shown_conversations: RefCell<Vec<ConversationRow>>,
+    shown_conversations: RefCell<Vec<lists::Entry>>,
     selection: gtk::SingleSelection,
 
     chat: gtk::Stack,
@@ -270,15 +260,6 @@ impl Ui {
             gtk::Label::builder().label("Tin nhắn").css_classes(["column-title"]).xalign(0.0).hexpand(true).build();
         let search =
             gtk::SearchEntry::builder().placeholder_text("Tìm kiếm").css_classes(["search"]).hexpand(true).build();
-        let tiles = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .min_children_per_line(4)
-            .max_children_per_line(4)
-            .homogeneous(true)
-            .margin_start(8)
-            .margin_end(8)
-            .margin_bottom(4)
-            .build();
         let conversations = gio::ListStore::new::<glib::BoxedAnyObject>();
         let selection =
             gtk::SingleSelection::builder().model(&conversations).autoselect(false).can_unselect(true).build();
@@ -297,15 +278,8 @@ impl Ui {
         list.append(&gtk::WindowHandle::builder().child(&title_row).build());
         let search_row = gtk::Box::builder().margin_start(12).margin_end(12).margin_bottom(9).build();
         search_row.append(&search);
-        list.append(&search_row);
-        list.append(&tiles);
-        list.append(
-            &gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .child(&conversation_view)
-                .vexpand(true)
-                .build(),
-        );
+        let lists = lists::Lists::new(&conversation_view);
+        lists.fill(&search_row, &list);
 
         // Chat
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -429,7 +403,6 @@ impl Ui {
             account,
             search,
             list_title,
-            tiles,
             conversations,
             shown_conversations: RefCell::default(),
             selection,
@@ -463,7 +436,7 @@ impl Ui {
             groups: groups::Groups::default(),
             cards: cards::Cards::default(),
             compose: compose::Compose::default(),
-            lists: lists::Lists::default(),
+            lists,
             app: app::App::default(),
         });
         ui.connect(&conversation_view);
@@ -488,11 +461,16 @@ impl Ui {
             ui.redraw();
         }));
 
-        conversation_view.set_factory(Some(&self.factory(|ui, row: &ConversationRow| {
-            let extra =
-                rows::ConversationExtrasOfRow { pinned: row.pinned, muted: row.muted, typing: row.typing.clone() };
-            rows::conversation(&row.conversation, &extra, &ui.paint())
-        })));
+        let entries = self.factory(|ui, entry: &lists::Entry| ui.draw_entry(entry));
+        // Only a chat can be the open one; the other lines hold their own buttons.
+        entries.connect_bind(|_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let data = item.item().and_downcast::<glib::BoxedAnyObject>();
+            let chat = data.is_some_and(|d| d.borrow::<lists::Entry>().chat_id().is_some());
+            item.set_selectable(chat);
+            item.set_focusable(chat);
+        });
+        conversation_view.set_factory(Some(&entries));
         let messages = self.factory(|ui, row: &MessageRow| {
             let view = rows::message(row, &ui.paint());
             ui.add_message_menu(&view, &row.message);
@@ -511,13 +489,11 @@ impl Ui {
                 return;
             }
             if let Some(item) = selection.selected_item().and_downcast::<glib::BoxedAnyObject>() {
-                let id = item.borrow::<ConversationRow>().conversation.id.clone();
-                ui.select(&id);
+                let id = item.borrow::<lists::Entry>().chat_id().map(str::to_owned);
+                if let Some(id) = id {
+                    ui.select(&id);
+                }
             }
-        }));
-        self.tiles.connect_child_activated(on!(|ui, _, child| {
-            let id = child.widget_name();
-            ui.select(&id);
         }));
         let soon = gio::SimpleAction::new("soon", None);
         soon.connect_activate(on!(|ui, _, _| ui.show_toast(SOON)));
@@ -537,7 +513,6 @@ impl Ui {
         self.connect_lists();
         self.connect_app();
         self.connect_places();
-        self.search.connect_search_changed(on!(|ui, _| ui.refresh_list()));
 
         // Composer: Enter sends, Shift+Enter breaks the line. The input method sees the key first: Enter also ends a
         // word that is still being composed (Telex, VNI). The line break is inserted here too: GTK's own handling
@@ -753,50 +728,13 @@ impl Ui {
     }
 
     fn refresh_list(self: &Rc<Self>) {
-        let model = self.model.borrow();
-        for mailbox in [Mailbox::Inbox, Mailbox::Other, Mailbox::Strangers] {
-            // As on the Mac, the unread mailbox itself has no number.
-            self.places.count(Place::Mail(mailbox), model.unread_chats(mailbox));
-        }
         let query = self.search.text();
         let searching = !query.trim().is_empty();
         let mailbox = self.mailbox.get();
         let title = if searching { "Tìm kiếm" } else { places::title(Place::Mail(mailbox)) };
         self.list_title.set_label(title);
         self.people.strangers.note.set_visible(!searching && mailbox == Mailbox::Strangers);
-
-        let muted = |id: &str| model.is_muted(id, crate::now_ms());
-        let rows: Vec<ConversationRow> = model
-            .listing(mailbox, &query)
-            .into_iter()
-            .map(|c| ConversationRow {
-                pinned: model.is_pinned(&c),
-                muted: muted(&c.id),
-                typing: model.typing_text(&c),
-                conversation: c,
-            })
-            .collect();
-        let as_tiles = mailbox == Mailbox::Inbox && !searching;
-        let (pins, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| as_tiles && r.pinned);
-        drop(model);
-
-        self.syncing.set(true);
-        self.tiles.remove_all();
-        self.tiles.set_visible(!pins.is_empty());
-        let selected = self.selected.borrow().clone();
-        for pin in &pins {
-            let tile = rows::tile(&pin.conversation, &self.paint());
-            if selected.as_ref() == Some(&pin.conversation.id) {
-                tile.add_css_class("selected");
-            }
-            let child = gtk::FlowBoxChild::builder().child(&tile).name(&pin.conversation.id).build();
-            self.tiles.append(&child);
-        }
-        self.splice(&self.conversations, &self.shown_conversations, rows, |r| &r.conversation.id);
-        let position =
-            selected.and_then(|id| self.shown_conversations.borrow().iter().position(|r| r.conversation.id == id));
-        self.selection.set_selected(position.and_then(|p| u32::try_from(p).ok()).unwrap_or(gtk::INVALID_LIST_POSITION));
-        self.syncing.set(false);
+        self.fill_list();
     }
 
     /// Opens a chat, from wherever the user is.
@@ -805,7 +743,11 @@ impl Ui {
         if self.selected.borrow().as_deref() == Some(id) {
             return;
         }
+        if !self.may_open(id) {
+            return;
+        }
         self.selected.replace(Some(id.to_owned()));
+        self.follow_my_cloud(id);
         self.set_at_end(true);
         self.messages.remove_all();
         self.shown_messages.borrow_mut().clear();
@@ -841,23 +783,17 @@ impl Ui {
         {
             self.show_toast(&toast.text);
         }
-        // shortcut: only says so; the Mac's `PinBoardSheet` also lets the user choose what to unpin.
-        if let Some(Some(ConversationPrompt::PinBoard(_))) = &changes.conversation_prompt {
-            self.show_toast(&format!(
-                "Bạn chỉ được ghim tối đa {PIN_LIMIT} trò chuyện. Hãy bỏ ghim một trò chuyện trước."
-            ));
-            if let Some(engine) = &self.engine {
-                engine.core.send(Command::DismissConversationPrompt);
-            }
-        }
     }
 
     fn refresh_chat(self: &Rc<Self>) {
         let selected = self.selected.borrow().clone();
         let model = self.model.borrow();
-        let Some(conversation) = selected.as_deref().and_then(|id| model.conversation(id)).cloned() else {
+        let Some(mut conversation) = selected.as_deref().and_then(|id| model.conversation(id)).cloned() else {
             return self.chat.set_visible_child_name("empty");
         };
+        if model.self_chat() == Some(&conversation.id) {
+            lists::MY_CLOUD.clone_into(&mut conversation.name);
+        }
         let mut rows = model.rows(&conversation.id, rows::day_number);
         self.dress(&model, &mut rows);
         let typing = model.typing_text(&conversation);
