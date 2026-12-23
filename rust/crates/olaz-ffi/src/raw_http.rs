@@ -1,5 +1,5 @@
 //! `CoreRawHttp`: the session-free "raw" HTTP seam (Swift `ZaloSessionClient.rawRequest`,
-//! `rawDownloadData`, `downloadSyncBatch`). Unlike [`crate::CoreHttp`] it needs no logged-in
+//! `rawDownloadData`). Unlike [`crate::CoreHttp`] it needs no logged-in
 //! `CoreSession`: the QR login runs through it before any account exists, so Swift passes its own
 //! `zpw_sek` on every call (Swift stays the owner of the session) and gets the status, body and the
 //! `zpw_sek` cookie of the response back untouched. There is no cookie jar (the Swift transport had
@@ -10,8 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use olaz_net::{
-    Method, NetError, RequestOptions, ReqwestTransport, Transport, download_data,
-    download_sync_batch_with, send_raw,
+    Method, NetError, RequestOptions, ReqwestTransport, Transport, download_data, send_raw,
 };
 
 use crate::error::CoreError;
@@ -118,30 +117,6 @@ impl CoreRawHttp {
         let transport = self.transport.clone();
         let timeout = download_timeout(timeout_secs)?;
         run(async move { Ok(download_data(&transport, &url, timeout).await?) }).await?
-    }
-
-    /// Swift `downloadSyncBatch`: like `download`, plus one retry with
-    /// `Cookie: zpw_sek=..; zpw_uin=..` on 401/403 when both values are given.
-    pub async fn download_sync_batch(
-        &self,
-        url: String,
-        timeout_secs: f64,
-        zpw_sek: Option<String>,
-        user_id: Option<String>,
-    ) -> Result<Vec<u8>, CoreError> {
-        let transport = self.transport.clone();
-        let timeout = download_timeout(timeout_secs)?;
-        run(async move {
-            Ok(download_sync_batch_with(
-                &transport,
-                &url,
-                timeout,
-                zpw_sek.as_deref(),
-                user_id.as_deref(),
-            )
-            .await?)
-        })
-        .await?
     }
 }
 
@@ -277,50 +252,6 @@ mod tests {
             CoreError::from(e),
             CoreError::Http { status: 404 }
         ));
-    }
-
-    #[tokio::test]
-    async fn sync_batch_retries_once_with_cookie_on_401() {
-        let t = MockTransport::from_fn(|spec| {
-            if spec.header("Cookie").is_some() {
-                Ok(RawResponse::new(200, b"batch".to_vec()))
-            } else {
-                Ok(RawResponse::new(401, Vec::new()))
-            }
-        });
-        let body = download_sync_batch_with(
-            &t,
-            "https://sync.zaloapp.com/b",
-            Duration::from_secs(45),
-            Some("sek.1.2"),
-            Some("100"),
-        )
-        .await
-        .unwrap();
-        assert_eq!(body, b"batch");
-        let reqs = t.requests();
-        assert_eq!(reqs.len(), 2);
-        assert_eq!(
-            reqs[1].header("Cookie"),
-            Some("zpw_sek=sek.1.2; zpw_uin=100")
-        );
-
-        // No credentials: no retry, the status comes back.
-        let t = MockTransport::from_fn(|_| Ok(RawResponse::new(403, Vec::new())));
-        let e = download_sync_batch_with(
-            &t,
-            "https://s.zaloapp.com/b",
-            Duration::from_secs(45),
-            None,
-            None,
-        )
-        .await
-        .unwrap_err();
-        assert!(matches!(
-            CoreError::from(e),
-            CoreError::Http { status: 403 }
-        ));
-        assert_eq!(t.requests().len(), 1);
     }
 
     #[tokio::test]

@@ -23,6 +23,7 @@ The history starts with Quan Nguyen's first commit `76eb26d` (2026-11-07). The n
 | Component | Location | License | Notes |
 |---|---|---|---|
 | Signal `libsignal-protocol` v0.73.0 (patched for Zalo's KDF strings and version byte) | `rust/vendor/libsignal-protocol` | AGPL-3.0-only | Patch documented in `rust/vendor/libsignal-protocol/ZALO-PATCH.md`. This component stays under AGPL-3.0. GPL-3.0 section 13 allows combining GPL-3.0 and AGPL-3.0 works. Its upstream dependencies `libsignal-core` and `signal-crypto` are fetched unpatched from the upstream tag. |
+| [zalux-r](https://github.com/todo-laterx/zalux-r) v1.4.1 | `rust/crates/olaz-sync` (phone sync) | GPL-3.0-only | The key exchange and record format of the phone history sync follow its `zproto.rs`. |
 | Rust crates (see `rust/Cargo.lock`) | fetched by Cargo | their own licenses | Not vendored. |
 
 ## Design inspiration

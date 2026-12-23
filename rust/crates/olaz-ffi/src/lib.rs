@@ -56,6 +56,7 @@ mod media;
 mod media_core;
 mod messages;
 mod notify;
+mod phone_sync;
 mod polls;
 mod raw_http;
 mod runtime;

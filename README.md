@@ -5,8 +5,8 @@
 Olaz is a SwiftUI app on top of a protocol engine whose core subsystems live in Rust. There is no `WKWebView`, no Electron and no Node.js sidecar. The only helper process is VNG's signed `ZaloCall`, started once you are signed in so calls connect quickly, and stopped when Olaz quits.
 
 - **UI and app logic**: Swift 6 / SwiftUI (`Sources/Olaz/App`, `Shell`, `Views`, `ZaloRuntime`).
-- **Protocol core**: a Rust workspace (`rust/`, crates `olaz-api`, `olaz-client`, `olaz-core`, `olaz-crypto`, `olaz-ffi`, `olaz-json`, `olaz-media`, `olaz-net`, `olaz-signal`, `olaz-store`, `olaz-wire`, `olaz-ws`) exported to Swift through UniFFI (`Sources/OlazCore`, `rust/build/OlazCoreFFI.xcframework`). It owns the app's state and decisions (`olaz-core`), signing and `ParamCipher`, the `zpw_ws` WebSocket, HTTP with service-map failover, the SQLite store, wire batch parsing, and media download and cache, plus `olaz-signal` for 1-1 E2EE. The Swift protocol layer retains only features not yet ported (E2EE JS runtime/shadow comparison, phone sync WASM, calls, runtime installer; see `rust/MAP.md`).
-- **JavaScriptCore**: still used in-process for two Zalo JS modules in `Sources/Olaz/JSModules/`: the Signal E2EE library (`zalo-e2ee.js`, being replaced by the Rust `olaz-signal`) and the phone-to-Mac history sync (`zalo-zproto-sync.js`, which runs Zalo's `libzproto` WASM).
+- **Protocol core**: a Rust workspace (`rust/`, crates `olaz-api`, `olaz-client`, `olaz-core`, `olaz-crypto`, `olaz-ffi`, `olaz-json`, `olaz-media`, `olaz-net`, `olaz-signal`, `olaz-store`, `olaz-sync`, `olaz-wire`, `olaz-ws`) exported to Swift through UniFFI (`Sources/OlazCore`, `rust/build/OlazCoreFFI.xcframework`). It owns the app's state and decisions (`olaz-core`), signing and `ParamCipher`, the `zpw_ws` WebSocket, HTTP with service-map failover, the SQLite store, wire batch parsing, and media download and cache, plus `olaz-signal` for 1-1 E2EE. The Swift protocol layer retains only features not yet ported (E2EE JS runtime/shadow comparison, phone sync WASM, calls, runtime installer; see `rust/MAP.md`).
+- **JavaScriptCore**: still used in-process for two Zalo JS modules in `Sources/Olaz/JSModules/`: the Signal E2EE library (`zalo-e2ee.js`, being replaced by the Rust `olaz-signal`) and the backup to the phone (`zalo-zproto-backup.js`, which runs Zalo's backup WASM). The phone-to-Mac history sync is Rust (`olaz-sync`).
 
 > [!IMPORTANT]
 > **Unofficial project, not affiliated with or endorsed by VNG Corporation.** "Zalo" is a trademark of VNG.
@@ -123,6 +123,7 @@ On `main` for 0.1.0-beta.13, not in a published release yet. Most of it follows 
 - App lock (`⌘L`); "Đăng xuất" no longer has the `⇧⌘L` shortcut
 - Bank card drawn like Zalo PC, with the bank's QR code
 - Reconnect after sleep, a network change or a silent disconnect
+- History sync from the phone needs nothing installed any more (it needed Homebrew's zstd), and a lost part ends the sync with an error instead of going unnoticed
 - Fixed:
   - "Xóa ở phía bạn" and "Xóa hội thoại" (Cloud của tôi included) not reaching the phone
   - An old copy of a recalled message bringing its content back
@@ -196,7 +197,7 @@ Protocol layer (Swift)                  Sources/Olaz/ZaloRuntime/Protocol/
         |  UniFFI                       Sources/OlazCore (generated) + rust/build/OlazCoreFFI.xcframework
         v
 Rust core                               rust/crates/olaz-*  (core, crypto, wire, ws, net, store, api, media, signal)
-JavaScriptCore                          Sources/Olaz/JSBridge + JSModules (1-1 E2EE, phone sync WASM)
+JavaScriptCore                          Sources/Olaz/JSBridge + JSModules (1-1 E2EE, backup to the phone)
 ```
 
 Rust port status and units: [rust/MAP.md](rust/MAP.md); decisions: [rust/DECISIONS.md](rust/DECISIONS.md); wire protocol: [REVERSE-ENGINEERING-NOTES.md](REVERSE-ENGINEERING-NOTES.md).

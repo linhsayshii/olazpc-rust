@@ -1042,3 +1042,17 @@ Decision:
 6. `catch_up` returns at once when `PRAGMA store.data_version` says nothing was committed since the last one.
 
 Measured (same synthetic store, one chat of 40,000 messages, page of 200): a word nobody wrote 0.6 ms against 399 ms for the scan; common words 44 to 51 ms against 23 to 55 ms; the worst case of ADR-037 261 ms against 399 ms.
+
+## ADR-040: Phone sync and phone backup in Rust, off the actor
+Status: implemented (2026-12-22); Olaz macOS uses the phone sync since beta 13. ADR-039 is the calls work.
+
+Context: "Đồng bộ tin nhắn" (transfer-sync-v2, phone to computer) and "Sao lưu tin nhắn từ máy tính" (computer to phone) were Swift, running two VNG WASM modules in JavaScriptCore. Neither can run on Linux.
+
+Decision:
+1. **`olaz-sync` holds the formats**: keys, ciphers, zstd, protobuf, the request plan and the waiting rules. No network and no store. No WASM is needed: the phone's records open with X25519 + HKDF + ChaCha20-Poly1305 (scheme read from zalux-r, GPL-3.0-only, credited in `NOTICE.md`), and the backup cipher was worked out from the official module's own hashing.
+2. **`olaz-core` runs the transfers outside the actor** (`phone_sync::PhoneSyncRunner`, `pc_backup::create_backup`), as ADR-033 does for what `CoreState` does not read. The runner writes message rows straight to the store and hands the actor `Command::PhoneSync(SyncWrite)`, the only way it touches the state. This is plan decision D6 for the Rust path.
+3. **The host's part**: forward `Host::mobile_sync` to `PhoneSyncRunner::on_events`, call `take_offer` from `offer_first_login_transfer`, show `watch()`, call `cancel` before signing out, and give `create_backup` a file path in the account's folder.
+4. **Differences from Swift**, each a fix: a batch download is tried three times and a lost one fails the transfer instead of only being logged; waiting ends when batches stop arriving, not at a fixed 180 s; a second sync keeps the reactions already known; self-destruct times are kept; zstd is built in, where Swift needed Homebrew's library.
+5. **Olaz macOS uses the phone sync** (changed 2026-12-23): `CoreEngine.start_phone_sync` / `cancel_phone_sync` and `CoreHost.phone_sync_changed` are the whole FFI. `FfiHostBridge` feeds the runner the phone's events and cancels it before the domains are reset, so Swift keeps only the card. The Swift/WASM path and `download_sync_batch` in the FFI are gone. The backup to the phone stays in Swift.
+
+Evidence: sealed records checked both ways against the official modules (fixtures in `olaz-sync/tests`); `olaz-core/tests/phone_sync.rs` runs whole transfers against a fake phone that encrypts like the real one. With a real phone (Olaz macOS test build, 2026-12-23): 694 conversations and 405,673 messages in about 2 minutes, every batch opened, all but 3,271 delete / undo markers imported. That Mac already held nearly all of them; a first sync into an empty store and the backup to the phone have not been tried for real.

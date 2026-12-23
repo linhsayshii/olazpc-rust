@@ -432,10 +432,6 @@ actor ZaloSessionClient {
         }
     }
 
-    func exportedGlobalIdMappings() -> [String: String] {
-        globalIdToUidCache
-    }
-
     // MARK: CoreHost Persistence & Mirror (ADR-016)
 
     /// Reads `native-session.json` and unseals any vault/Keychain account into `plainAccount`
@@ -1047,22 +1043,6 @@ actor ZaloSessionClient {
         let raw = try coreRaw()
         do { return try await raw.download(url: effectiveURL.absoluteString, timeoutSecs: timeout) }
         catch { throw RustCore.mapError(error, quietTimeout: true) }
-    }
-
-    func downloadSyncBatch(url: URL, timeout: TimeInterval = 45) async throws -> Data {
-        let raw = try coreRaw()
-        do {
-            return try await raw.downloadSyncBatch(
-                url: url.absoluteString, timeoutSecs: timeout, zpwSek: zpwSek, userId: account?.userId)
-        } catch {
-            if case CoreError.Http(let status) = error {
-                let host = url.host ?? "-"
-                Task { @MainActor in
-                    EngineLog.shared.write("sync-v2: batch download failed http=\(status) host=\(host)")
-                }
-            }
-            throw RustCore.mapError(error, quietTimeout: true)
-        }
     }
 
     func post(

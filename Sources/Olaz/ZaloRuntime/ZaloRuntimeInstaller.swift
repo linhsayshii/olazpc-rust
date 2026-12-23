@@ -302,7 +302,6 @@ struct ZaloRuntimeInstaller: Sendable {
         try? fm.removeItem(at: destination)
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.moveItem(at: staging, to: destination)
-        _ = AsarWasmReader.cacheWasmIfPresent(inZaloApp: app)
         // ~270 MB that can always be fetched again: not worth a place in Time Machine.
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
