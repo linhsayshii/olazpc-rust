@@ -1067,7 +1067,6 @@ Costs: `olaz-ffi` and `olaz-call-devices` need Rust 1.91; the feature `video` ne
 
 Before macOS switches: a real call each way with a phone, voice and video, on Wi-Fi and mobile data. `ZaloCall` stays as the fallback.
 
-
 ## ADR-040: Phone sync and phone backup in Rust, off the actor
 Status: implemented (2026-12-22); Olaz macOS uses the phone sync since beta 13. ADR-039 is the calls work.
 
