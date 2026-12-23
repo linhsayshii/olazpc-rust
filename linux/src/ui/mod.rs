@@ -63,6 +63,8 @@ struct Ui {
     selected: RefCell<Option<String>>,
     /// The chat stays on its newest message until the user scrolls away from it.
     at_end: Cell<bool>,
+    /// The chat goes to its end before the next frame is drawn.
+    to_end: Cell<bool>,
     /// How to draw each row on the screen again.
     bound: RefCell<HashMap<glib::BoxedAnyObject, Rc<dyn Fn()>>>,
     /// True while the program itself changes the list, so that is not taken for a click.
@@ -407,6 +409,7 @@ impl Ui {
             mailbox: Cell::new(Mailbox::Inbox),
             selected: RefCell::default(),
             at_end: Cell::new(true),
+            to_end: Cell::default(),
             bound: RefCell::default(),
             syncing: Cell::new(false),
             pages,
@@ -605,6 +608,12 @@ impl Ui {
         bar.connect_changed(on!(|ui, _| {
             if ui.at_end.get() {
                 ui.scroll_to_end();
+            }
+        }));
+        self.message_view.connect_realize(on!(|ui, view| {
+            let weak = Rc::downgrade(&ui);
+            if let Some(clock) = view.frame_clock() {
+                clock.connect_layout(move |_| weak.upgrade().into_iter().for_each(|ui| ui.go_to_end()));
             }
         }));
     }
@@ -848,17 +857,24 @@ impl Ui {
         self.set_at_end(bar.value() + bar.page_size() >= bar.upper() - 40.0);
     }
 
-    fn scroll_to_end(self: &Rc<Self>) {
-        let ui = Rc::downgrade(self);
-        // After the new rows have a size.
-        glib::idle_add_local_once(move || {
-            // A jump can have started meanwhile.
-            if let Some(ui) = ui.upgrade().filter(|ui| ui.at_end.get())
-                && let Some(last) = ui.messages.n_items().checked_sub(1)
-            {
-                ui.message_view.scroll_to(last, gtk::ListScrollFlags::NONE, None);
-            }
-        });
+    fn scroll_to_end(&self) {
+        self.to_end.set(true);
+        if let Some(clock) = self.message_view.frame_clock() {
+            clock.request_phase(gdk::FrameClockPhase::LAYOUT);
+        }
+    }
+
+    /// Runs when the rows have their sizes and are not drawn yet, and GTK then lays them out again: any later, and the
+    /// chat is seen in the wrong place for a frame, which flickers while older messages come in.
+    fn go_to_end(&self) {
+        // A jump can have started meanwhile.
+        if self.message_view.is_mapped()
+            && self.to_end.take()
+            && self.at_end.get()
+            && let Some(last) = self.messages.n_items().checked_sub(1)
+        {
+            self.message_view.scroll_to(last, gtk::ListScrollFlags::NONE, None);
+        }
     }
 
     fn refresh_header(&self, c: &ConversationSummary, typing: Option<&str>) {
