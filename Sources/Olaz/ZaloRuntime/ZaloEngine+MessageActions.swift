@@ -193,6 +193,44 @@ extension ZaloEngine {
         }
     }
 
+    /// "Tải về" of a file message: fetched, then saved where the user picks.
+    func downloadFile(_ message: ChatMessage) {
+        guard case .file(let name, _, let url) = message.kind else { return }
+        Task {
+            guard let staged = await stagedFile(message) else { return }
+            switch await ChatFileSavePanel.saveAs(staged: staged, displayName: name) {
+            case .success(let chosen?):
+                downloadedFilePaths[fileDownloadKey(conversationId: message.conversationId, messageId: message.id, url: url, name: name)] = chosen
+            case .success(nil): break
+            case .failure: CardActionCenter.shared.show("Không lưu được tệp", in: message.conversationId)
+            }
+        }
+    }
+
+    /// "Mở bằng ứng dụng mặc định"; a file that could run code is only shown in Finder.
+    func openFile(_ message: ChatMessage) {
+        guard case .file(let name, _, _) = message.kind else { return }
+        Task {
+            guard let staged = await stagedFile(message) else { return }
+            if FileCard.mayExecute(staged, displayName: name) {
+                NSWorkspace.shared.activateFileViewerSelecting([staged])
+            } else {
+                NSWorkspace.shared.open(staged)
+            }
+        }
+    }
+
+    /// The local copy of a file message; says why when there is none.
+    private func stagedFile(_ message: ChatMessage) async -> URL? {
+        guard case .file(let name, _, let url) = message.kind else { return nil }
+        switch await resolveFile(conversationId: message.conversationId, messageId: message.id, name: name, url: url) {
+        case .ready(let staged): return staged
+        case .expired: CardActionCenter.shared.show("Tệp đã quá hạn trên máy chủ", in: message.conversationId)
+        case .failed(let reason): CardActionCenter.shared.show(reason, in: message.conversationId)
+        }
+        return nil
+    }
+
     /// "Tải về": the original through a save panel (`askLocation`), or straight into Downloads when `false`.
     func downloadPhoto(_ message: ChatMessage, askLocation: Bool = true) {
         guard case .photo(let url, _, _) = message.kind else { return }
@@ -220,7 +258,9 @@ extension ZaloEngine {
             guard let staged else { return }
             let name = PhotoSaveName.make(date: date, data: original.data, sourceURL: url)
             if askLocation {
-                _ = await ChatFileSavePanel.saveAs(staged: staged, displayName: name)
+                if case .failure = await ChatFileSavePanel.saveAs(staged: staged, displayName: name) {
+                    CardActionCenter.shared.show("Không lưu được ảnh", in: conversationId)
+                }
             } else if (try? ChatFileResolver.saveToDownloads(staged: staged, displayName: name)) != nil {
                 CardActionCenter.shared.show("Đã tải ảnh về thư mục Downloads", in: conversationId)
             } else {

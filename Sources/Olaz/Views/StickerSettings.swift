@@ -5,7 +5,7 @@ import SwiftUI
 ///     Form { … StickerSettingsSection() … }
 ///
 /// The toggle reads / writes the official client's own setting (key `auto_sticker`, "Cài đặt ▸ Tiện ích ▸ Gợi ý Sticker"), the one the
-/// official chat box checks before it suggests stickers, so it behaves like Zalo PC's. See sticker-adapter.js `suggestSetting`.
+/// official chat box checks before it suggests stickers, so it behaves like Zalo PC's.
 struct StickerSettingsSection: View {
     @Environment(ZaloEngine.self) private var engine
     private let state = StickerSuggestState.shared

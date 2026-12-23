@@ -57,18 +57,7 @@ extension CloudItem {
 
     /// SF Symbol for a file by its extension.
     var fileSymbol: String {
-        switch ext.lowercased() {
-        case "pdf": "doc.richtext.fill"
-        case "doc", "docx", "rtf", "pages": "doc.text.fill"
-        case "xls", "xlsx", "csv", "numbers": "tablecells.fill"
-        case "ppt", "pptx", "key": "play.rectangle.on.rectangle.fill"
-        case "zip", "rar", "7z", "gz", "tar": "doc.zipper"
-        case "mp3", "m4a", "wav", "aac", "flac": "music.note"
-        case "mp4", "mov", "mkv", "avi": "film.fill"
-        case "jpg", "jpeg", "png", "gif", "heic", "webp": "photo.fill"
-        case "txt", "md": "doc.plaintext.fill"
-        default: "doc.fill"
-        }
+        FileCard.iconName(for: "file." + ext)
     }
 }
 
@@ -132,25 +121,6 @@ enum CloudFiles {
         for url in urls { try? FileManager.default.removeItem(at: url) }
     }
 
-    /// Files whose type could run code when opened (the extension comes from the sender, so it is untrusted):
-    /// same rule as the chat file card.
-    static func mayExecute(_ file: URL, displayName: String) -> Bool {
-        let blocked: Set<String> = ["command", "tool", "terminal", "fileloc", "webloc", "inetloc", "pkg", "mpkg", "app",
-                                    "scpt", "scptd", "workflow", "action", "sh", "bash", "zsh", "csh", "ksh", "jar", "dylib", "bundle"]
-        let packageTypes = ["com.apple.installer-package-archive", "com.apple.finder.fileloc", "com.apple.terminal.shell-script",
-                            "com.apple.web-internet-location", "com.apple.application-script-binary"].compactMap { UTType($0) }
-        for ext in Set([file.pathExtension.lowercased(), (displayName as NSString).pathExtension.lowercased()]) where !ext.isEmpty {
-            if blocked.contains(ext) { return true }
-            guard let type = UTType(filenameExtension: ext) else { continue }
-            if type.conforms(to: .executable) || type.conforms(to: .applicationBundle) || type.conforms(to: .package)
-                || type.conforms(to: .shellScript) || type.conforms(to: .script) || type.conforms(to: .internetLocation)
-                || packageTypes.contains(where: { type.conforms(to: $0) }) {
-                return true
-            }
-        }
-        return false
-    }
-
     /// A same-content copy (APFS clone) of the official cache file with a real name + extension, so AVFoundation,
     /// QuickLook and other apps recognise it. The official cache file stays untouched.
     static func stage(_ file: URL, name: String, ext: String?) -> URL? {
@@ -188,6 +158,17 @@ enum CloudFiles {
         case .other:
             return ("zCloud \(stamp(item.date))", ext)
         }
+    }
+
+    /// Fills `target` through `write`, beside it first: a failure never destroys the file the user chose to replace.
+    static func replace(_ target: URL, write: (URL) throws -> Void) throws {
+        let fm = FileManager.default
+        let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: target, create: true)
+        defer { try? fm.removeItem(at: folder) }
+        let temp = folder.appendingPathComponent(target.lastPathComponent)
+        try write(temp)
+        if fm.fileExists(atPath: target.path) { _ = try fm.replaceItemAt(target, withItemAt: temp) }
+        else { try fm.moveItem(at: temp, to: target) }
     }
 
     private static func stamp(_ date: Date?) -> String {
@@ -232,13 +213,15 @@ enum CloudSaver {
         var selected: (title: String, type: UTType?, ext: String) { options[popup.indexOfSelectedItem] }
     }
 
+    private struct ConversionFailed: Error {}
+
     enum Outcome: Equatable {
         case saved
         case cancelled
         case failed(String)
     }
 
-    static func save(_ file: CloudFile, item: CloudItem, window: NSWindow? = nil) async -> Outcome {
+    static func save(_ file: CloudFile, item: CloudItem) async -> Outcome {
         let container = CloudContainer(fileAt: file.url)
         let output = CloudFiles.outputName(item: item, container: container)
         let panel = NSSavePanel()
@@ -265,27 +248,24 @@ enum CloudSaver {
             if let ext = output.ext, let type = UTType(filenameExtension: ext) { panel.allowedContentTypes = [type] }
         }
         let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
-            if let window = window ?? NSApp.keyWindow { panel.beginSheetModal(for: window) { continuation.resume(returning: $0) } }
+            if let window = NSApp.keyWindow { panel.beginSheetModal(for: window) { continuation.resume(returning: $0) } }
             else { continuation.resume(returning: panel.runModal()) }
         }
         guard response == .OK, let target = panel.url else { return .cancelled }
         let source = file.url
         let chosen = picker?.selected
         let error: String? = await Task.detached(priority: .userInitiated) {
-            let fm = FileManager.default
             do {
-                // Written beside the target first, so a failure never destroys a file the user chose to replace.
-                let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: target, create: true)
-                defer { try? fm.removeItem(at: folder) }
-                let temp = folder.appendingPathComponent(target.lastPathComponent)
-                if let chosen, let type = chosen.type {
-                    guard CloudFiles.convertImage(at: source, to: type, destination: temp) else { return "Không chuyển đổi được ảnh sang \(chosen.title)." }
-                } else {
-                    try fm.copyItem(at: source, to: temp)
+                try CloudFiles.replace(target) { temp in
+                    if let chosen, let type = chosen.type {
+                        guard CloudFiles.convertImage(at: source, to: type, destination: temp) else { throw ConversionFailed() }
+                    } else {
+                        try FileManager.default.copyItem(at: source, to: temp)
+                    }
                 }
-                if fm.fileExists(atPath: target.path) { _ = try fm.replaceItemAt(target, withItemAt: temp) }
-                else { try fm.moveItem(at: temp, to: target) }
                 return nil
+            } catch is ConversionFailed {
+                return "Không chuyển đổi được ảnh sang \(chosen?.title ?? "")."
             } catch {
                 return "Không lưu được tệp: \(error.localizedDescription)"
             }

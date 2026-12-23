@@ -1945,8 +1945,6 @@ enum NotifyRecorderHarness {
         private var waiters: [Waiter] = []
         private(set) var registeredCount: Int = 0
 
-        var hasWaiter: Bool { !waiters.isEmpty }
-
         func sleep(seconds: Double) async -> Bool {
             let ms = max(1, Int64((seconds * 1000).rounded()))
             return await withCheckedContinuation { cont in

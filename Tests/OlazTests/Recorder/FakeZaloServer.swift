@@ -30,33 +30,6 @@ final class FakeZaloServer: @unchecked Sendable {
             }
             return nil
         }
-
-        func decodeEncryptedParamsQuery(key: Data) -> [String: Any]? {
-            guard let part = query.split(separator: "&").first(where: { $0.hasPrefix("params=") }) else {
-                return nil
-            }
-            let encoded = String(part.dropFirst("params=".count))
-            let decoded = encoded.removingPercentEncoding ?? encoded
-            guard let plain = try? ZaloCrypto.decodeAES(key: key, base64: decoded),
-                  let obj = JSONLossless.parseObject(Data(plain.utf8)) else {
-                return nil
-            }
-            return obj
-        }
-
-        func decodeEncryptedParamsBody(key: Data) -> [String: Any]? {
-            let bodyStr = String(decoding: body, as: UTF8.self)
-            guard let part = bodyStr.split(separator: "&").first(where: { $0.hasPrefix("params=") }) else {
-                return nil
-            }
-            let encoded = String(part.dropFirst("params=".count))
-            let decoded = encoded.removingPercentEncoding ?? encoded
-            guard let plain = try? ZaloCrypto.decodeAES(key: key, base64: decoded),
-                  let obj = JSONLossless.parseObject(Data(plain.utf8)) else {
-                return nil
-            }
-            return obj
-        }
     }
 
     struct HTTPResponse: Sendable {

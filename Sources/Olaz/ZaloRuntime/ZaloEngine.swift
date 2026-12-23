@@ -90,10 +90,21 @@ final class ZaloEngine {
     var openConversationId: String? {
         didSet {
             if !isApplyingCoreMirror {
-                coreLifecycle.core?.setOpenConversation(id: openConversationId)
+                coreLifecycle.core?.setOpenConversation(id: watchedConversationId)
             }
         }
     }
+    /// Whether the open chat is in front of the user (not behind another app, nor in a closed window). While it is not, the
+    /// core is told that no chat is open: it neither counts nor announces the messages of an open one.
+    @ObservationIgnored var isWatchingOpenChat = true {
+        didSet {
+            guard isWatchingOpenChat != oldValue, openConversationId != nil else { return }
+            coreLifecycle.core?.setOpenConversation(id: watchedConversationId)
+            // Pins changed meanwhile were not followed.
+            if isWatchingOpenChat { rewatchPins() }
+        }
+    }
+    var watchedConversationId: String? { isWatchingOpenChat ? openConversationId : nil }
     var failedDrafts = FailedDraftStore()
     @ObservationIgnored internal var isSuppressingDirectMessageSync = false
     var messages: [String: [ChatMessage]] = [:] {

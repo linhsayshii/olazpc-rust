@@ -36,7 +36,7 @@ enum AvatarURL {
               let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else { return }
         let png = url.pathExtension.lowercased() == "png"
         guard let data = bitmap.representation(using: png ? .png : .jpeg, properties: [.compressionFactor: 0.92]) else { return }
-        try? data.write(to: url, options: .atomic)
+        do { try data.write(to: url, options: .atomic) } catch { NSAlert(error: error).runModal() }
     }
 }
 

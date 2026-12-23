@@ -1252,6 +1252,29 @@ import Testing
         return (engine, store, root)
     }
 
+    /// The open chat's messages are read as they come, but not while the user is in another app or closed the window.
+    @Test @MainActor func openChatCountsMessagesNobodySees() async throws {
+        let (engine, _, root) = try await makeEngineAndStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func receive(_ id: String) async throws -> Int? {
+            let msg = ChatMessage(
+                id: id, conversationId: "3003", senderId: "3003", senderName: "Lan",
+                senderAvatar: nil, isMine: false, kind: .text, text: "Hi",
+                date: Date(timeIntervalSince1970: 1_700_001_500), status: .sent,
+                quote: nil, reactions: [], isE2EE: false, clientId: "c" + id
+            )
+            let stored = try #require(ZaloWireParser.encodeChatMessage(msg))
+            await engine.applyParsedEvents([.message(msg, stored)], incrementUnread: true, notifyIncoming: false)
+            return engine.conversations.first { $0.id == "3003" }?.unread
+        }
+        engine.openConversationId = "3003"
+        #expect(try await receive("1") == 0)
+        engine.isWatchingOpenChat = false
+        #expect(try await receive("2") == 1)
+        engine.isWatchingOpenChat = true
+        #expect(try await receive("3") == 1)
+    }
+
     @Test @MainActor func batchRecallUpdatesConversationPreviewAndSQLite() async throws {
         let (engine, store, root) = try await makeEngineAndStore()
         defer { try? FileManager.default.removeItem(at: root) }

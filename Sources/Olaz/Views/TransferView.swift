@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Native Liquid Glass UI for the phone → PC message transfer ("Đồng bộ tin nhắn").
-/// The flow itself (offer, phone confirmation, progress, result) is driven by the official
-/// Zalo client (`ZaloEngine.transfer`, see `transfer-adapter.js`); this view only renders it.
+/// The flow itself (offer, phone confirmation, progress, result) runs in the core (`ZaloEngine.transfer`); this view only
+/// renders it.
 ///
 /// Drop onto the main window: `.overlay { TransferOverlay() }` — renders nothing while
 /// `engine.transfer == nil`, so it never intercepts clicks in that case.

@@ -158,17 +158,21 @@ struct MainShellView: View {
     }
 }
 
-/// Invisible: reports selection changes and the end of a call to `MainShellView` without making it observe either.
+/// Invisible: reports selection changes and the end of a call to `MainShellView` without making it observe either, and tells
+/// the engine whether the open chat is in front of the user (as `ChatReadTracker` sees it).
 private struct ShellSelectionWatcher: View {
     let onSelection: (String?) -> Void
     /// A conversation that stayed open during a call is closed once the call is over.
     let onCallEnded: () -> Void
     @Environment(ZaloEngine.self) private var engine
     @Environment(ShellModel.self) private var shell
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Color.clear
             .accessibilityHidden(true)
+            .onChange(of: scenePhase, initial: true) { _, phase in engine.isWatchingOpenChat = phase == .active }
+            .onDisappear { engine.isWatchingOpenChat = false }
             .onChange(of: shell.selection) { _, new in onSelection(new) }
             .onChange(of: engine.isInCall) { _, inCall in if !inCall { onCallEnded() } }
     }

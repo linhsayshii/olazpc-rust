@@ -16,10 +16,7 @@ extension ComposerTextView {
         attrs[.font] = ChatFormat.nsFont(format, base: font.pointSize)
         if format.underline { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         if format.strike { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-        if let hex = format.color, hex.count == 6, let v = UInt32(hex, radix: 16) {
-            attrs[.foregroundColor] = NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255,
-                                              blue: CGFloat(v & 0xff) / 255, alpha: 1)
-        }
+        if let color = format.color.flatMap(ChatFormat.color) { attrs[.foregroundColor] = color }
         attrs[.zaloFormat] = format.tokens.joined(separator: ",")
         return attrs
     }
@@ -27,7 +24,7 @@ extension ComposerTextView {
     static func format(in storage: NSAttributedString, at index: Int) -> TextFormat {
         guard index >= 0, index < storage.length, let st = storage.attribute(.zaloFormat, at: index, effectiveRange: nil) as? String
         else { return TextFormat() }
-        return TextFormat(tokens: st.split(separator: ",").map(String.init))
+        return TextFormat(st: st)
     }
 
     /// The styled runs of the field, as the official `styles` (UTF-16 ranges).
@@ -90,7 +87,7 @@ extension ComposerHandle {
         if range.length == 0 {
             var current = ComposerTextView.format(in: storage, at: -1)
             if let st = tv.typingAttributes[.zaloFormat] as? String {
-                current = TextFormat(tokens: st.split(separator: ",").map(String.init))
+                current = TextFormat(st: st)
             }
             let on: Bool = switch command {
             case .color(let c): c != nil
@@ -104,7 +101,7 @@ extension ComposerHandle {
         }
         var allOn = true
         storage.enumerateAttribute(.zaloFormat, in: range) { value, _, stop in
-            let f = TextFormat(tokens: (value as? String ?? "").split(separator: ",").map(String.init))
+            let f = TextFormat(st: value as? String ?? "")
             if !command.isOn(f) { allOn = false; stop.pointee = true }
         }
         let on: Bool = switch command {
@@ -116,7 +113,7 @@ extension ComposerHandle {
         storage.beginEditing()
         var runs: [(NSRange, TextFormat, Bool)] = []
         storage.enumerateAttributes(in: range) { attrs, run, _ in
-            let f = TextFormat(tokens: (attrs[.zaloFormat] as? String ?? "").split(separator: ",").map(String.init))
+            let f = TextFormat(st: attrs[.zaloFormat] as? String ?? "")
             runs.append((run, f, attrs[.zaloMention] != nil))
         }
         for (run, old, isMention) in runs {

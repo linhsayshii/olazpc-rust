@@ -199,7 +199,6 @@ struct LinkCard: View {
 /// Official location card: title, address and a map of the coordinates; click opens the map in the browser.
 struct LocationCard: View {
     let info: ChatMessage.LocationInfo
-    var mine: Bool = false
 
     var body: some View {
         Button {
@@ -462,14 +461,6 @@ struct OAMessageCard: View {
 }
 
 // MARK: - Poll, sticker set, ZInstant, notices
-
-/// Poll event + card (voting, voter list, lock): `PollViews.swift`.
-struct PollCard: View {
-    let poll: ChatMessage.PollInfo
-    let message: ChatMessage
-
-    var body: some View { PollMessageView(poll: poll, message: message) }
-}
 
 struct StickerSetCard: View {
     let title: String

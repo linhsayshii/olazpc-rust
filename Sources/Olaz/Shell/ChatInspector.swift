@@ -13,7 +13,7 @@ struct ChatInspector: View {
     @State private var members: [MentionCandidate]?
     @State private var showAllMembers = false
     @State private var showLabelManager = false
-    @State private var pollSheet: PollEntry?
+    @State private var pollSheet: LoadedPolls.Poll?
     @State private var showPollCreate = false
     @State private var showRenameGroup = false
     @State private var showAddMembers = false
@@ -63,7 +63,7 @@ struct ChatInspector: View {
         .task(id: id) { await loadMembers() }
         .task(id: engine.messages(in: id)?.last?.id) { await refreshPreview() }
         .sheet(item: $pollSheet) { poll in
-            PollDetailSheet(pollId: poll.pollId, conversationId: id, question: poll.question)
+            PollDetailSheet(pollId: poll.id, conversationId: id, question: poll.question)
         }
         .sheet(isPresented: $showPollCreate) { PollCreateSheet(conversationId: id) }
         .sheet(isPresented: $showLabelManager) { LabelManagerView() }
@@ -152,31 +152,13 @@ struct ChatInspector: View {
             if !conversation.isGroup, engine.blockedUsers == nil { await engine.loadBlockedUsers() }
         }
         .alert(roles.text("Rời khỏi nhóm?"), isPresented: $confirmLeaveGroup) {
-            Button(roles.text("Rời nhóm"), role: .destructive) {
-                Task {
-                    leavingGroup = true
-                    let ok = await engine.leaveGroup(id)
-                    leavingGroup = false
-                    if ok {
-                        shell.hideInspector()
-                    }
-                }
-            }
+            Button(roles.text("Rời nhóm"), role: .destructive) { leaveGroup() }
             Button("Hủy", role: .cancel) {}
         } message: {
             Text(roles.text("Bạn sẽ không còn nhận được tin nhắn từ nhóm \"\(conversation.displayName)\" nữa."))
         }
         .alert("Giải tán nhóm", isPresented: $confirmDisperse) {
-            Button("Giải tán nhóm", role: .destructive) {
-                Task {
-                    leavingGroup = true
-                    let ok = await engine.leaveGroup(id, disperse: true)
-                    leavingGroup = false
-                    if ok {
-                        shell.hideInspector()
-                    }
-                }
-            }
+            Button("Giải tán nhóm", role: .destructive) { leaveGroup(disperse: true) }
             Button("Không", role: .cancel) {}
         } message: {
             Text("Mời tất cả mọi người rời nhóm và xóa tin nhắn? Nhóm đã giải tán sẽ KHÔNG THỂ khôi phục.")
@@ -325,7 +307,7 @@ struct ChatInspector: View {
                 ForEach(polls.prefix(listLimit)) { poll in
                     Divider().padding(.leading, 40)
                     row(symbol: "chart.bar.fill", title: poll.question.isEmpty ? "Bình chọn" : poll.question, lines: 2) {
-                        pollSheet = PollEntry(pollId: poll.id, question: poll.question)
+                        pollSheet = poll
                     }
                 }
                 if polls.isEmpty {
@@ -361,7 +343,6 @@ struct ChatInspector: View {
         }
     }
 
-    /// 1-1 "Thiết lập bảo mật": block / unblock messages and calls (official `setBlockFriend`).
     /// "Tin nhắn tự xóa" (official `STR_VANISH_MSGS`): the lifetime of new messages in this conversation.
     private var autoDeleteRow: some View {
         let ttl = engine.autoDeleteTTL(id)
@@ -410,6 +391,7 @@ struct ChatInspector: View {
         row(symbol: "exclamationmark.triangle", title: "Báo xấu") { showReport = true }
     }
 
+    /// 1-1 "Thiết lập bảo mật": block / unblock messages and calls (official `setBlockFriend`).
     private var securitySection: some View {
         let blocked = engine.isBlocked(id)
         return section("Thiết lập bảo mật") {
@@ -460,6 +442,15 @@ struct ChatInspector: View {
                 Divider().padding(.leading, 40)
                 destructiveRow(symbol: "trash", title: roles.text("Giải tán nhóm")) { confirmDisperse = true }
             }
+        }
+    }
+
+    private func leaveGroup(disperse: Bool = false) {
+        Task {
+            leavingGroup = true
+            let ok = await engine.leaveGroup(id, disperse: disperse)
+            leavingGroup = false
+            if ok { shell.hideInspector() }
         }
     }
 
@@ -519,16 +510,7 @@ struct ChatInspector: View {
                             .help("Nhắn tin với \(member.name)")
 
                             if canKick {
-                                Menu {
-                                    Button("Nhắn tin", systemImage: "bubble.left") {
-                                        engine.openContactConversation(member.id)
-                                    }
-                                    Divider()
-                                    adminItems(member)
-                                    Button(roles.text("Xóa khỏi nhóm"), systemImage: "person.badge.minus", role: .destructive) {
-                                        memberToKick = member
-                                    }
-                                } label: {
+                                Menu { memberItems(member, canKick: true) } label: {
                                     Image(systemName: "ellipsis")
                                         .font(.system(size: 12))
                                         .foregroundStyle(.secondary)
@@ -544,18 +526,7 @@ struct ChatInspector: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: 38)
-                        .contextMenu {
-                            Button("Nhắn tin", systemImage: "bubble.left") {
-                                engine.openContactConversation(member.id)
-                            }
-                            if canKick {
-                                Divider()
-                                adminItems(member)
-                                Button(roles.text("Xóa khỏi nhóm"), systemImage: "person.badge.minus", role: .destructive) {
-                                    memberToKick = member
-                                }
-                            }
-                        }
+                        .contextMenu { memberItems(member, canKick: canKick) }
                     }
                     if !showAllMembers && conversation.members > shown.count {
                         Divider()
@@ -584,6 +555,16 @@ struct ChatInspector: View {
 
     private func roleLabel(_ uid: String) -> String? {
         roles.isOwner(uid) ? roles.text("Trưởng nhóm") : roles.isAdmin(uid) ? roles.text("Phó nhóm") : nil
+    }
+
+    @ViewBuilder
+    private func memberItems(_ member: MentionCandidate, canKick: Bool) -> some View {
+        Button("Nhắn tin", systemImage: "bubble.left") { engine.openContactConversation(member.id) }
+        if canKick {
+            Divider()
+            adminItems(member)
+            Button(roles.text("Xóa khỏi nhóm"), systemImage: "person.badge.minus", role: .destructive) { memberToKick = member }
+        }
     }
 
     /// Official member menu: the owner adjusts deputies and hands the group over; owner / deputies block members.
@@ -783,12 +764,6 @@ private extension View {
             .buttonBorderShape(.circle)
             .controlSize(.large)
     }
-}
-
-private struct PollEntry: Identifiable {
-    let pollId: String
-    let question: String
-    var id: String { pollId }
 }
 
 /// Polls found in the loaded part of the history, newest first (the poll board has no store of its own to page through).

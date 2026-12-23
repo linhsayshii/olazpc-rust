@@ -114,7 +114,9 @@ struct CloudPreviewSheet: View {
 
     private func load() async {
         saved = false
-        switch await engine.cloudFetch(item.id) {
+        let fetched = await engine.cloudFetch(item.id)
+        guard !Task.isCancelled else { return }  // closed meanwhile: a player made now would play with nobody to stop it
+        switch fetched {
         case .expired: phase = .expired
         case .failed(let message): phase = .failed(message)
         case .ready(let file):
@@ -144,7 +146,7 @@ struct CloudPreviewSheet: View {
     /// Anything that could run code is revealed in Finder instead of opened (the name comes from the sender).
     private func openElsewhere(_ staged: URL?) {
         guard let staged else { return }
-        if CloudFiles.mayExecute(staged, displayName: item.displayName) {
+        if FileCard.mayExecute(staged, displayName: item.displayName) {
             NSWorkspace.shared.activateFileViewerSelecting([staged])
             note = "Đã mở trong Finder vì tệp có thể chạy mã"
         } else {
@@ -171,7 +173,7 @@ struct QuickLookPreview: NSViewRepresentable {
 
 @MainActor
 enum ChatFileSavePanel {
-    static func saveAs(staged: URL, displayName: String, window: NSWindow? = nil) async -> Result<URL?, Error> {
+    static func saveAs(staged: URL, displayName: String) async -> Result<URL?, Error> {
         let container = CloudContainer(fileAt: staged)
         let fallbackExt = staged.pathExtension.isEmpty ? container.fileExtension : staged.pathExtension
         let safeName = ChatFileResolver.sanitizedFileName(displayName, fallbackExtension: fallbackExt)
@@ -187,10 +189,9 @@ enum ChatFileSavePanel {
             panel.allowedContentTypes = [ut]
         }
 
-        let targetWindow = window ?? NSApp.keyWindow
         let response: NSApplication.ModalResponse
-        if let targetWindow {
-            response = await panel.beginSheetModal(for: targetWindow)
+        if let window = NSApp.keyWindow {
+            response = await panel.beginSheetModal(for: window)
         } else {
             response = panel.runModal()
         }
@@ -198,11 +199,7 @@ enum ChatFileSavePanel {
             return .success(nil)
         }
         do {
-            let fm = FileManager.default
-            if fm.fileExists(atPath: destination.path) {
-                try fm.removeItem(at: destination)
-            }
-            try fm.copyItem(at: staged, to: destination)
+            try CloudFiles.replace(destination) { try FileManager.default.copyItem(at: staged, to: $0) }
             MediaLoader.applyQuarantine(to: destination, origin: URL(string: "https://chat.zalo.me/")!)
             return .success(destination)
         } catch {
@@ -244,13 +241,7 @@ struct FilePreviewSheet: View {
             ?? (url?.absoluteString ?? name)
     }
 
-    private var fileExt: String {
-        (name as NSString).pathExtension.lowercased()
-    }
-
-    private var symbol: String {
-        FileCard.iconName(for: name)
-    }
+    private static let playable: Set<String> = ["mp4", "mov", "m4v", "m4a", "mp3", "wav", "aac"]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -267,7 +258,7 @@ struct FilePreviewSheet: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol)
+            Image(systemName: FileCard.iconName(for: name))
                 .font(.system(size: 18)).foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name.isEmpty ? "Tệp đính kèm" : name)
@@ -321,7 +312,6 @@ struct FilePreviewSheet: View {
     @ViewBuilder private func previewBody(for staged: URL) -> some View {
         let ext = staged.pathExtension.lowercased()
         let isImage = ["jpg", "jpeg", "png", "gif", "webp", "heic", "jxl", "bmp", "tiff"].contains(ext)
-        let isAV = ["mp4", "mov", "m4v", "m4a", "mp3", "wav", "aac"].contains(ext)
         if isImage {
             RemoteImage(url: staged, contentMode: .fit, maxPixelSize: 6144) { ProgressView() }
                 .uncached()
@@ -329,7 +319,7 @@ struct FilePreviewSheet: View {
                 .overlay(alignment: .topTrailing) {
                     ZoomControls(zoom: zoom, showsShortcuts: false).padding(12)
                 }
-        } else if isAV, let playback {
+        } else if Self.playable.contains(ext), let playback {
             VideoPlayerView(playback: playback)
         } else {
             QuickLookPreview(url: staged)
@@ -390,14 +380,14 @@ struct FilePreviewSheet: View {
         } else {
             res = await ChatFileResolver.resolve(name: name, url: url, force: force, progress: onProgress)
         }
+        guard !Task.isCancelled else { return }  // closed meanwhile: a player made now would play with nobody to stop it
         switch res {
         case .expired:
             phase = .expired
         case .failed(let msg):
             phase = .failed(msg)
         case .ready(let staged):
-            let ext = staged.pathExtension.lowercased()
-            if ["mp4", "mov", "m4v", "m4a", "mp3", "wav", "aac"].contains(ext) {
+            if Self.playable.contains(staged.pathExtension.lowercased()) {
                 playback?.stop()
                 playback = VideoPlayback(url: staged)
             }
@@ -432,7 +422,7 @@ struct FilePreviewSheet: View {
     }
 
     private func openElsewhere(_ staged: URL) {
-        if CloudFiles.mayExecute(staged, displayName: name) {
+        if FileCard.mayExecute(staged, displayName: name) {
             NSWorkspace.shared.activateFileViewerSelecting([staged])
             note = "Đã mở trong Finder vì tệp có thể chạy mã"
         } else {

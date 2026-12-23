@@ -73,8 +73,6 @@ struct ConversationTableView: NSViewRepresentable {
     /// Fill of the selected line (the Olaz accent).
     let selectionTint: NSColor
     let onSelect: (String) -> Void
-    /// A click on a line that cannot be selected (the stranger box).
-    let onActivate: (ConversationTableEntry) -> Void
     let swipeActions: (String, NSTableView.RowActionEdge) -> [NSTableViewRowAction]
     let rowContent: (ConversationTableEntry) -> AnyView
 
@@ -87,7 +85,6 @@ struct ConversationTableView: NSViewRepresentable {
     func updateNSView(_ view: NSScrollView, context: Context) {
         guard let controller = context.coordinator.controller else { return }
         controller.onSelect = onSelect
-        controller.onActivate = onActivate
         controller.swipeActions = swipeActions
         controller.rowContent = rowContent
         controller.selectionTint = selectionTint
@@ -207,7 +204,6 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     let scrollView = NSScrollView()
     let tableView = NSTableView()
     var onSelect: (String) -> Void = { _ in }
-    var onActivate: (ConversationTableEntry) -> Void = { _ in }
     var swipeActions: (String, NSTableView.RowActionEdge) -> [NSTableViewRowAction] = { _, _ in [] }
     var rowContent: (ConversationTableEntry) -> AnyView = { _ in AnyView(EmptyView()) }
     var selectionTint: NSColor = .controlAccentColor {
@@ -227,6 +223,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private var messageHeight: CGFloat?
     private var headerHeights: [String: CGFloat] = [:]
     private var measuredWidth: CGFloat = 0
+    /// Width of the scroll view at the last frame change: a new height alone does not change how tall the rows are.
+    private var frameWidth: CGFloat = 0
     private var applyingSelection = false
     private let sizer = NSHostingController(rootView: ConversationCellRoot(content: AnyView(EmptyView()),
                                                                          environment: EnvironmentValues(), header: false))
@@ -247,8 +245,6 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         tableView.usesAutomaticRowHeights = false
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.target = self
-        tableView.action = #selector(clicked)
         tableView.setAccessibilityLabel("Danh sách trò chuyện")
 
         scrollView.documentView = tableView
@@ -283,13 +279,13 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         // all the table holds, since rows prepared just outside the visible area are shown again without asking `viewFor`,
         // and none is "visible" while the lock screen hides the window.
         let oldById = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var heightsChanged = IndexSet()
         tableView.enumerateAvailableRowViews { rowView, row in
             guard row < entries.count, let cell = rowView.view(atColumn: 0) as? ConversationCell else { return }
             let entry = entries[row]
             guard envChanged || entry.refreshesAlways || oldById[entry.id] != entry else { return }
             cell.configure(entry, content: rowContent(entry), environment: environment)
         }
+        var heightsChanged = IndexSet()
         if sizeChanged {
             heightsChanged = IndexSet(integersIn: 0..<entries.count)
         } else {
@@ -353,8 +349,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     }
 
     @objc private func frameChanged() {
-        let width = tableView.bounds.width
-        guard abs(width - measuredWidth) > 0.5 else { return }
+        guard scrollView.frame.width != frameWidth else { return }
+        frameWidth = scrollView.frame.width
         conversationHeight = nil
         messageHeight = nil
         headerHeights = [:]
@@ -420,11 +416,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let view = (tableView.makeView(withIdentifier: ConversationRowView.identifier, owner: self) as? ConversationRowView)
             ?? { let v = ConversationRowView(); v.identifier = ConversationRowView.identifier; return v }()
-        var separator = false
-        if row < entries.count, case .conversation = entries[row] { separator = true }
-        if row < entries.count, case .strangerBox = entries[row] { separator = true }
-        if row < entries.count, case .message = entries[row] { separator = true }
-        view.drawsSeparatorLine = separator
+        view.drawsSeparatorLine = row < entries.count && !entries[row].isHeader
         view.selectionTint = selectionTint
         view.needsDisplay = true
         return view
@@ -445,12 +437,6 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     func tableView(_ tableView: NSTableView, rowActionsForRow row: Int, edge: NSTableView.RowActionEdge) -> [NSTableViewRowAction] {
         guard row < entries.count, let id = entries[row].conversationId else { return [] }
         return swipeActions(id, edge)
-    }
-
-    @objc private func clicked() {
-        let row = tableView.clickedRow
-        guard row >= 0, row < entries.count, entries[row].conversationId == nil else { return }
-        onActivate(entries[row])
     }
 
     // MARK: Testing

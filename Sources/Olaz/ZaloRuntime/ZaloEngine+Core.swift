@@ -1664,7 +1664,7 @@ extension ZaloEngine {
             self.pushCoreGroupsIfRunning()
             self.pushCoreHistoryFreshnessIfRunning()
             self.pushCorePinsIfRunning()
-            if let openId = self.openConversationId {
+            if let openId = self.watchedConversationId {
                 core.setOpenConversation(id: openId)
             }
             if !self.conversations.isEmpty {

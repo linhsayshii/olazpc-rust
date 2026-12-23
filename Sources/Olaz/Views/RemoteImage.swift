@@ -39,6 +39,8 @@ struct RemoteImage<Placeholder: View>: View {
     @State private var isAnimated = false
     @State private var failure: MediaFailure?
     @State private var attempt = 0
+    /// What "Thử lại" was pressed for: a recycled row keeps `attempt` when it gets another picture.
+    @State private var retriedURL: URL?
 
     init(url: URL?, contentMode: ContentMode = .fill, maxPixelSize: CGFloat = 1024, animated: Bool = false,
          @ViewBuilder placeholder: @escaping () -> Placeholder) {
@@ -108,7 +110,7 @@ struct RemoteImage<Placeholder: View>: View {
                         .transition(.opacity)
                 }
             } else if let failure, let failureContent {
-                failureContent(failure) { attempt += 1 }
+                failureContent(failure) { retriedURL = url; attempt += 1 }
             } else {
                 placeholder()
             }
@@ -117,7 +119,7 @@ struct RemoteImage<Placeholder: View>: View {
     }
 
     private func load() async {
-        let retrying = attempt > 0
+        let retrying = attempt > 0 && retriedURL == url
         failure = nil
         guard let url else {
             image = nil; isAnimated = false
