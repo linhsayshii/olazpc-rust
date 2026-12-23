@@ -97,6 +97,7 @@ impl Ui {
         self.composer.connect_preedit_changed(move |_, preedit| {
             if let Some(ui) = weak.upgrade() {
                 ui.compose.suggestions.composing.set(!preedit.is_empty());
+                ui.refresh_placeholder();
             }
         });
         let weak = Rc::downgrade(self);
@@ -175,13 +176,21 @@ impl Ui {
         self.forget_quick_messages();
     }
 
+    /// The word being composed is drawn in the field but is not in its text yet.
+    fn refresh_placeholder(&self) {
+        let composing = self.compose.suggestions.composing.get();
+        self.placeholder.set_visible(!composing && self.composer.buffer().char_count() == 0);
+        self.refresh_send();
+    }
+
     /// After every change of the text.
     pub(super) fn draft_changed(self: &Rc<Self>) {
+        // A finished word goes into the text; ibus does not say that its preview is over.
+        self.compose.suggestions.composing.set(false);
         self.dress_inserted();
         self.drop_broken_mentions();
         let buffer = self.composer.buffer();
-        self.placeholder.set_visible(buffer.char_count() == 0);
-        self.refresh_send();
+        self.refresh_placeholder();
         if self.compose.filling.get() && buffer.char_count() > 0 {
             // `set_content` comes back once the mentions are in their places.
             return;

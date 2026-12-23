@@ -974,6 +974,12 @@ fn composer_row(
         .hexpand(true)
         .valign(gtk::Align::Center)
         .build();
+    // GTK scrolls to a new line before the field has grown for it, and stays there: the first line is cut.
+    grows.vadjustment().connect_value_changed(|bar| {
+        if bar.value() > 0.0 && bar.upper() <= 140.0 {
+            bar.set_value(0.0);
+        }
+    });
     let input = gtk::Overlay::builder().child(&grows).hexpand(true).build();
     input.add_overlay(placeholder);
     let field = gtk::Box::builder().css_classes(["field"]).hexpand(true).build();

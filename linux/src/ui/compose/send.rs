@@ -42,6 +42,8 @@ impl Ui {
         let buffer = self.composer.buffer();
         self.compose.filling.set(true);
         buffer.begin_irreversible_action();
+        // ibus still holds the word it has just put in, and puts it in again when the text changes: let it do that now.
+        self.composer.reset_im_context();
         buffer.set_text("");
         self.append_content(content);
         buffer.end_irreversible_action();
@@ -98,7 +100,10 @@ impl Ui {
     fn is_empty(&self) -> bool {
         let buffer = self.composer.buffer();
         let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
-        text.trim().is_empty() && self.tray.is_empty() && !self.compose.preview.has_card()
+        text.trim().is_empty()
+            && !self.compose.suggestions.composing.get()
+            && self.tray.is_empty()
+            && !self.compose.preview.has_card()
     }
 
     /// 👍 while there is nothing to send, the arrow otherwise.
