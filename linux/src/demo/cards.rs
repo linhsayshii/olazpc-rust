@@ -231,7 +231,7 @@ fn kinds() -> Vec<ChatMessage> {
     c.add(LAN, "", Kind::Unsupported { raw_type: "chat.moi".to_owned() });
     let pinned = c.add(("0", ""), "", notice("Nguyễn Ngọc Lan đã ghim một tin nhắn"));
     pinned.card_buttons = vec![button("message:500006", "Xem")];
-    let kept = "Tin nhắn trong trò chuyện này sẽ tự xóa sau 7 ngày";
+    let kept = "Nguyễn Ngọc Lan muốn gọi cho bạn, thay đổi cài đặt riêng tư để nhận cuộc gọi từ người chưa kết bạn.";
     c.add(("0", ""), "", notice(kept));
     while c.out.len() < 39 {
         c.text(HUY, "Ok");

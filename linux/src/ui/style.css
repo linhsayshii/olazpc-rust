@@ -17,6 +17,7 @@
 .olaz .conv.unread .name { font-weight: 700; }
 .olaz .conv .time { font-size: 8.6pt; }
 .olaz .conv .preview { font-size: 9.4pt; }
+.olaz .conv .two-lines { line-height: 1.35em; min-height: 2.7em; }
 .olaz .conversations > row:selected .conv { background: @o_accent; }
 .olaz .conversations > row:selected .conv, .olaz .conversations > row:selected .dim { color: white; }
 .olaz .conversations > row:selected .badge { background: white; color: @o_accent; }

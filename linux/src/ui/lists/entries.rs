@@ -299,6 +299,10 @@ impl Ui {
         top.append(&time);
         words.append(&top);
         let bottom = gtk::Box::builder().spacing(6).build();
+        // The two lines are counted per paragraph, so a text of many short lines would show them all.
+        text.set_label(&text.label().split_whitespace().collect::<Vec<_>>().join(" "));
+        text.add_css_class("two-lines");
+        text.set_yalign(0.0);
         text.set_ellipsize(pango::EllipsizeMode::End);
         text.set_wrap(true);
         text.set_wrap_mode(pango::WrapMode::WordChar);

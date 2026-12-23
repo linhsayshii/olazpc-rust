@@ -63,7 +63,11 @@ pub fn fill(model: &mut Model) {
         "Bếp Xanh",
         0,
         1,
-        person_chat("71", ("71", "Bếp Xanh"), &[(false, 34, "Chào bạn, đơn của bạn đã sẵn sàng")]),
+        person_chat(
+            "71",
+            ("71", "Bếp Xanh"),
+            &[(false, 34, "Chào bạn, đơn của bạn đã sẵn sàng\n  - 2 bánh mì\n  - 1 cà phê sữa\n  - Lấy lúc: 17:30")],
+        ),
     );
     add(
         model,

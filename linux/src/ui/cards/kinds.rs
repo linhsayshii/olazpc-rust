@@ -690,6 +690,8 @@ pub(super) fn notice(text: &str, action: Option<(&str, &str, glib::Variant)>) ->
     line.set_max_width_chars(60);
     line.set_justify(gtk::Justification::Center);
     line.set_xalign(0.5);
+    // Without it the box gives a wrapped text the narrowest width that still fits, at its start.
+    line.set_hexpand(true);
     out.append(&line);
     if let Some((title, action, target)) = action {
         let button = gtk::Button::builder().label(title).css_classes(["link-button"]).focus_on_click(false).build();
