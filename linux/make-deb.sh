@@ -8,10 +8,7 @@ cargo build --release --locked
 root=$(mktemp -d)
 chmod 755 "$root"
 trap 'rm -rf "$root"' EXIT
-install -Dm755 target/release/olaz "$root/usr/bin/olaz"
-install -Dm644 olaz.desktop "$root/usr/share/applications/app.olaz.linux.desktop"
-install -Dm644 ../Sources/Olaz/Resources/Olaz/AppIcon-c.png "$root/usr/share/icons/hicolor/512x512/apps/app.olaz.linux.png"
-install -Dm644 ../NOTICE.md "$root/usr/share/doc/olaz/NOTICE.md"
+./install.sh "$root"
 install -Dm644 ../LICENSE "$root/usr/share/doc/olaz/copyright"
 # The libraries the program really links, with the versions of the machine it was built on.
 mkdir "$root/debian" && touch "$root/debian/control"

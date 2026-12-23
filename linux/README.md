@@ -22,6 +22,10 @@ cargo test
 `./make-deb.sh` builds `build/olaz_<arch>.deb` for the Ubuntu or Debian it runs on; CI builds it for x86-64 and ARM
 (`sudo apt install ./olaz_amd64.deb`).
 
+`cd arch && makepkg -si` does the same on Arch Linux; CI builds `olaz-*.pkg.tar.zst` for x86-64, installs it on a fresh
+Arch and photographs the demo in sway (`sudo pacman -U olaz-*.pkg.tar.zst`). On Hyprland and other desktops without
+GNOME or KDE, choosing files needs `xdg-desktop-portal-gtk` and notifications need a daemon such as `mako`.
+
 Zalo allows one PC session per account: signing in here signs out Olaz on the Mac and Zalo PC.
 
 Data is in `~/.local/share/olaz`: the saved login (sealed with a key in the desktop's keyring when one runs, otherwise a
