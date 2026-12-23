@@ -349,11 +349,12 @@ fn recall(model: &mut Model, chat: &str, ids: &[String]) {
 fn pin_message(model: &mut Model, chat: &str, id: &str, replacing: Option<&str>) {
     let Some(m) = model.windows.get(chat).and_then(|all| all.iter().find(|m| m.id == id)) else { return };
     let new = pin(m);
-    let list = model
-        .pins
-        .lists
-        .entry(chat.to_owned())
-        .or_insert_with(|| PinnedList { ready: true, can_pin: true, limit: 3, items: Vec::new() });
+    let list = model.pins.lists.entry(chat.to_owned()).or_insert_with(|| PinnedList {
+        ready: true,
+        can_pin: true,
+        limit: 3,
+        items: Vec::new(),
+    });
     list.items.retain(|p| Some(p.ref_id.as_str()) != replacing);
     list.items.insert(0, new);
     mark_pins(model, chat);

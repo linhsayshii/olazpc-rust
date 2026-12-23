@@ -2,8 +2,10 @@
 //! The rules are the Mac's `RichText`, `SelectableMessageText` and `Emoticon`.
 
 use gtk::{glib, pango, prelude::*};
-use olaz_wire::ChatMessage;
+use olaz_core::conversations::renaming_mentions;
+use olaz_wire::{ChatMessage, UNKNOWN_NAME};
 
+use super::seen::person;
 use crate::ui::rows::Paint;
 use crate::ui::style;
 
@@ -28,11 +30,21 @@ struct Look {
 
 /// The text of a message, to read and to select.
 pub(super) fn label(m: &ChatMessage, paint: &Paint) -> gtk::Label {
-    let me = if m.mentions.is_empty() {
-        String::new()
-    } else {
-        paint.ui.upgrade().map(|ui| ui.model.borrow().my_uid()).unwrap_or_default()
-    };
+    let (mut me, mut named) = (String::new(), None);
+    if let Some(ui) = paint.ui.upgrade().filter(|_| !m.mentions.is_empty()) {
+        let model = ui.model.borrow();
+        me = model.my_uid();
+        // The name of today, not of the day it was written. Styles count the letters of what was sent.
+        if m.text_styles.is_empty() {
+            let name = |uid: &str| {
+                let name = person(&model, uid).name;
+                (uid != "-1" && !name.is_empty() && !["Bạn", UNKNOWN_NAME].contains(&name.as_str())).then_some(name)
+            };
+            let (text, mentions) = renaming_mentions(&m.text, &m.mentions, name);
+            named = Some(ChatMessage { text, mentions, ..m.clone() });
+        }
+    }
+    let m = named.as_ref().unwrap_or(m);
     let view = gtk::Label::builder()
         .use_markup(true)
         .label(markup(m, &me, paint.dark))
@@ -261,6 +273,8 @@ fn web_links(text: &[char]) -> Vec<(std::ops::Range<usize>, String)> {
         let address: String = word[skip..end].iter().collect();
         let found = if scheme.is_some() {
             address.split_once("://").is_some_and(|(_, rest)| !rest.is_empty()).then(|| address.clone())
+        } else if word[..skip].contains(&'@') {
+            None
         } else {
             bare(&address)
         };

@@ -16,6 +16,9 @@ use crate::ui::rows::label;
 
 const NOT_LOADED: &str = "Tin nhắn đã ghim chưa được tải. Kéo lên để xem tin nhắn cũ hơn.";
 
+/// A line of the menu: its title and what it does.
+type Item = (String, Box<dyn Fn(&Rc<Ui>)>);
+
 #[derive(Default)]
 pub(super) struct PinBar {
     root: gtk::Box,
@@ -154,8 +157,7 @@ impl Ui {
     fn pin_menu(self: &Rc<Self>, at: &gtk::Button, chat: &str, pin: &PinnedItem, can_change: bool, count: usize) {
         let one = pin.clone();
         let title = if pin.kind == "message" { "Xem tin nhắn" } else { "Xem" };
-        let mut items: Vec<(String, Box<dyn Fn(&Rc<Self>)>)> =
-            vec![(title.to_owned(), Box::new(move |ui| ui.open_pin(&one)))];
+        let mut items: Vec<Item> = vec![(title.to_owned(), Box::new(move |ui| ui.open_pin(&one)))];
         if count > 1 {
             let at = at.downgrade();
             let list = move |ui: &Rc<Self>| {

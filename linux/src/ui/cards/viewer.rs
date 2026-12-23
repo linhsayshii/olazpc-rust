@@ -12,7 +12,7 @@ use olaz_core::media::{FileResolution, SharedMediaKind};
 use olaz_media::MediaLink;
 use olaz_wire::{Availability, ChatMessage, Kind};
 
-use super::media::cover;
+use super::media::{cover, film};
 use super::zoom::Zoom;
 use super::{icon, icon_button};
 use crate::download;
@@ -504,8 +504,9 @@ impl Viewer {
                 Ok(_) => return viewer.give_up(BROKEN),
                 Err(why) => return viewer.give_up(&why),
             };
-            let film = gtk::MediaFile::for_filename(&path);
+            let film = film(&path);
             viewer.path.replace(Some(path));
+            let Some(film) = film else { return viewer.give_up(BROKEN) };
             viewer.film_view.set_paintable(Some(&film));
             viewer.controls.set_media_stream(Some(&film));
             if let Some((volume, muted)) = ui.cards.volume.get() {

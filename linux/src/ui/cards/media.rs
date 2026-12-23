@@ -1,6 +1,8 @@
 //! Photos, moving pictures, videos and voice messages inside the chat.
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -248,6 +250,28 @@ pub(super) fn video(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     out.upcast()
 }
 
+// MARK: Players
+
+/// GTK's player ends the whole program when GStreamer lacks its `playbin` (`gstreamer1.0-plugins-base`): look first.
+fn can_play() -> bool {
+    static FOUND: LazyLock<bool> = LazyLock::new(|| {
+        let set = ["GST_PLUGIN_PATH", "GST_PLUGIN_PATH_1_0", "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_SYSTEM_PATH_1_0"];
+        let set = set.into_iter().filter_map(std::env::var_os);
+        let mut dirs: Vec<PathBuf> = set.flat_map(|v| std::env::split_paths(&v).collect::<Vec<_>>()).collect();
+        let libs = ["/usr/lib", "/usr/lib64"].map(PathBuf::from);
+        // Debian and Ubuntu have one more folder between, named after the machine.
+        let inner = std::fs::read_dir("/usr/lib").into_iter().flatten().flatten().map(|d| d.path());
+        dirs.extend(inner.chain(libs).map(|d| d.join("gstreamer-1.0")));
+        dirs.iter().any(|d| d.join("libgstplayback.so").exists())
+    });
+    *FOUND
+}
+
+/// A sound or video ready to play, `None` when this computer cannot.
+pub(super) fn film(path: &Path) -> Option<gtk::MediaFile> {
+    can_play().then(|| gtk::MediaFile::for_filename(path))
+}
+
 // MARK: Voice messages
 
 /// The voice message that plays or waits at some place.
@@ -360,7 +384,10 @@ impl Ui {
             if ui.selected.borrow().as_deref() != Some(&m.conversation_id) {
                 return ui.mark(&m.id, None);
             }
-            let film = gtk::MediaFile::for_filename(&path);
+            let Some(film) = film(&path) else {
+                ui.mark(&m.id, None);
+                return ui.play_elsewhere(&path);
+            };
             ui.cards.voice.replace(Some(Voice {
                 chat: m.conversation_id.clone(),
                 id: m.id.clone(),
@@ -388,6 +415,8 @@ impl Ui {
         if let Some(voice) = self.cards.voice.take() {
             voice.film.pause();
             voice.film.seek(0);
+            // The seek ends later and puts the row back to its start.
+            glib::timeout_add_seconds_local_once(1, move || drop(voice));
         }
     }
 

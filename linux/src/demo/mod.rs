@@ -36,7 +36,8 @@ pub fn picture(name: &str) -> Option<gdk::Texture> {
             return Some(t.clone());
         }
         let bytes = match name {
-            "wallpaper-mist" => asset!("wallpaper-mist.jpg"),
+            // "moving": the still behind the demo's GIF.
+            "wallpaper-mist" | "moving" => asset!("wallpaper-mist.jpg"),
             "wallpaper-silk" => asset!("wallpaper-silk.jpg"),
             "wallpaper-lotus" => asset!("wallpaper-lotus.jpg"),
             "wallpaper-night" => asset!("wallpaper-night.jpg"),

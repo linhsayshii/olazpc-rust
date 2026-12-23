@@ -9,8 +9,10 @@
 .olaz .voice button { min-width: 30px; min-height: 30px; padding: 0; border-radius: 99px; background: @o_accent; color: white; }
 .olaz .mine .voice button { background: rgba(255,255,255,0.25); }
 .olaz .voice scale { padding: 0; min-height: 14px; }
-.olaz .voice scale trough { min-height: 4px; background: alpha(currentColor,0.25); }
-.olaz .voice scale highlight { background: currentColor; }
+.olaz .voice scale trough { min-height: 4px; background: alpha(@o_text,0.2); }
+.olaz .mine .voice scale trough { background: rgba(255,255,255,0.3); }
+.olaz .voice scale highlight { background: @o_accent; }
+.olaz .mine .voice scale highlight { background: white; }
 .olaz .voice scale slider { min-width: 10px; min-height: 10px; margin: -4px; background: white; box-shadow: 0 0 2px rgba(0,0,0,0.4); }
 .olaz .voice scale:disabled slider { opacity: 0; }
 .olaz .voice .time { font-size: 8.6pt; font-feature-settings: "tnum"; }
@@ -85,7 +87,7 @@
 
 /* Viewer */
 .olaz.viewer { background: #16181C; color: white; }
-.olaz.viewer .dim, .olaz.viewer .subtitle { color: rgba(255,255,255,0.65); }
+.olaz.viewer .dim, .olaz.viewer windowtitle .subtitle { color: rgba(255,255,255,0.72); opacity: 1; }
 .olaz.viewer headerbar { background: #16181C; color: white; box-shadow: none; }
 .olaz.viewer headerbar button { color: white; }
 .olaz.viewer .side { background: rgba(0,0,0,0.45); color: white; border-radius: 99px; min-width: 38px; min-height: 38px; padding: 0; margin: 0 14px; border: none; }
