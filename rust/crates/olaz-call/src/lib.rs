@@ -1,18 +1,20 @@
-//! Zalo's 1-1 voice and video calls in Rust, without VNG's `ZaloCall` program (ADR-039).
+//! Zalo's voice and video calls in Rust, 1-1 and in groups, without VNG's `ZaloCall` program
+//! (ADR-039).
 //!
 //! [`CallEngine`] places and takes calls: signals through `olaz-api`, media over UDP. The app
 //! supplies [`CallHost`]: microphone and loudspeaker as 16 kHz mono samples with the echo
 //! cancelled, and for video a camera with an H.264 encoder and a decoder. `olaz-call-devices`
 //! has a ready one.
 //!
-//! The macOS app does not use this yet. No real call has been made with it: the protocol comes
-//! from zalux-r (GPL-3.0-only, see NOTICE.md), the tests from a relay and a peer built here.
+//! The protocol comes from zalux-r (GPL-3.0-only, see NOTICE.md), the tests from copies of the
+//! servers and peers built here. Real 1-1 calls work; no real group call has been made yet.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod audio;
 mod engine;
 mod event;
+mod group;
 mod h264;
 mod link;
 mod media;
@@ -31,4 +33,5 @@ pub use audio::CallAudio;
 pub use engine::{
     CallCamera, CallEngine, CallError, CallHost, CallPhase, CallUpdate, EndReason, Signals,
 };
+pub use group::room::{Group, GroupMember, MemberState, Person};
 pub use h264::VideoFrame;

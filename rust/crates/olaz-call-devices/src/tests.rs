@@ -4,8 +4,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use olaz_call::testing::{ACCOUNT, FakeRelay, FakeServer, call_audio};
-use olaz_call::{CallEngine, CallPhase};
+use olaz_call::testing::{ACCOUNT, FakeGroup, FakeRelay, FakeServer, call_audio, group_account};
+use olaz_call::{CallEngine, CallPhase, Group, Person, Signals};
 use openh264::formats::YUVSource;
 use tokio::runtime::Handle;
 
@@ -207,6 +207,7 @@ struct Screen {
     peer: Mutex<Vec<Picture>>,
     own: Mutex<usize>,
     lost: AtomicBool,
+    members: Mutex<BTreeMap<u32, Vec<Picture>>>,
 }
 
 impl CallScreen for Screen {
@@ -221,6 +222,12 @@ impl CallScreen for Screen {
     }
     fn camera_lost(&self) {
         self.lost.store(true, Ordering::Relaxed);
+    }
+    fn group_calls(&self) -> bool {
+        true
+    }
+    fn member_picture(&self, member: u32, picture: Picture) {
+        lock(&self.members).entry(member).or_default().push(picture);
     }
 }
 
@@ -274,6 +281,37 @@ impl CallHost for Phone {
     fn video_frame(&self, frame: VideoFrame) -> bool {
         self.devices.video_frame(frame)
     }
+
+    fn group_calls(&self) -> bool {
+        self.devices.group_calls()
+    }
+
+    fn members(&self, call_id: u32, members: Vec<GroupMember>) {
+        self.devices.members(call_id, members);
+    }
+
+    fn member_frame(&self, member: u32, frame: VideoFrame) -> bool {
+        self.devices.member_frame(member, frame)
+    }
+}
+
+fn phone(
+    signals: Arc<dyn Signals>,
+    unplug: &Arc<AtomicBool>,
+) -> (CallEngine, Arc<Phone>, Arc<Screen>) {
+    let camera = FakeCamera(Arc::clone(unplug));
+    let screen = Arc::new(Screen::default());
+    let phone = Arc::new(Phone {
+        devices: CallDevices::new(Arc::clone(&screen) as Arc<dyn CallScreen>, camera),
+        talking: Arc::default(),
+        heard: Arc::default(),
+    });
+    let host = Arc::clone(&phone) as Arc<dyn CallHost>;
+    (
+        CallEngine::new(signals, host, Handle::current()),
+        phone,
+        screen,
+    )
 }
 
 async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
@@ -291,30 +329,18 @@ async fn two_phones_see_and_hear_each_other() {
     let relay = FakeRelay::start();
     let server = FakeServer::new(relay.addr, None);
     let unplug = [Arc::default(), Arc::default()];
-    let phone = |side: usize| {
-        let camera = FakeCamera(Arc::clone(&unplug[side]));
-        let screen = Arc::new(Screen::default());
-        let phone = Arc::new(Phone {
-            devices: CallDevices::new(Arc::clone(&screen) as Arc<dyn CallScreen>, camera),
-            talking: Arc::default(),
-            heard: Arc::default(),
-        });
-        let host = Arc::clone(&phone) as Arc<dyn CallHost>;
-        let engine = CallEngine::new(server.signals(side), host, Handle::current());
-        server.connect(side, &engine);
-        (engine, phone, screen)
-    };
-    let (caller, callee) = (phone(0), phone(1));
+    let [caller, callee] = [0, 1].map(|side| {
+        let phone = phone(server.signals(side), &unplug[side]);
+        server.connect(side, &phone.0);
+        phone
+    });
 
     let id = caller.0.start(ACCOUNT[1], true).unwrap();
     eventually("ringing", || !lock(&callee.2.phases).is_empty()).await;
     callee.0.answer(id, true);
     for (_, phone, screen) in [&caller, &callee] {
         eventually("video", || lock(&screen.peer).len() > 30).await;
-        let last = lock(&screen.peer).last().unwrap().clone();
-        assert_eq!((last.width(), last.height()), (640, 480));
-        let best = (0..60).map(|n| difference(&moving(n), &last)).min();
-        assert!(best.unwrap() < 6, "{best:?}");
+        assert_clear(lock(&screen.peer).last().unwrap());
         assert!(*lock(&screen.own) > 30);
         eventually("voice", || lock(&phone.heard).iter().any(|s| s.abs() > 0.1)).await;
     }
@@ -334,7 +360,7 @@ async fn two_phones_see_and_hear_each_other() {
         })
         .await;
         assert!(!phone.talking.load(Ordering::Relaxed));
-        assert!(lock(&phone.devices.decoding).is_none());
+        assert!(lock(&phone.devices.decoding).is_empty());
         eventually("camera off", || {
             lock(&phone.devices.filming)
                 .as_ref()
@@ -342,4 +368,56 @@ async fn two_phones_see_and_hear_each_other() {
         })
         .await;
     }
+}
+
+fn assert_clear(picture: &Picture) {
+    assert_eq!((picture.width(), picture.height()), (640, 480));
+    let best = (0..60).map(|n| difference(&moving(n), picture)).min();
+    assert!(best.unwrap() < 6, "{best:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_sees_each_member_apart() {
+    let server = FakeGroup::start(3);
+    let phones = [0, 1, 2].map(|side| {
+        let phone = phone(server.signals(side), &Arc::default());
+        server.connect(side, &phone.0);
+        phone
+    });
+    let people = [1, 2].map(|side| Person {
+        user_id: group_account(side),
+        ..Person::default()
+    });
+    let group = Group {
+        people: people.to_vec(),
+        ..Group::default()
+    };
+    let id = phones[0].0.start_group(group, true).unwrap();
+    for (engine, _, screen) in &phones[1..] {
+        eventually("ringing", || !lock(&screen.phases).is_empty()).await;
+        engine.answer(id, true);
+    }
+    for (_, phone, screen) in &phones {
+        eventually("two videos", || {
+            let members = lock(&screen.members);
+            members.len() == 2 && members.values().all(|p| p.len() > 30)
+        })
+        .await;
+        for pictures in lock(&screen.members).values() {
+            assert_clear(pictures.last().unwrap());
+        }
+        assert!(lock(&screen.peer).is_empty());
+        assert_eq!(lock(&phone.devices.decoding).len(), 2);
+    }
+    // The decoder of somebody who left is not kept.
+    phones[2].0.hang_up(id);
+    eventually("one video less", || {
+        lock(&phones[1].1.devices.decoding).len() == 1
+    })
+    .await;
+    phones[0].0.hang_up(id);
+    eventually("end", || {
+        matches!(lock(&phones[1].2.phases).last(), Some(CallPhase::Ended(_)))
+    })
+    .await;
 }

@@ -89,6 +89,16 @@ pub enum Received {
     Probe(u64),
 }
 
+/// Where our own video goes.
+pub trait VideoOut: Send + Sync {
+    /// One encoded H.264 frame, in Annex-B.
+    fn send_video(&self, annexb: &[u8], capture_us: u64);
+    /// Bits a second for our video, as the line allows now.
+    fn video_bit_rate(&self) -> u32;
+    /// True once after a key frame was asked for.
+    fn take_key_frame_wanted(&self) -> bool;
+}
+
 pub struct Media {
     pub link: Link,
     own_id: u32,
@@ -107,10 +117,54 @@ pub struct Media {
     /// The peer asked for a key frame of our video.
     key_frame_wanted: AtomicBool,
     pace: Mutex<Pace>,
-    /// Our last video packets before encryption, each with its rollover counter.
-    kept: Mutex<VecDeque<(Vec<u8>, u32)>>,
+    kept: Kept,
     /// For the log: video packets sent again, and key frames asked for.
     repaired: [AtomicU32; 2],
+}
+
+/// Our last video packets before encryption, each with its rollover counter.
+#[derive(Default)]
+pub struct Kept(Mutex<VecDeque<(Vec<u8>, u32)>>);
+
+impl Kept {
+    /// Keeps `packets` and sends each, a few at a time.
+    pub fn send(&self, packets: Vec<(Vec<u8>, u32)>, send: impl Fn((Vec<u8>, u32))) {
+        for (i, packet) in packets.into_iter().enumerate() {
+            if i > 0 && i % VIDEO_BURST == 0 {
+                std::thread::sleep(Duration::from_micros(250));
+            }
+            {
+                let mut kept = lock(&self.0);
+                if kept.len() == KEPT_PACKETS {
+                    kept.pop_front();
+                }
+                kept.push_back(packet.clone());
+            }
+            send(packet);
+        }
+    }
+
+    pub fn find(&self, seq: u16) -> Option<(Vec<u8>, u32)> {
+        lock(&self.0)
+            .iter()
+            .rfind(|(p, _)| p[2..4] == seq.to_be_bytes())
+            .cloned()
+    }
+}
+
+impl VideoOut for Media {
+    fn send_video(&self, annexb: &[u8], capture_us: u64) {
+        let packets = lock(&self.sending).video(annexb, capture_us);
+        self.kept.send(packets, |p| self.send(Stream::Video, p));
+    }
+
+    fn video_bit_rate(&self) -> u32 {
+        lock(&self.pace).rate
+    }
+
+    fn take_key_frame_wanted(&self) -> bool {
+        self.key_frame_wanted.swap(false, Ordering::Relaxed)
+    }
 }
 
 impl Media {
@@ -156,7 +210,7 @@ impl Media {
             totals: Default::default(),
             key_frame_wanted: AtomicBool::new(false),
             pace: Mutex::default(),
-            kept: Mutex::default(),
+            kept: Kept::default(),
             repaired: Default::default(),
         })
     }
@@ -199,43 +253,16 @@ impl Media {
         self.send(Stream::Audio, packet);
     }
 
-    /// One encoded H.264 frame, in Annex-B.
-    pub fn send_video(&self, annexb: &[u8], capture_us: u64) {
-        let packets = lock(&self.sending).video(annexb, capture_us);
-        for (i, packet) in packets.into_iter().enumerate() {
-            if i > 0 && i % VIDEO_BURST == 0 {
-                std::thread::sleep(Duration::from_micros(250));
-            }
-            {
-                let mut kept = lock(&self.kept);
-                if kept.len() == KEPT_PACKETS {
-                    kept.pop_front();
-                }
-                kept.push_back(packet.clone());
-            }
-            self.send(Stream::Video, packet);
-        }
-    }
-
     /// Sends the video packets with these numbers once more. Without it the peer's picture stands
     /// still until the next key frame.
     fn send_again(&self, missing: &[u16]) {
         for seq in missing {
-            let found = lock(&self.kept)
-                .iter()
-                .rfind(|(p, _)| p[2..4] == seq.to_be_bytes())
-                .cloned();
-            if let Some((mut packet, roc)) = found {
+            if let Some((mut packet, roc)) = self.kept.find(*seq) {
                 rtp::set_transport_seq(&mut packet, lock(&self.sending).next_transport_seq());
                 self.repaired[0].fetch_add(1, Ordering::Relaxed);
                 self.send(Stream::Video, (packet, roc));
             }
         }
-    }
-
-    /// Bits a second for our video, as the line allows now.
-    pub fn video_bit_rate(&self) -> u32 {
-        lock(&self.pace).rate
     }
 
     fn send_rtcp(&self, stream: Stream, packet: &[u8]) {
@@ -404,18 +431,13 @@ impl Media {
                     self.repaired[1].fetch_add(1, Ordering::Relaxed);
                     self.key_frame_wanted.store(true, Ordering::Relaxed);
                 }
-                Note::Arrival(loss, round_trip) if video => {
+                Note::Arrival(_, loss, round_trip) if video => {
                     lock(&self.pace).report(loss, round_trip, self.started.elapsed());
                 }
                 Note::Missing(numbers) if video => self.send_again(&numbers),
                 Note::SenderReport(_) | Note::Arrival(..) | Note::Missing(_) => {}
             }
         }
-    }
-
-    /// True once after the peer asked for a key frame.
-    pub fn take_key_frame_wanted(&self) -> bool {
-        self.key_frame_wanted.swap(false, Ordering::Relaxed)
     }
 
     /// Audio packets since the last call.
@@ -591,7 +613,7 @@ mod tests {
 
         // The peer misses the second frame.
         let number = {
-            let kept = lock(&m.kept);
+            let kept = lock(&m.kept.0);
             [kept[1].0[2], kept[1].0[3]]
         };
         let nack = |number: [u8; 2]| {

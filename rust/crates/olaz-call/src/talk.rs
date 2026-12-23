@@ -6,12 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::audio::CallAudio;
+use crate::audio::{CallAudio, PEER};
 use crate::h264::{FrameAssembler, VideoFrame};
 use crate::link::Incoming;
 use crate::media::{Media, Received};
 
-const TICK: Duration = Duration::from_millis(100);
+pub const TICK: Duration = Duration::from_millis(100);
 /// Without video for this long, ask for a key frame again.
 const VIDEO_STALLED: Duration = Duration::from_millis(2500);
 /// Pictures still on their way when the peer says that its camera is off.
@@ -26,7 +26,7 @@ pub enum PeerNews {
 
 #[derive(Default)]
 pub struct Flags {
-    stop: AtomicBool,
+    pub stop: AtomicBool,
     /// The call shows video, in either direction.
     pub video: AtomicBool,
     pub own_camera: AtomicBool,
@@ -35,14 +35,14 @@ pub struct Flags {
     pub reset_video: AtomicBool,
 }
 
-pub struct Talk {
-    pub media: Arc<Media>,
+pub struct Talk<M = Media> {
+    pub media: Arc<M>,
     pub audio: Arc<CallAudio>,
     pub flags: Arc<Flags>,
     threads: Vec<JoinHandle<()>>,
 }
 
-impl Talk {
+impl Talk<Media> {
     pub fn start(
         media: Media,
         session: String,
@@ -50,12 +50,7 @@ impl Talk {
         news: impl Fn(PeerNews) + Send + 'static,
         frame: impl Fn(VideoFrame) -> bool + Send + 'static,
     ) -> Result<Self, String> {
-        let mut talk = Self {
-            media: Arc::new(media),
-            audio: Arc::new(CallAudio::new()?),
-            flags: Arc::new(flags),
-            threads: Vec::new(),
-        };
+        let mut talk = Self::new(media, flags)?;
         talk.media.link.register(&session);
         talk.spawn("call-receive", move |media, audio, flags| {
             receive(media, audio, flags, &news, &frame);
@@ -70,11 +65,22 @@ impl Talk {
         })?;
         Ok(talk)
     }
+}
 
-    fn spawn(
+impl<M: Send + Sync + 'static> Talk<M> {
+    pub fn new(media: M, flags: Flags) -> Result<Self, String> {
+        Ok(Self {
+            media: Arc::new(media),
+            audio: Arc::new(CallAudio::new()?),
+            flags: Arc::new(flags),
+            threads: Vec::new(),
+        })
+    }
+
+    pub fn spawn(
         &mut self,
         name: &str,
-        run: impl FnOnce(&Media, &CallAudio, &Flags) + Send + 'static,
+        run: impl FnOnce(&M, &CallAudio, &Flags) + Send + 'static,
     ) -> Result<(), String> {
         let (media, audio, flags) = (
             Arc::clone(&self.media),
@@ -100,7 +106,7 @@ impl Talk {
     }
 }
 
-impl Drop for Talk {
+impl<M> Drop for Talk<M> {
     fn drop(&mut self) {
         self.flags.stop.store(true, Ordering::Relaxed);
     }
@@ -127,7 +133,7 @@ fn receive(
         }
         match media.link.receive(&mut buf) {
             Incoming::Media(srtp, direct) => match media.receive(srtp, direct) {
-                Some(Received::Audio(index, opus)) => audio.receive(index, opus),
+                Some(Received::Audio(index, opus)) => audio.receive(PEER, index, opus),
                 Some(Received::Video(packet, roc)) => {
                     let (frames, mut lost) = assembler.push(packet, roc);
                     for f in frames {
