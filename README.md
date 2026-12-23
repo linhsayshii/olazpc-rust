@@ -95,7 +95,7 @@ Releases list SHA-256 sums for every artifact.
 - Group invite links open in the app
 - Friends, friend requests and suggestions, phone number search, nicknames, remove friend ("Xóa bạn"), block, report
 - Groups and communities: create, members, permissions, join approval, invite links, notes, pinned board
-- Voice and video calls, 1-1 and group, through VNG's own `ZaloCall`
+- Voice and video calls, 1-1 and group, through VNG's own `ZaloCall`; 1-1 calls can also run on Olaz's own Rust engine (experimental, Settings ▸ Chung)
 
 **Organising**
 - Labels, pinned chats, "Khác", unread, strangers, hidden chats (PIN), shared media browser, Cloud của tôi and zCloud
@@ -151,7 +151,7 @@ The first launch checks every stored message once to repair E2EE rows written by
 
 ## Build from source
 
-Requirements: Xcode 26 (the full app, not only CommandLineTools: SwiftUI macros need Xcode's plugins), and Rust via [rustup](https://rustup.rs) (`rust-version` 1.88 or newer). `scripts/build-rust.sh` adds the `aarch64-apple-darwin` and `x86_64-apple-darwin` targets itself.
+Requirements: Xcode 26 (the full app, not only CommandLineTools: SwiftUI macros need Xcode's plugins), and Rust via [rustup](https://rustup.rs) (1.91 or newer). `scripts/build-rust.sh` adds the `aarch64-apple-darwin` and `x86_64-apple-darwin` targets itself.
 
 ```bash
 ./scripts/build-rust.sh        # fresh checkout: builds rust/build/OlazCoreFFI.xcframework + regenerates Sources/OlazCore

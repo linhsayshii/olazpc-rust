@@ -166,12 +166,13 @@ fn camera_pictures_have_the_right_colours() {
 
 // ---------------------------------------------------------------- a whole call
 
-struct FakeCamera;
-struct FakePictures(usize);
+/// Its cable is pulled once the flag is set, until the flag is taken.
+struct FakeCamera(Arc<AtomicBool>);
+struct FakePictures(usize, Arc<AtomicBool>);
 
 impl Camera for FakeCamera {
     fn open(&self) -> Result<Box<dyn Pictures>, String> {
-        Ok(Box::new(FakePictures(0)))
+        Ok(Box::new(FakePictures(0, Arc::clone(&self.0))))
     }
 }
 
@@ -179,7 +180,7 @@ impl Pictures for FakePictures {
     fn next(&mut self) -> Result<Picture, String> {
         std::thread::sleep(Duration::from_millis(33));
         self.0 += 1;
-        if self.0 == 150 {
+        if self.1.swap(false, Ordering::Relaxed) {
             return Err("unplugged".to_owned());
         }
         Ok(moving(self.0 % 60))
@@ -275,10 +276,12 @@ async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
 async fn two_phones_see_and_hear_each_other() {
     let relay = FakeRelay::start();
     let server = FakeServer::new(relay.addr, None);
+    let unplug = [Arc::default(), Arc::default()];
     let phone = |side: usize| {
+        let camera = FakeCamera(Arc::clone(&unplug[side]));
         let screen = Arc::new(Screen::default());
         let phone = Arc::new(Phone {
-            devices: CallDevices::new(Arc::clone(&screen) as Arc<dyn CallScreen>, FakeCamera),
+            devices: CallDevices::new(Arc::clone(&screen) as Arc<dyn CallScreen>, camera),
             talking: Arc::default(),
             heard: Arc::default(),
         });
@@ -302,6 +305,7 @@ async fn two_phones_see_and_hear_each_other() {
         eventually("voice", || lock(&phone.heard).iter().any(|s| s.abs() > 0.1)).await;
     }
 
+    unplug[0].store(true, Ordering::Relaxed);
     eventually("lost camera", || caller.2.lost.load(Ordering::Relaxed)).await;
     // Off, and on again.
     caller.0.set_camera(id, false);

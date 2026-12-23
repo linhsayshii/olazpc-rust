@@ -77,6 +77,6 @@ Add under Settings, Secrets and variables, Actions.
 
 ## Troubleshooting
 
-- **Build fails on Rust targets**: `build-rust.sh` runs `rustup target add` for `aarch64-apple-darwin` and `x86_64-apple-darwin`; the runner needs Rust 1.88 or newer.
+- **Build fails on Rust targets**: `build-rust.sh` runs `rustup target add` for `aarch64-apple-darwin` and `x86_64-apple-darwin`; the runner needs Rust 1.91 or newer.
 - **Notarization rejected**: fetch the log with `xcrun notarytool log <submission-id>`; usual causes are a missing hardened runtime or an unsigned nested binary.
 - **Gatekeeper blocks a `fixed` or `adhoc` build**: see "Signing modes" above.
