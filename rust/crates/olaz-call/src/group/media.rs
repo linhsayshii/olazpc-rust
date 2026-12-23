@@ -12,8 +12,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use super::layers::Layers;
 use super::wire;
-use crate::h264::{FrameAssembler, VideoFrame, has_start_code};
+use crate::h264::{VideoFrame, has_start_code};
 use crate::link::{Link, lock};
 use crate::media::VideoOut;
 use crate::outbox::{Outbox, Packet};
@@ -33,13 +34,13 @@ const KEY_FRAME_INTERVAL: Duration = Duration::from_millis(1500);
 const VIDEO_STALLED: Duration = Duration::from_millis(2500);
 /// Video this fresh means that a camera runs.
 const SHOWING: Duration = Duration::from_millis(500);
-/// Rollovers tried on the first packet of a member: hours of a call before we came.
+/// Rollovers tried on the first packet of a member. ZaloCall stays at 0; zalux-r counts them.
 const ROLLOVERS: u32 = 4;
 /// Packets in a row that make no sense before everything is tried again.
 const MISFITS: u32 = 25;
 
-/// How to read a sender's packets: which key (`None`: not encrypted) and by how much its rollover
-/// counter is ahead of ours.
+/// How to read a sender's packets: which key (`None`: not encrypted) and which rollover
+/// counter.
 type Way = (Option<usize>, u32);
 
 /// One incoming stream of a member.
@@ -66,21 +67,19 @@ impl Track {
         &mut self,
         keys: &[SrtpKey],
         packet: &[u8],
-        index: u64,
         fits: fn(&[u8]) -> bool,
     ) -> Option<Vec<u8>> {
         let header = rtp::header_len(packet)?;
-        let roc = u32::try_from(index >> 16).ok()?;
-        let read = |(key, ahead): Way| {
+        let read = |(key, roc): Way| {
             let plain = match key {
-                Some(key) => keys[key].apply_group(packet, roc + ahead)?,
+                Some(key) => keys[key].apply_group(packet, roc)?,
                 None => packet.to_vec(),
             };
             fits(&plain[header..]).then_some(plain)
         };
         if self.ways.is_empty() {
             self.ways = (0..ROLLOVERS)
-                .flat_map(|ahead| (0..keys.len()).map(move |key| (Some(key), ahead)))
+                .flat_map(|roc| (0..keys.len()).map(move |key| (Some(key), roc)))
                 .chain([(None, 0)])
                 .collect();
         }
@@ -129,11 +128,12 @@ fn is_h264(payload: &[u8]) -> bool {
 struct Member {
     audio: Track,
     video: Track,
-    frames: FrameAssembler,
+    layers: Layers,
     asked: Option<Instant>,
-    /// For the log: whole pictures, and times that something was missing.
+    /// For the log: whole pictures, times that one was missing, and that we asked for packets.
     pictures: u32,
     gaps: u32,
+    asked_again: u32,
 }
 
 impl Member {
@@ -141,10 +141,11 @@ impl Member {
         Self {
             audio: Track::new(rtp::AUDIO_CLOCK),
             video: Track::new(rtp::VIDEO_CLOCK),
-            frames: FrameAssembler::default(),
+            layers: Layers::default(),
             asked: None,
             pictures: 0,
             gaps: 0,
+            asked_again: 0,
         }
     }
 }
@@ -188,6 +189,7 @@ pub struct GroupMedia {
     /// Members whose media we asked for, and those among them with a camera on.
     wanted: Mutex<(Vec<u32>, Vec<u32>)>,
     key_frame_wanted: AtomicBool,
+    last_key_frame: Mutex<Option<Instant>>,
     pace: Mutex<Pace>,
     outbox: Outbox,
     /// Since the last status.
@@ -216,8 +218,17 @@ impl VideoOut for GroupMedia {
         lock(&self.pace).rate.min(wire::VIDEO_BIT_RATE)
     }
 
+    /// At most one a second, like ZaloCall: it takes the line of several pictures, and everybody
+    /// may ask.
     fn take_key_frame_wanted(&self) -> bool {
-        self.key_frame_wanted.swap(false, Ordering::Relaxed)
+        let mut last = lock(&self.last_key_frame);
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+            || !self.key_frame_wanted.swap(false, Ordering::Relaxed)
+        {
+            return false;
+        }
+        *last = Some(Instant::now());
+        true
     }
 }
 
@@ -252,6 +263,7 @@ impl GroupMedia {
             receiving: Mutex::default(),
             wanted: Mutex::default(),
             key_frame_wanted: AtomicBool::new(false),
+            last_key_frame: Mutex::default(),
             pace: Mutex::default(),
             outbox: Outbox::default(),
             pictures: AtomicU32::new(0),
@@ -263,19 +275,31 @@ impl GroupMedia {
 
     // ------------------------------------------------------------ sending
 
-    fn send(&self, stream: Stream, (packet, roc): &(Vec<u8>, u32)) {
-        if let Some(srtp) = self.keys[0].apply_group(packet, *roc) {
+    fn send(&self, stream: Stream, packet: &[u8]) {
+        // ZaloCall never counts rollovers here: the server may number the packets anew.
+        if let Some(srtp) = self.keys[0].apply_group(packet, 0) {
             self.link.send_relay(stream, &srtp);
         }
     }
 
     fn send_numbered(&self, mut packet: Packet) {
-        rtp::set_transport_seq(&mut packet.0, lock(&self.sending).next_transport_seq());
-        self.send(Stream::Video, &packet);
+        rtp::stamp(&mut packet.0, lock(&self.sending).next_transport_seq());
+        self.send(Stream::Video, &packet.0);
+    }
+
+    /// Sends the video packets with these numbers once more.
+    fn send_again(&self, missing: Vec<u16>, number: fn(&[u8]) -> Option<u16>) {
+        for wanted in missing {
+            let packet = self.outbox.find(|p| number(p) == Some(wanted));
+            self.repaired[usize::from(packet.is_none())].fetch_add(1, Ordering::Relaxed);
+            if let Some(packet) = packet {
+                self.send_numbered(packet);
+            }
+        }
     }
 
     pub fn send_audio(&self, opus: &[u8]) {
-        let packet = lock(&self.sending).audio(opus);
+        let (packet, _) = lock(&self.sending).audio(opus);
         self.send(Stream::Audio, &packet);
     }
 
@@ -286,8 +310,7 @@ impl GroupMedia {
         if !self.outbox.is_empty() {
             return;
         }
-        let capture_us = u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX);
-        let packet = lock(&self.sending).group_probe(capture_us);
+        let packet = lock(&self.sending).group_probe();
         self.link.send_relay(Stream::Video, &packet);
     }
 
@@ -317,7 +340,8 @@ impl GroupMedia {
 
     pub fn subscribe(&self) {
         let others = lock(&self.wanted).0.clone();
-        let body = wire::subscription(self.own_id, &others, self.host);
+        let quality = wire::quality_for(others.len());
+        let body = wire::subscription(self.own_id, &others, quality, self.host);
         self.link.forward(wire::FORWARD_SUBSCRIPTION, &body, 2);
     }
 
@@ -487,19 +511,19 @@ impl GroupMedia {
                 rtp::AUDIO_CLOCK
             });
             if video {
-                member.frames.reset();
+                member.layers = Layers::default();
             }
         }
         let index = track.numbers.index(header.seq);
         if probe {
             // Not encrypted, so it says nothing about the way.
-            if track.numbers.is_near(index) && track.numbers.accept(index, header.timestamp, now) {
-                member.frames.note_probe(index);
+            if track.numbers.is_near(index) {
+                track.numbers.accept(index, header.timestamp, now);
             }
             return None;
         }
         let fits = if video { is_h264 } else { is_opus };
-        let Some(plain) = track.open(&self.keys, packet, index, fits) else {
+        let Some(plain) = track.open(&self.keys, packet, fits) else {
             self.totals[2].fetch_add(1, Ordering::Relaxed);
             return None;
         };
@@ -517,8 +541,18 @@ impl GroupMedia {
                 opus: packet.payload,
             });
         }
-        let roc = u32::try_from(index >> 16).ok()?;
-        let (frames, lost) = member.frames.push(packet, roc);
+        let layer = rtp::layer(&plain).unwrap_or(rtp::Layer {
+            id: 0,
+            target: 0,
+            number: header.seq,
+        });
+        let (frames, lost) = member.layers.push(layer, packet, now);
+        let missing = member.layers.missing(layer.id);
+        if !missing.is_empty() {
+            member.asked_again += 1;
+            let request = rtcp::missing_in_layer(self.own_id, from, layer.id, &missing);
+            self.link.send_relay(Stream::VideoRtcp, &request);
+        }
         let count = u32::try_from(frames.len()).unwrap_or_default();
         member.pictures += count;
         member.gaps += u32::from(lost);
@@ -537,16 +571,15 @@ impl GroupMedia {
                     lock(&self.pace).report(loss, round_trip, self.started.elapsed());
                 }
                 Note::Missing(numbers) if video => {
-                    for seq in numbers {
-                        let packet = self.outbox.find(seq);
-                        self.repaired[usize::from(packet.is_none())]
-                            .fetch_add(1, Ordering::Relaxed);
-                        if let Some(packet) = packet {
-                            self.send_numbered(packet);
-                        }
-                    }
+                    self.send_again(numbers, |packet| rtp::parse_header(packet).map(|h| h.seq));
                 }
-                Note::SenderReport(_) | Note::Arrival(..) | Note::Missing(_) => {}
+                Note::MissingInLayer(numbers) if video => {
+                    self.send_again(numbers, |packet| rtp::layer(packet).map(|l| l.number));
+                }
+                Note::SenderReport(_)
+                | Note::Arrival(..)
+                | Note::Missing(_)
+                | Note::MissingInLayer(_) => {}
             }
         }
     }
@@ -571,7 +604,7 @@ impl GroupMedia {
             .values()
             .map(|m| {
                 let ways = (m.audio.ways.first().copied(), m.video.ways.first().copied());
-                (ways, (m.pictures, m.gaps))
+                (ways, (m.pictures, m.gaps, m.asked_again))
             })
             .unzip();
         tracing::info!(
@@ -631,17 +664,95 @@ mod tests {
             for n in 65_520..65_535 {
                 assert!(heard(&media, &voice(key, n, rollovers)), "{rollovers}");
             }
-            assert!(heard(&media, &voice(key, 1, rollovers + 1)), "past zero");
+            assert!(heard(&media, &voice(key, 1, rollovers)), "past zero");
         }
-        // Another key from one packet to the next.
+        // Another key from one packet to the next, or a rollover that is counted after all.
         let media = media(Some(KEY), 9);
         for n in 0..20 {
             assert!(heard(&media, &voice(KEY, n, 0)));
         }
         for n in 20..80 {
-            media.receive(&voice(&session, n, 0));
+            media.receive(&voice(&session, n, 1));
         }
-        assert!(heard(&media, &voice(&session, 80, 0)));
+        assert!(heard(&media, &voice(&session, 80, 1)));
+    }
+
+    /// A member whose packets go to `server`.
+    fn member(id: u32, server: &std::net::UdpSocket) -> GroupMedia {
+        let mut link = Link::new(1, false).unwrap();
+        link.relay = Some(crate::link::Relay {
+            addr: server.local_addr().unwrap(),
+            stream_id: [1; 4],
+            own_id: id,
+        });
+        GroupMedia::new(link, id, Some(KEY), String::new(), true, false).unwrap()
+    }
+
+    fn server() -> std::net::UdpSocket {
+        let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let wait = Some(Duration::from_millis(20));
+        server.set_read_timeout(wait).unwrap();
+        server
+    }
+
+    /// The next packet, without the relay's head.
+    fn next(server: &std::net::UdpSocket) -> Option<Vec<u8>> {
+        let mut buf = [0; 2048];
+        let len = server.recv(&mut buf).ok()?;
+        Some(buf[5..len].to_vec())
+    }
+
+    #[test]
+    fn a_missing_packet_is_sent_again() {
+        let server = server();
+        let media = member(7, &server);
+        media.send_video(&[&[0, 0, 0, 1, 0x65][..], &[1; 3000]].concat(), 0);
+        for _ in 0..20 {
+            media.send_due_video(crate::outbox::STEP);
+        }
+        let sent: Vec<_> = (0..3).map(|_| next(&server).unwrap()).collect();
+        let number = |packet: &[u8]| rtp::layer(packet).map(|l| l.number);
+        assert_eq!(number(&sent[1]), Some(2));
+        // One that never was, too.
+        let nack = rtcp::missing_in_layer(9, 7, 0, &[2, 18]);
+        media.receive_rtcp(true, &nack);
+        let again = next(&server).unwrap();
+        assert_eq!(number(&again), Some(2));
+        assert_eq!(again[2..4], sent[1][2..4], "the same packet");
+        assert_eq!(rtp::transport_seq(&again), Some(4), "a number of its own");
+        assert_ne!(again[17..20], sent[1][17..20], "and its own time");
+        assert_eq!(next(&server), None);
+    }
+
+    /// Every seventh packet is lost on the way, and no key frame comes after the first.
+    #[test]
+    fn a_picture_stays_whole_on_a_lossy_line() {
+        let server = server();
+        let (sender, viewer) = (member(7, &server), member(9, &server));
+        let (mut passed, mut shown) = (0, 0);
+        for n in 0..60u8 {
+            let kind = if n == 0 { 0x65 } else { 0x41 };
+            let frame = [&[0, 0, 0, 1, kind][..], &[n | 1; 3000]].concat();
+            sender.send_video(&frame, u64::from(n) * 33_000);
+            for _ in 0..7 {
+                sender.send_due_video(crate::outbox::STEP);
+            }
+            while let Some(packet) = next(&server) {
+                if packet[1] == 205 {
+                    sender.receive_rtcp(true, &packet);
+                    continue;
+                }
+                passed += 1;
+                if passed % 7 != 0
+                    && let Some(Received::Video { frames, lost, .. }) = viewer.receive(&packet)
+                {
+                    assert!(!lost, "{n}");
+                    shown += frames.len();
+                }
+            }
+        }
+        // The last ones may still wait for a packet.
+        assert!(shown >= 57, "{shown} of 60");
     }
 
     #[test]

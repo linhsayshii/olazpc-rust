@@ -228,7 +228,7 @@ impl Media {
     }
 
     fn send_numbered(&self, (mut packet, roc): (Vec<u8>, u32)) {
-        rtp::set_transport_seq(&mut packet, lock(&self.sending).next_transport_seq());
+        rtp::stamp(&mut packet, lock(&self.sending).next_transport_seq());
         self.send(Stream::Video, (packet, roc));
     }
 
@@ -236,7 +236,7 @@ impl Media {
     /// still until the next key frame.
     fn send_again(&self, missing: &[u16]) {
         for seq in missing {
-            if let Some(packet) = self.outbox.find(*seq) {
+            if let Some(packet) = self.outbox.find(|p| p[2..4] == seq.to_be_bytes()) {
                 self.repaired[0].fetch_add(1, Ordering::Relaxed);
                 self.send_numbered(packet);
             }
@@ -413,7 +413,10 @@ impl Media {
                     lock(&self.pace).report(loss, round_trip, self.started.elapsed());
                 }
                 Note::Missing(numbers) if video => self.send_again(&numbers),
-                Note::SenderReport(_) | Note::Arrival(..) | Note::Missing(_) => {}
+                Note::SenderReport(_)
+                | Note::Arrival(..)
+                | Note::Missing(_)
+                | Note::MissingInLayer(_) => {}
             }
         }
     }
@@ -532,7 +535,7 @@ mod tests {
         let b = media(2, 1, &[]);
         let nal = [0, 0, 0, 1, 0x65, 7];
         let (mut video, roc) = lock(&b.sending).video(&nal, 0).remove(0);
-        rtp::set_transport_seq(&mut video, 1);
+        rtp::stamp(&mut video, 1);
         let srtp = lock(&b.keys).list[0]
             .protect(&video, roc, TagLen::Bits80)
             .unwrap();

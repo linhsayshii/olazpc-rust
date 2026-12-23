@@ -101,8 +101,8 @@ pub fn parse_header(packet: &[u8]) -> Option<RtpHeader> {
     })
 }
 
-/// Where the transport-wide sequence number stands; the extension is not encrypted by SRTP.
-fn transport_seq_at(packet: &[u8]) -> Option<usize> {
+/// Where the `size` bytes of extension `id` stand; the extensions are not encrypted by SRTP.
+fn extension_at(packet: &[u8], id: u8, size: usize) -> Option<usize> {
     let end = header_len(packet)?;
     let start = 12 + 4 * usize::from(packet[0] & 0x0f);
     if packet[0] & 0x10 == 0 || be16(packet, start) != 0xbede {
@@ -119,7 +119,7 @@ fn transport_seq_at(packet: &[u8]) -> Option<usize> {
         if head >> 4 == 15 || at + 1 + len > end {
             return None;
         }
-        if head >> 4 == 5 && len == 2 {
+        if head >> 4 == id && len == size {
             return Some(at + 1);
         }
         at += 1 + len;
@@ -128,7 +128,29 @@ fn transport_seq_at(packet: &[u8]) -> Option<usize> {
 }
 
 pub fn transport_seq(packet: &[u8]) -> Option<u16> {
-    transport_seq_at(packet).map(|at| be16(packet, at))
+    extension_at(packet, 5, 2).map(|at| be16(packet, at))
+}
+
+/// Which of the up to three qualities of a group call's video a packet belongs to: 0 is the
+/// lowest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layer {
+    pub id: u8,
+    /// The quality the receiver is to show.
+    pub target: u8,
+    /// Counts the packets of this quality. The server leaves out the qualities that we did not
+    /// ask for, so only this number tells whether something is missing.
+    pub number: u16,
+}
+
+pub fn layer(packet: &[u8]) -> Option<Layer> {
+    let at = extension_at(packet, 12, 3)?;
+    // On the wire a quality of the picture counts three; what is between are rates of pictures.
+    Some(Layer {
+        id: (packet[at] >> 4) / 3,
+        target: (packet[at] & 0x0f) / 3,
+        number: be16(packet, at + 1),
+    })
 }
 
 pub fn parse(packet: &[u8]) -> Option<RtpPacket> {
@@ -163,10 +185,16 @@ fn build_with(header: RtpHeader, extension: &[[u8; 4]], payload: &[u8]) -> Vec<u
     out
 }
 
-/// Renumbers a packet that goes out again.
-pub fn set_transport_seq(packet: &mut [u8], transport_seq: u16) {
-    if let Some(at) = transport_seq_at(packet) {
+/// Numbers a packet that goes out now, for the first time or again. In a group call it also gets
+/// the time: 18 bits after the point of the seconds. By both the other side measures the line.
+pub fn stamp(packet: &mut [u8], transport_seq: u16) {
+    if let Some(at) = extension_at(packet, 5, 2) {
         packet[at..at + 2].copy_from_slice(&transport_seq.to_be_bytes());
+    }
+    if let Some(at) = extension_at(packet, 3, 3) {
+        let (seconds, fraction) = rtcp::ntp_now();
+        let time = seconds << 18 | fraction >> 14;
+        packet[at..at + 3].copy_from_slice(&time.to_be_bytes()[1..]);
     }
 }
 
@@ -184,22 +212,15 @@ fn group_audio_extension() -> [[u8; 4]; 3] {
     [[0x20, 0x50, 0xd6, a], [b, c, d, e], [f, g, 0, 0]]
 }
 
-/// Extensions of a video packet in a group call: capture time (3), transport number (5), quality
-/// layer with the packet's number in it (12) and time (13). The server passes on no video
-/// without them, and a wrong time leaves the picture black.
-fn group_video_extension(
-    capture_us: u64,
-    transport_seq: u16,
-    layer: [u8; 3],
-    time: [u8; 7],
-) -> [[u8; 4]; 5] {
-    let [.., x, y, z] = capture_us.to_be_bytes();
-    let [high, low] = transport_seq.to_be_bytes();
+/// Extensions of a video packet in a group call: when it goes out (3) and its transport number
+/// (5), both left open for [`stamp`], quality layer with the packet's number in it (12) and time
+/// (13). The server passes on no video without them, and a wrong time leaves the picture black.
+fn group_video_extension(layer: [u8; 3], time: [u8; 7]) -> [[u8; 4]; 5] {
     let [l, m, n] = layer;
     let [a, b, c, d, e, f, g] = time;
     [
-        [0x32, x, y, z],
-        [0x51, high, low, 0xc2],
+        [0x32, 0, 0, 0],
+        [0x51, 0, 0, 0xc2],
         [l, m, n, 0xd6],
         [a, b, c, d],
         [e, f, g, 0],
@@ -372,7 +393,8 @@ impl Packetizer {
     }
 
     /// A bandwidth probe of a group call: random bytes in the video's numbering, not encrypted.
-    pub fn group_probe(&mut self, capture_us: u64) -> Vec<u8> {
+    /// All of it is padding, and the last byte the lower half of its length.
+    pub fn group_probe(&mut self) -> Vec<u8> {
         let (seq, _) = self.video.next();
         let header = RtpHeader {
             payload_type: PT_VIDEO_PROBE,
@@ -381,9 +403,12 @@ impl Packetizer {
             timestamp: self.video_sent.timestamp,
             ssrc: self.ssrc,
         };
-        let extension =
-            group_video_extension(capture_us, self.next_transport_seq(), [0; 3], [0; 7]);
-        build_with(header, &extension, &rand::random::<[u8; 1000]>())
+        let mut filling = rand::random::<[u8; 1000]>();
+        filling[999] = 0xe8;
+        let mut packet = build_with(header, &group_video_extension([0; 3], [0; 7]), &filling);
+        packet[0] |= 0x20;
+        stamp(&mut packet, self.next_transport_seq());
+        packet
     }
 
     /// For a sender report: the video clock as it stands now, not at the last frame. The peer
@@ -399,7 +424,7 @@ impl Packetizer {
     }
 
     /// One encoded H.264 frame (Annex-B) captured at `capture_us`. The transport-wide number is
-    /// left open, for [`set_transport_seq`] when a packet really goes out.
+    /// left open, for [`stamp`] when a packet really goes out.
     pub fn video(&mut self, annexb: &[u8], capture_us: u64) -> Vec<(Vec<u8>, u32)> {
         let mut params = Vec::new();
         let mut slices = Vec::new();
@@ -460,8 +485,9 @@ impl Packetizer {
                 };
                 *number = number.wrapping_add(1);
                 let [high, low] = number.to_be_bytes();
-                // 03: the only layer there is.
-                let extension = group_video_extension(capture_us, 0, [0x03, high, low], time);
+                // The upper half is this packet's layer, the lower one the best there is. We
+                // send one.
+                let extension = group_video_extension([0, high, low], time);
                 (build_with(header, &extension, &chunk), roc)
             })
             .collect()
@@ -572,18 +598,32 @@ mod tests {
         assert_eq!(packets.len(), 3);
         for (n, (packet, _)) in (1u8..).zip(&packets) {
             assert_eq!(packet[12..16], [0xbe, 0xde, 0, 5]);
-            assert_eq!(packet[16..20], [0x32, 2, 3, 4], "capture time");
-            assert_eq!(packet[20..23], [0x51, 0, 0], "numbered when it goes out");
-            assert_eq!(packet[23..27], [0xc2, 3, 0, n], "layer and count");
+            assert_eq!(packet[16..20], [0x32, 0, 0, 0], "dated when it goes out");
+            assert_eq!(packet[20..23], [0x51, 0, 0], "and numbered");
+            assert_eq!(packet[23..27], [0xc2, 0, 0, n], "layer and count");
+            let own = Layer {
+                id: 0,
+                target: 0,
+                number: u16::from(n),
+            };
+            assert_eq!(layer(packet), Some(own));
             assert_eq!(packet[27], 0xd6);
             assert_eq!(packet[28..35], packets[0].0[28..35], "one time a frame");
         }
         let mut again = packets[0].0.clone();
-        set_transport_seq(&mut again, 0x0908);
+        let time = |p: &[u8]| u32::from_be_bytes([0, p[17], p[18], p[19]]);
+        stamp(&mut again, 0x0908);
+        let first = time(&again);
+        std::thread::sleep(Duration::from_millis(100));
+        stamp(&mut again, 0x0908);
+        // A tenth of a second, and what a busy machine adds.
+        let passed = time(&again).wrapping_sub(first) & 0x00ff_ffff;
+        assert!((26_000..262_144).contains(&passed), "{passed}");
         assert_eq!(again[20..23], [0x51, 9, 8]);
         assert_eq!(again[23..], packets[0].0[23..]);
 
-        let probe = p.group_probe(0);
+        let probe = p.group_probe();
+        assert_eq!((probe[0], probe[1035]), (0xb0, 0xe8));
         let header = parse_header(&probe).unwrap();
         assert_eq!((header.payload_type, probe.len()), (PT_VIDEO_PROBE, 1036));
         assert_eq!(transport_seq(&probe), Some(1));
