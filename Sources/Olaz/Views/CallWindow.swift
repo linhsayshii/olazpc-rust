@@ -179,14 +179,20 @@ private struct CallControls: View {
             case .calling, .ringing, .connecting:
                 button("Kết thúc", symbol: "phone.down.fill", color: .red, action: calls.hangUp)
             case .talking:
-                button(call.isMuted ? "Bật micro" : "Tắt micro", symbol: call.isMuted ? "mic.slash.fill" : "mic.fill",
-                       isOff: call.isMuted, action: calls.toggleMute)
+                HStack(spacing: 2) {
+                    button(call.isMuted ? "Bật micro" : "Tắt micro", symbol: call.isMuted ? "mic.slash.fill" : "mic.fill",
+                           isOff: call.isMuted, action: calls.toggleMute)
+                    CallDeviceMenu(title: "Chọn micro và loa", kinds: [.microphone, .speaker], calls: calls)
+                }
                 // Phones refuse to turn a voice call with a computer into a video call; Zalo PC locks its button too.
-                button(!call.video ? "Camera chỉ dành cho cuộc gọi video" : call.cameraOn ? "Tắt camera" : "Bật camera",
-                       symbol: call.cameraOn ? "video.fill" : "video.slash.fill",
-                       isOff: call.video && !call.cameraOn) { calls.setCamera(!call.cameraOn) }
-                    .disabled(!call.video)
-                    .opacity(call.video ? 1 : 0.5)
+                HStack(spacing: 2) {
+                    button(!call.video ? "Camera chỉ dành cho cuộc gọi video" : call.cameraOn ? "Tắt camera" : "Bật camera",
+                           symbol: call.cameraOn ? "video.fill" : "video.slash.fill",
+                           isOff: call.video && !call.cameraOn) { calls.setCamera(!call.cameraOn) }
+                        .disabled(!call.video)
+                        .opacity(call.video ? 1 : 0.5)
+                    if call.video { CallDeviceMenu(title: "Chọn camera", kinds: [.camera], calls: calls) }
+                }
                 button("Kết thúc", symbol: "phone.down.fill", color: .red, action: calls.hangUp)
             case .ended:
                 EmptyView()
@@ -210,6 +216,59 @@ private struct CallControls: View {
         .buttonStyle(.plain)
         .help(title)
         .accessibilityLabel(title)
+    }
+}
+
+/// The arrow beside a button that opens the list of devices.
+private struct CallDeviceMenu: View {
+    let title: String
+    let kinds: [CallDevice.Kind]
+    let calls: RustCalls
+
+    var body: some View {
+        Menu {
+            ForEach(kinds, id: \.self) { kind in
+                Picker(kind.name, selection: choice(kind)) {
+                    Text("Theo hệ thống").tag(String?.none)
+                    ForEach(calls.devices[kind] ?? [], id: \.self) { Text($0.name).tag(String?.some($0.id)) }
+                }
+                .pickerStyle(.inline)
+            }
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 2)
+                .frame(width: 22, height: 54)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(title)
+        .accessibilityLabel(title)
+        .task { await calls.findDevices() }
+        // Something may have been plugged in since.
+        .onHover { if $0 { Task { await calls.findDevices() } } }
+    }
+
+    /// While the chosen device is away the system's stands in, and is what the menu ticks.
+    private func choice(_ kind: CallDevice.Kind) -> Binding<String?> {
+        Binding {
+            let id = calls.chosen[kind]
+            return calls.devices[kind]?.contains { $0.id == id } == true ? id : nil
+        } set: { calls.choose(kind, $0) }
+    }
+}
+
+private extension CallDevice.Kind {
+    var name: String {
+        switch self {
+        case .microphone: "Micro"
+        case .speaker: "Loa"
+        case .camera: "Camera"
+        }
     }
 }
 

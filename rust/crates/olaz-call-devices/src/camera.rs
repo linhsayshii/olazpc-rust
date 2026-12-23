@@ -1,11 +1,15 @@
 //! Cameras.
 
-use crate::Picture;
+use crate::{Device, Picture};
 
 /// Opens the platform's camera. Linux has [`V4lCamera`]; another platform implements this.
 pub trait Camera: Send + Sync + 'static {
-    /// Starts the camera, about 640x480 with 30 pictures a second. Dropping the result stops it.
-    fn open(&self) -> Result<Box<dyn Pictures>, String>;
+    /// Starts the camera `id`, or the system's first one when that is not there, about 640x480 with
+    /// 30 pictures a second. Dropping the result stops it.
+    fn open(&self, id: Option<&str>) -> Result<Box<dyn Pictures>, String>;
+
+    /// The cameras there are now, without starting one.
+    fn list(&self) -> Vec<Device>;
 }
 
 /// A running camera.
@@ -22,6 +26,7 @@ mod v4l_camera {
     use std::time::Duration;
 
     use v4l::buffer::Type;
+    use v4l::context::Node;
     use v4l::io::mmap::Stream;
     use v4l::io::traits::CaptureStream;
     use v4l::video::Capture;
@@ -32,12 +37,14 @@ mod v4l_camera {
     use crate::Picture;
     use crate::codec::FRAMES_PER_SECOND;
 
+    /// What we can read. Virtual cameras offer formats in which they then send nothing.
+    const CODES: [&[u8; 4]; 3] = [b"YUYV", b"MJPG", b"NV12"];
     const SIZE: (u32, u32) = (640, 480);
     /// A camera that shows nothing for this long is gone.
     const PATIENCE: Duration = Duration::from_secs(3);
 
-    /// The first camera with colour pictures, and no other when that one shows nothing: the next
-    /// may be the phone of the person who is calling, and taking its camera silences the call.
+    /// The chosen camera, else the first with colour pictures, and no other when that one shows
+    /// nothing: the next may be the phone of the person who is calling, and taking its camera silences the call.
     ///
     /// shortcut: reads `/dev/video*`, which a sandboxed app (Flatpak) cannot; use the desktop's
     /// camera portal there.
@@ -66,10 +73,49 @@ mod v4l_camera {
         Some(running.next().map(|_| running))
     }
 
+    fn nodes() -> Vec<Node> {
+        let mut nodes = v4l::context::enum_devices();
+        nodes.sort_by_key(Node::index);
+        nodes
+    }
+
+    /// The nodes with colour pictures, by name. The number of a node can change with the next start and
+    /// then stand for another camera, so it is no id. Equal names are numbered.
+    fn named() -> Vec<(String, Node)> {
+        let mut all: Vec<(String, Node)> = Vec::new();
+        for node in nodes() {
+            let formats = Device::with_path(node.path()).and_then(|d| d.enum_formats());
+            let readable = |f: &v4l::format::Description| CODES.contains(&&f.fourcc.repr);
+            if !formats.is_ok_and(|all| all.iter().any(readable)) {
+                continue;
+            }
+            let name = node.name().unwrap_or_else(|| "Camera".to_owned());
+            let name = name.trim_end().to_owned();
+            let same = all.iter().filter(|(n, _)| n.starts_with(&name)).count();
+            let name = if same == 0 {
+                name
+            } else {
+                format!("{name} ({})", same + 1)
+            };
+            all.push((name, node));
+        }
+        all
+    }
+
     impl Camera for V4lCamera {
-        fn open(&self) -> Result<Box<dyn Pictures>, String> {
-            let mut nodes = v4l::context::enum_devices();
-            nodes.sort_by_key(v4l::context::Node::index);
+        fn list(&self) -> Vec<crate::Device> {
+            named()
+                .into_iter()
+                .map(|(name, _)| crate::Device {
+                    id: name.clone(),
+                    name,
+                })
+                .collect()
+        }
+
+        fn open(&self, id: Option<&str>) -> Result<Box<dyn Pictures>, String> {
+            let chosen = id.and_then(|id| named().into_iter().find(|(name, _)| name == id));
+            let nodes = chosen.map_or_else(nodes, |(_, node)| vec![node]);
             let mut problem = "no camera".to_owned();
             for node in nodes {
                 let device = match Device::with_path(node.path()) {
@@ -80,8 +126,7 @@ mod v4l_camera {
                     }
                 };
                 let mut silent = None;
-                // Virtual cameras offer formats in which they then send nothing.
-                for code in [b"YUYV", b"MJPG", b"NV12"] {
+                for code in CODES {
                     // The path, not the name, which can be a person's.
                     let (path, format) = (node.path(), String::from_utf8_lossy(code));
                     match start(&device, FourCC::new(code)) {

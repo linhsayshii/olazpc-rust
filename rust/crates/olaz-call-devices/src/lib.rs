@@ -29,11 +29,20 @@ pub use camera::{Camera, Pictures};
 #[cfg(feature = "video")]
 pub use codec::{VideoDecoder, VideoEncoder};
 #[cfg(feature = "video")]
-pub use devices::{CallDevices, CallScreen};
+pub use devices::{CallDevices, CallScreen, DeviceKind};
 #[cfg(feature = "video")]
 pub use picture::Picture;
-pub use sound::Sound;
+pub use sound::{Sound, SoundKind};
 pub use voice::{Loudspeaker, Microphone, Voice};
+
+/// A device the person can choose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// The same after a restart.
+    pub id: String,
+    /// The system's name for it, which can hold a person's name: not for the log.
+    pub name: String,
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)

@@ -70,6 +70,9 @@ import VideoToolbox
     private final class FakeCalls: CoreCallsProtocol, @unchecked Sendable {
         var asked: [String] = []
         var isFree = true
+        /// Written on another thread than the rest.
+        let sound = OSAllocatedUnfairLock(initialState: [String]())
+        func chooseSoundDevice(kind: SoundKindRecord, id: String?) { sound.withLock { $0.append("\(kind) \(id ?? "system")") } }
         func answer(callId: UInt32, camera: Bool) { asked.append("answer \(callId)") }
         func handleEvent(act: String, rawDataJson: String, ageMs: UInt64) { asked.append("event \(act)") }
         func hangUp(callId: UInt32) { asked.append("hang up \(callId)") }
@@ -179,6 +182,25 @@ import VideoToolbox
             reply?.resume(returning: true)
             try? await Task.sleep(for: .milliseconds(50))
             #expect(core.asked == ["start 200"], "signed out before the answer")
+        }
+    }
+
+    @Test @MainActor func chosenDevicesAreKeptAndTheSystemsCanComeBack() async {
+        await withCalls { engine, calls, core in
+            calls.listDevices = { [CallDevice(id: "a", name: "\($0)")] }
+            await calls.findDevices()
+            #expect(calls.devices[.camera] == [CallDevice(id: "a", name: "camera")] && calls.chosen.isEmpty)
+
+            calls.choose(.speaker, "a")
+            calls.choose(.camera, "b")
+            #expect(RustCalls(engine: engine).chosen == [.speaker: "a", .camera: "b"], "after a restart")
+            await calls.handle(act: "request", rawDataJson: "{}", ageMs: 0)
+            #expect(core.sound.withLock { $0 } == ["speaker a"], "a new core hears of the choices made before")
+
+            calls.choose(.microphone, "c")
+            calls.choose(.speaker, nil)
+            await until { core.sound.withLock { $0 } == ["speaker a", "microphone c", "speaker system"] }
+            #expect(engine.userDefaults.string(forKey: OlazPrefs.callSpeaker) == nil)
         }
     }
 

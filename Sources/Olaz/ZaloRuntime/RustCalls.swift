@@ -65,6 +65,42 @@ struct RustCall: Equatable {
     }
 }
 
+/// A microphone, loudspeaker or camera the user can choose during a call.
+struct CallDevice: Hashable, Sendable {
+    enum Kind: CaseIterable { case microphone, speaker, camera }
+
+    /// The same after a restart.
+    let id: String
+    let name: String
+
+    /// All there are now. Opens none, but asks the system: not for the main thread.
+    static func all(_ kind: Kind) -> [CallDevice] {
+        switch kind {
+        case .microphone, .speaker: soundDevices(kind: kind.sound!).map { CallDevice(id: $0.id, name: $0.name) }
+        case .camera: CallCameraCapture.devices.map { CallDevice(id: $0.uniqueID, name: $0.localizedName) }
+        }
+    }
+}
+
+extension CallDevice.Kind {
+    var preference: String {
+        switch self {
+        case .microphone: OlazPrefs.callMicrophone
+        case .speaker: OlazPrefs.callSpeaker
+        case .camera: OlazPrefs.callCamera
+        }
+    }
+
+    /// Nil for the camera, which macOS opens itself.
+    var sound: SoundKindRecord? {
+        switch self {
+        case .microphone: .microphone
+        case .speaker: .speaker
+        case .camera: nil
+        }
+    }
+}
+
 /// Hands what the core says to the main actor, in order. Called from the call's own threads.
 private final class CallScreenBridge: CallScreenHost, CallLogSink {
     let camera: CallCameraCapture
@@ -101,6 +137,10 @@ private final class CallScreenBridge: CallScreenHost, CallLogSink {
 final class RustCalls {
     /// The call on screen; stays a moment after its end.
     private(set) var current: RustCall?
+    /// What the window's menus offer, as of the last `findDevices`.
+    private(set) var devices: [CallDevice.Kind: [CallDevice]] = [:]
+    /// The ids chosen; a kind without one follows the system.
+    private(set) var chosen: [CallDevice.Kind: String]
 
     @ObservationIgnored private weak var engine: ZaloEngine?
     @ObservationIgnored private var core: (any CoreCallsProtocol)?
@@ -108,10 +148,13 @@ final class RustCalls {
         let bridge = CallScreenBridge(changed: { [weak self] in self?.apply($0) },
                                       cameraLost: { [weak self] in self?.setCamera(false) })
         startCallLog(sink: bridge)
+        bridge.camera.choose(chosen[.camera])
         return bridge
     }()
     @ObservationIgnored private lazy var window = CallWindow(calls: self)
     @ObservationIgnored private let tones = CallTones()
+    /// Opening a sound device can block. One at a time, so that the last choice wins.
+    @ObservationIgnored private let switching = DispatchQueue(label: "app.olaz.call-devices")
     /// Who the call being placed goes to.
     @ObservationIgnored private var callee: (name: String, avatar: URL?) = ("", nil)
     /// The call `start` is placing, until the core shows it. macOS may ask for the microphone meanwhile.
@@ -120,12 +163,16 @@ final class RustCalls {
     // What a test replaces: macOS's questions, the window with its sounds, and the core.
     @ObservationIgnored var mayUse: @MainActor (AVMediaType) async -> Bool = { await AVCaptureDevice.requestAccess(for: $0) }
     @ObservationIgnored lazy var present: @MainActor (RustCall?) -> Void = { [weak self] in self?.showAndSound($0) }
+    @ObservationIgnored var listDevices: @Sendable (CallDevice.Kind) -> [CallDevice] = CallDevice.all
     @ObservationIgnored lazy var makeCore: @MainActor () async -> (any CoreCallsProtocol)? = { [weak self] in
         guard let self, let api = await engine?.sessionClient.coreApi() else { return nil }
         return try? CoreCalls(api: api, screen: bridge)
     }
 
-    init(engine: ZaloEngine) { self.engine = engine }
+    init(engine: ZaloEngine) {
+        self.engine = engine
+        chosen = CallDevice.Kind.allCases.reduce(into: [:]) { $0[$1] = engine.userDefaults.string(forKey: $1.preference) }
+    }
 
     var isOn: Bool { engine?.userDefaults.bool(forKey: OlazPrefs.rustCalls) ?? false }
     var cameraSession: AVCaptureSession { bridge.camera.session }
@@ -191,6 +238,24 @@ final class RustCalls {
         }
     }
 
+    // MARK: Devices
+
+    func findDevices() async {
+        let list = listDevices
+        let found = await Task.detached { CallDevice.Kind.allCases.reduce(into: [:]) { $0[$1] = list($1) } }.value
+        // Telling a menu that is open the same again could close it.
+        if found != devices { devices = found }
+    }
+
+    /// Uses a device from now on, nil for the system's choice. A running call changes at once.
+    func choose(_ kind: CallDevice.Kind, _ id: String?) {
+        chosen[kind] = id
+        engine?.userDefaults.set(id, forKey: kind.preference)
+        guard let sound = kind.sound else { return bridge.camera.choose(id) }
+        guard let core else { return }
+        switching.async { core.chooseSoundDevice(kind: sound, id: id) }
+    }
+
     // MARK: Events
 
     /// Whether a realtime `voip` event belongs here rather than to `ZaloCall`.
@@ -226,7 +291,13 @@ final class RustCalls {
     private func connect() async -> (any CoreCallsProtocol)? {
         if let core { return core }
         let made = await makeCore()
-        if core == nil { core = made }
+        if core == nil, let made {
+            core = made
+            // No sound runs yet, so this does not block.
+            for (kind, id) in chosen {
+                if let sound = kind.sound { made.chooseSoundDevice(kind: sound, id: id) }
+            }
+        }
         return core
     }
 

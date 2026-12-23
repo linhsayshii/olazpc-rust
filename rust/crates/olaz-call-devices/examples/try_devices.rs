@@ -6,7 +6,7 @@ use std::error::Error;
 use std::time::{Duration, Instant};
 
 use olaz_call::testing::call_audio;
-use olaz_call_devices::Sound;
+use olaz_call_devices::{Sound, SoundKind};
 
 fn main() -> Result<(), Box<dyn Error>> {
     #[cfg(target_os = "linux")]
@@ -15,7 +15,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let audio = call_audio();
-    let _sound = Sound::open(audio.clone())?;
+    for kind in [SoundKind::Microphone, SoundKind::Speaker] {
+        println!("{kind:?}: {:#?}", Sound::list(kind));
+    }
+    let sound = Sound::default();
+    sound.start(audio.clone())?;
     println!("Hãy nói vào micro, loa phát lại sau 2 giây. Không được có tiếng vọng lặp mãi.");
     let mut delayed = VecDeque::from(vec![0; 32_000]);
     let (started, mut samples, mut peak) = (Instant::now(), 0, 0);
@@ -38,6 +42,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 second * 16_000
             );
             (second, peak) = (second + 1, 0);
+            if second == 6 {
+                let last = Sound::list(SoundKind::Microphone).pop().map(|d| d.id);
+                println!("Đổi sang micro {last:?}");
+                sound.choose(SoundKind::Microphone, last);
+            }
         }
     }
     Ok(())
@@ -47,7 +56,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn camera() -> Result<(), String> {
     use olaz_call_devices::{Camera, V4lCamera, VideoEncoder};
 
-    let mut pictures = V4lCamera.open()?;
+    println!("Camera: {:#?}", V4lCamera.list());
+    let mut pictures = V4lCamera.open(None)?;
     let mut encoder = VideoEncoder::new(1_000_000)?;
     let (started, mut count, mut bytes) = (Instant::now(), 0, 0);
     while started.elapsed() < Duration::from_secs(3) {

@@ -216,6 +216,8 @@ final class CallCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     /// Starting and stopping block, and must not wait for the queue that takes the pictures.
     private let control = DispatchQueue(label: "app.olaz.call-camera.control")
     private let pictures = DispatchQueue(label: "app.olaz.call-camera")
+    /// The `uniqueID` of the camera the user chose. Only on `control`.
+    private var chosen: String?
     /// Both only on `pictures`.
     private var target: CoreCallCamera?
     private var encoder: H264Encoder?
@@ -243,25 +245,53 @@ final class CallCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
     }
 
+    static var devices: [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
+                                         mediaType: .video, position: .unspecified).devices
+    }
+
+    /// Films with this camera from now on, nil for the system's choice, which also stands in while the camera is away.
+    func choose(_ id: String?) {
+        control.async { [self] in
+            chosen = id
+            let old = session.inputs.first
+            guard session.isRunning, let device, (old as? AVCaptureDeviceInput)?.device.uniqueID != device.uniqueID else { return }
+            session.beginConfiguration()
+            session.inputs.forEach(session.removeInput)
+            let changed = add(device)
+            // Rather the picture there was than none.
+            if !changed, let old, session.canAddInput(old) { session.addInput(old) }
+            session.commitConfiguration()
+            log("camera changed=\(changed) iPhone=\(device.isContinuityCamera)")
+        }
+    }
+
+    /// Only on `control`.
+    private var device: AVCaptureDevice? { chosen.flatMap(AVCaptureDevice.init(uniqueID:)) ?? .default(for: .video) }
+
+    /// Only on `control`, while the session is being configured.
+    private func add(_ device: AVCaptureDevice) -> Bool {
+        // What the camera before was asked for may be nothing this one has.
+        session.sessionPreset = .high
+        guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return false }
+        session.addInput(input)
+        // Only a wish: an iPhone gives 1920x1080 all the same. `H264Encoder` makes the size that is sent.
+        if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
+        return true
+    }
+
     /// Blocks until the camera runs. False without one, or without permission.
     func start(_ target: CoreCallCamera) -> Bool {
         control.sync {
-            guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
-                  let device = AVCaptureDevice.default(for: .video),
-                  let input = try? AVCaptureDeviceInput(device: device) else { return false }
+            guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized, let device else { return false }
             let output = AVCaptureVideoDataOutput()
             output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
             output.alwaysDiscardsLateVideoFrames = true
             output.setSampleBufferDelegate(self, queue: pictures)
             session.beginConfiguration()
             clear()
-            let fits = session.canAddInput(input) && session.canAddOutput(output)
-            if fits {
-                session.addInput(input)
-                session.addOutput(output)
-                // Only a wish: an iPhone gives 1920x1080 all the same. `H264Encoder` makes the size that is sent.
-                if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
-            }
+            let fits = add(device) && session.canAddOutput(output)
+            if fits { session.addOutput(output) }
             session.commitConfiguration()
             guard fits else { return false }
             log("camera iPhone=\(device.isContinuityCamera)")
