@@ -2,6 +2,7 @@
 //! once and for the calls after it.
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use gtk::prelude::*;
 use gtk::{gio, glib, pango};
@@ -59,6 +60,13 @@ pub(super) fn arrows() -> [gtk::MenuButton; 2] {
 
 impl Ui {
     pub(super) fn connect_devices(self: &Rc<Self>, call: &Rc<CallWindow>) {
+        // Ready before the first click.
+        let ui = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            for kind in SOUND.iter().chain(CAMERA) {
+                ui.read_devices(*kind).await;
+            }
+        });
         for (arrow, kinds) in call.arrows.iter().zip([SOUND, CAMERA]) {
             let (ui, call) = (Rc::downgrade(self), Rc::downgrade(call));
             // Built each time: devices come and go.
@@ -68,8 +76,8 @@ impl Ui {
                 let popover = gtk::Popover::builder().child(&content).css_classes(["olaz-call-devices"]).build();
                 arrow.set_popover(Some(&popover));
                 for kind in kinds {
+                    content.append(&rows::label(title(*kind), &["heading"]));
                     let list = column(0);
-                    list.append(&rows::label(title(*kind), &["heading"]));
                     content.append(&list);
                     ui.list_devices(&call, *kind, &list, &popover);
                 }
@@ -77,39 +85,60 @@ impl Ui {
         }
     }
 
-    fn list_devices(self: &Rc<Self>, call: &Rc<CallWindow>, kind: DeviceKind, list: &gtk::Box, popover: &gtk::Popover) {
-        let (ui, call, list, popover) = (Rc::clone(self), Rc::clone(call), list.clone(), popover.downgrade());
+    /// Asks the system for the devices of `kind`, which can take a second. True when they are not the known ones.
+    async fn read_devices(self: &Rc<Self>, kind: DeviceKind) -> bool {
         let devices = self.engine.as_ref().map(|e| e.devices.clone());
+        let started = Instant::now();
+        let list = move || devices.map_or_else(|| demo_devices(kind), |devices| devices.list(kind));
+        let Ok(found) = gio::spawn_blocking(list).await else { return false };
+        tracing::info!("devices: {kind:?} count={} ms={}", found.len(), started.elapsed().as_millis());
+        let found = Some(found);
+        self.devices_known.borrow_mut()[kind as usize].replace(found.clone().unwrap_or_default()) != found
+    }
+
+    /// Shows what is known at once, and what the system says when it differs.
+    fn list_devices(self: &Rc<Self>, call: &Rc<CallWindow>, kind: DeviceKind, list: &gtk::Box, popover: &gtk::Popover) {
+        self.show_devices(call, kind, list, popover);
+        let (ui, call, list, popover) = (Rc::clone(self), Rc::clone(call), list.clone(), popover.downgrade());
         glib::spawn_future_local(async move {
-            // Asking the system takes a moment.
-            let list_all = move || devices.map_or_else(|| demo_devices(kind), |devices| devices.list(kind));
-            let found = gio::spawn_blocking(list_all).await.unwrap_or_default();
-            // One that is unplugged does not count: the call uses the default then.
-            let now = chosen(&ui.prefs, kind).filter(|id| found.iter().any(|d| d.id == *id));
-            let none = Device { id: String::new(), name: "Theo hệ thống".to_owned() };
-            let mut first: Option<gtk::CheckButton> = None;
-            for device in std::iter::once(none).chain(found) {
-                let name = rows::label(&device.name, &[]);
-                name.set_ellipsize(pango::EllipsizeMode::Middle);
-                name.set_max_width_chars(38);
-                name.set_tooltip_text(Some(&device.name));
-                let choice = gtk::CheckButton::builder().child(&name).build();
-                choice.set_group(first.as_ref());
-                choice.set_active(device.id == now.as_deref().unwrap_or_default());
-                choice.update_property(&[gtk::accessible::Property::Label(&device.name)]);
-                let (ui, call, popover) = (Rc::downgrade(&ui), Rc::downgrade(&call), popover.clone());
-                choice.connect_toggled(move |choice| {
-                    if let (true, Some(ui), Some(call)) = (choice.is_active(), ui.upgrade(), call.upgrade()) {
-                        ui.choose_device(&call, kind, &device.id);
-                    }
+            if ui.read_devices(kind).await
+                && let Some(popover) = popover.upgrade()
+            {
+                ui.show_devices(&call, kind, &list, &popover);
+            }
+        });
+    }
+
+    fn show_devices(self: &Rc<Self>, call: &Rc<CallWindow>, kind: DeviceKind, list: &gtk::Box, popover: &gtk::Popover) {
+        while let Some(child) = list.first_child() {
+            list.remove(&child);
+        }
+        let found = self.devices_known.borrow()[kind as usize].clone().unwrap_or_default();
+        // One that is unplugged does not count: the call uses the default then.
+        let now = chosen(&self.prefs, kind).filter(|id| found.iter().any(|d| d.id == *id));
+        let none = Device { id: String::new(), name: "Theo hệ thống".to_owned() };
+        let mut first: Option<gtk::CheckButton> = None;
+        for device in std::iter::once(none).chain(found) {
+            let name = rows::label(&device.name, &[]);
+            name.set_ellipsize(pango::EllipsizeMode::Middle);
+            name.set_max_width_chars(38);
+            name.set_tooltip_text(Some(&device.name));
+            let choice = gtk::CheckButton::builder().child(&name).build();
+            choice.set_group(first.as_ref());
+            choice.set_active(device.id == now.as_deref().unwrap_or_default());
+            choice.update_property(&[gtk::accessible::Property::Label(&device.name)]);
+            let (ui, call, popover) = (Rc::downgrade(self), Rc::downgrade(call), popover.downgrade());
+            choice.connect_toggled(move |choice| {
+                if let (true, Some(ui), Some(call)) = (choice.is_active(), ui.upgrade(), call.upgrade()) {
+                    ui.choose_device(&call, kind, &device.id);
                     if let Some(popover) = popover.upgrade() {
                         popover.popdown();
                     }
-                });
-                list.append(&choice);
-                first.get_or_insert(choice);
-            }
-        });
+                }
+            });
+            list.append(&choice);
+            first.get_or_insert(choice);
+        }
     }
 
     fn choose_device(self: &Rc<Self>, call: &Rc<CallWindow>, kind: DeviceKind, id: &str) {

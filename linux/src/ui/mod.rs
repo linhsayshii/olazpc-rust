@@ -105,6 +105,8 @@ struct Ui {
     call: RefCell<Option<Rc<CallWindow>>>,
     /// Who is in a group call whose window is not open yet.
     call_members: RefCell<(u32, Vec<olaz_call::GroupMember>)>,
+    /// The microphones, loudspeakers and cameras the system last told of.
+    devices_known: RefCell<[Option<Vec<olaz_call_devices::Device>>; 3]>,
     prefs: Prefs,
 
     // One part of the app each; what a part keeps is its own business.
@@ -437,6 +439,7 @@ impl Ui {
             info,
             call: RefCell::default(),
             call_members: RefCell::default(),
+            devices_known: RefCell::default(),
             prefs,
             people: people::People::default(),
             groups: groups::Groups::default(),
