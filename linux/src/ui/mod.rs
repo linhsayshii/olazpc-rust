@@ -714,10 +714,13 @@ impl Ui {
         self.wallpaper.set_paintable(picture.as_ref());
     }
 
-    /// Draws every visible row again (the bubble colours are not in the style sheet).
+    /// Draws every row again (the bubble colours are not in the style sheet). The rows stay in their lists: emptying the
+    /// chat put it at its oldest message.
     fn redraw(self: &Rc<Self>) {
-        self.shown_messages.borrow_mut().clear();
-        self.messages.remove_all();
+        let rows: Vec<_> = self.bound.borrow().values().cloned().collect();
+        for draw in rows {
+            draw();
+        }
         self.refresh();
     }
 
