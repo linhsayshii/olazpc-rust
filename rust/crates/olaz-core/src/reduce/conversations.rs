@@ -2,7 +2,7 @@
 //!
 //! No I/O, no clock, and no randomness live here (D9).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::changes::DirtyKey;
 use crate::conversations::{
@@ -14,6 +14,7 @@ use crate::effect::{Effect, OpResult, StoreOp};
 use crate::input::{Command, HiddenPinSyncKind, Input};
 use crate::reduce::ReduceOutput;
 use crate::state::CoreState;
+use olaz_wire::UNKNOWN_NAME;
 use serde_json::Value;
 
 const RESOLVE_NAMES_CHUNK_SIZE: usize = 50;
@@ -37,6 +38,7 @@ pub(crate) fn apply_message_preview_update(
         .as_ref()
         .and_then(|p| p.avatar.clone());
     let self_conv_id = state.session.self_conversation_id.clone();
+    let known = conversation_ids(state);
     let changed = state.conversations.update_conversation_on_message(
         &state.contacts,
         &state.groups,
@@ -49,8 +51,39 @@ pub(crate) fn apply_message_preview_update(
     if changed {
         mark_list_flags_extras_dirty(out);
         emit_save_conversations(state, out);
+        fetch_new_names(state, &known, out);
     }
     changed
+}
+
+fn conversation_ids(state: &CoreState) -> HashSet<String> {
+    let list = &state.conversations.conversations;
+    list.iter().map(|c| c.id.clone()).collect()
+}
+
+/// Asks who the people are whose chats our own message has just begun (`known` holds the chats before it), as that
+/// message does not tell. The bootstrap asks for all of its chats at its end.
+fn fetch_new_names(state: &CoreState, known: &HashSet<String>, out: &mut ReduceOutput) {
+    if state.messages.active_bootstrap.is_some() {
+        return;
+    }
+    let myself = state.session.self_conversation_id.as_deref();
+    let list = state.conversations.conversations.iter();
+    let unnamed: Vec<String> = list
+        .filter(|c| !c.is_group && !known.contains(&c.id) && myself != Some(&c.id))
+        .filter(|c| c.preview.as_ref().is_some_and(|p| p.from_me))
+        .filter(|c| c.name == c.id || c.name == UNKNOWN_NAME)
+        .map(|c| c.id.clone())
+        .take(RESOLVE_NAMES_CHUNK_SIZE)
+        .collect();
+    if !unnamed.is_empty() {
+        out.effects.push(Effect::FetchProfilesChunkApi {
+            op_id: None,
+            chunk: unnamed,
+            remaining_chunks: Vec::new(),
+            profiles_cache_changed: false,
+        });
+    }
 }
 
 /// Applies a [`BatchApplyDelta`] computed by Swift's message-batch path to conversation state.
@@ -80,6 +113,7 @@ pub(crate) fn apply_batch_delta(
     };
 
     let self_conv_id = state.session.self_conversation_id.clone();
+    let known = conversation_ids(state);
     let (convs_changed, flags_changed, extras_changed) = state.conversations.apply_batch_delta(
         &state.contacts,
         &state.groups,
@@ -118,6 +152,7 @@ pub(crate) fn apply_batch_delta(
             }
         }
     }
+    fetch_new_names(state, &known, out);
 }
 
 /// Reduces a U3 conversations / conversation_actions [`Input`].
@@ -459,12 +494,22 @@ pub(crate) fn reduce_conversations(state: &mut CoreState, input: Input, out: &mu
             profiles_map,
             mut profiles_cache_changed,
         } => {
-            let (cache_changed, convs_changed) = state
-                .conversations
-                .apply_resolved_profiles(&mut state.contacts, &profiles_map);
+            let my_avatar = state
+                .session
+                .profile
+                .as_ref()
+                .and_then(|p| p.avatar.as_deref());
+            let (cache_changed, convs_changed) = state.conversations.apply_resolved_profiles(
+                &mut state.contacts,
+                &profiles_map,
+                my_avatar,
+            );
             profiles_cache_changed |= cache_changed;
             if convs_changed {
                 out.dirty.insert(DirtyKey::Conversations);
+                if op_id.is_none() {
+                    emit_save_conversations(state, out);
+                }
             }
             if !remaining_chunks.is_empty() {
                 let next_chunk = remaining_chunks.remove(0);
@@ -577,9 +622,14 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
 
         Command::ResolveMissingNames => {
             let self_conv_id = state.session.self_conversation_id.clone();
-            let missing = state
-                .conversations
-                .missing_name_uids(self_conv_id.as_deref());
+            let missing = state.conversations.missing_name_uids(
+                self_conv_id.as_deref(),
+                state
+                    .session
+                    .profile
+                    .as_ref()
+                    .map(|p| p.display_name.as_str()),
+            );
             if missing.is_empty() {
                 complete_op(op_id, OpResult::Unit, false, out);
                 return;

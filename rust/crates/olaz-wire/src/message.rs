@@ -13,7 +13,8 @@ use crate::model::{
 };
 use crate::signal::{is_signal_ciphertext, kind_has_undecrypted_signal_cipher};
 use crate::util::{
-    as_bool_cast, as_dict, as_dict_array, first_non_empty, ns_bool, ns_double, pick, pick_opt,
+    as_bool_cast, as_dict, as_dict_array, first_non_empty, is_phone_path, ns_bool, ns_double, pick,
+    pick_opt,
 };
 
 /// `ZaloWebSocket.cmdPullMsgGroup`.
@@ -884,7 +885,9 @@ pub fn parse_wire_message(
             let fallbacks: Vec<String> = candidates.iter().skip(1).cloned().collect();
             let w = int64(dd.p("width").or(dd.d("width"))).unwrap_or(0);
             let h = int64(dd.p("height").or(dd.d("height"))).unwrap_or(0);
-            text_body = first_non_empty(&[&dd.ds("title"), &dd.ds("description")]);
+            let written = [dd.ds("title"), dd.ds("description")];
+            let mut written = written.into_iter().filter(|t| !is_phone_path(t));
+            text_body = written.find(|t| !t.trim().is_empty()).unwrap_or_default();
             if text_body == "[Hình ảnh]" {
                 text_body.clear();
             }
@@ -947,7 +950,9 @@ pub fn parse_wire_message(
             let thumb = first_non_empty(&[&dd.ds("thumb"), &dd.ds("thumbUrl"), &dd.ps("thumb")]);
             let dur =
                 video_duration_seconds(int64(dd.p("duration").or(dd.d("duration"))).unwrap_or(0));
-            text_body = dd.ds("title");
+            text_body = Some(dd.ds("title"))
+                .filter(|t| !is_phone_path(t))
+                .unwrap_or_default();
             let mut v =
                 obj(json!({"type": "video", "thumbnail": thumb, "duration": dur, "url": url}));
             if !fallbacks.is_empty() {
