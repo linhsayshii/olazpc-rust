@@ -26,7 +26,7 @@ enum OlazPrefs {
     static let didFinishSetup = "olaz.didFinishSetup"
     /// A fresh QR sign-in happened and the setup's sync / welcome steps are still due (survives a relaunch).
     static let setupPending = "olaz.setupPending"
-    /// Bool, default off: 1-1 calls through `RustCalls` instead of `ZaloCall`.
+    /// Bool, default on: 1-1 calls through `RustCalls` instead of `ZaloCall`.
     static let rustCalls = "olaz.rustCalls"
     /// The microphone, loudspeaker and camera chosen in the window of a call in Rust; unset follows the system.
     static let callMicrophone = "olaz.callMicrophone"

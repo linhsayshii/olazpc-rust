@@ -44,7 +44,7 @@ import VideoToolbox
         #expect(unnamed.name == "Người dùng Zalo" && unnamed.avatar == nil)
     }
 
-    @Test @MainActor func onlyOneToOneCallsGoToRustAndOnlyWhenSwitchedOn() {
+    @Test @MainActor func onlyOneToOneCallsGoToRustUnlessSwitchedOff() {
         let suite = "olaz-rust-calls-\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
@@ -53,9 +53,12 @@ import VideoToolbox
         engine.call.helperInstalled = false
         let chat = ZaloEngine.ConversationSummary(id: "200", isGroup: false, name: "Lan", avatar: nil, pinned: false, members: 0, unread: 0, preview: nil)
 
+        engine.userDefaults.set(false, forKey: OlazPrefs.rustCalls)
         #expect(!engine.rustCalls.takes(act: "request", data: ["uidN": "200"]))
         #expect(engine.callAvailability(for: chat, video: true) != .available, "without ZaloCall")
-        engine.userDefaults.set(true, forKey: OlazPrefs.rustCalls)
+        #expect(!engine.canCall("200"))
+        engine.userDefaults.removeObject(forKey: OlazPrefs.rustCalls)
+        #expect(engine.canCall("200") && !engine.canCall("g777"))
         #expect(engine.rustCalls.takes(act: "request", data: ["uidN": "200"]))
         #expect(!engine.rustCalls.takes(act: "group_request", data: ["groupId": "777"]))
         #expect(!engine.rustCalls.takes(act: "request", data: ["uidN": "200", "groupId": "777"]))

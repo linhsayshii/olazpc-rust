@@ -3,7 +3,7 @@ import AVFoundation
 import Foundation
 import OlazCore
 
-// 1-1 calls through the Rust core (`CoreCalls`, ADR-039) instead of VNG's `ZaloCall`. Off by default
+// 1-1 calls through the Rust core (`CoreCalls`, ADR-039) instead of VNG's `ZaloCall`. On unless switched off
 // (`OlazPrefs.rustCalls`, Settings ▸ Chung); group calls always go through `ZaloCall`.
 
 /// One call as its window shows it.
@@ -174,7 +174,7 @@ final class RustCalls {
         chosen = CallDevice.Kind.allCases.reduce(into: [:]) { $0[$1] = engine.userDefaults.string(forKey: $1.preference) }
     }
 
-    var isOn: Bool { engine?.userDefaults.bool(forKey: OlazPrefs.rustCalls) ?? false }
+    var isOn: Bool { engine.map { $0.userDefaults.object(forKey: OlazPrefs.rustCalls) as? Bool ?? true } ?? false }
     var cameraSession: AVCaptureSession { bridge.camera.session }
     var peerLayer: CALayer { bridge.peerVideo.layer }
 

@@ -753,7 +753,7 @@ import Testing
         #expect(JSONLossless.int64(recvObj["command"]) == 401)
 
         // 4. Verify incoming VoIP control envelope (`act_type == "voip"`) sets & clears ringing banner and skips >60s stale events
-        let engine = ZaloEngine(dataDirectory: root, useKeychain: false)
+        let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
         engine.call.rendererReady = true
         engine.call.supported = true

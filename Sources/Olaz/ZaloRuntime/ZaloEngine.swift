@@ -215,7 +215,7 @@ final class ZaloEngine {
         }
     }
     @ObservationIgnored internal var callBridge: CallBridge?
-    /// 1-1 calls in Rust, used while `OlazPrefs.rustCalls` is on.
+    /// 1-1 calls in Rust, unless `OlazPrefs.rustCalls` is off.
     @ObservationIgnored private(set) lazy var rustCalls = RustCalls(engine: self)
 
     @ObservationIgnored private var started = false

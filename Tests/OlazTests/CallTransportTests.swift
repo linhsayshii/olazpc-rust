@@ -540,17 +540,17 @@ private final class CallHarness {
     }
 
     @Test func stubsAreReplacedByRealState() {
-        let engine = ZaloEngine.isolated()
+        let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
-        #expect(!engine.canCall)               // nothing reported yet
+        #expect(!engine.canUseZaloCall)               // nothing reported yet
         status(engine)
-        #expect(engine.canCall)
+        #expect(engine.canUseZaloCall)
         engine.call.helperProblem = "x"
-        #expect(!engine.canCall)
+        #expect(!engine.canUseZaloCall)
     }
 
     @Test func headerAvailabilityFollowsOfficialRules() {
-        let engine = ZaloEngine.isolated()
+        let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
         status(engine)
         #expect(engine.callAvailability(for: conversation("u1"), video: false) == .available)
@@ -573,7 +573,7 @@ private final class CallHarness {
     }
 
     @Test func missingHelperDisablesWithReason() {
-        let engine = ZaloEngine.isolated()
+        let engine = ZaloEngine.isolatedWithZaloCall()
         status(engine)
         engine.call.helperInstalled = false
         guard case .disabled(let reason) = engine.callAvailability(for: conversation("u1"), video: false) else {
@@ -583,7 +583,7 @@ private final class CallHarness {
     }
 
     @Test func groupHeaderIsVideoOnlyAndFollowsTheRendererGate() {
-        let engine = ZaloEngine.isolated()
+        let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
         let group = conversation("g1", group: true)
         // No gate (member count above the remote threshold, calls hidden, status not here yet): no button at all.
@@ -609,7 +609,7 @@ private final class CallHarness {
     }
 
     @Test func startCallNeverTouchesTheRendererWhenUnavailable() {
-        let engine = ZaloEngine.isolated()          // no host: callChat would be a no-op anyway
+        let engine = ZaloEngine.isolatedWithZaloCall()          // no host: callChat would be a no-op anyway
         engine.startCall(to: "u1", video: false)
         #expect(engine.call.notice != nil)     // told why, not silently ignored
         engine.call.notice = nil

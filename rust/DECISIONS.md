@@ -1044,7 +1044,7 @@ Decision:
 Measured (same synthetic store, one chat of 40,000 messages, page of 200): a word nobody wrote 0.6 ms against 399 ms for the scan; common words 44 to 51 ms against 23 to 55 ms; the worst case of ADR-037 261 ms against 399 ms.
 
 ## ADR-039: Calls in Rust, next to `ZaloCall`
-Status: accepted 2026-12-23. In the macOS app behind a switch that is off (Settings ▸ Chung, `olaz.rustCalls`): until real calls have proved it, 1-1 calls go through VNG's `ZaloCall` (`CallBridge`, `ZaloVoiceCallProtocol.swift`). Group calls always do.
+Status: accepted 2026-12-23. On by default in the macOS app since beta 13, after the user's own voice and video calls with a phone. The switch in Settings ▸ Chung (`olaz.rustCalls`) goes back to VNG's `ZaloCall` (`CallBridge`, `ZaloVoiceCallProtocol.swift`), which group calls always use.
 
 Context: calls need VNG's signed `ZaloCall`, which exists for macOS and Windows only, so a Linux version of Olaz cannot call. zalux-r (GPL-3.0-only) has a call engine in Rust that talks to Zalo's relay itself.
 
@@ -1065,7 +1065,7 @@ Not done: group call media (the signals exist), sharing this screen, answering "
 
 Costs: `olaz-ffi` and `olaz-call-devices` need Rust 1.91; the feature `video` needs a C++ compiler, and on Linux `libasound2-dev` and `libclang`. Echo cancelling and noise suppression take about 8 % of one core. H.264 is covered by patents in some countries; Cisco pays for its own binaries only, so a Linux release should not contain the compiled encoder (loading Cisco's binary at run time is the `libloading` feature of `openh264`).
 
-Before macOS switches: a real call each way with a phone, voice and video, on Wi-Fi and mobile data. `ZaloCall` stays as the fallback.
+Tried in real calls on macOS (2026-12-23): voice and video with one phone. Not tried: mobile data, other phones. `ZaloCall` stays as the fallback.
 
 ## ADR-040: Phone sync and phone backup in Rust, off the actor
 Status: implemented (2026-12-22); Olaz macOS uses the phone sync since beta 13. ADR-039 is the calls work.
