@@ -345,7 +345,8 @@ impl Ui {
             .child(&toast_text)
             .halign(gtk::Align::Center)
             .valign(gtk::Align::End)
-            .margin_bottom(12)
+            // Above the text field.
+            .margin_bottom(76)
             .can_target(false)
             .build();
         let over = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -358,7 +359,6 @@ impl Ui {
         newest.set_margin_bottom(14);
         newest.set_visible(false);
         list_and_toast.add_overlay(&newest);
-        list_and_toast.add_overlay(&toast);
         let find = Find::new();
         over.append(&find.root);
         over.append(&list_and_toast);
@@ -403,7 +403,10 @@ impl Ui {
         let pages = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
         pages.add_named(&login.page, Some("login"));
         pages.add_named(&shell, Some("shell"));
-        window.set_content(Some(&pages));
+        // Over everything: the pages beside the chat have something to say too.
+        let everything = gtk::Overlay::builder().child(&pages).build();
+        everything.add_overlay(&toast);
+        window.set_content(Some(&everything));
 
         let images = Images::new(engine.as_ref().map(|e| (std::sync::Arc::clone(&e.media), e.handle())));
         let ui = Rc::new(Self {
@@ -736,21 +739,15 @@ impl Ui {
     fn refresh_account(&self) {
         let model = self.model.borrow();
         let Some(profile) = &model.session.profile else { return };
-        if self.account.widget_name() == profile.display_name {
+        let key = format!("{}\u{1f}{}", profile.display_name, profile.avatar.as_deref().unwrap_or_default());
+        if self.account.widget_name() == key {
             return;
         }
-        self.account.set_widget_name(&profile.display_name);
+        self.account.set_widget_name(&key);
         while let Some(child) = self.account.first_child() {
             self.account.remove(&child);
         }
-        let avatar = rows::avatar(profile.avatar.as_deref(), &profile.display_name, 32, &self.images);
-        avatar.set_tooltip_text(Some(&profile.display_name));
-        self.account.append(&avatar);
-        let name = rows::label(&profile.display_name, &["name"]);
-        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        name.set_hexpand(true);
-        self.account.append(&name);
-        self.account.append(&pending(icon_button("emblem-system-symbolic", "Cài đặt")));
+        self.account.append(&self.account_button(profile));
     }
 
     fn refresh_list(self: &Rc<Self>) {
@@ -764,6 +761,7 @@ impl Ui {
         let mailbox = self.mailbox.get();
         let title = if searching { "Tìm kiếm" } else { places::title(Place::Mail(mailbox)) };
         self.list_title.set_label(title);
+        self.people.strangers.note.set_visible(!searching && mailbox == Mailbox::Strangers);
 
         let muted = |id: &str| model.is_muted(id, crate::now_ms());
         let rows: Vec<ConversationRow> = model
@@ -913,7 +911,20 @@ impl Ui {
         while let Some(child) = self.header.first_child() {
             self.header.remove(&child);
         }
-        self.header.append(&rows::avatar(c.avatar.as_deref(), &c.name, 32, &self.images));
+        let face = gtk::Button::builder()
+            .child(&rows::avatar(c.avatar.as_deref(), &c.name, 32, &self.images))
+            .css_classes(["bare"])
+            .valign(gtk::Align::Center)
+            .tooltip_text("Xem thông tin")
+            .build();
+        face.update_property(&[gtk::accessible::Property::Label("Xem thông tin")]);
+        if c.is_group {
+            face.set_action_name(Some("win.info"));
+        } else {
+            face.set_action_target_value(Some(&c.id.to_variant()));
+            face.set_action_name(Some("win.person"));
+        }
+        self.header.append(&face);
         let text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .valign(gtk::Align::Center)
