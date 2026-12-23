@@ -677,6 +677,10 @@ pub fn without_mentions(text: &str, mentions: &[olaz_wire::Mention]) -> String {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "unit tests assert invariants on synthetic fixtures"
+)]
 mod tests {
     use super::*;
 

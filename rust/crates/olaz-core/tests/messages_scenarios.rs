@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use olaz_core::changes::DirtyKey;
 use olaz_core::conversations::{
     CachedProfile, ConversationPreview, ConversationSummary, FriendIdentity, IdentityTable,
     load_local_account_from_store,
@@ -301,15 +302,11 @@ fn m03_write_through_hooks_produce_coalesced_window_deltas() {
     hub.publish_with_window_ops(&out2.dirty, &ops2, &state);
 
     // Remove message 1 before subscriber wakes
-    let out3 = reduce(
-        &mut state,
-        Input::Command(Command::WriteThroughRemoveMessages {
-            conv_id: "conv_1".to_owned(),
-            ids: vec!["1".to_owned()],
-        }),
-    );
+    state
+        .messages
+        .write_through_remove("conv_1", &["1".to_owned()]);
     let ops3 = state.messages.take_pending_window_ops();
-    hub.publish_with_window_ops(&out3.dirty, &ops3, &state);
+    hub.publish_with_window_ops(&[DirtyKey::Messages].into(), &ops3, &state);
 
     let changes = rt
         .block_on(hub.next_changes())

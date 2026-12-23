@@ -52,11 +52,6 @@ impl<T: Transport> ZaloApi<T> {
         &self.client
     }
 
-    /// The client when this is its only owner, else the shared handle back.
-    pub fn into_client(self) -> Result<SessionClient<T>, Arc<SessionClient<T>>> {
-        Arc::try_unwrap(self.client)
-    }
-
     /// Resets per-session API state (`cloud_is_old_by_conv`, `archived_version`, `label_version`,
     /// and global-id caches) on log out / session reset.
     pub fn reset_state(&self) {

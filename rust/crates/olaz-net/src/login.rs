@@ -136,10 +136,6 @@ fn secs(v: i64) -> Duration {
     Duration::from_secs(u64::try_from(v.max(0)).unwrap_or(0))
 }
 
-fn status_body_error(status: u16, body: &[u8]) -> NetError {
-    http_error(&crate::http::RawResponse::new(status, body.to_vec()))
-}
-
 impl<T: Transport> SessionClient<T> {
     fn new_cipher(&self, api_type: &str, imei: &str, now_ms: i64) -> Result<ParamCipher, NetError> {
         Ok(match &self.fixed_zcid_ext {
@@ -219,7 +215,7 @@ impl<T: Transport> SessionClient<T> {
         };
         let response = outcome.response;
         if response.status != 200 {
-            return Err(status_body_error(response.status, &response.body));
+            return Err(http_error(&response));
         }
         let raw = parse_object(&response.body).ok_or(NetError::InvalidJson)?;
         let json = unwrap_decrypted_response(&raw, Some(cipher.key_data()));
@@ -299,7 +295,7 @@ impl<T: Transport> SessionClient<T> {
                 continue;
             }
             if response.status != 200 {
-                return Err(status_body_error(response.status, &response.body));
+                return Err(http_error(&response));
             }
             if let Some(json) = parse_object(&response.body) {
                 let code = int64(json.get("error_code")).unwrap_or(0);
@@ -390,7 +386,7 @@ impl<T: Transport> SessionClient<T> {
                 continue;
             }
             if response.status != 200 {
-                return Err(status_body_error(response.status, &response.body));
+                return Err(http_error(&response));
             }
             let json = parse_object(&response.body).ok_or(NetError::InvalidJson)?;
             let code = int64(json.get("error_code")).unwrap_or(0);

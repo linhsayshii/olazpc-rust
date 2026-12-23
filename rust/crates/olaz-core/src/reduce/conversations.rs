@@ -1224,33 +1224,6 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             complete_op(op_id, OpResult::Unit, true, out);
         }
 
-        Command::ApplyBootstrapPinArchive {
-            pinned_ids,
-            archived_ids,
-        } => {
-            let mut wrote_store = false;
-            if let Some(pins) = pinned_ids {
-                state.conversations.pinned_ids = pins.into_iter().collect();
-                out.effects
-                    .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                        key: "pinnedIds".to_owned(),
-                        values: sorted_set_vec(&state.conversations.pinned_ids),
-                    }));
-                wrote_store = true;
-            }
-            if let Some(archived) = archived_ids {
-                state.conversations.archived_ids = archived.into_iter().collect();
-                out.effects
-                    .push(Effect::Store(StoreOp::SetPreferenceStrings {
-                        key: "archivedIds".to_owned(),
-                        values: sorted_set_vec(&state.conversations.archived_ids),
-                    }));
-                wrote_store = true;
-            }
-            rebuild_flags_and_extras(state, out);
-            complete_op(op_id, OpResult::Unit, wrote_store, out);
-        }
-
         Command::RemoveLocalConversation { id } => {
             remove_local_conversation(state, &id, out);
             complete_op(op_id, OpResult::Unit, true, out);

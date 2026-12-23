@@ -218,8 +218,7 @@ impl E2ee {
                 s.add_threads(&me, &ids);
                 let list: Vec<String> = s.threads.iter().cloned().collect();
                 (list.len() != before).then(|| {
-                    let saved =
-                        known && store.set_preference_strings(THREADS_KEY, &list).is_ok();
+                    let saved = known && store.set_preference_strings(THREADS_KEY, &list).is_ok();
                     (s.threads.clone(), saved)
                 })
             })

@@ -3894,11 +3894,6 @@ impl CoreEngine {
         self.handle.send(Command::ConfirmDeleteConversation { id });
     }
 
-    /// Clears the active conversation prompt.
-    pub fn dismiss_conversation_prompt(&self) {
-        self.handle.send(Command::DismissConversationPrompt);
-    }
-
     /// Sets or clears the active conversation prompt.
     pub fn set_conversation_prompt(&self, prompt: Option<ConversationPromptRecord>) {
         self.handle
@@ -4145,25 +4140,6 @@ impl CoreEngine {
         self.handle.send(Command::ResetConversationActions);
     }
 
-    /// Applies server-fetched pinned and archived conversation ID sets during bootstrap sync.
-    pub async fn apply_bootstrap_pin_archive(
-        &self,
-        pinned_ids: Option<Vec<String>>,
-        archived_ids: Option<Vec<String>>,
-    ) -> Result<u64, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        run(async move {
-            handle
-                .request_unit(Command::ApplyBootstrapPinArchive {
-                    pinned_ids,
-                    archived_ids,
-                })
-                .await;
-            handle.current_version()
-        })
-        .await
-    }
-
     /// Removes a conversation locally (e.g. after leaving a group) and persists the removal.
     pub async fn remove_local_conversation(&self, id: String) -> Result<u64, CoreError> {
         let handle = Arc::clone(&self.handle);
@@ -4331,11 +4307,6 @@ impl CoreEngine {
             msg: Box::new(chat),
             replacing_client_id,
         });
-    }
-
-    pub fn write_through_remove_messages(&self, conv_id: String, ids: Vec<String>) {
-        self.handle
-            .send(Command::WriteThroughRemoveMessages { conv_id, ids });
     }
 
     pub fn write_through_replace_window(&self, conv_id: String, messages: Vec<ChatMessageRecord>) {
@@ -5664,12 +5635,6 @@ impl CoreEngine {
         .await
     }
 
-    /// Seeds in-memory sticker suggest setting (for tests / state sync).
-    pub fn seed_sticker_suggest_setting(&self, setting: Option<StickerSuggestSettingRecord>) {
-        self.handle
-            .send(Command::SeedStickerSuggestSetting(setting.map(Into::into)));
-    }
-
     /// Resets sticker pack cache and in-memory suggest setting.
     pub fn reset_stickers(&self) {
         self.handle.send(Command::ResetStickers);
@@ -5781,22 +5746,6 @@ impl CoreEngine {
 
     // --- Core-owned WebSocket pass-throughs for Swift feature domains ---
 
-    /// Sends a raw WebSocket frame. `false` unless authenticated and the write succeeded.
-    pub async fn ws_send_frame(
-        &self,
-        cmd: u16,
-        sub_cmd: u8,
-        version: u8,
-        payload_json: Option<String>,
-    ) -> Result<bool, CoreError> {
-        let ws = Arc::clone(&self.ws_driver);
-        run(async move {
-            ws.send_frame_versioned(cmd, sub_cmd, version, payload_json.map(String::into_bytes))
-                .await
-        })
-        .await
-    }
-
     /// Sends a `requestAsyncV2` request frame on the core's WebSocket and awaits its reply.
     pub async fn ws_send_request(
         &self,
@@ -5843,13 +5792,6 @@ impl CoreEngine {
     pub async fn ws_is_authed(&self) -> Result<bool, CoreError> {
         let ws = Arc::clone(&self.ws_driver);
         run(async move { ws.is_authed().await }).await
-    }
-
-    /// Returns the core's current WebSocket queue cursors.
-    pub async fn ws_current_cursors(&self) -> Result<Vec<CursorEntry>, CoreError> {
-        let ws = Arc::clone(&self.ws_driver);
-        let map = run(async move { ws.current_cursors().await }).await?;
-        Ok(cursors_to_entries(&map))
     }
 
     /// Seeds the core's WebSocket queue cursors.
@@ -6468,15 +6410,6 @@ impl CoreEngine {
         .flatten()
     }
 
-    pub fn remember_downloaded_file(&self, key: String, path: String) {
-        self.handle
-            .send(Command::RememberDownloadedFile { key, path });
-    }
-
-    pub fn forget_downloaded_file(&self, key: String) {
-        self.handle.send(Command::ForgetDownloadedFile { key });
-    }
-
     pub fn seed_downloaded_file_paths(&self, entries: Vec<DownloadedFilePathEntryRecord>) {
         let map = entries
             .into_iter()
@@ -6604,10 +6537,6 @@ impl CoreEngine {
                 .unwrap_or_else(|| handle.current_version())
         })
         .await
-    }
-
-    pub fn find_friend_by_phone(&self, phone: String) {
-        self.handle.send(Command::FindFriendByPhone { phone });
     }
 
     pub async fn find_friend_by_phone_and_wait(&self, phone: String) -> Result<u64, CoreError> {

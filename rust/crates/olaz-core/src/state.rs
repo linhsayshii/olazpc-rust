@@ -588,12 +588,6 @@ impl AttestFlags {
         }
     }
 
-    /// Parses directly from a raw `getServerInfo` or post-login settings payload.
-    #[must_use]
-    pub fn parse_from_payload(payload: &Map<String, Value>) -> Self {
-        Self::from_attest_map(Self::find_in_payload(payload))
-    }
-
     /// Engine log line carrying only the five booleans (no account or server metadata).
     #[must_use]
     pub fn engine_log_line(self) -> String {

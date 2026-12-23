@@ -249,7 +249,6 @@ pub trait WsListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct WsSession {
     handle: WsHandle,
-    state: SharedParse,
 }
 
 /// Starts a session on the shared runtime. Returns immediately; the socket connects (and
@@ -274,8 +273,8 @@ pub fn ws_start(
         self_conv_id: config.self_conv_id,
         names: HashMap::new(),
     }));
-    rt.spawn(pump(events, cursors, listener, Arc::clone(&state)));
-    Ok(Arc::new(WsSession { handle, state }))
+    rt.spawn(pump(events, cursors, listener, state));
+    Ok(Arc::new(WsSession { handle }))
 }
 
 /// Forwards events and cursor changes to the foreign listener. Each callback runs on the blocking
@@ -468,13 +467,6 @@ impl WsSession {
         let timeout = Duration::try_from_secs_f64(timeout_secs).unwrap_or(Duration::from_secs(12));
         let h = self.handle.clone();
         run(async move { h.wait_for_file_done_with_timeout(&file_id, timeout).await }).await
-    }
-
-    /// Updates the uid / "My Cloud" id typed envelopes are parsed with.
-    pub fn set_parse_context(&self, my_uid: String, self_conv_id: Option<String>) {
-        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        st.my_uid = my_uid;
-        st.self_conv_id = self_conv_id;
     }
 
     pub async fn seed_cursors(&self, cursors: Vec<CursorEntry>) -> Result<(), CoreError> {

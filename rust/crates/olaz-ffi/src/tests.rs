@@ -306,12 +306,12 @@ mod session_api {
     }
 
     #[tokio::test]
-    async fn core_api_without_login_throws_auth_error() {
+    async fn core_api_without_login_sends_nothing() {
         let session = CoreSession::new("Mac".into()).unwrap();
         let api = CoreApi::new(session);
-        let e = api.fetch_pinned_conversations().await.unwrap_err();
-        // No cookie: the client answers like the server would (code 600, a dead session).
-        assert!(e.is_auth_error(), "{e:?}");
+        // A call with a payload: without the session key it ends before the network.
+        let e = api.fetch_friends(1, 10).await.unwrap_err();
+        assert!(matches!(e, CoreError::NotAuthenticated), "{e:?}");
     }
 
     fn mock_api(

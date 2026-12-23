@@ -129,10 +129,6 @@ fn body_prefix(body: &[u8]) -> String {
     String::from_utf8_lossy(&body[..end]).into_owned()
 }
 
-/// Swift `requestWithFailover` per-host handling as a pure function.
-///
-/// 404 -> `Http{404, ""}`, other non-2xx -> `Http{status, first 200 bytes}`, 2xx -> parsed,
-/// decrypted and checked for `error_code`.
 /// Same as [`decode_response`] without converting non-zero `error_code` into `ZaloSessionError`,
 /// so callers like `join_group_by_link` can inspect both `error_code` and `data` (e.g. code 178
 /// returning `data.groupId`).
@@ -148,14 +144,15 @@ pub fn decode_response_unchecked(
         });
     }
     if !(200..300).contains(&response.status) {
-        return Err(NetError::Http {
-            status: response.status,
-            body: body_prefix(&response.body),
-        });
+        return Err(http_error(response));
     }
     parse_and_decrypt_response(&response.body, decrypt, key)
 }
 
+/// Swift `requestWithFailover` per-host handling as a pure function.
+///
+/// 404 -> `Http{404, ""}`, other non-2xx -> `Http{status, first 200 bytes}`, 2xx -> parsed,
+/// decrypted and checked for `error_code`.
 pub fn decode_response(
     response: &RawResponse,
     request_path: &str,

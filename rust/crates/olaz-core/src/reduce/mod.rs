@@ -45,7 +45,6 @@ fn is_message_command(cmd: &Command) -> bool {
             | Command::ApplyBatchDirect { .. }
             | Command::ApplyParsedEventsDirect { .. }
             | Command::WriteThroughUpsertMessage { .. }
-            | Command::WriteThroughRemoveMessages { .. }
             | Command::WriteThroughReplaceWindow { .. }
             | Command::WriteThroughSetHasMore { .. }
             | Command::WriteThroughRemoveWindow { .. }
@@ -162,7 +161,6 @@ fn is_sticker_command(cmd: &Command) -> bool {
             | Command::TypingStickerSuggestions { .. }
             | Command::StickerSetting
             | Command::SetStickerSuggest { .. }
-            | Command::SeedStickerSuggestSetting(_)
             | Command::ResetStickers
     )
 }

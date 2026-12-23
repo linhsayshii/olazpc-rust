@@ -1684,7 +1684,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::CheckSessionStatus { boot_gen } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1725,7 +1724,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::SyncProfileMe { boot_gen } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1744,7 +1742,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::RequestQr { qr_gen, language } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1759,7 +1756,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::WaitQrScan { qr_gen, ticket } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1780,7 +1776,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::WaitQrConfirm { qr_gen, ticket } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1796,7 +1791,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::CompleteLogin { qr_gen } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1924,7 +1918,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     {
                         prev.abort();
                     }
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let fetch_sink = sink.clone();
                     let guard = sink.track();
@@ -1995,7 +1988,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     // Handled directly by the actor before reaching EffectRunner.
                 }
                 Effect::UpdatePinnedConversationApi { id, pinned, op_id } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2017,7 +2009,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     unpin_remaining,
                     pin_id,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2042,7 +2033,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     archived,
                     op_id,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2090,7 +2080,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::SetUnreadMarkApi { conv_id, unread } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let guard = sink.track();
                     self.runtime.spawn(async move {
@@ -2125,7 +2114,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::SendSeenApi(target) => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let host = Arc::clone(&self.host);
                     let guard = sink.track();
@@ -2173,7 +2161,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     op_id,
                     result,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2257,7 +2244,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     remaining_chunks,
                     profiles_cache_changed,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2279,7 +2265,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     label_data_json,
                     op_id,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2295,7 +2280,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::FetchConversationLabelsApi { op_id } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2310,7 +2294,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     self.cancel_bootstrap_tasks();
                 }
                 Effect::BootstrapFetchAliasesApi { boot_gen } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2325,7 +2308,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::BootstrapFetchPamApi { boot_gen } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2345,7 +2327,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::BootstrapFetchLabelsApi { boot_gen } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2371,7 +2352,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::BootstrapFetchContactsApi { boot_gen } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2397,7 +2377,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     thread_ids,
                     is_overview,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2416,7 +2395,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     conv_id,
                     count,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2439,7 +2417,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     count,
                 } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_bootstrap(async move {
@@ -2475,7 +2452,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     remaining_chunks,
                     profiles_cache_changed,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -3934,14 +3910,13 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     self.cancel_confirm_promote_timer();
                 }
                 Effect::CommitDeleteBatch { items } => {
-                    let client = Arc::clone(&self.client);
+                    let api = Arc::clone(&self.api);
                     let store_tx = self.store_tx.clone();
                     let host_tx = self.host_tx.clone();
                     let host_dispatched = Arc::clone(&self.host_dispatched);
                     let sink_inner = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let api = ZaloApi::from_shared(client);
                         for item in items {
                             let resolved_cli = if item.cli_msg_id.is_empty() {
                                 item.msg_id.as_str()
@@ -3974,11 +3949,10 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::FetchAutoDeleteApi { op_id } => {
-                    let client = Arc::clone(&self.client);
+                    let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let api = ZaloApi::from_shared(client);
                         let outcome = api.fetch_auto_delete().await.ok();
                         sink.send(Input::AutoDeleteLoaded { outcome, op_id });
                         drop(guard);
@@ -4233,11 +4207,10 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     now_ms,
                     op_id,
                 } => {
-                    let client = Arc::clone(&self.client);
+                    let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let api = ZaloApi::from_shared(client);
                         let error_type = match api.update_auto_delete(&conv_id, ttl).await {
                             Ok(()) => None,
                             Err(err) => Some(swift_error_type_name(&err).to_owned()),

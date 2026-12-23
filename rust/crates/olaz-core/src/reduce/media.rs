@@ -38,8 +38,6 @@ pub const fn is_media_command(cmd: &Command) -> bool {
             | Command::CancelMediaResolve { .. }
             | Command::ResolveFile { .. }
             | Command::SharedMedia { .. }
-            | Command::RememberDownloadedFile { .. }
-            | Command::ForgetDownloadedFile { .. }
             | Command::CheckRememberedDownloadedFile { .. }
             | Command::SeedDownloadedFilePaths(_)
             | Command::SeedMediaCloudFileLimit(_)
@@ -426,21 +424,6 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                 after_cursor,
                 limit,
             });
-        }
-
-        Command::RememberDownloadedFile { key, path } => {
-            if state.media.downloaded_file_paths.get(&key) != Some(&path) {
-                state.media.downloaded_file_paths.insert(key, path);
-                out.dirty.insert(DirtyKey::DownloadedFilePaths);
-            }
-            complete_op(op_id, OpResult::Unit, false, out);
-        }
-
-        Command::ForgetDownloadedFile { key } => {
-            if state.media.downloaded_file_paths.remove(&key).is_some() {
-                out.dirty.insert(DirtyKey::DownloadedFilePaths);
-            }
-            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Command::CheckRememberedDownloadedFile { key } => {

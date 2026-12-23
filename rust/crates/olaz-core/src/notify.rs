@@ -1481,6 +1481,10 @@ pub fn map_suggested_stickers(rows: &[Map<String, Value>]) -> Vec<SuggestedStick
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "unit tests assert invariants on synthetic fixtures"
+)]
 mod tests {
     use olaz_net::{NetError, ZaloSessionError};
 

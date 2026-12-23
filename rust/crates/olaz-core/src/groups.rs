@@ -34,9 +34,6 @@ use crate::messages::{
 /// Default failure message when group creation fails (`STR_CREATE_GROUP_FAIL`).
 pub const GROUP_CREATE_DEFAULT_FAILURE: &str = "Tạo nhóm không thành công.";
 
-/// `STR_COMMUNITY_CREATE_GROUP_FAIL`.
-pub const COMMUNITY_CREATE_DEFAULT_FAILURE: &str = "Tạo cộng đồng không thành công.";
-
 /// Group info `type` of a community (official `GroupType.COMMUNITY`; 1 is a normal group).
 pub const GROUP_TYPE_COMMUNITY: i64 = 2;
 

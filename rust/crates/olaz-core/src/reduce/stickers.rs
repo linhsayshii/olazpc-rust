@@ -206,11 +206,6 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 out,
             );
         }
-        Command::SeedStickerSuggestSetting(setting) => {
-            state.stickers.suggest_setting = setting;
-            out.dirty.insert(DirtyKey::StickerSuggest);
-            complete_op(op_id, OpResult::Unit, false, out);
-        }
         Command::ResetStickers => {
             state.stickers.reset();
             out.dirty.insert(DirtyKey::StickerSuggest);

@@ -113,10 +113,6 @@ impl<T: Transport> SessionClient<T> {
         self.lock().domains.clone()
     }
 
-    pub fn set_domains(&self, domains: crate::ZaloDomains) {
-        self.lock().domains = domains;
-    }
-
     pub fn take_pending_server_settings(
         &self,
     ) -> Vec<(crate::ServerSettingsSource, Map<String, Value>)> {
@@ -268,43 +264,12 @@ impl<T: Transport> SessionClient<T> {
     /// `error_code != 0`, preserving `data` alongside `error_code` (e.g. `join_group_by_link` 178).
     pub async fn get_unchecked(&self, req: &ApiRequest) -> Result<Map<String, Value>, NetError> {
         let suffix = get_suffix(req, self.secret_key().as_deref())?;
-        let hosts = self.lock().domains.candidates(&req.service);
-        let mut last_error = NetError::InvalidUrl(req.service.clone());
-        for host in hosts {
-            let url = format!("{host}{suffix}");
-            let options = RequestOptions {
-                method: Method::Get,
-                url: url.clone(),
-                body: None,
-                content_type: None,
-                timeout: None,
-                extra_headers: req.headers.clone(),
-            };
-            let outcome = match self.raw_request(options).await {
-                Ok(o) => o,
-                Err(NetError::InvalidUrl(_)) => continue,
-                Err(e) if e.should_failover() => {
-                    last_error = e;
-                    continue;
-                }
-                Err(e) => return Err(e),
-            };
-            let key = self.secret_key();
-            match decode_response_unchecked(&outcome.response, key.as_deref(), req.decrypt_response)
-            {
-                Ok(result) => {
-                    if check_response_error(&result, &url_path(&url)).is_ok() {
-                        self.lock().domains.remember_winner(&req.service, &host);
-                    }
-                    return Ok(result);
-                }
-                Err(e) if e.should_failover() => {
-                    last_error = e;
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        Err(last_error)
+        let template = RequestOptions {
+            extra_headers: req.headers.clone(),
+            ..RequestOptions::get("")
+        };
+        self.unchecked_with_failover(&req.service, &suffix, template, req.decrypt_response)
+            .await
     }
 
     /// `post_multipart` that returns the decrypted answer even when `error_code != 0` (an upload
@@ -320,39 +285,50 @@ impl<T: Transport> SessionClient<T> {
         let suffix = multipart_suffix(req, self.secret_key().as_deref())?;
         let boundary = new_multipart_boundary();
         let body = multipart_body(&boundary, part);
-        let content_type = format!("multipart/form-data; boundary={boundary}");
-        let hosts = self.lock().domains.candidates(&req.service);
-        let mut last_error = NetError::InvalidUrl(req.service.clone());
+        let template = RequestOptions {
+            method: Method::Post,
+            url: String::new(),
+            body: Some(body),
+            content_type: Some(format!("multipart/form-data; boundary={boundary}")),
+            timeout,
+            extra_headers: Vec::new(),
+        };
+        self.unchecked_with_failover(&req.service, &suffix, template, true)
+            .await
+    }
+
+    /// Sends `template` to one host after the other until one answers, whatever its `error_code`.
+    async fn unchecked_with_failover(
+        &self,
+        service: &str,
+        suffix: &str,
+        template: RequestOptions,
+        decrypt: bool,
+    ) -> Result<Map<String, Value>, NetError> {
+        let hosts = self.lock().domains.candidates(service);
+        let mut last_error = NetError::InvalidUrl(service.to_owned());
         for host in hosts {
             let url = format!("{host}{suffix}");
             let options = RequestOptions {
-                method: Method::Post,
                 url: url.clone(),
-                body: Some(body.clone()),
-                content_type: Some(content_type.clone()),
-                timeout,
-                extra_headers: Vec::new(),
+                ..template.clone()
             };
-            let outcome = match self.raw_request(options).await {
-                Ok(o) => o,
-                Err(NetError::InvalidUrl(_)) => continue,
-                Err(e) if e.should_failover() => {
-                    last_error = e;
-                    continue;
+            let result = match self.raw_request(options).await {
+                Ok(outcome) => {
+                    let key = self.secret_key();
+                    decode_response_unchecked(&outcome.response, key.as_deref(), decrypt)
                 }
-                Err(e) => return Err(e),
+                Err(NetError::InvalidUrl(_)) => continue,
+                Err(e) => Err(e),
             };
-            let key = self.secret_key();
-            match decode_response_unchecked(&outcome.response, key.as_deref(), true) {
+            match result {
                 Ok(result) => {
                     if check_response_error(&result, &url_path(&url)).is_ok() {
-                        self.lock().domains.remember_winner(&req.service, &host);
+                        self.lock().domains.remember_winner(service, &host);
                     }
                     return Ok(result);
                 }
-                Err(e) if e.should_failover() => {
-                    last_error = e;
-                }
+                Err(e) if e.should_failover() => last_error = e,
                 Err(e) => return Err(e),
             }
         }

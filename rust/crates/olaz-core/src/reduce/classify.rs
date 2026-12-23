@@ -268,12 +268,6 @@ pub const fn is_ws_live_push(cmd: u16) -> bool {
     )
 }
 
-/// Returns whether a typed plain-chat WS `cmd` counts as a live push (`ZaloEngine.swift:1336-1339`).
-#[must_use]
-pub const fn is_typed_chat_live_push(cmd: u16) -> bool {
-    matches!(cmd, CMD_PUSH_MSG_11 | CMD_PUSH_MSG_GROUP)
-}
-
 /// Pure classifier for one non-typed WebSocket frame (`ZaloEngine.handleWSEvent`).
 ///
 /// Order matches Swift verbatim:

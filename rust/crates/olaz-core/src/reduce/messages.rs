@@ -699,16 +699,6 @@ fn reduce_message_command(
             complete_op(op_id, out);
         }
 
-        Command::WriteThroughRemoveMessages { conv_id, ids } => {
-            if matches!(
-                state.messages.write_through_remove(&conv_id, &ids),
-                WindowChange::Changed(_)
-            ) {
-                out.dirty.insert(DirtyKey::Messages);
-            }
-            complete_op(op_id, out);
-        }
-
         Command::WriteThroughReplaceWindow { conv_id, messages } => {
             let snap = state.identity_snapshot();
             if matches!(
