@@ -5,6 +5,8 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
+use olaz_api::ApiError;
+
 /// Delay in milliseconds before promoting the next queued composer confirm.
 pub const CONFIRM_PROMOTE_DELAY_MS: u64 = 300;
 /// Maximum raw UTF-16 code units allowed in a reminder title (exclusive upper bound: `< 3000`).
@@ -15,8 +17,24 @@ pub const REMINDER_TITLE_MAX_BYTES: i64 = 3700;
 pub const COMPOSER_GENERIC_FAILURE: &str = "Không gửi được. Hãy thử lại.";
 /// Validation error when a reminder title exceeds official limits (user-decisions item 13.2).
 pub const REMINDER_TOO_LONG_FAILURE: &str = "Bạn đã nhập quá số kí tự cho phép";
-/// Failure message when the reminder API call fails.
+/// Failure message when the reminder API call got no answer from the server.
 pub const REMINDER_API_FAILURE: &str = "Không tạo được nhắc hẹn. Hãy thử lại.";
+
+/// Why a reminder was not created, in Zalo PC's words; an unknown refusal keeps its code.
+#[must_use]
+pub fn reminder_error_text(e: &ApiError) -> String {
+    match e.session_error().map(|s| s.code) {
+        None => REMINDER_API_FAILURE.to_owned(),
+        Some(166) => "Bạn không có quyền thực hiện thao tác này.".to_owned(),
+        Some(-20017) => {
+            "Yêu cầu thực hiện không thành công vì hai bạn chưa kết bạn trên Zalo".to_owned()
+        }
+        Some(-20018) => {
+            "Yêu cầu thực hiện không thành công vì bạn hoặc người này đã chặn nhau".to_owned()
+        }
+        Some(code) => format!("Tạo nhắc hẹn không thành công. ({code})"),
+    }
+}
 /// Card toast shown when pinning a newly created group reminder via `pinv2` fails.
 pub const REMINDER_PIN_FAILED_CARD_TEXT: &str = "Có lỗi xảy ra";
 
@@ -194,6 +212,25 @@ impl fmt::Debug for ComposerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_reminder_says_why() {
+        let refused = |code| {
+            reminder_error_text(&ApiError::Net(
+                olaz_net::ZaloSessionError {
+                    code,
+                    message: String::new(),
+                    url: String::new(),
+                }
+                .into(),
+            ))
+        };
+        assert!(refused(-20017).ends_with("hai bạn chưa kết bạn trên Zalo"));
+        assert!(refused(-20018).ends_with("đã chặn nhau"));
+        assert_eq!(refused(114), "Tạo nhắc hẹn không thành công. (114)");
+        let offline = ApiError::Net(olaz_net::NetError::InvalidJson);
+        assert_eq!(reminder_error_text(&offline), REMINDER_API_FAILURE);
+    }
 
     #[test]
     fn title_too_long_enforces_utf16_and_trimmed_utf8_bounds() {

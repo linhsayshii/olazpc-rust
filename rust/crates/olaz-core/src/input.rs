@@ -2558,7 +2558,8 @@ pub enum Input {
         op_id: Option<u64>,
         conv_id: String,
         pin: bool,
-        ok: bool,
+        /// Why it failed, for the user; `None` when it was created.
+        failure: Option<String>,
         topic_id: Option<String>,
         create_keys: Vec<String>,
     },
@@ -3701,14 +3702,14 @@ impl fmt::Debug for Input {
             Self::CreateReminderDone {
                 op_id,
                 pin,
-                ok,
+                failure,
                 topic_id,
                 ..
             } => f
                 .debug_struct("CreateReminderDone")
                 .field("op_id", op_id)
                 .field("pin", pin)
-                .field("ok", ok)
+                .field("ok", &failure.is_none())
                 .field("has_topic_id", &topic_id.is_some())
                 .finish(),
             Self::ReminderPinDone {
