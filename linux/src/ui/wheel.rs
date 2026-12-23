@@ -36,11 +36,11 @@ impl Way {
 
 fn can_go(scroll: &gtk::ScrolledWindow, down: bool) -> bool {
     let bar = scroll.vadjustment();
-    let last = bar.upper() - bar.page_size();
-    scroll.policy().1 != gtk::PolicyType::Never && if down { bar.value() < last } else { bar.value() > bar.lower() }
+    if down { bar.value() < bar.upper() - bar.page_size() } else { bar.value() > bar.lower() }
 }
 
-/// What the wheel moves: the innermost list under the pointer that can still go that way.
+/// What the wheel moves: the innermost list under the pointer that can still go that way, or else the innermost.
+/// One at its end is not left to GTK: it would pull it back to the end for a second, against the next step away from it.
 fn under(wheel: &gtk::EventControllerScroll, down: bool) -> Option<gtk::ScrolledWindow> {
     let native = wheel.widget()?.native()?;
     let surface = native.surface()?;
@@ -49,13 +49,18 @@ fn under(wheel: &gtk::EventControllerScroll, down: bool) -> Option<gtk::Scrolled
     let (x, y, _) = surface.device_position(&pointer)?;
     let (left, top) = native.surface_transform();
     let mut at = native.pick(x - left, y - top, gtk::PickFlags::DEFAULT);
+    let mut ended = None;
     while let Some(widget) = at {
-        if let Some(scroll) = widget.downcast_ref::<gtk::ScrolledWindow>().filter(|s| can_go(s, down)) {
-            return Some(scroll.clone());
-        }
         at = widget.parent();
+        let Ok(scroll) = widget.downcast::<gtk::ScrolledWindow>() else { continue };
+        if scroll.policy().1 != gtk::PolicyType::Never {
+            if can_go(&scroll, down) {
+                return Some(scroll);
+            }
+            ended.get_or_insert(scroll);
+        }
     }
-    None
+    ended
 }
 
 /// For everything that scrolls in `window` and its dialogs. A popover gets its own events and still goes in steps.
