@@ -515,7 +515,7 @@ fn hit_markup(hit: &Hit) -> String {
     let m = &hit.message;
     let who = match &hit.chat {
         _ if m.is_mine => "Bạn: ".to_owned(),
-        Some(c) if c.is_group => format!("{}: ", m.sender_name),
+        Some(c) if c.is_group && !m.sender_name.is_empty() => format!("{}: ", m.sender_name),
         _ => String::new(),
     };
     let mut out = glib::markup_escape_text(&who).to_string();

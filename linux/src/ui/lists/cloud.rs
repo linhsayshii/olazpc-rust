@@ -180,6 +180,7 @@ fn pair(title: &gtk::Label, value: &gtk::Label) -> gtk::Box {
     value.set_xalign(1.0);
     value.set_wrap(true);
     value.set_width_chars(8);
+    value.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
     out.append(title);
     out.append(value);
     out
@@ -238,6 +239,8 @@ pub(super) fn head(title: &str, detail: &gtk::Label, buttons: &gtk::Box, back: O
     let title = rows::label(title, &["title"]);
     title.set_ellipsize(pango::EllipsizeMode::End);
     text.append(&title);
+    detail.set_visible(!detail.label().is_empty());
+    detail.connect_label_notify(|detail| detail.set_visible(!detail.label().is_empty()));
     text.append(detail);
     bar.append(&text);
     bar.append(buttons);
@@ -255,6 +258,7 @@ impl Ui {
         let left = column(0);
         left.add_css_class("list-pane");
         left.set_size_request(312, -1);
+        left.set_hexpand(false);
         let title = rows::label("zCloud", &["column-title"]);
         title.set_margin_start(16);
         title.set_size_request(-1, 46);

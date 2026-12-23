@@ -787,9 +787,12 @@ impl Ui {
     fn refresh_chat(self: &Rc<Self>) {
         let selected = self.selected.borrow().clone();
         let model = self.model.borrow();
-        let Some(conversation) = selected.as_deref().and_then(|id| model.conversation(id)).cloned() else {
+        let Some(mut conversation) = selected.as_deref().and_then(|id| model.conversation(id)).cloned() else {
             return self.chat.set_visible_child_name("empty");
         };
+        if model.self_chat() == Some(&conversation.id) {
+            lists::MY_CLOUD.clone_into(&mut conversation.name);
+        }
         let rows = model.rows(&conversation.id, rows::day_number);
         let typing = model.typing_text(&conversation);
         drop(model);

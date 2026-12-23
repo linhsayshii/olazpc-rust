@@ -28,7 +28,7 @@ use super::places::Place;
 use super::{Ui, rows};
 use crate::demo;
 use crate::model::Mailbox;
-pub(super) use entries::Entry;
+pub(super) use entries::{Entry, MY_CLOUD};
 use entries::{add_strangers, chat_row, mailbox_entries};
 
 pub(super) struct Lists {
@@ -394,7 +394,13 @@ impl Ui {
         }
         lists.instead.append(&middle);
         if new == Some(Instead::Locked) {
-            middle.child_focus(gtk::DirectionType::TabForward);
+            // After the click in the sidebar, which takes the focus itself.
+            let middle = middle.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(middle) = middle.upgrade() {
+                    middle.child_focus(gtk::DirectionType::TabForward);
+                }
+            });
         }
         lists.instead_drawn.replace(new);
     }

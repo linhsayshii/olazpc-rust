@@ -116,12 +116,23 @@ impl Items {
         if let Some(at) = row.compute_point(holder, &gtk::graphene::Point::new(x as f32, y as f32)) {
             popover.set_pointing_to(Some(&gdk::Rectangle::new(at.x() as i32, at.y() as i32, 1, 1)));
         }
-        popover.connect_closed(|popover| {
-            let popover = popover.clone();
-            // The chosen action still runs after this signal.
-            glib::idle_add_local_once(move || popover.unparent());
+        let before = self.ui.upgrade().and_then(|ui| gtk::prelude::GtkWindowExt::focus(&ui.window));
+        let (weak, before) = (std::rc::Weak::clone(&self.ui), before.map(|w| w.downgrade()));
+        popover.connect_closed(move |popover| {
+            let (popover, weak, before) = (popover.clone(), std::rc::Weak::clone(&weak), before.clone());
+            // The chosen action still runs after this signal. It can redraw what had the focus, which would then go to
+            // any button.
+            glib::idle_add_local_once(move || {
+                popover.unparent();
+                let Some(ui) = weak.upgrade().filter(|ui| ui.window.visible_dialog().is_none()) else { return };
+                match before.and_then(|w| w.upgrade()).filter(gtk::prelude::WidgetExt::is_mapped) {
+                    Some(before) => before.grab_focus(),
+                    None => ui.composer.grab_focus(),
+                };
+            });
         });
-        popover.popup();
+        // GTK adds the lines between sections when idle; a menu opened before that is too short for them.
+        glib::idle_add_local_once(move || popover.popup());
     }
 }
 
@@ -184,7 +195,10 @@ impl Ui {
         let (menu, own) = (gio::Menu::new(), || id.to_owned());
         let mut items = Items::new(self);
         let next_section = |items: &mut Items| {
-            menu.append_section(None, &std::mem::take(&mut items.section));
+            let section = std::mem::take(&mut items.section);
+            if section.n_items() > 0 {
+                menu.append_section(None, &section);
+            }
         };
         match plan.pin {
             Some(true) => items.command("Ghim hội thoại", Command::PinConversation { id: own() }),

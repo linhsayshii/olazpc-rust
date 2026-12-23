@@ -62,14 +62,14 @@
 .olaz .cloud-card { background: alpha(@o_text,0.045); border-radius: 14px; padding: 14px 16px; }
 .olaz .card-title { font-weight: 600; font-size: 10.5pt; }
 .olaz .pair { padding: 3px 0; }
-.olaz .cloud .list-pane scrolledwindow viewport > box { padding: 0 12px 16px 12px; }
+
 .olaz .cloud-routes { background: transparent; }
 .olaz .cloud-routes > row { border-radius: 9px; padding: 7px 10px; min-height: 22px; }
 .olaz .cloud-routes > row image { color: @o_accent; }
 .olaz .cloud-routes > row:selected { background: @o_accent; color: white; }
 .olaz .cloud-routes > row:selected image { color: white; }
 .olaz .cloud-routes > row.gap { min-height: 0; padding: 4px 10px; }
-.olaz .cloud .chat-header button.text { padding: 0 14px; }
+.olaz .cloud .chat-header button.text, .olaz .cloud .chat-header dropdown > button { padding: 0 14px; }
 .olaz .cloud .chat-header button:checked { background: @o_accent; color: white; }
 .olaz .cloud-tools { padding: 10px 16px; }
 .olaz .cloud-tools .linked button { padding: 0 14px; min-height: 30px; }
@@ -85,3 +85,4 @@
 .olaz .check { min-width: 20px; min-height: 20px; border-radius: 99px; border: 2px solid white; background: rgba(0,0,0,0.25); color: white; -gtk-icon-size: 12px; margin: 6px; }
 .olaz .check.on { background: @o_accent; }
 .olaz .cloud-foot { background: @o_bar; border-top: 1px solid @o_line; padding: 10px 16px; }
+.olaz .list-pane dropdown > button { padding: 0 12px; background: alpha(@o_text,0.07); font-weight: 500; min-height: 28px; }

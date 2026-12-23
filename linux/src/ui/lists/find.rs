@@ -84,6 +84,7 @@ impl Ui {
             if let Some(ui) = weak.upgrade() {
                 ui.lists.find.limit.set(PAGE);
                 ui.look_up();
+                ui.refresh_labels();
             }
         });
         // The index of an old account is built once, before the first search needs it.
@@ -242,8 +243,9 @@ impl Ui {
     /// A click on a mailbox ends the search and any label.
     pub(in crate::ui) fn arrive_in_list(self: &Rc<Self>) {
         self.search.set_text("");
-        self.set_label_filter(None);
+        self.lists.label.take();
         self.refresh_list();
+        self.refresh_labels();
         self.lists.scroll_to_top();
         self.open_mentions();
     }
