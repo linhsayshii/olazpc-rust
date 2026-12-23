@@ -76,6 +76,8 @@ struct Group {
     every_member: bool,
     roles: GroupRoles,
     me: String,
+    /// Of "Bảng tin nhóm": id and question.
+    polls: Vec<(String, String)>,
 }
 
 #[derive(PartialEq)]
@@ -301,7 +303,7 @@ impl Ui {
         self.refresh_info();
     }
 
-    fn read_members(self: &Rc<Self>) {
+    pub(super) fn read_members(self: &Rc<Self>) {
         let ui = Rc::clone(self);
         glib::spawn_future_local(async move {
             let group_id = ui.info.about.borrow().chat.clone();
@@ -466,6 +468,7 @@ impl Ui {
             every_member: about.every_member,
             roles,
             me,
+            polls: super::groups::board_polls(&model, &c.id),
         });
         info.group.show(group, |into, group| self.draw_group(into, group));
 
@@ -555,6 +558,7 @@ impl Ui {
     }
 
     fn draw_group(self: &Rc<Self>, into: &gtk::Box, g: &Group) {
+        self.draw_board(&section(into, &say(&g.roles, "Bảng tin nhóm"), None), &g.polls);
         let manage = section(into, &say(&g.roles, "Quản lý nhóm"), None);
         let rename = row(&line("document-edit-symbolic", &say(&g.roles, "Đổi tên nhóm"), ""));
         let (id, name, title) = (g.id.clone(), g.name.clone(), say(&g.roles, "Đổi tên nhóm"));
@@ -563,6 +567,7 @@ impl Ui {
         let add = row(&line("contact-new-symbolic", "Thêm thành viên", ""));
         self.on_click(&add, Self::add_members);
         manage.append(&add);
+        self.draw_group_admin(&manage, &g.id, &g.roles, &g.me);
 
         let Some(members) = &g.members else {
             section(into, "Thành viên", None).append(&waiting());
@@ -801,12 +806,16 @@ impl Ui {
         if *owner {
             let disband = row(&line("user-trash-symbolic", &say(roles, "Giải tán nhóm"), ""));
             disband.add_css_class("danger");
-            let title = say(roles, "Giải tán nhóm");
-            let text =
-                say(roles, "Mời tất cả mọi người rời nhóm và xóa tin nhắn? Nhóm đã giải tán sẽ KHÔNG THỂ khôi phục.");
-            self.on_click(&disband, move |ui| ui.leave(title.clone(), text.clone(), title.clone(), id.clone(), true));
+            self.on_click(&disband, move |ui| ui.disband(&id));
             list.append(&disband);
         }
+    }
+
+    pub(super) fn disband(self: &Rc<Self>, id: &str) {
+        let roles = self.model.borrow().roles(id);
+        let title = say(&roles, "Giải tán nhóm");
+        let text = say(&roles, "Mời tất cả mọi người rời nhóm và xóa tin nhắn? Nhóm đã giải tán sẽ KHÔNG THỂ khôi phục.");
+        self.leave(title.clone(), text, title, id.to_owned(), true);
     }
 
     fn rename_group(self: &Rc<Self>, title: &str, id: &str, name: &str) {

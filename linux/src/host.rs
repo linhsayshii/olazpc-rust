@@ -17,6 +17,7 @@ use olaz_core::media::{
     UploadedPhotoResult,
 };
 use olaz_core::notify::{NotifAuthorization, NotifyBannerPayload};
+use olaz_core::polls::PollMessageNotice;
 use olaz_core::runner::{BatchHookOutcome, Host, ParsedEventsHookOutcome, SharedStoreSlot};
 use olaz_core::{
     BatchApplyDelta, Command, CoreHandle, LegacyCookie, MobileSyncEvent, PersistedTransportState, TypedChatEnvelope,
@@ -25,6 +26,7 @@ use olaz_e2ee::E2ee;
 use olaz_media::MediaCore;
 use olaz_net::{LoginAccount, ReqwestTransport};
 use olaz_store::Store;
+use olaz_wire::{ChatMessage, Kind};
 use olaz_ws::transport::CursorMap;
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
@@ -510,6 +512,24 @@ impl Host for LinuxHost {
 
     async fn show_card(&self, _conv_id: Option<String>, text: String) {
         self.card(text);
+    }
+
+    /// A vote or a change of a poll: the core reads that poll again.
+    async fn note_poll_messages(&self, messages: Vec<ChatMessage>) {
+        let Some(core) = self.core.get().and_then(Weak::upgrade) else { return };
+        let notice = |m: ChatMessage| match m.kind {
+            Kind::Poll(poll) if !poll.poll_id.is_empty() => Some(PollMessageNotice {
+                msg_id: m.id,
+                poll_id: poll.poll_id,
+                conv_id: m.conversation_id,
+                date_ms: m.date_ms,
+            }),
+            _ => None,
+        };
+        let notices: Vec<_> = messages.into_iter().filter_map(notice).collect();
+        if !notices.is_empty() {
+            core.send(Command::NotePollMessages { notices, now_ms: crate::now_ms(), host_already_armed: false });
+        }
     }
 
     async fn notify_banner(&self, banner: NotifyBannerPayload) {

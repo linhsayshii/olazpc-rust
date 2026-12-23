@@ -3,7 +3,7 @@
 mod app;
 mod cards;
 mod compose;
-mod groups;
+pub mod groups;
 mod lists;
 mod people;
 

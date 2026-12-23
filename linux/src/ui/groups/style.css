@@ -1,0 +1,45 @@
+/* Sheets of a group, polls, pages. */
+.olaz.sheet, .olaz .sheet { padding: 4px 16px 16px 16px; }
+.olaz .people { background: transparent; }
+.olaz .people > row { padding: 0; border-radius: 10px; background: transparent; }
+.olaz .people > row:hover { background: alpha(@o_text,0.05); }
+.olaz .people .person { padding: 5px 8px; }
+.olaz .people .section { padding: 10px 8px 3px 8px; font-size: 9pt; font-weight: 600; }
+.olaz .chip { background: alpha(@o_accent,0.14); border-radius: 99px; padding: 1px 3px 1px 10px; }
+.olaz .chip button { background: transparent; border: none; box-shadow: none; min-width: 20px; min-height: 20px; padding: 0; border-radius: 99px; -gtk-icon-size: 11px; }
+.olaz .notice-line { color: #C2570C; }
+.olaz .danger { color: #E5342B; }
+.olaz .name { font-weight: 600; }
+.olaz menubutton.face > button { background: alpha(@o_text,0.07); border: none; box-shadow: none; padding: 0; border-radius: 99px; min-width: 52px; min-height: 52px; }
+.olaz .face avatar.contrasted { color: @o_dim; }
+.olaz .text-area { background: @o_field; border: 1px solid @o_line; border-radius: 12px; }
+.olaz .text-area:focus-within { border-color: @o_accent; }
+.olaz.sheet .row:not(button), .olaz .sheet .row:not(button) { padding: 7px 12px; min-height: 28px; }
+.olaz.sheet button.row, .olaz .sheet button.row { background: transparent; box-shadow: none; border: none; border-radius: 12px; padding: 6px 12px; min-height: 28px; font-weight: 400; }
+.olaz.sheet button.row:hover, .olaz .sheet button.row:hover { background: alpha(@o_text,0.06); }
+.olaz.sheet .row > image, .olaz .sheet .row image { color: @o_accent; }
+.olaz .sheet button.row.danger, .olaz .sheet button.row.danger image { color: #E5342B; }
+.olaz .link-text { background: alpha(@o_text,0.05); border-radius: 10px; padding: 9px 12px; font-family: monospace; font-size: 9.4pt; }
+.olaz .detail { padding: 0 30px; }
+
+.olaz .poll .faint, .olaz .poll-option .faint, .olaz .faint { opacity: 0.72; }
+.olaz .poll-option { border-radius: 8px; background: alpha(currentColor,0.07); }
+.olaz .poll-text { padding: 7px 10px; }
+.olaz button.poll-link { all: unset; font-size: 8.8pt; font-weight: 600; color: @o_accent; }
+.olaz button.poll-link:hover { text-decoration: underline; }
+.olaz button.poll-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 4px; }
+.olaz button.poll-link:disabled { color: @o_dim; }
+.olaz .bubble.mine button.poll-link { color: inherit; }
+.olaz button.poll-button { background: alpha(currentColor,0.11); color: inherit; border: none; box-shadow: none; border-radius: 99px; min-height: 30px; padding: 0 14px; font-weight: 600; }
+.olaz button.poll-button:hover { background: alpha(currentColor,0.17); }
+.olaz .bubble.poll-warn { color: #E5342B; }
+.olaz button.poll-choice { background: transparent; border: none; box-shadow: none; padding: 0; border-radius: 8px; font-weight: 400; color: @o_text; }
+.olaz button.poll-choice:checked > box > image, .olaz button.poll-choice:checked > image { color: @o_accent; }
+.olaz button.poll-choice:checked .poll-option { color: @o_accent; }
+.olaz button.poll-choice:checked .poll-option label { color: @o_text; }
+.olaz .sheet menubutton.dots > button { background: transparent; border: none; box-shadow: none; padding: 0; min-width: 30px; min-height: 30px; border-radius: 99px; }
+
+.olaz .calendar-leaf { background: @o_field; border: 1px solid @o_line; border-radius: 12px; min-width: 62px; }
+.olaz .calendar-leaf .month { background: #E5342B; color: white; border-radius: 11px 11px 0 0; font-size: 8.3pt; font-weight: 600; padding: 2px 6px; }
+.olaz .calendar-leaf .number { font-size: 19pt; font-weight: 700; padding: 2px 6px 5px 6px; }
+.olaz .struck { text-decoration: line-through; }
