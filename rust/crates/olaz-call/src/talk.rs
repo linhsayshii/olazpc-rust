@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use crate::audio::{CallAudio, PEER};
 use crate::h264::{FrameAssembler, VideoFrame};
 use crate::link::Incoming;
-use crate::media::{Media, Received};
+use crate::media::{Media, Received, VideoOut};
+use crate::outbox;
 
 pub const TICK: Duration = Duration::from_millis(100);
 /// Without video for this long, ask for a key frame again.
@@ -60,6 +61,7 @@ impl Talk<Media> {
                 tracing::error!(error, "call encoder stopped");
             }
         })?;
+        talk.spawn("call-video-out", send_video)?;
         talk.spawn("call-upkeep", move |media, _, flags| {
             upkeep(media, flags, &session);
         })?;
@@ -109,6 +111,17 @@ impl<M: Send + Sync + 'static> Talk<M> {
 impl<M> Drop for Talk<M> {
     fn drop(&mut self) {
         self.flags.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Our own video, spread over time.
+pub fn send_video(media: &impl VideoOut, _: &CallAudio, flags: &Flags) {
+    let mut last = Instant::now();
+    while !flags.stop.load(Ordering::Relaxed) {
+        std::thread::sleep(outbox::STEP);
+        let now = Instant::now();
+        media.send_due_video(now - last);
+        last = now;
     }
 }
 

@@ -4,13 +4,13 @@
 //! the system.
 
 use std::io::Write;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use olaz_call::{
     CallAudio, CallCamera, CallEngine, CallHost, CallPhase, CallUpdate, Signals, VideoFrame,
 };
-use olaz_call_devices::Sound;
+use olaz_call_devices::{Sound, SoundKind};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -163,15 +163,44 @@ impl CoreCallCamera {
     }
 }
 
-struct Devices {
-    screen: Arc<dyn CallScreenHost>,
-    sound: Mutex<Option<Sound>>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SoundKindRecord {
+    Microphone,
+    Speaker,
 }
 
-impl Devices {
-    fn set_sound(&self, sound: Option<Sound>) {
-        *self.sound.lock().unwrap_or_else(PoisonError::into_inner) = sound;
+impl From<SoundKindRecord> for SoundKind {
+    fn from(kind: SoundKindRecord) -> Self {
+        match kind {
+            SoundKindRecord::Microphone => Self::Microphone,
+            SoundKindRecord::Speaker => Self::Speaker,
+        }
     }
+}
+
+/// A microphone or loudspeaker the person can choose.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SoundDeviceRecord {
+    /// The same after a restart.
+    pub id: String,
+    pub name: String,
+}
+
+/// The microphones or loudspeakers there are now. Opens none; not for the main thread.
+#[uniffi::export]
+pub fn sound_devices(kind: SoundKindRecord) -> Vec<SoundDeviceRecord> {
+    Sound::list(kind.into())
+        .into_iter()
+        .map(|device| SoundDeviceRecord {
+            id: device.id,
+            name: device.name,
+        })
+        .collect()
+}
+
+struct Devices {
+    screen: Arc<dyn CallScreenHost>,
+    sound: Arc<Sound>,
 }
 
 impl CallHost for Devices {
@@ -180,12 +209,11 @@ impl CallHost for Devices {
     }
 
     fn start_audio(&self, audio: Arc<CallAudio>) -> Result<(), String> {
-        self.set_sound(Some(Sound::open(audio)?));
-        Ok(())
+        self.sound.start(audio)
     }
 
     fn stop_audio(&self) {
-        self.set_sound(None);
+        self.sound.stop();
     }
 
     fn start_camera(&self, camera: Arc<CallCamera>) -> Result<(), String> {
@@ -206,23 +234,26 @@ impl CallHost for Devices {
 
 /// Places and takes 1-1 calls, one at a time. Methods return at once; the host hears the rest.
 #[derive(uniffi::Object)]
-pub struct CoreCalls(CallEngine);
+pub struct CoreCalls {
+    engine: CallEngine,
+    sound: Arc<Sound>,
+}
 
 impl CoreCalls {
     fn over(
         signals: Arc<dyn Signals>,
         screen: Arc<dyn CallScreenHost>,
     ) -> Result<Arc<Self>, CoreError> {
+        let sound = Arc::new(Sound::default());
         let devices = Devices {
             screen,
-            sound: Mutex::default(),
+            sound: Arc::clone(&sound),
         };
         let runtime = runtime()?.handle().clone();
-        Ok(Arc::new(Self(CallEngine::new(
-            signals,
-            Arc::new(devices),
-            runtime,
-        ))))
+        Ok(Arc::new(Self {
+            engine: CallEngine::new(signals, Arc::new(devices), runtime),
+            sound,
+        }))
     }
 }
 
@@ -237,25 +268,31 @@ impl CoreCalls {
     // UniFFI hands strings over by value.
     #[expect(clippy::needless_pass_by_value)]
     pub fn start(&self, peer_id: String, video: bool) -> bool {
-        self.0.start(&peer_id, video).is_ok()
+        self.engine.start(&peer_id, video).is_ok()
     }
 
     /// Takes the ringing call.
     pub fn answer(&self, call_id: u32, camera: bool) {
-        self.0.answer(call_id, camera);
+        self.engine.answer(call_id, camera);
     }
 
     /// Ends, cancels or refuses the call.
     pub fn hang_up(&self, call_id: u32) {
-        self.0.hang_up(call_id);
+        self.engine.hang_up(call_id);
     }
 
     pub fn set_muted(&self, call_id: u32, muted: bool) {
-        self.0.set_muted(call_id, muted);
+        self.engine.set_muted(call_id, muted);
     }
 
     pub fn set_camera(&self, call_id: u32, on: bool) {
-        self.0.set_camera(call_id, on);
+        self.engine.set_camera(call_id, on);
+    }
+
+    /// Uses this microphone or loudspeaker from now on, `None` for the system's choice, which also
+    /// stands in while the device is away. A running call changes at once; not for the main thread.
+    pub fn choose_sound_device(&self, kind: SoundKindRecord, id: Option<String>) {
+        self.sound.choose(kind.into(), id);
     }
 
     /// A `voip` event of the realtime connection, `age_ms` after the server sent it.
@@ -263,7 +300,7 @@ impl CoreCalls {
     pub fn handle_event(&self, act: String, raw_data_json: String, age_ms: u64) {
         let data = serde_json::from_str(&raw_data_json)
             .unwrap_or(serde_json::Value::String(raw_data_json));
-        self.0
+        self.engine
             .handle_event(&act, &data, Duration::from_millis(age_ms));
     }
 }
@@ -271,6 +308,7 @@ impl CoreCalls {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::sync::Mutex;
     use std::sync::mpsc::{Sender, channel};
 
     use olaz_call::testing::{ACCOUNT, FakeRelay, FakeServer};
@@ -310,7 +348,7 @@ mod tests {
             let (sender, updates) = channel();
             let screen = Arc::new(Screen(Mutex::new(sender)));
             let calls = CoreCalls::over(server.signals(side), screen).unwrap();
-            server.connect(side, &calls.0);
+            server.connect(side, &calls.engine);
             (calls, updates)
         };
         let ((a, at_a), (b, at_b)) = (phone(0), phone(1));

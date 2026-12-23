@@ -12,7 +12,9 @@ use olaz_call::{
     CallAudio, CallCamera, CallHost, CallUpdate, GroupMember, MemberState, VideoFrame,
 };
 
-use crate::{Camera, Picture, Pictures, Sound, VideoDecoder, VideoEncoder, lock};
+use crate::{
+    Camera, Device, Picture, Pictures, Sound, SoundKind, VideoDecoder, VideoEncoder, lock,
+};
 
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -43,7 +45,15 @@ const PEER: u32 = 0;
 /// Frames that may wait for the decoder; more means that it cannot keep up.
 const WAITING_FRAMES: usize = 8;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceKind {
+    Microphone,
+    Speaker,
+    Camera,
+}
+
 struct Filming {
+    camera: Arc<CallCamera>,
     stop: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
@@ -60,7 +70,9 @@ struct Decoding {
 pub struct CallDevices {
     screen: Arc<dyn CallScreen>,
     camera: Box<dyn Camera>,
-    sound: Mutex<Option<Sound>>,
+    /// The camera the person chose. Stays when it is away.
+    chosen_camera: Mutex<Option<String>>,
+    sound: Sound,
     filming: Mutex<Option<Filming>>,
     /// One decoder per sender: each stream builds on its own pictures.
     decoding: Mutex<BTreeMap<u32, Decoding>>,
@@ -71,7 +83,8 @@ impl CallDevices {
         Self {
             screen,
             camera: Box::new(camera),
-            sound: Mutex::default(),
+            chosen_camera: Mutex::default(),
+            sound: Sound::default(),
             filming: Mutex::default(),
             decoding: Mutex::default(),
         }
@@ -97,6 +110,85 @@ impl CallDevices {
         decoding.skipping = matches!(sent, Err(TrySendError::Full(_)));
         !decoding.skipping && !failed
     }
+
+    /// The devices there are now, without switching one on. Can be slow.
+    pub fn list(&self, kind: DeviceKind) -> Vec<Device> {
+        match kind {
+            DeviceKind::Microphone => Sound::list(SoundKind::Microphone),
+            DeviceKind::Speaker => Sound::list(SoundKind::Speaker),
+            DeviceKind::Camera => self.camera.list(),
+        }
+    }
+
+    /// Uses this device from now on, `None` for the system's choice, which also stands in while the
+    /// device is away. A running call changes at once; that can take seconds for a camera.
+    ///
+    /// A new camera that shows nothing is reported by [`CallScreen::camera_lost`].
+    pub fn choose(&self, kind: DeviceKind, id: Option<String>) {
+        match kind {
+            DeviceKind::Microphone => self.sound.choose(SoundKind::Microphone, id),
+            DeviceKind::Speaker => self.sound.choose(SoundKind::Speaker, id),
+            DeviceKind::Camera => {
+                *lock(&self.chosen_camera) = id;
+                let started = {
+                    let mut filming = lock(&self.filming);
+                    let runs =
+                        |f: &Filming| !f.stop.load(Ordering::Relaxed) && !f.thread.is_finished();
+                    let camera = filming
+                        .as_ref()
+                        .filter(|f| runs(f))
+                        .map(|f| Arc::clone(&f.camera));
+                    camera.map_or(Ok(()), |camera| self.start_filming(&mut filming, camera))
+                };
+                if let Err(error) = started {
+                    tracing::warn!(error, "chosen camera");
+                    self.screen.camera_lost();
+                }
+            }
+        }
+    }
+
+    pub fn chosen(&self, kind: DeviceKind) -> Option<String> {
+        match kind {
+            DeviceKind::Microphone => self.sound.chosen(SoundKind::Microphone),
+            DeviceKind::Speaker => self.sound.chosen(SoundKind::Speaker),
+            DeviceKind::Camera => lock(&self.chosen_camera).clone(),
+        }
+    }
+
+    fn start_filming(
+        &self,
+        filming: &mut Option<Filming>,
+        camera: Arc<CallCamera>,
+    ) -> Result<(), String> {
+        // The old one may still hold the device.
+        if let Some(old) = filming.take() {
+            old.stop.store(true, Ordering::Relaxed);
+            let _ = old.thread.join();
+        }
+        let encoder = VideoEncoder::new(camera.bit_rate())?;
+        let pictures = self
+            .camera
+            .open(self.chosen(DeviceKind::Camera).as_deref())?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let (stopped, screen) = (Arc::clone(&stop), Arc::clone(&self.screen));
+        let sender = Arc::clone(&camera);
+        let thread = std::thread::Builder::new()
+            .name("call-camera".to_owned())
+            .spawn(move || {
+                if let Err(error) = film(pictures, encoder, &sender, &*screen, &stopped) {
+                    tracing::warn!(error, "call camera stopped");
+                    screen.camera_lost();
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        *filming = Some(Filming {
+            camera,
+            stop,
+            thread,
+        });
+        Ok(())
+    }
 }
 
 impl CallHost for CallDevices {
@@ -105,38 +197,17 @@ impl CallHost for CallDevices {
     }
 
     fn start_audio(&self, audio: Arc<CallAudio>) -> Result<(), String> {
-        *lock(&self.sound) = Some(Sound::open(audio)?);
-        Ok(())
+        self.sound.start(audio)
     }
 
     fn stop_audio(&self) {
-        *lock(&self.sound) = None;
+        self.sound.stop();
         // The call is over: without a sender the decoder's thread ends.
         lock(&self.decoding).clear();
     }
 
     fn start_camera(&self, camera: Arc<CallCamera>) -> Result<(), String> {
-        let mut filming = lock(&self.filming);
-        // The old one may still hold the device.
-        if let Some(old) = filming.take() {
-            old.stop.store(true, Ordering::Relaxed);
-            let _ = old.thread.join();
-        }
-        let encoder = VideoEncoder::new(camera.bit_rate())?;
-        let pictures = self.camera.open()?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let (stopped, screen) = (Arc::clone(&stop), Arc::clone(&self.screen));
-        let thread = std::thread::Builder::new()
-            .name("call-camera".to_owned())
-            .spawn(move || {
-                if let Err(error) = film(pictures, encoder, &camera, &*screen, &stopped) {
-                    tracing::warn!(error, "call camera stopped");
-                    screen.camera_lost();
-                }
-            })
-            .map_err(|e| e.to_string())?;
-        *filming = Some(Filming { stop, thread });
-        Ok(())
+        self.start_filming(&mut lock(&self.filming), camera)
     }
 
     fn stop_camera(&self) {

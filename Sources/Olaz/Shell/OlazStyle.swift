@@ -28,6 +28,10 @@ enum OlazPrefs {
     static let setupPending = "olaz.setupPending"
     /// Bool, default off: 1-1 calls through `RustCalls` instead of `ZaloCall`.
     static let rustCalls = "olaz.rustCalls"
+    /// The microphone, loudspeaker and camera chosen in the window of a call in Rust; unset follows the system.
+    static let callMicrophone = "olaz.callMicrophone"
+    static let callSpeaker = "olaz.callSpeaker"
+    static let callCamera = "olaz.callCamera"
 }
 
 /// Accent color picked in Settings ▸ Giao diện; applied with `.tint` at the window root, so views use `.tint` /

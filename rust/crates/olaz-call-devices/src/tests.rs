@@ -185,8 +185,29 @@ struct FakeCamera(Arc<AtomicBool>);
 struct FakePictures(usize, Arc<AtomicBool>);
 
 impl Camera for FakeCamera {
-    fn open(&self) -> Result<Box<dyn Pictures>, String> {
-        Ok(Box::new(FakePictures(0, Arc::clone(&self.0))))
+    fn open(&self, id: Option<&str>) -> Result<Box<dyn Pictures>, String> {
+        match id {
+            Some("black") => Ok(Box::new(BlackPictures)),
+            Some("silent") => Err("no picture".to_owned()),
+            _ => Ok(Box::new(FakePictures(0, Arc::clone(&self.0)))),
+        }
+    }
+
+    fn list(&self) -> Vec<Device> {
+        Vec::new()
+    }
+}
+
+struct BlackPictures;
+
+fn black() -> Picture {
+    Picture::from_yuyv(&[0, 128].repeat(640 * 480), 640, 480, 1280).unwrap()
+}
+
+impl Pictures for BlackPictures {
+    fn next(&mut self) -> Result<Picture, String> {
+        std::thread::sleep(Duration::from_millis(33));
+        Ok(black())
     }
 }
 
@@ -352,6 +373,27 @@ async fn two_phones_see_and_hear_each_other() {
     caller.0.set_camera(id, true);
     let before = *lock(&caller.2.own);
     eventually("camera again", || *lock(&caller.2.own) > before + 10).await;
+
+    let devices = &caller.1.devices;
+    devices.choose(DeviceKind::Camera, Some("black".to_owned()));
+    eventually("the other camera", || {
+        let peer = lock(&callee.2.peer);
+        peer.last().is_some_and(|p| difference(p, &black()) < 6)
+    })
+    .await;
+    caller.2.lost.store(false, Ordering::Relaxed);
+    devices.choose(DeviceKind::Camera, Some("silent".to_owned()));
+    assert!(caller.2.lost.load(Ordering::Relaxed));
+    caller.0.set_camera(id, false);
+    let before = *lock(&caller.2.own);
+    devices.choose(DeviceKind::Camera, None);
+    assert_eq!(
+        *lock(&caller.2.own),
+        before,
+        "choosing does not switch it on"
+    );
+    caller.0.set_camera(id, true);
+    eventually("the first camera", || *lock(&caller.2.own) > before + 10).await;
 
     caller.0.hang_up(id);
     for (_, phone, screen) in [&caller, &callee] {

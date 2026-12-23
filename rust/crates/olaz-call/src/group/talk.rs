@@ -7,7 +7,7 @@ use super::media::{GroupMedia, Received};
 use crate::audio::CallAudio;
 use crate::h264::VideoFrame;
 use crate::link::Incoming;
-use crate::talk::{Flags, PeerNews, TICK, Talk};
+use crate::talk::{Flags, PeerNews, TICK, Talk, send_video};
 
 impl Talk<GroupMedia> {
     pub fn start_group(
@@ -26,6 +26,7 @@ impl Talk<GroupMedia> {
                 tracing::error!(error, "call encoder stopped");
             }
         })?;
+        talk.spawn("call-video-out", send_video)?;
         talk.spawn("call-upkeep", |media, _, flags| upkeep(media, flags))?;
         Ok(talk)
     }
