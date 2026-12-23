@@ -1128,18 +1128,14 @@ enum MessageRecorderHarness {
         }
 
         var bootstrapLogs: [String] = []
-        func installBootstrapLogHook(forwardingTo existing: ((String) -> Void)?) {
-            EngineLog.shared.onAppend = { rawLine in
-                existing?(rawLine)
-                if let sp = rawLine.firstIndex(of: " ") {
-                    let msg = String(rawLine[rawLine.index(after: sp)...])
-                    if msg.hasPrefix("bootstrap: ") {
-                        bootstrapLogs.append(msg)
-                    }
+        EngineLog.shared.onAppend = { rawLine in
+            if let sp = rawLine.firstIndex(of: " ") {
+                let msg = String(rawLine[rawLine.index(after: sp)...])
+                if msg.hasPrefix("bootstrap: ") {
+                    bootstrapLogs.append(msg)
                 }
             }
         }
-        installBootstrapLogHook(forwardingTo: nil)
 
         let suppressedTransports = Set(
             scenario.seed["suppress"]?.arrayValue?.compactMap(\.stringValue) ?? []
@@ -1237,8 +1233,6 @@ enum MessageRecorderHarness {
                     switch cmd {
                     case "start":
                         engine.start()
-                        let engineAppend = EngineLog.shared.onAppend
-                        installBootstrapLogHook(forwardingTo: engineAppend)
                         transitionRecorder.advanceSearchToLatestSyncState()
                     case "refresh_qr":
                         engine.refreshQR()

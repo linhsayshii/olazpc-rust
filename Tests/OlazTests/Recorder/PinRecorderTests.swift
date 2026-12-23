@@ -2201,33 +2201,29 @@ private enum PinRecorderHarness {
         var pinLogs: [String] = []
         var results: [String: CaseJSON] = [:]
 
-        func installLogHooks(forwardingTo engineAppend: ((String) -> Void)?) {
-            EngineLog.shared.onAppend = { rawLine in
-                engineAppend?(rawLine)
-                if let sp = rawLine.firstIndex(of: " ") {
-                    let msg = String(rawLine[rawLine.index(after: sp)...])
-                    if msg.hasPrefix("bootstrap: ") { bootstrapLogs.append(msg) }
-                    if msg.hasPrefix("sendText ") { sendLogs.append(msg) }
-                    if msg.hasPrefix("react failed") || msg.hasPrefix("recall failed") || msg.hasPrefix("autodelete: ") {
-                        actionLogs.append(msg)
-                    }
-                    if msg.hasPrefix("group create failed: ")
-                        || msg.hasPrefix("group avatar upload failed: ")
-                        || msg.hasPrefix("rename group failed: ")
-                        || msg.hasPrefix("invite group members failed: ")
-                        || msg.hasPrefix("kick group member failed: ")
-                        || msg.hasPrefix("leave group failed: ")
-                        || msg.hasPrefix("group admin: failed code=")
-                    {
-                        groupLogs.append(msg)
-                    }
-                    if msg.hasPrefix("pins: ") {
-                        pinLogs.append(msg)
-                    }
+        EngineLog.shared.onAppend = { rawLine in
+            if let sp = rawLine.firstIndex(of: " ") {
+                let msg = String(rawLine[rawLine.index(after: sp)...])
+                if msg.hasPrefix("bootstrap: ") { bootstrapLogs.append(msg) }
+                if msg.hasPrefix("sendText ") { sendLogs.append(msg) }
+                if msg.hasPrefix("react failed") || msg.hasPrefix("recall failed") || msg.hasPrefix("autodelete: ") {
+                    actionLogs.append(msg)
+                }
+                if msg.hasPrefix("group create failed: ")
+                    || msg.hasPrefix("group avatar upload failed: ")
+                    || msg.hasPrefix("rename group failed: ")
+                    || msg.hasPrefix("invite group members failed: ")
+                    || msg.hasPrefix("kick group member failed: ")
+                    || msg.hasPrefix("leave group failed: ")
+                    || msg.hasPrefix("group admin: failed code=")
+                {
+                    groupLogs.append(msg)
+                }
+                if msg.hasPrefix("pins: ") {
+                    pinLogs.append(msg)
                 }
             }
         }
-        installLogHooks(forwardingTo: nil)
 
         let suppressedTransports = Set(
             scenario.seed["suppress"]?.arrayValue?.compactMap(\.stringValue) ?? []
@@ -2330,8 +2326,6 @@ private enum PinRecorderHarness {
                 switch cmd {
                 case "start":
                     engine.start()
-                    let engineAppend = EngineLog.shared.onAppend
-                    installLogHooks(forwardingTo: engineAppend)
                     transitionRecorder.advanceSearchToLatestSyncState()
                 case "open":
                     _ = await engine.bootTask?.value
