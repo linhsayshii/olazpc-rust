@@ -526,9 +526,15 @@ async fn probe_system_dns(cfg: &MediaConfig, host: &str, timeout: Duration) -> b
     )
 }
 
+/// hyper reports an HTTP/2 stream the server reset with `NO_ERROR` as a normal end of the body.
+fn is_cut(received: u64, total: Option<u64>) -> bool {
+    total.is_some_and(|total| received < total)
+}
+
 /// Body of `head` into memory. `idle` is the allowed gap between chunks; `route` decides how a
 /// stall is reported (DoH stalls are `TimedOut`, like the Swift pinned client's watchdog only for
-/// files; for in-memory bodies both routes report the URLError-class timeout).
+/// files; for in-memory bodies both routes report the URLError-class timeout). A cut body is an
+/// error: the caller caches what it gets.
 pub(crate) async fn read_body(
     mut response: reqwest::Response,
     idle: Duration,
@@ -543,6 +549,9 @@ pub(crate) async fn read_body(
         match tokio::time::timeout(idle, response.chunk()).await {
             Err(_) => return Err(MediaError::Net(NetKind::TimedOut)),
             Ok(Err(e)) => return Err(classify(&e)),
+            Ok(Ok(None)) if is_cut(out.len() as u64, content_length) => {
+                return Err(MediaError::Net(NetKind::ConnectionLost));
+            }
             Ok(Ok(None)) => return Ok(out),
             Ok(Ok(Some(chunk))) => {
                 if (out.len() + chunk.len()) as u64 > limit {
@@ -586,6 +595,9 @@ pub(crate) async fn stream_to_file(
             Err(_) if ttfb.is_some() => return Err(MediaError::TimedOut),
             Err(_) => return Err(stall_error),
             Ok(Err(e)) => return Err(classify(&e)),
+            Ok(Ok(None)) if is_cut(received, total) => {
+                return Err(MediaError::Net(NetKind::ConnectionLost));
+            }
             Ok(Ok(None)) => break,
             Ok(Ok(Some(chunk))) => {
                 received += chunk.len() as u64;
