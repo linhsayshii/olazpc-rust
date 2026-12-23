@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: GTK, and sound and video for calls
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libasound2-dev libclang-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libasound2-dev libclang-dev dbus-daemon
 
       - name: Cache cargo
         uses: actions/cache@v4
