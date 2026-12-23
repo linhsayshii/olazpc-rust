@@ -3488,6 +3488,17 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func loadLinkCard(link: String) async throws  -> LinkCardLoadRecord
     
     /**
+     * Stops the sync and tells the phone. What already arrived stays.
+     */
+    func cancelPhoneSync() async throws 
+    
+    /**
+     * Starts a sync from the phone, replacing one that runs. `utc_offset_secs` is the local time zone, for the
+     * dates inside info lines.
+     */
+    func startPhoneSync(utcOffsetSecs: Int32) 
+    
+    /**
      * Loads "Gợi ý kết bạn" with the groups shared with each person; `my_name` fills the greeting.
      */
     func loadFriendSuggestions(myName: String) async throws  -> FriendSuggestionsRecord
@@ -7894,6 +7905,38 @@ open func loadLinkCard(link: String)async throws  -> LinkCardLoadRecord  {
 }
     
     /**
+     * Stops the sync and tells the phone. What already arrived stays.
+     */
+open func cancelPhoneSync()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_coreengine_cancel_phone_sync(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_void,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_void,
+            freeFunc: ffi_olaz_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Starts a sync from the phone, replacing one that runs. `utc_offset_secs` is the local time zone, for the
+     * dates inside info lines.
+     */
+open func startPhoneSync(utcOffsetSecs: Int32)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_coreengine_start_phone_sync(
+            self.uniffiCloneHandle(),
+        FfiConverterInt32.lower(utcOffsetSecs),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * Loads "Gợi ý kết bạn" with the groups shared with each person; `my_name` fills the greeting.
      */
 open func loadFriendSuggestions(myName: String)async throws  -> FriendSuggestionsRecord  {
@@ -8101,6 +8144,11 @@ public protocol CoreHost: AnyObject, Sendable {
     func persistWsCursors(cursors: [CursorEntry]) async 
     
     func mobileSync(events: [MobileSyncEventRecord]) async 
+    
+    /**
+     * The card of a phone sync ([`CoreEngine::start_phone_sync`]) changed.
+     */
+    func phoneSyncChanged(state: PhoneSyncStateRecord) async 
     
     func e2eeSignal(cmd: UInt16, payloadJson: String) async 
     
@@ -8835,6 +8883,26 @@ open func mobileSync(events: [MobileSyncEventRecord])async   {
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_corehost_mobile_sync(
                         self.uniffiCloneHandle(),FfiConverterSequenceTypeMobileSyncEventRecord.lower(events)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_void,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_void,
+            freeFunc: ffi_olaz_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * The card of a phone sync ([`CoreEngine::start_phone_sync`]) changed.
+     */
+open func phoneSyncChanged(state: PhoneSyncStateRecord)async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_corehost_phone_sync_changed(
+                        self.uniffiCloneHandle(),FfiConverterTypePhoneSyncStateRecord_lower(state)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_void,
@@ -11061,6 +11129,46 @@ fileprivate struct UniffiCallbackInterfaceCoreHost {
                 }
                 return await uniffiObj.mobileSync(
                      events: try FfiConverterSequenceTypeMobileSyncEventRecord.lift(events)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: ()) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        phoneSyncChanged: { (
+            uniffiHandle: UInt64,
+            state: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteVoid,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeCoreHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.phoneSyncChanged(
+                     state: try FfiConverterTypePhoneSyncStateRecord_lift(state)
                 )
             }
 
@@ -14001,12 +14109,6 @@ public protocol CoreRawHttpProtocol: AnyObject, Sendable {
     func download(url: String, timeoutSecs: Double) async throws  -> Data
     
     /**
-     * Swift `downloadSyncBatch`: like `download`, plus one retry with
-     * `Cookie: zpw_sek=..; zpw_uin=..` on 401/403 when both values are given.
-     */
-    func downloadSyncBatch(url: String, timeoutSecs: Double, zpwSek: String?, userId: String?) async throws  -> Data
-    
-    /**
      * Swift `rawRequest`.
      */
     func request(request: RawRequestRecord) async throws  -> RawResponseRecord
@@ -14096,26 +14198,6 @@ open func download(url: String, timeoutSecs: Double)async throws  -> Data  {
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_corerawhttp_download(
                         self.uniffiCloneHandle(),FfiConverterString.lower(url),FfiConverterDouble.lower(timeoutSecs)
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterData.lift,
-            errorHandler: FfiConverterTypeCoreError_lift
-        )
-}
-    
-    /**
-     * Swift `downloadSyncBatch`: like `download`, plus one retry with
-     * `Cookie: zpw_sek=..; zpw_uin=..` on 401/403 when both values are given.
-     */
-open func downloadSyncBatch(url: String, timeoutSecs: Double, zpwSek: String?, userId: String?)async throws  -> Data  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_method_corerawhttp_download_sync_batch(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(url),FfiConverterDouble.lower(timeoutSecs),FfiConverterOptionString.lower(zpwSek),FfiConverterOptionString.lower(userId)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
@@ -28183,6 +28265,121 @@ public func FfiConverterTypePersonLookupRecord_lower(_ value: PersonLookupRecord
 }
 
 
+/**
+ * What the sync card shows (`olaz_core::phone_sync::TransferState`).
+ */
+public struct PhoneSyncStateRecord: Equatable, Hashable {
+    public var phase: PhoneSyncPhaseRecord
+    /**
+     * 0...1 over the whole transfer.
+     */
+    public var progress: Double
+    /**
+     * 1 conversation list, 2 messages from the phone, 3 messages from the servers.
+     */
+    public var stage: UInt8
+    /**
+     * 0...1 within the stage.
+     */
+    public var stageProgress: Double
+    public var syncedConversations: UInt64
+    public var totalConversations: UInt64?
+    public var receivedMessages: UInt64
+    /**
+     * The line to show.
+     */
+    public var message: String
+    /**
+     * Official error name of a failed transfer.
+     */
+    public var errorName: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(phase: PhoneSyncPhaseRecord, 
+        /**
+         * 0...1 over the whole transfer.
+         */progress: Double, 
+        /**
+         * 1 conversation list, 2 messages from the phone, 3 messages from the servers.
+         */stage: UInt8, 
+        /**
+         * 0...1 within the stage.
+         */stageProgress: Double, syncedConversations: UInt64, totalConversations: UInt64?, receivedMessages: UInt64, 
+        /**
+         * The line to show.
+         */message: String, 
+        /**
+         * Official error name of a failed transfer.
+         */errorName: String?) {
+        self.phase = phase
+        self.progress = progress
+        self.stage = stage
+        self.stageProgress = stageProgress
+        self.syncedConversations = syncedConversations
+        self.totalConversations = totalConversations
+        self.receivedMessages = receivedMessages
+        self.message = message
+        self.errorName = errorName
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PhoneSyncStateRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePhoneSyncStateRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PhoneSyncStateRecord {
+        return
+            try PhoneSyncStateRecord(
+                phase: FfiConverterTypePhoneSyncPhaseRecord.read(from: &buf), 
+                progress: FfiConverterDouble.read(from: &buf), 
+                stage: FfiConverterUInt8.read(from: &buf), 
+                stageProgress: FfiConverterDouble.read(from: &buf), 
+                syncedConversations: FfiConverterUInt64.read(from: &buf), 
+                totalConversations: FfiConverterOptionUInt64.read(from: &buf), 
+                receivedMessages: FfiConverterUInt64.read(from: &buf), 
+                message: FfiConverterString.read(from: &buf), 
+                errorName: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PhoneSyncStateRecord, into buf: inout [UInt8]) {
+        FfiConverterTypePhoneSyncPhaseRecord.write(value.phase, into: &buf)
+        FfiConverterDouble.write(value.progress, into: &buf)
+        FfiConverterUInt8.write(value.stage, into: &buf)
+        FfiConverterDouble.write(value.stageProgress, into: &buf)
+        FfiConverterUInt64.write(value.syncedConversations, into: &buf)
+        FfiConverterOptionUInt64.write(value.totalConversations, into: &buf)
+        FfiConverterUInt64.write(value.receivedMessages, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+        FfiConverterOptionString.write(value.errorName, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePhoneSyncStateRecord_lift(_ buf: RustBuffer) throws -> PhoneSyncStateRecord {
+    return try FfiConverterTypePhoneSyncStateRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePhoneSyncStateRecord_lower(_ value: PhoneSyncStateRecord) -> RustBuffer {
+    return FfiConverterTypePhoneSyncStateRecord.lower(value)
+}
+
+
 public struct PinBoardRecord: Equatable, Hashable {
     public var tab: Int32
     public var limit: Int32
@@ -38628,6 +38825,93 @@ public func FfiConverterTypePhaseRecord_lower(_ value: PhaseRecord) -> RustBuffe
 
 
 
+
+public enum PhoneSyncPhaseRecord: Equatable, Hashable {
+    
+    case idle
+    case waitingForPhone
+    case transferring
+    case finished
+    case failed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PhoneSyncPhaseRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePhoneSyncPhaseRecord: FfiConverterRustBuffer {
+    typealias SwiftType = PhoneSyncPhaseRecord
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PhoneSyncPhaseRecord {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .idle
+        
+        case 2: return .waitingForPhone
+        
+        case 3: return .transferring
+        
+        case 4: return .finished
+        
+        case 5: return .failed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PhoneSyncPhaseRecord, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .idle:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .waitingForPhone:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .transferring:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .finished:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePhoneSyncPhaseRecord_lift(_ buf: RustBuffer) throws -> PhoneSyncPhaseRecord {
+    return try FfiConverterTypePhoneSyncPhaseRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePhoneSyncPhaseRecord_lower(_ value: PhoneSyncPhaseRecord) -> RustBuffer {
+    return FfiConverterTypePhoneSyncPhaseRecord.lower(value)
+}
+
+
+
 /**
  * Poll action kind (`PollAction`).
  */
@@ -46744,6 +47028,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_load_link_card() != 43653) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_cancel_phone_sync() != 19636) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreengine_start_phone_sync() != 26671) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_load_friend_suggestions() != 48345) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46858,142 +47148,145 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_corehost_mobile_sync() != 65010) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_e2ee_signal() != 43733) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_phone_sync_changed() != 23596) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_e2ee_deliver_reports() != 960) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_e2ee_signal() != 62187) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_e2ee_connected() != 47680) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_e2ee_deliver_reports() != 62709) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_e2ee_disconnected() != 47415) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_e2ee_connected() != 27882) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_voip_control() != 635) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_e2ee_disconnected() != 40353) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_show_typing() != 5771) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_voip_control() != 15308) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_pin_topic() != 3737) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_show_typing() != 9600) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_group_notice() != 57748) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_pin_topic() != 57016) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_mute() != 61694) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_group_notice() != 23108) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_send_e2ee_text() != 50866) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_mute() != 44941) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_show_card() != 43335) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_send_e2ee_text() != 16673) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_resolve_media() != 17645) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_show_card() != 59905) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_resolve_file() != 18428) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_resolve_media() != 45074) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_fetch_media_data() != 41317) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_resolve_file() != 46292) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_send_media() != 27011) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_fetch_media_data() != 36245) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_send_files() != 24736) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_send_media() != 8176) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_ensure_message_loaded() != 61509) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_send_files() != 51862) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_arm_poll_debounce() != 17050) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_ensure_message_loaded() != 44456) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_cancel_all_poll_debounces() != 16845) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_arm_poll_debounce() != 17671) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_notify_banners() != 19043) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_cancel_all_poll_debounces() != 60480) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_request_notif_auth() != 57607) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_notify_banners() != 36646) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_start_call() != 15744) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_request_notif_auth() != 60111) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_send_category_sticker() != 54298) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_start_call() != 55140) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_refresh_contacts() != 37066) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_send_category_sticker() != 10719) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_arm_reminder_watch_timer() != 47834) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_refresh_contacts() != 34526) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_cancel_reminder_watch_timer() != 9904) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_arm_reminder_watch_timer() != 15258) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_send_e2ee_sticker() != 61503) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_cancel_reminder_watch_timer() != 54151) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_send_e2ee_contact_card() != 34468) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_send_e2ee_sticker() != 16720) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_sleep_confirm_promote() != 46529) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_send_e2ee_contact_card() != 37632) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_load_persisted_e2ee_threads() != 4854) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_sleep_confirm_promote() != 14317) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_now_ms() != 57481) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_load_persisted_e2ee_threads() != 47535) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_read_outgoing_file() != 36352) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_now_ms() != 45095) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_release_outgoing_file() != 15975) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_read_outgoing_file() != 33983) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_image_dimensions() != 22527) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_release_outgoing_file() != 42308) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_video_metadata() != 63490) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_image_dimensions() != 28382) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_photo() != 53438) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_video_metadata() != 42914) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_video() != 1675) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_photo() != 3607) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_file() != 32116) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_video() != 32585) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_remove_own_local_file() != 24523) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_upload_file() != 61744) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_file_exists() != 16658) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_remove_own_local_file() != 32056) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_cache_lookup() != 31719) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_file_exists() != 58487) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_check_local_file() != 46204) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_cache_lookup() != 1620) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_loader_fetch_media() != 33386) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_check_local_file() != 6236) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_video_poster() != 65343) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_loader_fetch_media() != 16065) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_loader_fetch_file() != 8763) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_video_poster() != 14089) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehost_media_stage_file() != 50867) {
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_loader_fetch_file() != 3417) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corehost_media_stage_file() != 62553) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreofflineconversations_apply_preview_override() != 60866) {
@@ -47090,9 +47383,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corerawhttp_download() != 28805) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_method_corerawhttp_download_sync_batch() != 17218) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corerawhttp_request() != 41914) {

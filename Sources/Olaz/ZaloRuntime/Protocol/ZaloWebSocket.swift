@@ -188,9 +188,6 @@ actor ZaloWebSocket {
     static let cmdHasMsg: UInt16 = 533
     static let cmdPushMissMsg: UInt16 = 534
     static let cmdGetMsg: UInt16 = 570
-    static let cmdSyncRequest: UInt16 = 590
-    static let cmdSyncAckDelete: UInt16 = 591
-    static let cmdSyncMobileWakeUp: UInt16 = 592
 
     private var continuation: AsyncStream<ZaloWSEvent>.Continuation?
     private var completedFileURLs: [String: String] = [:]

@@ -117,7 +117,7 @@ extension ZaloEngine {
                 ? JSONLossless.string(cachedGroupDetails[ZaloWireParser.cleanGroupId(conv.id)]?["globalId"])
                 : (userGlobals[conv.id] ?? "")
             guard !partitionGlobal.isEmpty else { summary.skippedConversations += 1; continue }
-            let partition = ZaloPhoneSync.partitionName(globalId: partitionGlobal, isGroup: conv.isGroup)
+            let partition = "\(conv.isGroup ? "group" : "oneone")/\(partitionGlobal)"
 
             let history = try await Self.loadFullHistory(store: store, convId: conv.id)
             guard !history.isEmpty else { continue }

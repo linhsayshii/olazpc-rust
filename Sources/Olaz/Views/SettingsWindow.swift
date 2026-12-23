@@ -294,9 +294,6 @@ private struct AccountSettings: View {
                 Button("Đồng bộ ngay") { engine.startTransfer() }
                     .disabled(!engine.canStartTransfer)
             }
-            if let reason = engine.transferStartBlockedReason {
-                Text(ZaloEngine.transferBlockedText(reason)).font(.caption).foregroundStyle(.secondary)
-            }
         }
         Section("Engine") {
             LabeledContent("Giao thức") { Text("Zalo PC \(engine.clientVersion ?? "—") (mã chính thức)") }

@@ -141,7 +141,6 @@ final class ZaloEngine {
     @ObservationIgnored let typingSignal = KeyedSignal()
     var transfer: MessageTransferState?
     var canStartTransfer = false
-    var transferStartBlockedReason: String?
 
     var selfConversationId: String?
     /// A person opened for chat with no conversation and no friendship yet (`openContactConversation`).
@@ -307,7 +306,6 @@ final class ZaloEngine {
     @ObservationIgnored internal var pendingCleanupTask: Task<Void, Never>?
     @ObservationIgnored internal var bootTask: Task<Void, Never>?
     @ObservationIgnored internal var qrTask: Task<Void, Never>?
-    @ObservationIgnored internal var transferTask: Task<Void, Never>?
     @ObservationIgnored internal var openConversationTask: Task<Void, Never>?
     @ObservationIgnored internal var loadOlderTask: Task<Void, Never>?
     @ObservationIgnored internal var persistConversationsTask: Task<Void, Never>?
@@ -329,19 +327,9 @@ final class ZaloEngine {
     @ObservationIgnored internal var composerConfirmTask: Task<Void, Never>?
     @ObservationIgnored internal var composerConfirmSleep: (@MainActor (Int) async -> Bool)?
     @ObservationIgnored internal var activeSendTask: Task<Bool, Never>?
-    @ObservationIgnored internal var batchImportTask: Task<Void, Never>?
-    @ObservationIgnored internal var activeSyncBatchTasks: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored internal var lastSyncConvFlushAt: Date = .distantPast
-    @ObservationIgnored internal var phoneSyncConvTimestamps: [String: UInt64] = [:]
-    @ObservationIgnored internal var syncAttemptedProfileUids: Set<String> = []
-    @ObservationIgnored internal var syncStage2Progress = SyncStage2ProgressState()
-    @ObservationIgnored internal var syncInitialEmptyDB = false
-    /// Shape-only msgType / attach statistics of the running phone sync (engine.log at stage-2 end).
-    @ObservationIgnored internal var syncShapeStats = SyncShapeStats()
-    @ObservationIgnored internal let phoneSync = ZaloPhoneSyncCoordinator()
     @ObservationIgnored internal let e2eeManager: ZaloE2EEManager
+    @ObservationIgnored internal var isTransferRunning = false
     @ObservationIgnored internal var isTransferHidden = false
-    @ObservationIgnored internal var phoneSyncStatusSignal: ZaloMobileSyncEvent?
     @ObservationIgnored internal var pollState = ZaloPollState()
     @ObservationIgnored internal var typingResetTasks: [String: Task<Void, Never>] = [:]
     internal struct PendingLocalReaction {
@@ -601,10 +589,6 @@ final class ZaloEngine {
     /// Tears down all Swift-owned domains and closes SQLite when requested by `CoreHost.resetDomains()`.
     /// Session mirror fields (`phase`, `profile`, `signOutNotice`, `selfConversationId`) are owned by Rust.
     internal func hostResetDomains() async {
-        transferTask?.cancel(); transferTask = nil
-        batchImportTask?.cancel(); batchImportTask = nil
-        activeSyncBatchTasks.values.forEach { $0.cancel() }
-        activeSyncBatchTasks = [:]
         webkitMigrateTask?.cancel(); webkitMigrateTask = nil
         e2eePrepareTask?.cancel(); e2eePrepareTask = nil
         typingResetTasks.values.forEach { $0.cancel() }
@@ -618,7 +602,6 @@ final class ZaloEngine {
         resetSessionState()
         failedDrafts = FailedDraftStore()
 
-        await phoneSync.resetAll()
         await e2eeManager.reset()
         await webSocket.stop()
         await oldStore?.close()
@@ -638,11 +621,6 @@ final class ZaloEngine {
         typing = [:]
         transfer = nil
         canStartTransfer = false
-        transferStartBlockedReason = nil
-        syncAttemptedProfileUids = []
-        syncStage2Progress = SyncStage2ProgressState()
-        syncInitialEmptyDB = false
-        syncShapeStats = SyncShapeStats()
         lastMirroredGroupNavigationRequest = nil
         navigationRequest = nil
         conversationExtras = ConversationExtras()
@@ -673,10 +651,9 @@ final class ZaloEngine {
         cachedReceivedRequestsRaw = []
         cachedGroupDetails = [:]
         cachedFriendGlobalIds = [:]
-        phoneSyncConvTimestamps = [:]
         historyFreshness = [:]
+        isTransferRunning = false
         isTransferHidden = false
-        phoneSyncStatusSignal = nil
         cachedPinnedIds = []
         cachedArchivedIds = []
         cachedStarredIds = []
@@ -692,7 +669,6 @@ final class ZaloEngine {
 
     internal func prepareStoreAndLocalCache(for account: ZaloLoginAccount) async {
         canStartTransfer = true
-        transferStartBlockedReason = nil
         if !traceHost("prepare_store", args: ["user_id": account.userId]) {
             return
         }

@@ -219,7 +219,7 @@ enum EngineProbe {
             }
         }
 
-        check("transfer_ready", engine.canStartTransfer && engine.transferStartBlockedReason == nil)
+        check("transfer_ready", engine.canStartTransfer)
         check("conversations_populated", !engine.conversations.isEmpty && !engine.conversationExtras.listIds.isEmpty,
               detail: "convs=\(engine.conversations.count) listIds=\(engine.conversationExtras.listIds.count)")
 
@@ -281,19 +281,6 @@ enum EngineProbe {
         check("stickers", !tabs.isEmpty && pack0.count == 30 && !searched.isEmpty,
               detail: "tabs=\(tabs.count) pack0=\(pack0.count) search=\(searched.count)")
 
-        // Transfer / sync v2 WASM readiness + server/cloud catch-up flow
-        let wasmReady = await engine.phoneSync.prepareWasm()
-        let syncPlan = ZaloPhoneSync.buildPlan(
-            conversations: engine.conversations.map { ($0.id, $0.isGroup) },
-            userGlobalIds: engine.cachedFriendGlobalIds,
-            groupGlobalIds: engine.cachedGroupDetails.compactMapValues {
-                let g = JSONLossless.string($0["globalId"])
-                return g.isEmpty ? nil : g
-            },
-            send2MeId: engine.selfConversationId
-        )
-        check("sync_v2_wasm_plan", wasmReady, detail: "partitions=\(syncPlan.partitions.count)")
-
         // Verify group history (`/api/cm/getrecentv2` multi-segment pagination) if account has groups
         let activeGroups = engine.conversations.filter(\.isGroup)
         if !activeGroups.isEmpty {
@@ -335,15 +322,6 @@ enum EngineProbe {
         }
         let labelsOk = (try? await engine.sessionClient.coreApi()?.fetchConversationLabels()) != nil
         check("conv_labels_api", labelsOk, detail: "labels=\(engine.conversationExtras.labels.count)")
-
-        engine.startTransfer(requestPhoneSync: false)
-        let syncDeadline = Date().addingTimeInterval(20)
-        while Date() < syncDeadline {
-            if case .finished? = engine.transfer?.phase { break }
-            try? await Task.sleep(for: .milliseconds(250))
-        }
-        check("transfer_sync_finished", engine.transfer?.phase == .finished)
-        engine.dismissTransfer()
 
         // Cleanup temporary probe messages from "Cloud của tôi"
         for mid in cleanupMsgIds {
