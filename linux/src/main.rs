@@ -9,6 +9,7 @@ mod model;
 mod picture;
 mod ui;
 mod upload;
+mod watchdog;
 
 use std::path::PathBuf;
 
@@ -79,5 +80,6 @@ fn main() -> gtk::glib::ExitCode {
         }
         ui::open(app, &options);
     });
+    watchdog::start();
     app.run_with_args::<&str>(&[])
 }
