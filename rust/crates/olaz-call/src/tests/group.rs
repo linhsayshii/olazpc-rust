@@ -208,12 +208,30 @@ async fn giving_up_and_other_devices() {
     assert!(c.updates.try_recv().is_err());
     assert!(lock(&a.app.camera).is_none());
 
-    a.engine.start_group(group(&[1]), false).unwrap();
-    b.rings(false).await;
-    let own = json!({"id": b.id(), "fromId": ID[1]});
-    server.deliver(1, "group_answer", &own);
-    b.until(CallPhase::Ended(EndReason::AnsweredElsewhere))
-        .await;
+    // The second is what came on 2026-12-23 when the user's phone answered; which of its ids is
+    // ours the log does not say.
+    for (act, own) in [
+        ("group_answer", json!({"fromId": ID[1]})),
+        (
+            "group_end_call",
+            json!({"reason": 1, "hostCall": ID[0], "userId": ID[1], "fromId": ID[0], "status": 0}),
+        ),
+        (
+            "group_end_call",
+            json!({"reason": 1, "userId": ID[1], "fromId": ID[1]}),
+        ),
+        ("group_broadcast", json!({"userId": ID[1], "callState": 3})),
+    ] {
+        a.engine.start_group(group(&[1]), false).unwrap();
+        b.rings(false).await;
+        let mut own = own;
+        own["id"] = json!(b.id());
+        server.deliver(1, act, &own);
+        b.until(CallPhase::Ended(EndReason::AnsweredElsewhere))
+            .await;
+        a.engine.hang_up(a.id());
+        a.until(CallPhase::Ended(EndReason::HungUp)).await;
+    }
 }
 
 #[tokio::test(start_paused = true)]

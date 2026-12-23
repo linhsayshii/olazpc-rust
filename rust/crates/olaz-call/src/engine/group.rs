@@ -161,6 +161,10 @@ impl Call {
             name: room.name.clone(),
             avatar: room.avatar.clone(),
         });
+        if room.own == 0 {
+            let id = self.shared.signals.own_short_id().await;
+            room.own = id.unwrap_or_default();
+        }
         let deadline = tokio::time::Instant::now() + RING_IN;
         let camera = loop {
             let Ok(input) = tokio::time::timeout_at(deadline, inbox.next()).await else {
@@ -180,10 +184,6 @@ impl Call {
             }
         };
         self.update(CallPhase::Connecting);
-        if room.own == 0 {
-            let id = self.shared.signals.own_short_id().await;
-            room.own = id.unwrap_or_default();
-        }
         let answer = self.group_signal(command::ANSWER, room.about_us());
         match inbox.during(answer).await {
             Ok(Ok(reply)) => room.read(&reply),
