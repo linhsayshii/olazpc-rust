@@ -271,7 +271,7 @@ Decision:
      - `Sources/Olaz/ZaloRuntime/ZaloEngine+Core.swift:941` (`ensureCoreEngine` initial pre-boot window seed)
      - `Sources/Olaz/ZaloRuntime/ZaloEngine+Core.swift:1400` (`syncDirectMessageChangesToCore` `messages.didSet` observer for direct Swift/test window assignments)
      - `Sources/Olaz/ZaloRuntime/ZaloEngine+Transfer.swift:1216` (phone-sync bulk history import — retires in U15)
-   - `CoreEngine.writeThroughRemoveMessages(convId:ids:)` — called from:
+   - `CoreEngine.writeThroughRemoveMessages(convId:ids:)` — called from: (removed 2026-12-23, nothing called it any more)
      - `Sources/Olaz/ZaloRuntime/ZaloEngine.swift:1667` (`applyRemoteDelete` — retires in U6)
      - `Sources/Olaz/ZaloRuntime/ZaloEngine+AutoDelete.swift:55` (TTL expiry sweep — retires in U7)
      - `Sources/Olaz/ZaloRuntime/ZaloEngine+Composer.swift:367` (`retryFailedMessage` — retires in U5)
