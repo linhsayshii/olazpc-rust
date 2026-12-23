@@ -20,6 +20,7 @@ mod naming;
 mod net;
 mod outgoing;
 mod secure;
+mod unzip;
 
 pub use crate::core::{
     DEFAULT_FILES_CACHE_LIMIT, DataRequest, DownloadOutcome, DownloadRequest, DownloadSource,
@@ -42,3 +43,4 @@ pub use crate::secure::{
     Algorithm, DecryptError, GCM_ONE_SHOT_CAP, GcmEncryptStream, SecureChoice, SecureSpec,
     e2ee_session_token, encrypt_e2ee_file,
 };
+pub use crate::unzip::unzip;

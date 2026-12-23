@@ -28,7 +28,7 @@ pub(super) struct CallWindow {
     id: u32,
     peer_id: String,
     state: RefCell<CallState>,
-    window: adw::Window,
+    pub(super) window: adw::Window,
     person: gtk::Box,
     status: gtk::Label,
     note: gtk::Label,

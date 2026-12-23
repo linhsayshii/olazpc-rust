@@ -11,7 +11,7 @@ use crate::helpers::is_signal_ciphertext;
 use crate::schema::{PRAGMAS_SQL, SCHEMA_SQL};
 use crate::{
     CloudMediaQuery, ReadOnlyStore, SaveOptions, SearchIndex, Store, StoredConversation,
-    StoredMessage,
+    StoredMessage, export_archive,
 };
 use olaz_wire::url_has_undecrypted_signal_cipher;
 
@@ -2311,4 +2311,37 @@ fn global_search_timing() {
         assert_eq!(n.unwrap().len(), scan.unwrap().len());
         eprintln!("in chat {query:?}: {indexed:?}, scan {:?}", t.elapsed());
     }
+}
+
+#[test]
+fn an_archive_holds_the_history_and_no_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    let rows: Vec<_> = (0..5)
+        .map(|i| msg(&i.to_string(), "c", "", "chào", i, "text", "sent"))
+        .collect();
+    store.save_messages(&rows).unwrap();
+    store
+        .save_conversations(&[StoredConversation {
+            id: "c".into(),
+            name: "Tên".into(),
+            ..StoredConversation::default()
+        }])
+        .unwrap();
+    store.set_preference_string("key", "secret").unwrap();
+    let archive = dir.path().join("messages.sqlite3");
+    assert_eq!(export_archive(&path, &archive).unwrap(), 5);
+    assert!(
+        export_archive(&path, &archive).is_err(),
+        "never written over"
+    );
+    let bytes = std::fs::read(&archive).unwrap();
+    assert!(!bytes.windows(6).any(|w| w == b"secret"));
+    let read = ReadOnlyStore::open(&archive).unwrap();
+    assert_eq!(read.conversations().unwrap()[0].name, "Tên");
+    let (first, next) = read.messages_after(0, 3).unwrap();
+    let (second, next) = read.messages_after(next, 3).unwrap();
+    assert_eq!([first, second].concat(), rows);
+    assert!(read.messages_after(next, 3).unwrap().0.is_empty());
 }

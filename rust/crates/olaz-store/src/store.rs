@@ -72,6 +72,30 @@ pub(crate) fn read_stored_message(row: &Row<'_>) -> rusqlite::Result<StoredMessa
     })
 }
 
+fn query_conversations(conn: &Connection) -> Result<Vec<StoredConversation>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, is_group, name, avatar, pinned, members, unread, preview_text, preview_ts, preview_from_me, updated_at
+FROM conversations
+ORDER BY pinned DESC, preview_ts DESC, updated_at DESC;",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(StoredConversation {
+            id: col_text(r, 0)?,
+            is_group: col_i64(r, 1)? != 0,
+            name: col_text(r, 2)?,
+            avatar: col_text(r, 3)?,
+            pinned: col_i64(r, 4)? != 0,
+            members: col_i64(r, 5)?,
+            unread: col_i64(r, 6)?,
+            preview_text: col_text(r, 7)?,
+            preview_ts_ms: col_i64(r, 8)?,
+            preview_from_me: col_i64(r, 9)? != 0,
+            updated_at_ms: col_i64(r, 10)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 fn placeholders(n: usize) -> String {
     vec!["?"; n].join(",")
 }
@@ -261,27 +285,7 @@ impl Store {
 
     /// All conversations: pinned first, then newest preview, then newest update.
     pub fn load_conversations(&self) -> Result<Vec<StoredConversation>> {
-        let mut stmt = self.db()?.prepare_cached(
-            "SELECT id, is_group, name, avatar, pinned, members, unread, preview_text, preview_ts, preview_from_me, updated_at
-FROM conversations
-ORDER BY pinned DESC, preview_ts DESC, updated_at DESC;",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok(StoredConversation {
-                id: col_text(r, 0)?,
-                is_group: col_i64(r, 1)? != 0,
-                name: col_text(r, 2)?,
-                avatar: col_text(r, 3)?,
-                pinned: col_i64(r, 4)? != 0,
-                members: col_i64(r, 5)?,
-                unread: col_i64(r, 6)?,
-                preview_text: col_text(r, 7)?,
-                preview_ts_ms: col_i64(r, 8)?,
-                preview_from_me: col_i64(r, 9)? != 0,
-                updated_at_ms: col_i64(r, 10)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        query_conversations(self.db()?)
     }
 
     /// Sets the unread counter (negative values clamp to 0).
@@ -1341,6 +1345,25 @@ ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json;",
     }
 }
 
+/// Copies the conversations and messages of the store at `store` into the new database `archive`, for "Xuất dữ liệu".
+/// Preferences and keys stay out. Works beside an open [`Store`]. Returns the number of messages.
+pub fn export_archive(store: impl AsRef<Path>, archive: impl AsRef<Path>) -> Result<i64> {
+    std::fs::File::create_new(archive.as_ref())?;
+    let conn = Connection::open(archive)?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+    conn.execute(
+        "ATTACH DATABASE ? AS source;",
+        [store.as_ref().to_string_lossy()],
+    )?;
+    conn.execute_batch(
+        "BEGIN;
+CREATE TABLE main.conversations AS SELECT * FROM source.conversations;
+CREATE TABLE main.messages AS SELECT * FROM source.messages;
+COMMIT;",
+    )?;
+    Ok(conn.query_row("SELECT COUNT(*) FROM main.messages;", [], |r| r.get(0))?)
+}
+
 /// A standalone read-only connection (WAL snapshot reads) for callers that must not wait on the writer's lock, e.g. the
 /// synchronous "open a conversation" read. File databases only.
 #[derive(Debug)]
@@ -1368,6 +1391,30 @@ impl ReadOnlyStore {
         let _ = conn.execute_batch(CONNECTION_TUNING_SQL);
         conn.set_prepared_statement_cache_capacity(16);
         Some(Self { conn })
+    }
+
+    /// Same rows as [`Store::load_conversations`].
+    pub fn conversations(&self) -> Result<Vec<StoredConversation>> {
+        query_conversations(&self.conn)
+    }
+
+    /// Up to `limit` messages of all conversations after `rowid` (0: from the start), and the rowid for the next page.
+    pub fn messages_after(&self, rowid: i64, limit: i64) -> Result<(Vec<StoredMessage>, i64)> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, conv_id, client_id, sender_id, sender_name, sender_avatar,
+       is_mine, text, kind_tag, ts_ms, status, raw_json, rowid
+FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?;",
+        )?;
+        let rows = stmt.query_map([rowid, limit], |r| {
+            Ok((read_stored_message(r)?, r.get::<_, i64>(12)?))
+        })?;
+        let (mut out, mut next) = (Vec::new(), rowid);
+        for row in rows {
+            let (message, rowid) = row?;
+            out.push(message);
+            next = rowid;
+        }
+        Ok((out, next))
     }
 
     /// Same query as [`Store::read_messages_now`].

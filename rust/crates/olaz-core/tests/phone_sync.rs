@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use olaz_api::{PollState, ZaloApi};
+use olaz_core::conversations::ConversationSummary;
 use olaz_core::pc_backup::{BackupError, backup_status, create_backup};
 use olaz_core::phone_sync::{PhoneSyncRunner, TransferPhase, TransferState};
 use olaz_core::reduce::phone_sync::SyncWrite;
@@ -592,6 +593,27 @@ async fn backs_the_messages_up_for_the_phone() {
     w.store.lock().unwrap().save_messages(&rows).unwrap();
     let listed = SyncWrite::Conversations(vec![("111".to_owned(), 1_700_000_000_400)]);
     w.core.request_unit(Command::PhoneSync(listed)).await;
+    // "Nhập dữ liệu" adds the chats the list does not have, and leaves the others as they are.
+    let chat = |id: &str| ConversationSummary {
+        id: id.to_owned(),
+        is_group: false,
+        name: "Chép lại".to_owned(),
+        avatar: None,
+        pinned: false,
+        members: 0,
+        unread: 0,
+        preview: None,
+    };
+    let imported = SyncWrite::Imported(vec![chat("111"), chat("112")]);
+    w.core.request_unit(Command::PhoneSync(imported)).await;
+    let stored = w.store.lock().unwrap().load_conversations().unwrap();
+    let name = |id: &str| {
+        stored
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.name == "Chép lại")
+    };
+    assert_eq!((name("111"), name("112")), (Some(false), Some(true)));
     let summary = back_up().await.unwrap();
     assert_eq!((summary.conversations, summary.messages), (1, 1201));
     assert!(!file.exists());

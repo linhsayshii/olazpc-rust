@@ -34,7 +34,6 @@ use olaz_core::{Command, Phase};
 use olaz_wire::{ChatMessage, strip_user_prefix};
 
 use crate::engine::{Engine, Event};
-use crate::host::HostEvent;
 use crate::model::{Mailbox, MessageRow, Model, diff};
 use crate::prefs::Prefs;
 use crate::{Options, demo};
@@ -72,7 +71,7 @@ struct Ui {
     syncing: Cell<bool>,
 
     pages: gtk::Stack,
-    login: Login,
+    login: app::Login,
     sidebar: gtk::Box,
     places: Places,
     account: gtk::Box,
@@ -120,15 +119,6 @@ struct Ui {
     compose: compose::Compose,
     lists: lists::Lists,
     app: app::App,
-}
-
-struct Login {
-    page: gtk::Box,
-    title: gtk::Label,
-    text: gtk::Label,
-    qr: gtk::Picture,
-    button: gtk::Button,
-    spinner: gtk::Spinner,
 }
 
 pub fn open(app: &adw::Application, options: &Options) {
@@ -199,11 +189,7 @@ pub fn open(app: &adw::Application, options: &Options) {
                             ui.announce(&changes);
                             ui.model.borrow_mut().apply(*changes);
                         }
-                        Event::Host(HostEvent::Card(text)) => ui.show_toast(&text),
-                        Event::Host(HostEvent::Banner(b)) => ui.notify(&b),
-                        Event::Host(HostEvent::OfferSync) => {}
-                        Event::Host(HostEvent::Sync(_)) => {}
-                        Event::Host(HostEvent::KeyringLocked(_)) => {}
+                        Event::Host(event) => ui.on_host(event),
                         Event::Call(news) => ui.on_call(news),
                     }
                     next = events.try_recv().ok();
@@ -402,7 +388,7 @@ impl Ui {
         let shell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         shell.append(&sidebar);
         shell.append(&places.body);
-        let login = Login::new();
+        let login = app::Login::new();
         let pages = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
         pages.add_named(&login.page, Some("login"));
         pages.add_named(&shell, Some("shell"));
@@ -605,11 +591,6 @@ impl Ui {
             ui.attach_files(files)
         }));
         self.canvas.add_controller(drop);
-        self.login.button.connect_clicked(on!(|ui, _| {
-            if let Some(engine) = &ui.engine {
-                engine.core.send(Command::RefreshQr);
-            }
-        }));
 
         let bar = self.message_scroll.vadjustment();
         let last_upper = Cell::new(0.0);
@@ -715,6 +696,9 @@ impl Ui {
 
     fn refresh(self: &Rc<Self>) {
         let phase = self.model.borrow().session.phase.clone();
+        if self.covered(&phase) {
+            return;
+        }
         if phase == Phase::Ready {
             self.pages.set_visible_child_name("shell");
             self.refresh_account();
@@ -730,9 +714,7 @@ impl Ui {
             // Another account may sign in next: do not come back to a chat of this one.
             self.leave_chat();
             self.model.borrow_mut().newcomer = None;
-            let notice = self.model.borrow().session.sign_out_notice.clone();
-            self.login.show(&phase, notice.as_deref());
-            self.pages.set_visible_child_name("login");
+            self.show_login(&phase);
         }
     }
 
@@ -1097,17 +1079,6 @@ impl Ui {
         glib::timeout_add_seconds_local_once(4, move || toast.set_reveal_child(false));
     }
 
-    fn notify(&self, banner: &olaz_core::notify::NotifyBannerPayload) {
-        if self.window.is_active() && self.selected.borrow().as_deref() == Some(&banner.conv_id) {
-            return;
-        }
-        let Some(app) = self.window.application() else { return };
-        let note = gio::Notification::new(&banner.title);
-        note.set_body(Some(&banner.body));
-        // One notification per chat: a newer message replaces the older one.
-        app.send_notification(Some(&banner.conv_id), &note);
-    }
-
     /// Scrolls the open chat from the end to the start, one step per frame, and prints the time between frames.
     fn bench_scroll(self: &Rc<Self>) {
         let ui = Rc::clone(self);
@@ -1166,125 +1137,4 @@ fn composer_row(
     out.append(&field);
     out.append(send);
     out
-}
-
-impl Login {
-    fn new() -> Self {
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        page.add_css_class("chat-pane");
-        let bar = gtk::CenterBox::new();
-        bar.set_start_widget(Some(&gtk::WindowControls::new(gtk::PackType::Start)));
-        bar.set_end_widget(Some(&gtk::WindowControls::new(gtk::PackType::End)));
-        page.append(&gtk::WindowHandle::builder().child(&bar).build());
-        let middle = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(14)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .vexpand(true)
-            .build();
-        let icon = gtk::Picture::builder().halign(gtk::Align::Center).build();
-        icon.set_paintable(demo::picture("icon").as_ref());
-        icon.set_size_request(84, 84);
-        icon.set_can_shrink(true);
-        let icon_box = gtk::ScrolledWindow::builder()
-            .child(&icon)
-            .min_content_height(84)
-            .max_content_height(84)
-            .halign(gtk::Align::Center)
-            .min_content_width(84)
-            .max_content_width(84)
-            .build();
-        icon_box.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Never);
-        let title = gtk::Label::builder().css_classes(["title-2"]).build();
-        let text = gtk::Label::builder()
-            .css_classes(["dim"])
-            .wrap(true)
-            .max_width_chars(44)
-            .justify(gtk::Justification::Center)
-            .build();
-        let qr = gtk::Picture::builder()
-            .css_classes(["qr"])
-            .halign(gtk::Align::Center)
-            .can_shrink(false)
-            .visible(false)
-            .build();
-        qr.set_alternative_text(Some("Mã QR đăng nhập"));
-        let spinner = gtk::Spinner::builder().spinning(true).height_request(32).build();
-        let button = gtk::Button::builder().css_classes(["pill"]).halign(gtk::Align::Center).visible(false).build();
-        middle.append(&icon_box);
-        middle.append(&title);
-        middle.append(&text);
-        middle.append(&qr);
-        middle.append(&spinner);
-        middle.append(&button);
-        page.append(&middle);
-        Self { page, title, text, qr, button, spinner }
-    }
-
-    /// Wording of the Mac's login screen.
-    fn show(&self, phase: &Phase, notice: Option<&str>) {
-        let (mut title, mut text, mut button, mut code) = ("Đăng nhập bằng Zalo", String::new(), None, None);
-        let mut busy = false;
-        match phase {
-            Phase::Login(login) => match &login.step {
-                LoginStep::Generating => (busy, text) = (true, "Đang tạo mã QR…".to_owned()),
-                LoginStep::WaitingScan => {
-                    text = "Mở Zalo trên điện thoại, chạm biểu tượng quét mã QR rồi quét mã dưới đây.".to_owned();
-                    code = Some(login);
-                    button = Some("Lấy mã mới");
-                }
-                LoginStep::WaitingConfirm { name, .. } => {
-                    title = "Xác nhận trên điện thoại";
-                    text = format!("{name} đã quét mã. Hãy xác nhận đăng nhập trên điện thoại.");
-                    (busy, button) = (true, Some("Dùng mã QR khác"));
-                }
-                LoginStep::Expired => (text, button) = ("Mã QR đã hết hạn.".to_owned(), Some("Lấy mã mới")),
-                LoginStep::Failed(reason) => {
-                    text = match reason {
-                        olaz_core::state::FailReason::Text(t) => t.clone(),
-                        olaz_core::state::FailReason::Core(_) => {
-                            "Không kết nối được tới Zalo. Kiểm tra mạng rồi thử lại.".to_owned()
-                        }
-                    };
-                    button = Some("Thử lại");
-                }
-            },
-            _ => (busy, title) = (true, "Đang mở Olaz…"),
-        }
-        self.title.set_label(title);
-        if let Some(notice) = notice {
-            text = format!("{notice}\n{text}");
-        }
-        self.text.set_label(&text);
-        self.spinner.set_visible(busy);
-        self.button.set_visible(button.is_some());
-        self.button.set_label(button.unwrap_or_default());
-        let picture = code.and_then(|login| {
-            let server = login.qr_png.as_ref().and_then(|png| gdk::Texture::from_bytes(&glib::Bytes::from(png)).ok());
-            server.or_else(|| login.qr_payload.as_deref().and_then(qr_texture))
-        });
-        self.qr.set_visible(picture.is_some());
-        self.qr.set_paintable(picture.as_ref());
-    }
-}
-
-/// Black modules on white, about 240 px wide.
-fn qr_texture(payload: &str) -> Option<gdk::Texture> {
-    let code = qrcode::QrCode::new(payload).ok()?;
-    let modules = code.width();
-    let scale = (240 / modules).max(3);
-    let side = modules * scale;
-    let colors = code.to_colors();
-    let mut pixels = Vec::with_capacity(side * side * 3);
-    for y in 0..side {
-        for x in 0..side {
-            let dark = colors[(y / scale) * modules + x / scale] == qrcode::Color::Dark;
-            pixels.extend([if dark { 0 } else { 255 }; 3]);
-        }
-    }
-    let width = i32::try_from(side).ok()?;
-    let texture =
-        gdk::MemoryTexture::new(width, width, gdk::MemoryFormat::R8g8b8, &glib::Bytes::from_owned(pixels), side * 3);
-    Some(texture.upcast())
 }

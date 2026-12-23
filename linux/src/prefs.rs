@@ -31,6 +31,10 @@ impl Prefs {
         self.values.borrow().get(key).and_then(Value::as_str).map(str::to_owned)
     }
 
+    pub fn get(&self, key: &str) -> Option<Value> {
+        self.values.borrow().get(key).cloned()
+    }
+
     /// `Null` forgets the key. Says whether it was kept.
     pub fn set(&self, key: &str, value: impl Into<Value>) -> bool {
         let value = value.into();

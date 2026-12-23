@@ -2471,6 +2471,7 @@ dependencies = [
  "base64 0.23.1",
  "crc32fast",
  "ctr 0.10.1",
+ "flate2",
  "futures-util",
  "ghash 0.6.0",
  "icu_normalizer",
