@@ -200,8 +200,7 @@ impl Ui {
 /// The desktop's own sound for a message, as the ring of a call.
 fn play_sound() {
     let path = "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga";
-    let flags = gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE;
-    let _ = gio::Subprocess::newv(&["pw-play".as_ref(), path.as_ref()], flags);
+    crate::ui::call::play(path.as_ref());
 }
 
 #[cfg(test)]

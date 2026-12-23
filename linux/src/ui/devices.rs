@@ -1,6 +1,7 @@
 //! The arrows beside the microphone and camera buttons of a call: which device of this machine to use. A choice holds at
 //! once and for the calls after it.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -69,6 +70,7 @@ impl Ui {
                 let content = column(4);
                 let popover = gtk::Popover::builder().child(&content).css_classes(["olaz-call-devices"]).build();
                 arrow.set_popover(Some(&popover));
+                log_first_picture(&popover);
                 for kind in kinds {
                     content.append(&rows::label(title(*kind), &["heading"]));
                     let list = column(0);
@@ -160,6 +162,23 @@ impl Ui {
             }
         });
     }
+}
+
+/// How long the first picture of the list took: a new surface can wait for the graphics driver.
+fn log_first_picture(popover: &gtk::Popover) {
+    let clicked = Instant::now();
+    popover.connect_map(move |popover| {
+        let Some(clock) = popover.frame_clock() else { return };
+        let handler = Rc::new(Cell::new(None));
+        let own = Rc::clone(&handler);
+        let id = clock.connect_after_paint(move |clock| {
+            if let Some(id) = own.take() {
+                clock.disconnect(id);
+                tracing::info!("devices: list drawn ms={}", clicked.elapsed().as_millis());
+            }
+        });
+        handler.set(Some(id));
+    });
 }
 
 fn demo_devices(kind: DeviceKind) -> Vec<Device> {
