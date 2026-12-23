@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreMedia
 import CoreVideo
 import Foundation
@@ -62,6 +63,133 @@ import VideoToolbox
         #expect(engine.call.busy && engine.callAvailability(for: chat, video: false) != .available)
         engine.call.busy = false
         #expect(engine.call.busy, "ZaloCall being free does not end a call in Rust")
+    }
+
+    /// A core that only writes down what it is asked.
+    private final class FakeCalls: CoreCallsProtocol, @unchecked Sendable {
+        var asked: [String] = []
+        var isFree = true
+        func answer(callId: UInt32, camera: Bool) { asked.append("answer \(callId)") }
+        func handleEvent(act: String, rawDataJson: String, ageMs: UInt64) { asked.append("event \(act)") }
+        func hangUp(callId: UInt32) { asked.append("hang up \(callId)") }
+        func setCamera(callId: UInt32, on: Bool) {}
+        func setMuted(callId: UInt32, muted: Bool) {}
+        func start(peerId: String, video: Bool) -> Bool { asked.append("start \(peerId)"); return isFree }
+    }
+
+    /// Runs `body` with an engine whose calls go to a fake core: no window, no sound, no question from macOS.
+    @MainActor private func withCalls(_ body: @MainActor (ZaloEngine, RustCalls, FakeCalls) async throws -> Void) async rethrows {
+        let suite = "olaz-rust-calls-\(UUID().uuidString)"
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        defer {
+            UserDefaults().removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let engine = ZaloEngine(dataDirectory: root, useKeychain: false, userDefaultsSuiteName: suite)
+        engine.cachedProfiles["200"] = ZaloWebKitMigrator.CachedProfile(name: "Lan", avatar: "")
+        engine.userDefaults.set(true, forKey: OlazPrefs.rustCalls)
+        let core = FakeCalls()
+        let calls = engine.rustCalls
+        calls.makeCore = { core }
+        calls.mayUse = { _ in true }
+        calls.present = { _ in }
+        try await body(engine, calls, core)
+    }
+
+    @MainActor private func until(_ done: () -> Bool) async {
+        for _ in 0..<500 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(done())
+    }
+
+    /// Refusing a ringing call would stop the phone too; a running one must be ended.
+    @Test @MainActor func leavingTheAccountRefusesNoRingingCall() async {
+        await withCalls { engine, calls, core in
+            await calls.handle(act: "request", rawDataJson: "{}", ageMs: 0)
+            calls.apply(update(.incoming(video: false, name: "", avatar: "")))
+            #expect(engine.call.busy)
+            calls.reset()
+            #expect(core.asked == ["event request"] && calls.current == nil && !engine.call.busy)
+
+            await calls.handle(act: "request", rawDataJson: "{}", ageMs: 0)
+            calls.apply(update(.incoming(video: false, name: "", avatar: ""), id: 8))
+            calls.apply(update(.connecting, id: 8))
+            calls.reset()
+            #expect(core.asked.last == "hang up 8")
+
+            await calls.handle(act: "request", rawDataJson: "{}", ageMs: 0)
+            calls.apply(update(.incoming(video: false, name: "", avatar: ""), id: 9))
+            // Known here, without a picture.
+            await until { calls.current?.name == "Lan" }
+            calls.hangUp()
+            #expect(core.asked.last == "hang up 9", "the user refuses")
+        }
+    }
+
+    @Test @MainActor func aCallOfZaloCallStaysThereWhenTheSwitchIsTurnedOn() async {
+        await withCalls { engine, calls, _ in
+            #expect(calls.takes(act: "end_call", data: ["uidN": "200"]))
+            engine.call.helperBusy = true
+            #expect(!calls.takes(act: "end_call", data: ["uidN": "200"]))
+            engine.call.helperBusy = false
+            calls.apply(update(.calling(video: false)))
+            engine.userDefaults.set(false, forKey: OlazPrefs.rustCalls)
+            #expect(calls.takes(act: "end_call", data: ["uidN": "200"]), "and the other way round")
+        }
+    }
+
+    @Test @MainActor func aCallThatCannotStartSaysSo() async {
+        await withCalls { engine, calls, core in
+            calls.makeCore = { nil }
+            calls.start(to: "200", name: "Lan", avatar: nil, video: false)
+            #expect(engine.call.busy)
+            await until { !engine.call.busy }
+            #expect(engine.call.notice?.title == "Chưa thể gọi")
+
+            calls.makeCore = { core }
+            calls.start(to: "200", name: "Lan", avatar: nil, video: false)
+            await until { core.asked == ["start 200"] }
+            #expect(engine.call.busy, "until the core shows the call")
+            calls.apply(update(.calling(video: false)))
+            #expect(calls.current?.name == "Lan" && engine.call.busy)
+            calls.apply(update(.ended))
+            #expect(!engine.call.busy)
+        }
+    }
+
+    @Test @MainActor func aCallComingInWhileMacOSAsksForTheMicrophoneGoesOn() async {
+        await withCalls { engine, calls, core in
+            var reply: CheckedContinuation<Bool, Never>?
+            calls.mayUse = { _ in await withCheckedContinuation { reply = $0 } }
+            calls.start(to: "200", name: "Lan", avatar: nil, video: false)
+            await until { reply != nil }
+            calls.apply(update(.incoming(video: false, name: "Minh", avatar: "")))
+            core.isFree = false
+            reply?.resume(returning: true)
+            await until { engine.call.notice != nil }
+            #expect(core.asked == ["start 200"] && engine.call.notice?.title == "Đang trong cuộc gọi")
+            #expect(engine.call.busy && calls.current?.stage == .incoming)
+            calls.reset()
+
+            reply = nil
+            calls.start(to: "200", name: "Lan", avatar: nil, video: false)
+            await until { reply != nil }
+            calls.reset()
+            #expect(!engine.call.busy)
+            reply?.resume(returning: true)
+            try? await Task.sleep(for: .milliseconds(50))
+            #expect(core.asked == ["start 200"], "signed out before the answer")
+        }
+    }
+
+    @Test @MainActor func aVoiceCallAfterAVideoCallHasASmallWindow() async throws {
+        try await withCalls { _, calls, _ in
+            let window = CallWindow(calls: calls)
+            defer { window.close() }
+            window.show(try #require(RustCall(update(.calling(video: true)), name: "Lan", avatar: nil)))
+            let large = try #require(window.window?.frame.width)
+            window.show(try #require(RustCall(update(.calling(video: false), id: 8), name: "Lan", avatar: nil)))
+            #expect(try #require(window.window?.frame.width) < large)
+        }
     }
 
     @Test func eventAge() {
@@ -133,6 +261,12 @@ import VideoToolbox
         VTDecompressionSessionInvalidate(decoder)
         #expect(CallPeerVideo().show(try #require(frames.all.first), key: true))
         #expect(!CallPeerVideo().show(frames.all[1], key: false), "cannot begin in the middle")
+
+        let peer = CallPeerVideo()
+        #expect(peer.show(frames.all[0], key: true) && peer.show(frames.all[1], key: false))
+        peer.clear()
+        #expect(!peer.show(frames.all[1], key: false), "the next call cannot begin in the middle either")
+        #expect(peer.show(frames.all[0], key: true))
     }
 
     @Test @MainActor func tones() {

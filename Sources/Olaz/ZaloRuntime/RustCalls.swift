@@ -101,7 +101,7 @@ final class RustCalls {
     private(set) var current: RustCall?
 
     @ObservationIgnored private weak var engine: ZaloEngine?
-    @ObservationIgnored private var core: CoreCalls?
+    @ObservationIgnored private var core: (any CoreCallsProtocol)?
     @ObservationIgnored private lazy var bridge: CallScreenBridge = {
         let bridge = CallScreenBridge(changed: { [weak self] in self?.apply($0) },
                                       cameraLost: { [weak self] in self?.setCamera(false) })
@@ -112,6 +112,16 @@ final class RustCalls {
     @ObservationIgnored private let tones = CallTones()
     /// Who the call being placed goes to.
     @ObservationIgnored private var callee: (name: String, avatar: URL?) = ("", nil)
+    /// The call `start` is placing, until the core shows it. macOS may ask for the microphone meanwhile.
+    @ObservationIgnored private var placing: UUID? { didSet { noteBusy() } }
+
+    // What a test replaces: macOS's questions, the window with its sounds, and the core.
+    @ObservationIgnored var mayUse: @MainActor (AVMediaType) async -> Bool = { await AVCaptureDevice.requestAccess(for: $0) }
+    @ObservationIgnored lazy var present: @MainActor (RustCall?) -> Void = { [weak self] in self?.showAndSound($0) }
+    @ObservationIgnored lazy var makeCore: @MainActor () async -> (any CoreCallsProtocol)? = { [weak self] in
+        guard let self, let api = await engine?.sessionClient.coreApi() else { return nil }
+        return try? CoreCalls(api: api, screen: bridge)
+    }
 
     init(engine: ZaloEngine) { self.engine = engine }
 
@@ -124,16 +134,21 @@ final class RustCalls {
     func start(to uid: String, name: String, avatar: URL?, video: Bool) {
         guard let engine, !engine.call.busy else { return }
         // At once, so that a second click does nothing while macOS asks for the microphone.
-        engine.call.inRustCall = true
+        let attempt = UUID()
+        placing = attempt
         Task {
-            guard await allowed(video: video), let core = await connect() else {
-                engine.call.inRustCall = false
-                return
-            }
+            let mayCall = await allowed(video: video)
+            let core = mayCall ? await connect() : nil
+            // The account signed out meanwhile.
+            guard placing == attempt else { return }
             callee = (name, avatar)
-            if !core.start(peerId: uid, video: video) {
-                engine.call.inRustCall = false
+            // Once the core has the call, its first update ends the placing.
+            if core?.start(peerId: uid, video: video) == true { return }
+            placing = nil
+            if core != nil {
                 engine.showCallNotice("Đang trong cuộc gọi", "Hãy kết thúc cuộc gọi hiện tại trước khi gọi tiếp.")
+            } else if mayCall {
+                engine.showCallNotice("Chưa thể gọi", "Cuộc gọi chưa sẵn sàng. Hãy thử lại sau ít giây.")
             }
         }
     }
@@ -166,7 +181,7 @@ final class RustCalls {
     func setCamera(_ on: Bool) {
         guard let call = current, call.stage == .talking else { return }
         Task {
-            if on, !(await AVCaptureDevice.requestAccess(for: .video)) {
+            if on, !(await mayUse(.video)) {
                 engine?.showCallNotice("Chưa dùng được camera", Self.permissionText("Camera"))
                 return
             }
@@ -178,52 +193,54 @@ final class RustCalls {
 
     /// Whether a realtime `voip` event belongs here rather than to `ZaloCall`.
     func takes(act: String, data: [String: Any]) -> Bool {
-        guard isOn || current != nil else { return false }
+        // A call `ZaloCall` is in stays its own to the end, also when the switch is turned on meanwhile.
+        guard current != nil || (isOn && engine?.call.helperBusy != true) else { return false }
         return !act.hasPrefix("group_") && !ZaloEngine.extractIncomingCallMetadata(act: act, parsedData: data).isGroup
     }
 
     func handle(act: String, rawDataJson: String, ageMs: Int64) async {
-        // `ZaloCall` is in a group call: nothing else rings.
-        if engine?.call.helperBusy == true, current == nil { return }
         guard let core = await connect() else { return }
         core.handleEvent(act: act, rawDataJson: rawDataJson, ageMs: UInt64(max(0, ageMs)))
     }
 
     /// Ends the call and forgets the account's connection (sign-out, quit).
     func reset() {
-        hangUp()
+        // A ringing call only falls silent here: refusing it would also stop the ringing on the phone.
+        if isRunning { hangUp() }
         core = nil
         close()
     }
 
+    /// In a call that the other side must be told the end of.
+    private var isRunning: Bool { current.map { ![.incoming, .ended].contains($0.stage) } ?? false }
+
     /// For quitting: also leaves the core a moment to tell the server and the peer.
     func shutDown() {
-        let wasTalking = current != nil && current?.stage != .ended
+        let wasRunning = isRunning
         reset()
-        if wasTalking { Thread.sleep(forTimeInterval: 0.6) }
+        if wasRunning { Thread.sleep(forTimeInterval: 0.6) }
     }
 
-    private func connect() async -> CoreCalls? {
+    private func connect() async -> (any CoreCallsProtocol)? {
         if let core { return core }
-        guard let api = await engine?.sessionClient.coreApi() else { return nil }
-        if core == nil { core = try? CoreCalls(api: api, screen: bridge) }
+        let made = await makeCore()
+        if core == nil { core = made }
         return core
     }
 
-    private func apply(_ update: CallUpdateRecord) {
+    func apply(_ update: CallUpdateRecord) {
         if let call = current, call.id == update.callId {
             current?.apply(update)
         } else if let call = RustCall(update, name: update.phase.isOutgoing ? callee.name : "", avatar: update.phase.isOutgoing ? callee.avatar : nil) {
             bridge.peerVideo.clear()
             current = call
-            if call.stage == .incoming { ring(call) }
+            if call.stage == .incoming { ring(call) } else { placing = nil }
         } else {
             return
         }
         guard let call = current else { return }
-        engine?.call.inRustCall = call.stage != .ended
-        tones.play(call.stage == .incoming ? .incoming : call.stage == .ringing ? .ringback : nil)
-        window.show(call)
+        noteBusy()
+        present(call)
         if call.stage == .ended {
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(2))
@@ -237,7 +254,8 @@ final class RustCalls {
         Task {
             if let person = await engine?.resolveCallPerson(for: call.peerId), current?.id == call.id {
                 current?.name = person.name
-                current?.avatar = URL(string: person.avatar) ?? current?.avatar
+                // Not `?? current?.avatar`: that reads `current` while it is being written, which stops the app.
+                if let avatar = URL(string: person.avatar) { current?.avatar = avatar }
             }
             guard let shown = current, shown.id == call.id, shown.stage == .incoming else { return }
             engine?.announceIncomingCall(CallState.Incoming(name: shown.name, avatar: shown.avatar, group: false))
@@ -245,19 +263,27 @@ final class RustCalls {
     }
 
     private func close() {
-        tones.play(nil)
         current = nil
-        engine?.call.inRustCall = false
-        window.close()
+        placing = nil
+        present(nil)
+    }
+
+    private func noteBusy() {
+        engine?.call.inRustCall = placing != nil || current.map { $0.stage != .ended } ?? false
+    }
+
+    private func showAndSound(_ call: RustCall?) {
+        tones.play(call?.stage == .incoming ? .incoming : call?.stage == .ringing ? .ringback : nil)
+        if let call { window.show(call) } else { window.close() }
     }
 
     /// Asks for the microphone, and for the camera of a video call. A call goes on without a camera, not without a microphone.
     private func allowed(video: Bool) async -> Bool {
-        guard await AVCaptureDevice.requestAccess(for: .audio) else {
+        guard await mayUse(.audio) else {
             engine?.showCallNotice("Chưa dùng được micro", Self.permissionText("Micro"))
             return false
         }
-        if video { _ = await AVCaptureDevice.requestAccess(for: .video) }
+        if video { _ = await mayUse(.video) }
         return true
     }
 

@@ -207,18 +207,21 @@ final class CallCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             guard fits else { return false }
             pictures.sync { self.target = target }
             session.startRunning()
+            // Holds neither the camera nor this call when it did not start.
+            if !session.isRunning { release() }
             return session.isRunning
         }
     }
 
-    func stop() {
-        control.async { [self] in
-            session.stopRunning()
-            session.beginConfiguration()
-            clear()
-            session.commitConfiguration()
-            pictures.sync { (target, encoder) = (nil, nil) }
-        }
+    func stop() { control.async { [self] in release() } }
+
+    /// Only on `control`.
+    private func release() {
+        session.stopRunning()
+        session.beginConfiguration()
+        clear()
+        session.commitConfiguration()
+        pictures.sync { (target, encoder) = (nil, nil) }
     }
 
     private func clear() {
@@ -241,8 +244,9 @@ final class CallCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
 final class CallPeerVideo: @unchecked Sendable {
     let layer = AVSampleBufferDisplayLayer()
     private let renderer: AVSampleBufferVideoRenderer
-    /// Only on the call's receiving thread.
+    /// Set on the call's receiving thread, forgotten on the main thread.
     private var format: CMVideoFormatDescription?
+    private let lock = NSLock()
 
     @MainActor init() {
         layer.videoGravity = .resizeAspect
@@ -253,17 +257,21 @@ final class CallPeerVideo: @unchecked Sendable {
     func show(_ annexB: Data, key: Bool) -> Bool {
         let units = H264.nalUnits(annexB)
         if let sps = units.first(where: { H264.type($0) == 7 }), let pps = units.first(where: { H264.type($0) == 8 }) {
-            format = H264.format(sps: sps, pps: pps) ?? format
+            let new = H264.format(sps: sps, pps: pps)
+            lock.withLock { format = new ?? format }
         }
         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
             renderer.flush()
             if !key { return false }
         }
-        guard let format, let sample = H264.sample(units.filter { ![7, 8, 9].contains(H264.type($0)) }, format: format) else { return false }
+        guard let format = lock.withLock({ format }), let sample = H264.sample(units.filter { ![7, 8, 9].contains(H264.type($0)) }, format: format) else { return false }
         renderer.enqueue(sample)
         return true
     }
 
-    /// Takes the last picture off the screen.
-    func clear() { renderer.flush(removingDisplayedImage: true) }
+    /// Takes the last picture off the screen. The next call's video has to begin with a key frame of its own.
+    func clear() {
+        lock.withLock { format = nil }
+        renderer.flush(removingDisplayedImage: true)
+    }
 }
