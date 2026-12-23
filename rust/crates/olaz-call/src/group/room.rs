@@ -468,10 +468,17 @@ impl Room {
         let data = event.data();
         let from = find(data, &["fromId", "userId"], &short_id);
         let before = self.members();
+        // Another device of this account answers or refuses: the server tells the ones that still
+        // ring with a `group_end_call`, not with a `group_answer`. In a call it is no news.
+        let own = ["fromId", "userId"]
+            .iter()
+            .any(|name| find(data, &[*name], &short_id).is_some_and(|id| id == self.own));
+        let joined = || find(data, &["callState"], &number) == Some(3);
         match event.act.as_str() {
+            "group_end_call" | "group_endcall" if own => return Change::Answered(self.own),
+            "group_broadcast" if own && joined() => return Change::Answered(self.own),
             "group_cancel" | "group_finish" | "group_end" => return Change::Over,
             "group_end_call" | "group_endcall" => match from {
-                Some(from) if from == self.own => {}
                 Some(from) if from != self.host => {
                     let member = self.member(from);
                     member.shown.state = MemberState::Left;
