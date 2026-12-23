@@ -26,6 +26,9 @@ enum Slot {
 /// How much decoded picture is kept for the next time; what is on the screen stays there in any case.
 const KEEP: u64 = 256 << 20;
 
+/// Faces and stickers are smaller than this.
+const SMALL: u64 = 1 << 20;
+
 /// A moving picture is cut off here: frames, and pixels of all of them.
 const MOVING: (usize, u64) = (300, 24 << 20);
 
@@ -170,18 +173,20 @@ pub fn frames(bytes: &[u8]) -> Option<Vec<Frame>> {
     (out.len() > 1).then_some(out)
 }
 
+/// The large ones first: a few photos fill all of `keep`, and faces that have to be read again flicker.
 fn forget_oldest(slots: &mut HashMap<String, Slot>, keep: u64) {
-    let mut ready: Vec<(u64, u64, String)> = slots
+    let mut ready: Vec<(bool, u64, u64, String)> = slots
         .iter()
         .filter_map(|(url, slot)| match slot {
             Slot::Ready(t, used) => Some((*used, u64::from(t.width().unsigned_abs()), t.height(), url)),
             Slot::Loading(_) => None,
         })
         .map(|(used, width, height, url)| (used, width * u64::from(height.unsigned_abs()) * 4, url.clone()))
+        .map(|(used, size, url)| (size < SMALL, used, size, url))
         .collect();
-    let mut total: u64 = ready.iter().map(|r| r.1).sum();
+    let mut total: u64 = ready.iter().map(|r| r.2).sum();
     ready.sort_unstable();
-    for (_, size, url) in ready {
+    for (_, _, size, url) in ready {
         if total <= keep {
             break;
         }
@@ -213,17 +218,21 @@ mod tests {
 
     #[test]
     fn the_pictures_unused_for_longest_are_forgotten() {
-        let texture = || {
-            let pixels = glib::Bytes::from_owned(vec![0_u8; 400]);
-            gdk::MemoryTexture::new(10, 10, gdk::MemoryFormat::R8g8b8a8, &pixels, 40).upcast::<gdk::Texture>()
+        let texture = |side: i32| {
+            let pixels = glib::Bytes::from_owned(vec![0_u8; 4 * side as usize * side as usize]);
+            let format = gdk::MemoryFormat::R8g8b8a8;
+            gdk::MemoryTexture::new(side, side, format, &pixels, 4 * side as usize).upcast::<gdk::Texture>()
         };
-        let mut slots: HashMap<String, Slot> =
-            [("a", 3), ("b", 1), ("c", 2)].map(|(n, used)| (n.to_owned(), Slot::Ready(texture(), used))).into();
+        let mut slots: HashMap<String, Slot> = [("a", 3, 600), ("b", 1, 600), ("c", 2, 600), ("face", 0, 10)]
+            .map(|(n, used, side)| (n.to_owned(), Slot::Ready(texture(side), used)))
+            .into();
         slots.insert("d".to_owned(), Slot::Loading(Vec::new()));
-        forget_oldest(&mut slots, 900);
+        forget_oldest(&mut slots, 3 << 20);
         let mut left: Vec<&str> = slots.keys().map(String::as_str).collect();
         left.sort_unstable();
-        assert_eq!(left, ["a", "c", "d"]);
+        assert_eq!(left, ["a", "c", "d", "face"]);
+        forget_oldest(&mut slots, 0);
+        assert_eq!(slots.len(), 1);
     }
 
     #[test]
