@@ -60,6 +60,8 @@ pub(crate) fn reduce_phone_sync(
     op_id: Option<u64>,
     out: &mut ReduceOutput,
 ) {
+    // The user is told that an import is done: it must be in the store by then.
+    let after_store = matches!(write, SyncWrite::Imported(_));
     match write {
         SyncWrite::Identities {
             profiles,
@@ -73,7 +75,7 @@ pub(crate) fn reduce_phone_sync(
         out.effects.push(Effect::CompleteOp {
             op_id,
             result: OpResult::Unit,
-            after_store: false,
+            after_store,
         });
     }
 }
