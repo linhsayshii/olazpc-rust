@@ -118,3 +118,17 @@ window.olaz { border-radius: 14px; font-family: "SF Pro Text", "Inter", "Cantare
 .olaz .info .slots menubutton.round > button { background: @o_field; border-radius: 99px; min-width: 36px; min-height: 36px; padding: 0; border: 1px solid @o_line; box-shadow: 0 1px 2px rgba(8,27,58,0.06); }
 .olaz .photo-tile { border-radius: 8px; background: @o_field; }
 .olaz .play { background: rgba(0,0,0,0.5); color: white; border-radius: 99px; min-width: 30px; min-height: 30px; }
+window.olaz-call { background: #16181C; color: white; border-radius: 14px; }
+.olaz-call windowcontrols button { color: white; }
+.olaz-call .name { font-size: 17pt; font-weight: 700; }
+.olaz-call .status { font-size: 11pt; color: rgba(255,255,255,0.72); font-feature-settings: "tnum"; }
+.olaz-call .note { font-size: 10pt; background: rgba(0,0,0,0.5); border-radius: 13px; padding: 4px 12px; font-feature-settings: "tnum"; }
+.olaz-call .own { border-radius: 12px; background: #000; box-shadow: 0 2px 12px rgba(0,0,0,0.5); }
+.olaz-call .call-button { border-radius: 99px; min-width: 56px; min-height: 56px; padding: 0; -gtk-icon-size: 24px;
+  color: white; background: rgba(70,74,82,0.85); border: none; box-shadow: none; }
+.olaz-call .call-button:hover { background: rgba(98,103,113,0.9); }
+.olaz-call .call-button:checked { background: white; color: #16181C; }
+.olaz-call .call-button:disabled { opacity: 0.45; }
+.olaz-call .call-button.refuse { background: #E5342B; }
+.olaz-call .call-button.accept { background: #22A94F; }
+.olaz-call .call-button:focus-visible { outline: 2px solid white; outline-offset: 3px; }

@@ -8,8 +8,10 @@ tried with a real account yet.
 Needs GTK 4.14 and libadwaita 1.5 or newer and Rust 1.92 or newer. Built and tried on Ubuntu 24.04 only.
 
 ```bash
-sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev   # Ubuntu, Debian
-sudo dnf install gcc pkgconf gtk4-devel libadwaita-devel                    # Fedora
+# Ubuntu, Debian
+sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libasound2-dev libclang-dev
+# Fedora
+sudo dnf install gcc gcc-c++ pkgconf gtk4-devel libadwaita-devel alsa-lib-devel clang-devel
 
 cd linux
 cargo run --release -- --demo                   # made-up chats, no account, no network
@@ -42,6 +44,11 @@ desktops install.
 The panel beside the chat (Ctrl+Alt+I) has mute, pin, self-deleting messages, block, the members of a group with what
 the owner and deputies may do, rename, add members, leave or disband, and every photo, file and link ever shared.
 
+1-1 voice and video calls, from the two buttons above a chat, and calls that come in, through `olaz-call` and
+`olaz-call-devices`. **Never tried with a real call yet.** The system's default microphone, loudspeaker and first camera
+are used; the ring sounds need `pw-play` (PipeWire) and the freedesktop sound theme. When a call fails, start `olaz` in
+a terminal: it prints why, without names or contents. `--demo-call` shows the window without an account.
+
 ## What does not yet
 
 | Missing | Where it will come from |
@@ -50,7 +57,8 @@ the owner and deputies may do, rename, add members, leave or disband, and every 
 | Polls, notes, group links and settings, creating a group, contacts, profile, settings, search over all chats | the core has them; the window does not show the controls |
 | Moving stickers, sticker suggestions while typing, undo after deleting, formatted text | `src/ui/` |
 | Phone sync | being moved into the core |
-| Calls | `olaz-call` and `olaz-call-devices` (PR 99); the window has to draw the call screen |
+| Group calls, choosing the microphone or camera | `olaz-call` has no media for groups |
+| OpenH264 from Cisco's own binary, whose patent licence covers it, before a public release (ADR-039) | `openh264`'s `libloading` feature |
 | Session key in the Secret Service, Flatpak | not started |
 
 Buttons for missing parts say so when pressed.
@@ -59,6 +67,7 @@ Buttons for missing parts say so when pressed.
 
 - `src/host.rs`: files, store and account; implements `olaz_core::runner::Host`. No GTK.
 - `src/engine.rs`: starts the core on its own threads.
+- `src/call.rs`: from the threads of a call to the window, and what the call window shows.
 - `src/upload.rs`, `src/download.rs`: photos and files on their way out and in.
 - `src/model.rs`: the core's changes as list rows. No GTK.
 - `src/ui/`: the window. It follows the macOS app: colours in `style.rs`, sizes in `style.css`.

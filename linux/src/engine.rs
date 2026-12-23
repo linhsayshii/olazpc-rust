@@ -4,6 +4,8 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use olaz_call::CallEngine;
+use olaz_call_devices::{CallDevices, V4lCamera};
 use olaz_core::composer::ComposerOutcome;
 use olaz_core::media::FileResolution;
 use olaz_core::{Command, CoreChanges, CoreHandle, EffectRunner, SessionEffectRunner, StickerEntry, StickerSource};
@@ -13,17 +15,22 @@ use olaz_net::{ReqwestTransport, SessionClient};
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+use crate::call::{CallNews, Film, Screen};
 use crate::host::{HostEvent, LinuxHost};
 use crate::upload::Uploader;
 
 pub enum Event {
     Changes(Box<CoreChanges>),
     Host(HostEvent),
+    Call(CallNews),
 }
 
 pub struct Engine {
     pub core: Arc<CoreHandle>,
     pub media: Arc<MediaCore>,
+    pub calls: CallEngine,
+    /// The peer's camera and our own.
+    pub films: [Film; 2],
     client: Arc<SessionClient<ReqwestTransport>>,
     runtime: Runtime,
 }
@@ -47,6 +54,10 @@ impl Engine {
         host.attach(runner.shared_store_slot(), Arc::downgrade(&core), Arc::new(server));
 
         let (tx, rx) = unbounded_channel();
+        let (screen, films) = Screen::new(tx.clone());
+        let devices = Arc::new(CallDevices::new(Arc::new(screen), V4lCamera));
+        let calls = CallEngine::new(Arc::clone(runner.api()) as _, devices, runtime.handle().clone());
+        host.attach_calls(calls.clone());
         let (changes, changes_tx) = (Arc::clone(&core), tx.clone());
         runtime.spawn(async move {
             while let Some(batch) = changes.next_changes().await {
@@ -63,7 +74,7 @@ impl Engine {
             }
         });
         core.send(Command::Start);
-        Ok((Self { core, media, client, runtime }, rx))
+        Ok((Self { core, media, calls, films, client, runtime }, rx))
     }
 
     pub fn handle(&self) -> Handle {

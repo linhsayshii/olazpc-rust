@@ -6,6 +6,7 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(dpkg --print-architecture)
 cargo build --release --locked
 root=$(mktemp -d)
+chmod 755 "$root"
 trap 'rm -rf "$root"' EXIT
 install -Dm755 target/release/olaz "$root/usr/bin/olaz"
 install -Dm644 olaz.desktop "$root/usr/share/applications/app.olaz.linux.desktop"
@@ -23,7 +24,7 @@ Version: $version+$(git log -1 --format=%cd --date=format:%Y%m%d%H%M)
 Architecture: $arch
 Maintainer: Olaz <noreply@github.com>
 Depends: $depends
-Recommends: webp-pixbuf-loader
+Recommends: webp-pixbuf-loader, pipewire-bin, sound-theme-freedesktop
 Section: net
 Priority: optional
 Homepage: https://github.com/linhsayshii/olazpc-rust

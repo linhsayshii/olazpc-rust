@@ -1,5 +1,6 @@
 //! Olaz for Linux: a GTK4 window over `olaz-core`. See `README.md` for what works and how to run it.
 
+mod call;
 mod demo;
 mod download;
 mod engine;
@@ -25,6 +26,7 @@ const HELP: &str = "\
 olaz [--demo] [--dark|--light]
 
   --demo          made-up conversations; no account, no network
+  --demo-call     demo with a video call coming in
   --bench-scroll  demo with 5,000 messages: scrolls to the top and prints frame times
 ";
 
@@ -32,15 +34,18 @@ pub struct Options {
     pub demo: bool,
     pub bench: bool,
     pub login_preview: bool,
+    pub call_preview: bool,
     pub scheme: adw::ColorScheme,
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
-    let mut out = Options { demo: false, bench: false, login_preview: false, scheme: adw::ColorScheme::Default };
+    let scheme = adw::ColorScheme::Default;
+    let mut out = Options { demo: false, bench: false, login_preview: false, call_preview: false, scheme };
     for arg in args {
         match arg.as_str() {
             "--demo" => out.demo = true,
             "--demo-login" => (out.demo, out.login_preview) = (true, true),
+            "--demo-call" => (out.demo, out.call_preview) = (true, true),
             "--bench-scroll" => (out.demo, out.bench) = (true, true),
             "--dark" => out.scheme = adw::ColorScheme::ForceDark,
             "--light" => out.scheme = adw::ColorScheme::ForceLight,
@@ -56,6 +61,8 @@ fn data_dir() -> PathBuf {
 }
 
 fn main() -> gtk::glib::ExitCode {
+    // The call crates report here why a call failed; never what was said or to whom.
+    tracing_subscriber::fmt().with_writer(std::io::stderr).init();
     let options = match parse(std::env::args().skip(1)) {
         Ok(options) => std::rc::Rc::new(options),
         Err(text) => {

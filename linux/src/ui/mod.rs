@@ -2,6 +2,7 @@
 
 mod actions;
 mod bubble;
+mod call;
 mod hug;
 mod images;
 mod info;
@@ -22,13 +23,14 @@ use olaz_core::composer::ComposerOutcome;
 use olaz_core::conversations::{ConversationPrompt, ConversationSummary, PIN_LIMIT};
 use olaz_core::state::{LoginState, LoginStep};
 use olaz_core::{Command, Phase};
-use olaz_wire::ChatMessage;
+use olaz_wire::{ChatMessage, strip_user_prefix};
 
 use crate::engine::{Engine, Event};
 use crate::host::HostEvent;
 use crate::model::{Mailbox, MessageRow, Model, diff};
 use crate::{Options, demo};
 use actions::Reply;
+use call::CallWindow;
 use images::Images;
 use info::Info;
 use rows::Paint;
@@ -99,6 +101,7 @@ struct Ui {
     /// The core's last toast that was shown.
     toast_seen: Cell<i64>,
     info: Info,
+    call: RefCell<Option<Rc<CallWindow>>>,
 }
 
 struct Login {
@@ -140,6 +143,10 @@ pub fn open(app: &adw::Application, options: &Options) {
         if let Some(id) = first {
             ui.select(&id);
         }
+        let person = ui.model.borrow().conversations.iter().find(|c| !c.is_group).map(|c| c.id.clone());
+        if let Some(id) = person.filter(|_| options.call_preview) {
+            ui.demo_ring(&id);
+        }
     }
     // The handlers hold the state weakly; the window owns it until it is closed.
     let owned = RefCell::new(Some(Rc::clone(&ui)));
@@ -147,6 +154,18 @@ pub fn open(app: &adw::Application, options: &Options) {
     ui.window.present();
     if options.bench {
         ui.bench_scroll();
+    }
+    for (own, film) in ui.engine.iter().flat_map(|e| e.films.clone()).enumerate() {
+        let (ui, mut film) = (Rc::downgrade(&ui), film);
+        glib::spawn_future_local(async move {
+            while film.changed().await.is_ok() {
+                let picture = film.borrow_and_update().clone();
+                let Some(ui) = ui.upgrade() else { return };
+                if let Some(call) = &*ui.call.borrow() {
+                    call.show_picture(own == 1, picture.as_ref());
+                }
+            }
+        });
     }
     if let Some(mut events) = events {
         let ui = Rc::clone(&ui);
@@ -162,6 +181,7 @@ pub fn open(app: &adw::Application, options: &Options) {
                         }
                         Event::Host(HostEvent::Card(text)) => ui.show_toast(&text),
                         Event::Host(HostEvent::Banner(b)) => ui.notify(&b),
+                        Event::Call(news) => ui.on_call(news),
                     }
                     next = events.try_recv().ok();
                 }
@@ -426,6 +446,7 @@ impl Ui {
             toast_text,
             toast_seen: Cell::new(0),
             info,
+            call: RefCell::default(),
         });
         ui.connect(&conversation_view);
         ui.restyle();
@@ -495,6 +516,11 @@ impl Ui {
         let soon = gio::SimpleAction::new("soon", None);
         soon.connect_activate(on!(|ui, _, _| ui.show_toast(SOON)));
         self.window.add_action(&soon);
+        for (name, video) in [("call", false), ("video-call", true)] {
+            let call = gio::SimpleAction::new(name, None);
+            call.connect_activate(on!(|ui, _, _| ui.start_call(video)));
+            self.window.add_action(&call);
+        }
         self.add_message_actions();
         self.add_find_actions();
         self.add_info_actions();
@@ -888,18 +914,16 @@ impl Ui {
             text.append(&rows::label(&subtitle, &["subtitle", if typing.is_some() { "typing" } else { "dim" }]));
         }
         self.header.append(&text);
-        for (icon, tip) in [
-            ("call-start-symbolic", "Gọi thoại"),
-            ("camera-video-symbolic", "Gọi video"),
-            ("edit-find-symbolic", "Tìm tin nhắn"),
-            ("sidebar-show-right-symbolic", "Thông tin"),
+        let can_call = !c.is_group && strip_user_prefix(&c.id) != self.model.borrow().my_uid();
+        for (icon, tip, action) in [
+            ("call-start-symbolic", "Gọi thoại", "win.call"),
+            ("camera-video-symbolic", "Gọi video", "win.video-call"),
+            ("edit-find-symbolic", "Tìm tin nhắn", "win.toggle-find"),
+            ("sidebar-show-right-symbolic", "Thông tin", "win.info"),
         ] {
             let button = icon_button(icon, tip);
-            button.set_action_name(Some(match icon {
-                "edit-find-symbolic" => "win.toggle-find",
-                "sidebar-show-right-symbolic" => "win.info",
-                _ => "win.soon",
-            }));
+            button.set_action_name(Some(action));
+            button.set_visible(can_call || !action.ends_with("call"));
             self.header.append(&button);
         }
         // They belong to the corner of the window, which the panel takes while it is open.

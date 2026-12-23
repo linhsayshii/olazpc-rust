@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use async_trait::async_trait;
 use olaz_api::PollState;
+use olaz_call::CallEngine;
 use olaz_core::StickerSendError;
 use olaz_core::input::E2eeQuoteArg;
 use olaz_core::media::{
@@ -49,6 +50,7 @@ pub struct LinuxHost {
     account: Mutex<LoginAccount>,
     uploader: OnceLock<Uploader<ReqwestTransport>>,
     media: OnceLock<Arc<MediaCore>>,
+    calls: OnceLock<CallEngine>,
     /// The files of the sends in progress, by operation.
     outgoing: Mutex<HashMap<u64, PathBuf>>,
 }
@@ -69,6 +71,7 @@ impl LinuxHost {
             account: Mutex::default(),
             uploader: OnceLock::new(),
             media: OnceLock::new(),
+            calls: OnceLock::new(),
             outgoing: Mutex::default(),
         })
     }
@@ -76,6 +79,10 @@ impl LinuxHost {
     pub fn attach_transfers(&self, uploader: Uploader<ReqwestTransport>, media: Arc<MediaCore>) {
         let _ = self.uploader.set(uploader);
         let _ = self.media.set(media);
+    }
+
+    pub fn attach_calls(&self, calls: CallEngine) {
+        let _ = self.calls.set(calls);
     }
 
     /// Called once, after the runner and the core exist (they need the host first).
@@ -514,9 +521,13 @@ impl Host for LinuxHost {
         NotifAuthorization::Authorized
     }
 
-    // Phone sync and calls are being moved into the core; nothing to do here until then.
+    // Phone sync is being moved into the core; nothing to do here until then.
     async fn mobile_sync(&self, _events: Vec<MobileSyncEvent>) {}
-    async fn voip_control(&self, _act: String, _raw_data: Value, _data: Map<String, Value>) {}
+    async fn voip_control(&self, act: String, raw_data: Value, data: Map<String, Value>) {
+        if let Some(calls) = self.calls.get() {
+            calls.handle_event(&act, &raw_data, crate::call::age(&data, crate::now_ms()));
+        }
+    }
 
     // The core owns these states and sends them as changes.
     async fn show_typing(&self, _conv_id: String, _uid: String, _on_pc: bool) {}
@@ -660,5 +671,45 @@ mod tests {
         assert_eq!(host.media_load_persisted_e2ee_threads("1".into()).await, None);
         host.prepare_store("1".into(), LoginAccount::default()).await;
         assert!(host.send_e2ee_text("7".into(), "xin chào".into(), "1".into(), None, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_call_request_from_the_server_rings_and_can_be_refused() {
+        use crate::call::{CallNews, Screen};
+        use crate::engine::Event;
+        use olaz_call::testing::{ACCOUNT, FakeServer};
+        use olaz_call::{CallPhase, EndReason};
+        use olaz_call_devices::{CallDevices, V4lCamera};
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let (host, _events) = host(tmp.path());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let devices = Arc::new(CallDevices::new(Arc::new(Screen::new(tx).0), V4lCamera));
+        let server = FakeServer::new("127.0.0.1:9".parse().unwrap(), None);
+        let calls = CallEngine::new(server.signals(1), devices, tokio::runtime::Handle::current());
+        host.attach_calls(calls.clone());
+        let ask = async |call_id: u32, age_ms: i64| {
+            let params = json!({"sessId": "s", "rtpIP": "127.0.0.1:9"}).to_string();
+            let data = json!({
+                "callId": call_id, "uidFrom": "100000001", "uidN": ACCOUNT[0], "Dname": "Lan", "params": params,
+                "ts": crate::now_ms() - age_ms
+            });
+            let map = data.as_object().unwrap().clone();
+            host.voip_control("request".to_owned(), Value::from(data.to_string()), map).await;
+        };
+        let mut next = async || match rx.recv().await {
+            Some(Event::Call(CallNews::Changed(update))) => update,
+            _ => panic!("no call"),
+        };
+        // Left over from before the app was connected.
+        ask(6, 90_000).await;
+        ask(7, 0).await;
+        let update = next().await;
+        assert_eq!((update.call_id, update.peer_id.as_str()), (7, ACCOUNT[0]));
+        assert!(matches!(update.phase, CallPhase::Incoming { video: false, name, .. } if name == "Lan"));
+        calls.hang_up(7);
+        let ended = next().await.phase;
+        assert!(matches!(ended, CallPhase::Ended(EndReason::HungUp | EndReason::Declined)), "{ended:?}");
     }
 }
