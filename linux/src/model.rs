@@ -9,7 +9,7 @@ use olaz_core::conversations::{
 use olaz_core::groups::{GroupRoles, GroupsState};
 use olaz_core::media::SharedMediaKind;
 use olaz_core::messages::{ContactsState, WindowDelta};
-use olaz_core::notify::NotificationSettingsSnapshot;
+use olaz_core::notify::{NotificationSettingsSnapshot, ReminderSnapshotData};
 use olaz_core::pins::PinsSnapshot;
 use olaz_core::polls::{PollDetail, PollsState};
 use olaz_core::read_receipts::ReadReceipts;
@@ -48,6 +48,7 @@ pub struct MessageRow {
     /// The state of the poll of a poll message, once the server told it.
     pub poll: Option<PollDetail>,
     pub poll_look: PollLook,
+    pub extra: RowExtra,
 }
 
 /// What else decides how a poll message looks.
@@ -57,6 +58,26 @@ pub struct PollLook {
     pub newest: bool,
     pub failed: bool,
     pub pinned: bool,
+}
+
+/// What `ui/cards` adds to a row (`cards::dress`).
+#[derive(Clone, Default, PartialEq)]
+pub struct RowExtra {
+    /// `Some` while several messages are being chosen.
+    pub selected: Option<bool>,
+    /// The upload was cancelled; it can be sent again.
+    pub cancelled: bool,
+    /// Who has read my last message, in a small group.
+    pub seen: Vec<Seen>,
+    /// What the receipts say of my last message, when they know more than the message.
+    pub read: Option<Status>,
+    pub reminder: Option<ReminderSnapshotData>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Seen {
+    pub name: String,
+    pub avatar: Option<String>,
 }
 
 #[derive(Default)]
@@ -323,14 +344,15 @@ impl Model {
                     Kind::Poll(poll) => self.poll_look(&poll.poll_id, &messages[i + 1..]),
                     _ => PollLook::default(),
                 },
+                extra: RowExtra::default(),
             })
             .collect()
     }
 }
 
-/// Everything except the centred lines ("… đã thêm …", notices).
+/// Everything except what stands in the middle ("… đã thêm …", notices, greeting and reminder cards).
 pub fn is_bubble(m: &ChatMessage) -> bool {
-    !matches!(m.kind, Kind::System | Kind::Notice { .. })
+    !matches!(m.kind, Kind::System | Kind::Notice { .. } | Kind::Ecard(_))
 }
 
 /// What a chat shared of one kind, newest first: what the store gave and what the chat has loaded, whose copy counts

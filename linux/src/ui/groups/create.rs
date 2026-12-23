@@ -300,7 +300,7 @@ impl Ui {
                 }
                 CommunityGate::Refused { text } => {
                     busy(false);
-                    return self.tell(&title, &text, "OK").await;
+                    return self.explain(&title, &text, "OK").await;
                 }
             }
         }
@@ -326,10 +326,10 @@ impl Ui {
             | GroupCreateOutcome::Pending { .. } => super::close(&s.dialog),
             GroupCreateOutcome::Invalid { text, dropped } => {
                 s.picker.keep(|id| !dropped.contains(id));
-                self.tell(&title, &text, "OK").await;
+                self.explain(&title, &text, "OK").await;
             }
             GroupCreateOutcome::Failed { title: own, message, closes } => {
-                self.tell(own.as_deref().unwrap_or(&title), &message, if closes { "Đã hiểu" } else { "OK" }).await;
+                self.explain(own.as_deref().unwrap_or(&title), &message, if closes { "Đã hiểu" } else { "OK" }).await;
                 if closes {
                     super::close(&s.dialog);
                 }
@@ -353,7 +353,7 @@ impl Ui {
         match read {
             Ok(Ok(picture)) => Some(picture),
             Ok(Err(why)) => {
-                self.tell("Không thể dùng ảnh này", why, "OK").await;
+                self.explain("Không thể dùng ảnh này", why, "OK").await;
                 None
             }
             Err(_) => None,

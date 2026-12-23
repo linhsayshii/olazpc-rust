@@ -163,7 +163,7 @@ impl Ui {
     }
 
     /// One message with one button.
-    async fn tell(&self, title: &str, text: &str, button: &str) {
+    async fn explain(&self, title: &str, text: &str, button: &str) {
         let dialog = adw::AlertDialog::new(Some(title), Some(text));
         dialog.add_response("ok", button);
         dialog.set_close_response("ok");

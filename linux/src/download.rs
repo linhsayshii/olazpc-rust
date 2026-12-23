@@ -22,11 +22,14 @@ pub fn folder() -> PathBuf {
 
 /// Copies `from` into `dir` under the name the sender gave it, "… (1)" and so on when that is taken.
 pub fn save(from: &Path, name: &str, dir: &Path) -> io::Result<PathBuf> {
+    save_from(&mut File::open(from)?, from.extension().and_then(|e| e.to_str()), name, dir)
+}
+
+/// [`save`] for bytes that are not in a file yet.
+pub fn save_from(source: &mut impl io::Read, own_ext: Option<&str>, name: &str, dir: &Path) -> io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let own_ext = from.extension().and_then(|e| e.to_str());
     let name = sanitized_file_name(name, own_ext);
     let (stem, ext) = split_sanitized_stem_ext(&name);
-    let mut source = File::open(from)?;
     let mut number = 0;
     loop {
         let name = match (number, &ext) {
@@ -43,7 +46,7 @@ pub fn save(from: &Path, name: &str, dir: &Path) -> io::Result<PathBuf> {
             }
             other => other?,
         };
-        return match io::copy(&mut source, &mut out) {
+        return match io::copy(source, &mut out) {
             Ok(_) => Ok(to),
             Err(e) => {
                 let _ = std::fs::remove_file(&to);

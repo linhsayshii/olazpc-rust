@@ -1,0 +1,100 @@
+/* Pictures */
+.olaz .media { border-radius: 16px; background: alpha(@o_text,0.06); }
+.olaz .lost { padding: 6px; }
+.olaz .status { font-size: 7.9pt; }
+.olaz .again { min-height: 24px; padding: 0 12px; border-radius: 99px; font-size: 8.6pt; background: alpha(@o_text,0.10); }
+.olaz .over { background: rgba(0,0,0,0.55); color: white; border-radius: 7px; padding: 1px 6px; margin: 7px; font-size: 7.9pt; }
+.olaz .play-badge { background: rgba(0,0,0,0.5); color: white; border-radius: 99px; min-width: 42px; min-height: 42px; }
+.olaz .voice { min-height: 30px; }
+.olaz .voice button { min-width: 30px; min-height: 30px; padding: 0; border-radius: 99px; background: @o_accent; color: white; }
+.olaz .mine .voice button { background: rgba(255,255,255,0.25); }
+.olaz .voice scale { padding: 0; min-height: 14px; }
+.olaz .voice scale trough { min-height: 4px; background: alpha(@o_text,0.2); }
+.olaz .mine .voice scale trough { background: rgba(255,255,255,0.3); }
+.olaz .voice scale highlight { background: @o_accent; }
+.olaz .mine .voice scale highlight { background: white; }
+.olaz .voice scale slider { min-width: 10px; min-height: 10px; margin: -4px; background: white; box-shadow: 0 0 2px rgba(0,0,0,0.4); }
+.olaz .voice scale:disabled slider { opacity: 0; }
+.olaz .voice .time { font-size: 8.6pt; font-feature-settings: "tnum"; }
+
+/* Cards */
+.olaz .card, .olaz button.bare.card, .olaz .media.card { background: @o_theirs; color: @o_text; border-radius: 16px; box-shadow: none; }
+.olaz .card-text { padding: 10px 12px; }
+.olaz .card.file { padding: 9px 12px; }
+.olaz .card .name { font-weight: 600; }
+.olaz .card .media { border-radius: 0; }
+.olaz .card .card-text .media { border-radius: 9px; }
+.olaz .card separator { background: @o_line; min-height: 1px; }
+.olaz .card-qr { border-radius: 7px; background: white; }
+.olaz .card .card-foot { border-top: 1px solid @o_line; }
+.olaz button.card-button { all: unset; min-height: 34px; padding: 0 8px; color: @o_accent; font-size: 9pt; font-weight: 600; }
+.olaz button.card-button label { padding: 0; }
+.olaz button.card-button + button.card-button { border-left: 1px solid @o_line; }
+.olaz button.card-button:hover { background: alpha(@o_text,0.06); }
+.olaz button.card-button:focus-visible { box-shadow: inset 0 0 0 2px @o_accent; }
+.olaz button.card-button.dim { color: @o_dim; }
+.olaz button.card-button:disabled { opacity: 0.45; }
+.olaz button.link-button.card-line { margin: 0 12px 10px 12px; font-size: 8.8pt; }
+.olaz .official { color: #E8730C; }
+.olaz .accent-text { color: @o_accent; }
+.olaz .map-pin { color: #E5342B; }
+.olaz .bank-face { padding: 14px; color: white; text-shadow: 0 1px 3px rgba(0,0,0,0.45); }
+.olaz .bank-face .media { background: white; border-radius: 7px; }
+.olaz .bank-number { font-size: 11.5pt; font-weight: 700; font-feature-settings: "tnum"; }
+.olaz button.bank-copy { background: transparent; color: white; min-width: 24px; min-height: 24px; padding: 0; border: none; box-shadow: none; }
+.olaz .greeting-face, .olaz .banner-face { padding: 12px; color: white; text-shadow: 0 1px 4px rgba(0,0,0,0.6); background: rgba(0,0,0,0.22); }
+.olaz .faces > * { margin: 0 -5px; }
+.olaz .calendar { background: @o_field; border-radius: 10px; box-shadow: 0 1px 2px rgba(8,27,58,0.15); }
+.olaz .calendar .weekday { background: #E5342B; color: white; font-size: 7.5pt; font-weight: 600; padding: 2px 4px; }
+.olaz .calendar .number { font-size: 16pt; font-weight: 700; }
+.olaz .calendar .month { font-size: 7.5pt; color: @o_dim; padding-bottom: 4px; }
+.olaz .struck { text-decoration: line-through; opacity: 0.7; }
+.olaz .change > button { all: unset; color: @o_accent; font-size: 8.8pt; }
+.olaz .notice button.link-button { font-weight: 600; }
+
+/* Bubbles */
+.olaz .bubble .muted, .olaz .recalled { opacity: 0.75; font-style: italic; }
+.olaz .file-icon.missed { background: #E5342B; }
+.olaz button.call-back { background: alpha(currentColor,0.12); color: inherit; border-radius: 99px; min-height: 28px; padding: 0 12px; font-size: 9pt; border: none; box-shadow: none; }
+.olaz .urgent { color: #E5342B; }
+.olaz .important { color: #E8730C; }
+.olaz .star { color: #F5A400; }
+.olaz .seen { min-height: 16px; }
+.olaz .seen .more { font-size: 7.5pt; color: @o_dim; background: alpha(@o_text,0.10); border-radius: 99px; padding: 0 4px; }
+
+/* Selection */
+.olaz .message.chosen { background: alpha(@o_accent,0.10); border-radius: 12px; }
+.olaz .check { min-width: 20px; min-height: 20px; border-radius: 99px; border: 1.5px solid @o_dim; color: transparent; }
+.olaz .check.on { background: @o_accent; border-color: @o_accent; color: white; }
+.olaz .select-bar, .olaz .undo-bar { margin: 6px 14px 12px 14px; padding: 7px 8px 7px 14px; }
+.olaz .undo-bar { margin-bottom: 0; }
+.olaz button.bar-button { min-height: 30px; padding: 0 14px; border-radius: 99px; }
+.olaz .bar-button.danger { color: #E5342B; }
+.olaz .hover-bar { background: @o_field; border: 1px solid @o_line; border-radius: 99px; padding: 2px; box-shadow: 0 1px 4px rgba(8,27,58,0.12); }
+.olaz .hover-bar button { background: transparent; border: none; box-shadow: none; min-width: 26px; min-height: 26px; padding: 0; border-radius: 99px; -gtk-icon-size: 14px; }
+.olaz .hover-bar button:hover { background: alpha(@o_text,0.08); }
+
+/* Pins */
+.olaz .pin-bar { background: @o_bar; border: 1px solid @o_line; border-radius: 14px; margin: 8px 14px 0 14px; padding: 5px 6px 5px 10px; }
+.olaz .pin-bar .mark { background: alpha(@o_text,0.18); border-radius: 2px; }
+.olaz .pin-bar .mark.on { background: @o_accent; }
+.olaz .pin-bar .media { border-radius: 6px; }
+.olaz .pin-title { padding: 4px 8px; }
+.olaz .pin-row { padding: 6px 8px; border-radius: 9px; }
+.olaz .pin-row:hover { background: alpha(@o_text,0.06); }
+.olaz .pin-row .name { font-weight: 500; }
+.people-list > contents { background: @o_list; color: @o_text; border-radius: 14px; }
+
+/* Viewer */
+.olaz.viewer { background: #16181C; color: white; }
+.olaz.viewer .dim, .olaz.viewer windowtitle .subtitle { color: rgba(255,255,255,0.72); opacity: 1; }
+.olaz.viewer headerbar { background: #16181C; color: white; box-shadow: none; }
+.olaz.viewer headerbar button { color: white; }
+.olaz.viewer .side { background: rgba(0,0,0,0.45); color: white; border-radius: 99px; min-width: 38px; min-height: 38px; padding: 0; margin: 0 14px; border: none; }
+.olaz.viewer .side:hover { background: rgba(0,0,0,0.7); }
+.olaz.viewer .again { background: rgba(255,255,255,0.16); color: white; }
+.olaz.viewer .strip { min-height: 68px; background: rgba(0,0,0,0.25); }
+.olaz.viewer .strip row { padding: 5px 3px; background: transparent; }
+.olaz.viewer .strip .media { border-radius: 8px; opacity: 0.55; background: rgba(255,255,255,0.10); }
+.olaz.viewer .strip row:selected .media { opacity: 1; outline: 2px solid @o_accent; }
+.olaz.viewer .film-controls { padding: 6px 14px; }

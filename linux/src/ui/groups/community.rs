@@ -81,7 +81,7 @@ impl Ui {
                         if ui.run(command).await {
                             super::close(&weak);
                         } else {
-                            ui.tell("Nâng cấp lên cộng đồng", community::COMMUNITY_ERROR_TEXT, "OK").await;
+                            ui.explain("Nâng cấp lên cộng đồng", community::COMMUNITY_ERROR_TEXT, "OK").await;
                         }
                     }
                     CommunityGate::Verify { text, .. } => {
@@ -89,7 +89,7 @@ impl Ui {
                         ui.verify_account(&text, name, CommunityPurpose::Upgrade);
                     }
                     CommunityGate::Refused { text } => {
-                        ui.tell(community::CANNOT_UPGRADE_TEXT, &text, "Đã hiểu").await;
+                        ui.explain(community::CANNOT_UPGRADE_TEXT, &text, "Đã hiểu").await;
                     }
                 }
                 busy(false);

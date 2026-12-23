@@ -158,7 +158,7 @@ impl Ui {
                 () if !caps.can_create => "Chỉ trưởng/phó nhóm được phép tạo bình chọn",
                 () => return ui.draw_poll_form(conv_id, caps),
             };
-            ui.tell("Tạo bình chọn", &super::say(roles.community, why), "OK").await;
+            ui.explain("Tạo bình chọn", &super::say(roles.community, why), "OK").await;
         });
     }
 
@@ -283,7 +283,7 @@ impl Ui {
         s.busy.set(false);
         s.refresh();
         if !result.ok {
-            return self.tell("Tạo bình chọn", result.message(PollAction::Create), "OK").await;
+            return self.explain("Tạo bình chọn", result.message(PollAction::Create), "OK").await;
         }
         super::close(&s.dialog);
         if result.pin_skipped {

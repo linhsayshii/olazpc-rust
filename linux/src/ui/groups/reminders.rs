@@ -162,7 +162,7 @@ impl Ui {
                     ui.show_toast(&text);
                 } else {
                     // What was typed stays.
-                    ui.tell("Tạo ghi chú", &text, "OK").await;
+                    ui.explain("Tạo ghi chú", &text, "OK").await;
                 }
             });
         });
@@ -183,7 +183,7 @@ impl Ui {
                 info => {
                     let text = info.map(|i| i.text).filter(|t| !t.is_empty());
                     let text = text.unwrap_or_else(|| "Không thể tạo nhắc hẹn trong trò chuyện này.".to_owned());
-                    ui.tell("Tạo nhắc hẹn", &text, "OK").await;
+                    ui.explain("Tạo nhắc hẹn", &text, "OK").await;
                 }
             }
         });
@@ -305,7 +305,7 @@ impl Ui {
                 super::close(&s.dialog);
                 self.show_toast(&text);
             }
-            ComposerOutcome::Failed(text) => self.tell("Tạo nhắc hẹn", &text, "OK").await,
+            ComposerOutcome::Failed(text) => self.explain("Tạo nhắc hẹn", &text, "OK").await,
         }
     }
 

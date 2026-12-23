@@ -100,6 +100,7 @@ const COLORS: &[(&str, &str, &str)] = &[
     ("o_line", "alpha(#081B3A,0.10)", "alpha(#FFFFFF,0.09)"),
     ("o_text", "#081B3A", "#F2F3F5"),
     ("o_dim", "alpha(#081B3A,0.58)", "alpha(#FFFFFF,0.58)"),
+    ("o_theirs", "#E9E9EB", "#3B3B3B"),
     ("o_mine", "#FFFFFF", "#FFFFFF"),
 ];
 

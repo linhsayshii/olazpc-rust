@@ -153,7 +153,7 @@ impl Ui {
             }
             _ => {
                 let text = if answer.text.is_empty() { NOT_JOINED } else { &answer.text };
-                self.tell("Tham gia nhóm", text, "OK").await;
+                self.explain("Tham gia nhóm", text, "OK").await;
             }
         }
     }
