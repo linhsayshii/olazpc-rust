@@ -662,6 +662,17 @@ impl Room {
         })
     }
 
+    /// 12436 with status 3: we do not come.
+    pub fn refuse(&self) -> Value {
+        json!({
+            "callId": self.call_id, "hostCall": self.host,
+            "data": canonical(&json!({
+                "callType": u8::from(self.video), "codec": "", "extendData": "",
+                "groupId": self.group_short, "status": 3
+            }))
+        })
+    }
+
     /// 12437: gives up before anybody came.
     pub fn cancel(&self) -> Value {
         let mut out = self.about_us();

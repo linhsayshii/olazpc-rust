@@ -172,8 +172,10 @@ impl Call {
             };
             match input {
                 Input::Answer { camera } => break camera,
-                // Zalo has no signal for this: the others just see that we do not come.
-                Input::HangUp => return EndReason::Declined,
+                Input::HangUp => {
+                    self.queue(command::ANSWER, room.refuse());
+                    return EndReason::Declined;
+                }
                 Input::Event(event) => match room.apply(&event) {
                     Change::Over => return EndReason::Missed,
                     Change::Answered(id) if id == room.own => return EndReason::AnsweredElsewhere,
