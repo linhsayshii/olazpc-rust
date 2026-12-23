@@ -36,7 +36,8 @@ mod v4l_camera {
     /// A camera that shows nothing for this long is gone.
     const PATIENCE: Duration = Duration::from_secs(3);
 
-    /// The first camera with colour pictures.
+    /// The first camera with colour pictures, and no other when that one shows nothing: the next
+    /// may be the phone of the person who is calling, and taking its camera silences the call.
     ///
     /// shortcut: reads `/dev/video*`, which a sandboxed app (Flatpak) cannot; use the desktop's
     /// camera portal there.
@@ -78,6 +79,7 @@ mod v4l_camera {
                         continue;
                     }
                 };
+                let mut silent = None;
                 // Virtual cameras offer formats in which they then send nothing.
                 for code in [b"YUYV", b"MJPG", b"NV12"] {
                     // The path, not the name, which can be a person's.
@@ -89,10 +91,13 @@ mod v4l_camera {
                         }
                         Some(Err(error)) => {
                             tracing::info!(error, ?path, %format, "camera gives no picture");
-                            problem = error;
+                            silent = Some(error);
                         }
                         None => {}
                     }
+                }
+                if let Some(error) = silent {
+                    return Err(error);
                 }
             }
             Err(problem)
