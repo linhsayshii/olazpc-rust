@@ -65,7 +65,19 @@ fn data_dir() -> PathBuf {
     gtk::glib::user_data_dir().join("olaz")
 }
 
+/// GTK 4.24 tells the compositor that no part of the window wants blur, and Hyprland 0.56 then leaves it out even where
+/// the user's rules make the window see-through. Without this protocol the compositor decides, as for other windows.
+/// The comma-separated list may hold the user's own entries; an empty entry would make GTK print its help.
+fn without_background_effect(disabled: Option<String>) -> String {
+    let own = "ext_background_effect_manager_v1".to_owned();
+    disabled.filter(|d| !d.is_empty()).map_or(own.clone(), |d| format!("{own},{d}"))
+}
+
 fn main() -> gtk::glib::ExitCode {
+    const DISABLED: &str = "GDK_WAYLAND_DISABLE";
+    let disabled = without_background_effect(std::env::var(DISABLED).ok());
+    // SAFETY: the first thing in `main`, before GTK reads it and before there is another thread.
+    unsafe { std::env::set_var(DISABLED, disabled) };
     // The call crates report here why a call failed; never what was said or to whom.
     tracing_subscriber::fmt().with_writer(std::io::stderr).init();
     let options = match parse(std::env::args().skip(1)) {
@@ -87,4 +99,17 @@ fn main() -> gtk::glib::ExitCode {
     });
     watchdog::start();
     app.run_with_args::<&str>(&[])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_background_effect;
+
+    #[test]
+    fn blur_is_left_to_the_compositor() {
+        let own = "ext_background_effect_manager_v1";
+        assert_eq!(without_background_effect(None), own);
+        assert_eq!(without_background_effect(Some(String::new())), own);
+        assert_eq!(without_background_effect(Some("xdg_wm_dialog_v1".into())), format!("{own},xdg_wm_dialog_v1"));
+    }
 }
