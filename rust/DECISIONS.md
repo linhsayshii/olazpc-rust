@@ -1043,6 +1043,30 @@ Decision:
 
 Measured (same synthetic store, one chat of 40,000 messages, page of 200): a word nobody wrote 0.6 ms against 399 ms for the scan; common words 44 to 51 ms against 23 to 55 ms; the worst case of ADR-037 261 ms against 399 ms.
 
+## ADR-039: Calls in Rust, next to `ZaloCall`
+Status: accepted 2026-12-23. On by default in the macOS app since beta 13, after the user's own voice and video calls with a phone. The switch in Settings ▸ Chung (`olaz.rustCalls`) goes back to VNG's `ZaloCall` (`CallBridge`, `ZaloVoiceCallProtocol.swift`), which group calls always use.
+
+Context: calls need VNG's signed `ZaloCall`, which exists for macOS and Windows only, so a Linux version of Olaz cannot call. zalux-r (GPL-3.0-only) has a call engine in Rust that talks to Zalo's relay itself.
+
+Decision:
+1. **A crate of its own, `olaz-call`**, over `olaz-api` for the signals. `olaz-core` does not depend on it. An app connects it with two calls: `CallEngine::new` and `CallEngine::handle_event` from `CoreHost::voip_control`.
+2. **The protocol is ported from zalux-r**, file by file (headers and `NOTICE.md` name the source). The signal table is checked against `ZaloVoiceCallProtocol.swift`; signal 12056 (voice to video) and the extra answer fields are known only from zalux-r.
+3. **Devices sit behind the trait `CallHost`**: microphone and loudspeaker (16 kHz mono samples), echo cancellation, camera, H.264 encoder and decoder. `olaz-call-devices` is a ready one, with the same code on Linux and macOS except for the camera: `cpal` for sound (PulseAudio's protocol, which PipeWire speaks; ALSA; CoreAudio), `sonora` (WebRTC's echo canceller and noise suppression in Rust), and OpenH264 built from Cisco's sources. Cameras implement the trait `Camera`; Linux has `V4lCamera`. An app gives it a `CallScreen` to draw on. zalux-r starts an `ffmpeg` process for video and a `pipewire` one for the echo instead, which must be installed.
+4. **Opus is `opus-rs`**, a Rust port of libopus, so no C library has to be built for each target. Its packets and libopus's were decoded by each other with the same quality.
+5. **One task owns a call.** The app, the realtime events and the media threads reach it through one queue. Three threads carry the media: receiving, the microphone, and the upkeep.
+6. **Strangers cannot steer a call.** Media and direct addresses count only after SRTP authentication or when the peer announced them through the server. No public STUN server is asked: the relay already tells our address.
+7. **The macOS app takes camera and H.264 from the system.** `olaz-ffi` (`calls.rs`, `CoreCalls`) uses only the sound of `olaz-call-devices` (its feature `video` is off there). Swift films with AVFoundation, encodes with VideoToolbox and hands the peer's frames to an `AVSampleBufferDisplayLayer`, which decodes them (`CallVideo.swift`). So no copy of OpenH264 ships in the Mac app, and the patent question below does not arise there. The call's state for the window is `RustCalls.swift`, the window `CallWindow.swift`; ring and ringback tones are made in code.
+8. **The status texts are in `olaz-call`** (`CallPhase::text`), so that every app says the same.
+9. **A voice call stays a voice call.** The apps lock the camera button in one, as Zalo PC does ("Camera chỉ dành cho cuộc gọi video"). A phone refuses to turn on video in a voice call with a computer without asking it, also with VNG's own `ZaloCall` (tried 2026-12-23). `olaz-call` still answers signal 12056, should a peer ask.
+10. **Our video follows the line.** The peer's receiver reports set its bit rate (`pace.rs`: 1 Mbit/s at first, 150 kbit/s to 1.5 Mbit/s, by loss and round trip), and packets it reports missing are sent again. The first real calls sent a fixed 700 kbit/s, which smeared with movement; the phone itself sends about 1.5 Mbit/s. The bits must also fit the picture: a Mac sends at most 480 lines (`H264Encoder.sentSize`), whatever the camera gives. An iPhone as the camera gives 1920x1080 also when asked for less, and sent like that it still smeared (2026-12-23). Read from ZaloCall, whose picture was smooth with the same camera: packets leave at 2.5 times the bit rate instead of a frame at once (`outbox.rs`), a picture is stamped when it reaches the app, not when it was filmed, and a sender report names the clock as it stands. ZaloCall itself gives a phone at most 800 kbit/s and 360 lines.
+11. **Devices can be chosen during a call.** `Sound` (microphone, loudspeaker) and `CallDevices` (those and the camera) list, `choose` by an id that stays the same after a restart, and change a running call at once; the app keeps the choice. While a chosen device is away the system's stands in. The Mac chooses its camera in `CallVideo.swift`. A camera that shares one with a phone may silence that phone, so none but the first is opened on Linux without being chosen.
+
+Not done: group call media (the signals exist), sharing this screen, answering "busy" to a second caller (it rings out), the camera portal that a sandboxed Linux app needs.
+
+Costs: `olaz-ffi` and `olaz-call-devices` need Rust 1.91; the feature `video` needs a C++ compiler, and on Linux `libasound2-dev` and `libclang`. Echo cancelling and noise suppression take about 8 % of one core. H.264 is covered by patents in some countries; Cisco pays for its own binaries only, so a Linux release should not contain the compiled encoder (loading Cisco's binary at run time is the `libloading` feature of `openh264`).
+
+Tried in real calls on macOS (2026-12-23): voice and video with one phone. Not tried: mobile data, other phones. `ZaloCall` stays as the fallback.
+
 ## ADR-040: Phone sync and phone backup in Rust, off the actor
 Status: implemented (2026-12-22); Olaz macOS uses the phone sync since beta 13. ADR-039 is the calls work.
 

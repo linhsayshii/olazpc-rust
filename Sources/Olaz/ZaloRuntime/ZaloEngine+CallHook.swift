@@ -7,7 +7,7 @@ import Foundation
 // (ZaloCall, from Olaz's copy of Zalo.app) that draws the call window and handles mic / camera.
 //
 // Entry points used by the UI (chat header buttons, contact card "Gọi", call-log "Gọi lại"):
-//   engine.canCall                                   calls are available
+//   engine.canCall(uid)                              calls are available
 //   engine.startCall(to: uid, video: Bool)           the chat header's own action (groups: video only → participant picker,
 //                                                     ZaloEngine+GroupCall.swift)
 
@@ -35,8 +35,14 @@ struct CallState: Equatable {
     /// Official `isSupport()` (server config + OS) and the IPC transport.
     var supported = false
     var videoSupported = false
-    /// The renderer is in a call (`isCalling()`).
-    var busy = false
+    /// `ZaloCall` is in a call.
+    var helperBusy = false
+    /// `RustCalls` is in a call, or starting one.
+    var inRustCall = false
+    var busy: Bool {
+        get { helperBusy || inRustCall }
+        set { helperBusy = newValue }
+    }
     /// The Zalo runtime has the native helper.
     var helperInstalled = CallBridge.isHelperInstalled()
     /// Why the native helper cannot run (missing, failed to start), nil when fine.
@@ -72,8 +78,13 @@ enum CallAvailability: Equatable {
 }
 
 extension ZaloEngine {
-    /// True when the app can place calls.
-    var canCall: Bool { call.supported && call.helperInstalled && call.helperProblem == nil }
+    /// True when the app can call this person or group.
+    func canCall(_ uid: String) -> Bool { callsInRust(uid) || canUseZaloCall }
+
+    /// 1-1 calls, unless switched off; `ZaloCall` takes the others.
+    private func callsInRust(_ uid: String) -> Bool { rustCalls.isOn && !ZaloWireParser.isGroupId(uid) }
+
+    var canUseZaloCall: Bool { call.supported && call.helperInstalled && call.helperProblem == nil }
 
     internal func updateCallGateForConversation(_ id: String) {
         let isGrp = ZaloWireParser.isGroupId(id)
@@ -98,6 +109,9 @@ extension ZaloEngine {
             // The official header offers calls to friends only; the renderer answers for the open conversation.
             return .hidden
         }
+        if !conversation.isGroup, rustCalls.isOn {
+            return call.busy ? .disabled("Bạn đang trong một cuộc gọi khác") : .available
+        }
         if !call.helperInstalled { return .disabled("Thiếu trình gọi của Zalo — hãy mở lại \(AppBrand.name)") }
         if let problem = call.helperProblem { return .disabled(problem) }
         if !call.rendererReady { return .disabled("Đang khởi động cuộc gọi…") }
@@ -115,7 +129,8 @@ extension ZaloEngine {
             showCallNotice("Chỉ gọi video cho nhóm", "Zalo chỉ hỗ trợ gọi video trong nhóm. Hãy chọn nút gọi video.")
             return
         }
-        guard canCall else {
+        let inRust = callsInRust(uid)
+        guard canCall(uid) else {
             showCallNotice("Chưa thể gọi", call.helperProblem ?? "Cuộc gọi chưa sẵn sàng. Hãy thử lại sau ít giây.")
             return
         }
@@ -130,9 +145,6 @@ extension ZaloEngine {
             return
         }
 
-        // Spawn ZaloCall helper on-demand only when starting or receiving a call.
-        ensureCallBridgeStartedIfNeeded()
-        CallSequence.next += 1
         let cleanUid = ZaloWireParser.stripUserPrefix(uid)
         let targetInfo = lookupPersonInfo(cleanUid)
         let convSummary = conversations.first(where: { $0.id == cleanUid })
@@ -142,12 +154,18 @@ extension ZaloEngine {
         let partnerAvatar = (targetInfo?.avatar.isEmpty == false)
             ? targetInfo!.avatar
             : (convSummary?.avatar?.absoluteString ?? "")
+        EngineLog.shared.write("call: start 1-1 uid=\(cleanUid) video=\(video) rust=\(inRust)")
+        if inRust {
+            rustCalls.start(to: cleanUid, name: partnerName, avatar: URL(string: partnerAvatar), video: video)
+            return
+        }
 
+        // Spawn ZaloCall helper on-demand only when starting or receiving a call.
+        ensureCallBridgeStartedIfNeeded()
         let makeCallJSON = ZaloVoiceCallProtocol.buildMakeCallJSON(
             partners: [(id: cleanUid, name: partnerName, avatar: partnerAvatar)],
             video: video
         )
-        EngineLog.shared.write("call: start 1-1 uid=\(cleanUid) video=\(video)")
         callBridge?.sendToNative(json: makeCallJSON, optional: false)
     }
 
@@ -263,6 +281,7 @@ extension ZaloEngine {
     func stopCallHelper() {
         callBridge?.shutdown()
         callBridge = nil
+        rustCalls.shutDown()
     }
 
     internal func relayCallSignal(channel: String, args: [Any]) {
@@ -550,13 +569,20 @@ extension ZaloEngine {
 
     internal func resolveCallAliasName(for noisedId: String) async -> String {
         let trimmed = noisedId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
         if let alias = cachedAliases[trimmed], Self.isMeaningfulPersonName(alias, rawUid: trimmed) {
             return alias
         }
-        if let local = resolvePersonFromCandidates([trimmed]) {
-            return cachedAliases[local.uid] ?? local.name
+        return await resolveCallPerson(for: trimmed)?.name ?? ""
+    }
+
+    /// The name and avatar this account knows for a call's user id, which may be a noised one.
+    internal func resolveCallPerson(for noisedId: String) async -> (name: String, avatar: String)? {
+        let trimmed = noisedId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        func known(_ candidates: [String]) -> (name: String, avatar: String)? {
+            resolvePersonFromCandidates(candidates).map { (cachedAliases[$0.uid] ?? $0.name, $0.avatar) }
         }
+        if let local = known([trimmed]) { return local }
         var candidates: [String] = [trimmed]
         let znoise = await sessionClient.resolveNoisedCallIds(fids: [trimmed], gids: [])
         if let mapped = znoise.friends[trimmed], !mapped.isEmpty {
@@ -566,9 +592,7 @@ extension ZaloEngine {
         if let mapped = dec[trimmed], !mapped.isEmpty {
             candidates.insert(mapped, at: 0)
         }
-        if let resolved = resolvePersonFromCandidates(candidates) {
-            return cachedAliases[resolved.uid] ?? resolved.name
-        }
+        if let resolved = known(candidates) { return resolved }
         let profileUids = candidates.compactMap { ZaloWireParser.sanitizeProfileUid($0) }
         if !profileUids.isEmpty,
            let profileRows = try? await sessionClient.fetchProfileRows(uids: profileUids) {
@@ -584,11 +608,16 @@ extension ZaloEngine {
             if nextProfiles != cachedProfiles {
                 cachedProfiles = nextProfiles
             }
-            if let resolved = resolvePersonFromCandidates(candidates) {
-                return cachedAliases[resolved.uid] ?? resolved.name
-            }
+            return known(candidates)
         }
-        return ""
+        return nil
+    }
+
+    /// How long ago the server sent a call event, 0 when it does not say.
+    nonisolated static func callEventAgeMs(_ data: [String: Any], now: Date = .now) -> Int64 {
+        let raw = JSONLossless.int64(data["ts"] ?? data["timestamp"] ?? data["serverTime"]) ?? 0
+        guard raw > 0 else { return 0 }
+        return Int64(now.timeIntervalSince1970 * 1000) - (raw < 10_000_000_000 ? raw * 1000 : raw)
     }
 
     internal func handleVoipControlEvent(
@@ -602,14 +631,10 @@ extension ZaloEngine {
 
         let isIncomingRequest = (trimmedAct == "request" || trimmedAct == "group_request")
         if isIncomingRequest {
-            let rawTs = JSONLossless.int64(parsedData["ts"] ?? parsedData["timestamp"] ?? parsedData["serverTime"]) ?? 0
-            if rawTs > 0 {
-                let tsMs = rawTs < 10_000_000_000 ? rawTs * 1000 : rawTs
-                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-                if nowMs - tsMs > 60_000 {
-                    EngineLog.shared.write("call: ignored stale voip \(trimmedAct) ageMs=\(nowMs - tsMs)")
-                    return
-                }
+            let ageMs = Self.callEventAgeMs(parsedData)
+            if ageMs > 60_000 {
+                EngineLog.shared.write("call: ignored stale voip \(trimmedAct) ageMs=\(ageMs)")
+                return
             }
         }
 
@@ -916,7 +941,7 @@ extension ZaloEngine {
 
     /// The native helper shows the ringing window. This adds a banner in the app and, when the app is in the
     /// background, a macOS notification (the official renderer shows nothing for incoming calls itself).
-    private func announceIncomingCall(_ incoming: CallState.Incoming) {
+    func announceIncomingCall(_ incoming: CallState.Incoming) {
         guard NativeNotifier.shared.isAvailable, !(NSApp?.isActive ?? true) else { return }
         let content = UNMutableNotificationContent()
         content.title = "Cuộc gọi đến"
@@ -944,10 +969,4 @@ extension ZaloEngine {
         guard let pid = call.nativePID else { return }
         NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows])
     }
-}
-
-/// Sequence numbers for `startCall` results (extensions cannot hold stored properties).
-@MainActor
-private enum CallSequence {
-    static var next = 0
 }

@@ -24,7 +24,8 @@ The history starts with Quan Nguyen's first commit `76eb26d` (2026-11-07). The n
 |---|---|---|---|
 | Signal `libsignal-protocol` v0.73.0 (patched for Zalo's KDF strings and version byte) | `rust/vendor/libsignal-protocol` | AGPL-3.0-only | Patch documented in `rust/vendor/libsignal-protocol/ZALO-PATCH.md`. This component stays under AGPL-3.0. GPL-3.0 section 13 allows combining GPL-3.0 and AGPL-3.0 works. Its upstream dependencies `libsignal-core` and `signal-crypto` are fetched unpatched from the upstream tag. |
 | [zalux-r](https://github.com/todo-laterx/zalux-r) v1.4.1 | `rust/crates/olaz-sync` (phone sync) | GPL-3.0-only | The key exchange and record format of the phone history sync follow its `zproto.rs`. |
-| Rust crates (see `rust/Cargo.lock`) | fetched by Cargo | their own licenses | Not vendored. |
+| [zalux-r](https://github.com/todo-laterx/zalux-r) v1.4.1, commit `dbfdd4ea`, by the Zalux Contributors | `rust/crates/olaz-call` | GPL-3.0-only | Source of the call protocol. Ported and changed, not copied whole; the header of each ported file names the file it comes from. |
+| Rust crates (see `rust/Cargo.lock`) | fetched by Cargo | their own licenses | Not vendored. Among them [opus-rs](https://github.com/restsend/opus-rs) (BSD-3-Clause), the voice codec of `olaz-call`; and in `olaz-call-devices` [sonora](https://github.com/dignifiedquire/sonora) (BSD-3-Clause, from WebRTC) and, not in the macOS app, [OpenH264](https://github.com/cisco/openh264) (BSD-2-Clause, Cisco's sources through the `openh264` crate). |
 
 ## Design inspiration
 

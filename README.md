@@ -5,7 +5,7 @@
 Olaz is a SwiftUI app on top of a protocol engine whose core subsystems live in Rust. There is no `WKWebView`, no Electron and no Node.js sidecar. The only helper process is VNG's signed `ZaloCall`, started once you are signed in so calls connect quickly, and stopped when Olaz quits.
 
 - **UI and app logic**: Swift 6 / SwiftUI (`Sources/Olaz/App`, `Shell`, `Views`, `ZaloRuntime`).
-- **Protocol core**: a Rust workspace (`rust/`, crates `olaz-api`, `olaz-client`, `olaz-core`, `olaz-crypto`, `olaz-ffi`, `olaz-json`, `olaz-media`, `olaz-net`, `olaz-signal`, `olaz-store`, `olaz-sync`, `olaz-wire`, `olaz-ws`) exported to Swift through UniFFI (`Sources/OlazCore`, `rust/build/OlazCoreFFI.xcframework`). It owns the app's state and decisions (`olaz-core`), signing and `ParamCipher`, the `zpw_ws` WebSocket, HTTP with service-map failover, the SQLite store, wire batch parsing, and media download and cache, plus `olaz-signal` for 1-1 E2EE. The Swift protocol layer retains only features not yet ported (E2EE JS runtime/shadow comparison, phone sync WASM, calls, runtime installer; see `rust/MAP.md`).
+- **Protocol core**: a Rust workspace (`rust/`, crates `olaz-api`, `olaz-call`, `olaz-call-devices`, `olaz-client`, `olaz-core`, `olaz-crypto`, `olaz-ffi`, `olaz-json`, `olaz-media`, `olaz-net`, `olaz-signal`, `olaz-store`, `olaz-sync`, `olaz-wire`, `olaz-ws`) exported to Swift through UniFFI (`Sources/OlazCore`, `rust/build/OlazCoreFFI.xcframework`). It owns the app's state and decisions (`olaz-core`), signing and `ParamCipher`, the `zpw_ws` WebSocket, HTTP with service-map failover, the SQLite store, wire batch parsing, and media download and cache, plus `olaz-signal` for 1-1 E2EE. The Swift protocol layer retains only features not yet ported (E2EE JS runtime/shadow comparison, phone sync WASM, calls, runtime installer; see `rust/MAP.md`).
 - **JavaScriptCore**: still used in-process for two Zalo JS modules in `Sources/Olaz/JSModules/`: the Signal E2EE library (`zalo-e2ee.js`, being replaced by the Rust `olaz-signal`) and the backup to the phone (`zalo-zproto-backup.js`, which runs Zalo's backup WASM). The phone-to-Mac history sync is Rust (`olaz-sync`).
 
 > [!IMPORTANT]
@@ -95,7 +95,7 @@ Releases list SHA-256 sums for every artifact.
 - Group invite links open in the app
 - Friends, friend requests and suggestions, phone number search, nicknames, remove friend ("Xóa bạn"), block, report
 - Groups and communities: create, members, permissions, join approval, invite links, notes, pinned board
-- Voice and video calls, 1-1 and group, through VNG's own `ZaloCall`
+- Voice and video calls, 1-1 and group: 1-1 calls run on Olaz's own Rust engine (Settings ▸ Chung switches back to VNG's `ZaloCall`), group calls through `ZaloCall`
 
 **Organising**
 - Labels, pinned chats, "Khác", unread, strangers, hidden chats (PIN), shared media browser, Cloud của tôi and zCloud
@@ -152,7 +152,7 @@ The first launch checks every stored message once to repair E2EE rows written by
 
 ## Build from source
 
-Requirements: Xcode 26 (the full app, not only CommandLineTools: SwiftUI macros need Xcode's plugins), and Rust via [rustup](https://rustup.rs) (`rust-version` 1.88 or newer). `scripts/build-rust.sh` adds the `aarch64-apple-darwin` and `x86_64-apple-darwin` targets itself.
+Requirements: Xcode 26 (the full app, not only CommandLineTools: SwiftUI macros need Xcode's plugins), and Rust via [rustup](https://rustup.rs) (1.91 or newer). `scripts/build-rust.sh` adds the `aarch64-apple-darwin` and `x86_64-apple-darwin` targets itself.
 
 ```bash
 ./scripts/build-rust.sh        # fresh checkout: builds rust/build/OlazCoreFFI.xcframework + regenerates Sources/OlazCore

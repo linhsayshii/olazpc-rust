@@ -130,7 +130,7 @@ struct ContactCardView: View {
     }
 
     private var callButton: some View {
-        footerButton("GỌI ĐIỆN", help: engine.canCall ? "Gọi thoại" : CardActionText.callUnsupported, enabled: engine.canCall) {
+        footerButton("GỌI ĐIỆN", help: engine.canCall(uid) ? "Gọi thoại" : CardActionText.callUnsupported, enabled: engine.canCall(uid)) {
             engine.startCall(to: uid, video: false)
         }
     }

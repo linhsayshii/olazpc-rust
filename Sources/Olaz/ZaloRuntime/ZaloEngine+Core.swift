@@ -1940,6 +1940,12 @@ extension ZaloEngine {
             return dataBox.dict
         }()
         guard traceHost("voip_control", args: ["act": act, "raw_data": rawValue, "data": dataBox.dict]) else { return }
+        if rustCalls.takes(act: act, data: dataBox.dict) {
+            let ageMs = Self.callEventAgeMs(dataBox.dict)
+            EngineLog.shared.write("call: voip act=\(act) to rust ageMs=\(ageMs) keys=\(dataBox.dict.keys.sorted().joined(separator: ","))")
+            await rustCalls.handle(act: act, rawDataJson: rawDataJson, ageMs: ageMs)
+            return
+        }
         await handleVoipControlEvent(act: act, rawDataValue: rawValue, parsedData: dataBox.dict)
     }
 

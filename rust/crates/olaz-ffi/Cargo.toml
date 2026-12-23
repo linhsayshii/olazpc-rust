@@ -2,7 +2,8 @@
 name = "olaz-ffi"
 version = "0.1.0"
 edition.workspace = true
-rust-version.workspace = true
+# sonora (echo cancelling in calls) needs it.
+rust-version = "1.91"
 license.workspace = true
 
 [lints]
@@ -15,6 +16,9 @@ crate-type = ["staticlib", "lib"]
 olaz-client = { path = "../olaz-client" }
 async-trait = "0.1"
 olaz-api = { path = "../olaz-api" }
+olaz-call = { path = "../olaz-call" }
+# Only the sound: macOS has its own camera and H.264, so OpenH264 is not in the app (ADR-039).
+olaz-call-devices = { path = "../olaz-call-devices", default-features = false }
 olaz-core = { path = "../olaz-core" }
 olaz-crypto = { path = "../olaz-crypto" }
 olaz-json = { path = "../olaz-json" }
@@ -29,9 +33,11 @@ rand = "0.9"
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "registry"] }
 uniffi = "0.32.2"
 
 [dev-dependencies]
+olaz-call = { path = "../olaz-call", features = ["testing"] }
 tokio-tungstenite = "0.30"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "net", "io-util", "time"] }

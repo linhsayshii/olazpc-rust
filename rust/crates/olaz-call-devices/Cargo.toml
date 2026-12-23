@@ -1,0 +1,40 @@
+[package]
+name = "olaz-call-devices"
+version = "0.1.0"
+edition.workspace = true
+# sonora needs it.
+rust-version = "1.91"
+license = "GPL-3.0-only"
+
+[lints]
+workspace = true
+
+[features]
+default = ["video"]
+# Camera and H.264 in software. The macOS app goes without: the system has both.
+video = ["dep:openh264", "dep:v4l", "dep:zune-jpeg"]
+
+[dependencies]
+olaz-call = { path = "../olaz-call" }
+# Builds Cisco's C++ sources (BSD-2-Clause).
+openh264 = { version = "0.9.10", optional = true }
+# WebRTC's echo canceller and noise suppression in Rust (BSD-3-Clause).
+sonora = "0.3.0"
+tracing = "0.1"
+zune-jpeg = { version = "0.5.17", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# PulseAudio's protocol, which PipeWire speaks too; ALSA where neither runs.
+cpal = { version = "0.18.2", features = ["pulseaudio"] }
+v4l = { version = "0.14.0", optional = true }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = "0.18.2"
+
+[dev-dependencies]
+olaz-call = { path = "../olaz-call", features = ["testing"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[[example]]
+name = "try_devices"
+required-features = ["video"]
