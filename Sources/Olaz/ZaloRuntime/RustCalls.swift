@@ -68,11 +68,12 @@ struct RustCall: Equatable {
 /// Hands what the core says to the main actor, in order. Called from the call's own threads.
 private final class CallScreenBridge: CallScreenHost, CallLogSink {
     let camera: CallCameraCapture
-    let peerVideo = CallPeerVideo()
+    let peerVideo: CallPeerVideo
     private let changed: @MainActor @Sendable (CallUpdateRecord) -> Void
 
-    init(changed: @escaping @MainActor @Sendable (CallUpdateRecord) -> Void, cameraLost: @escaping @MainActor @Sendable () -> Void) {
+    @MainActor init(changed: @escaping @MainActor @Sendable (CallUpdateRecord) -> Void, cameraLost: @escaping @MainActor @Sendable () -> Void) {
         self.changed = changed
+        peerVideo = CallPeerVideo()
         camera = CallCameraCapture { DispatchQueue.main.async { MainActor.assumeIsolated { cameraLost() } } }
     }
 
