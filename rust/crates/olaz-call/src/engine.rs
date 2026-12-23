@@ -927,7 +927,6 @@ impl Call {
         let mut talking = Talking {
             call: Arc::clone(&self),
             talk,
-            muted: false,
             camera: None,
             opening: None,
         };
@@ -983,7 +982,6 @@ enum End {
 struct Talking {
     call: Arc<Call>,
     talk: Talk,
-    muted: bool,
     camera: Option<Arc<CallCamera>>,
     opening: Option<Opening>,
 }
@@ -1016,7 +1014,7 @@ impl Talking {
             }
             // Off until the camera runs: a phone that waits for pictures that do not come takes
             // it for a bad network.
-            self.send_state();
+            self.send_camera_state();
         }
         let mut second = tokio::time::interval(Duration::from_secs(1));
         // Ticks made up at once would read as silence.
@@ -1037,9 +1035,9 @@ impl Talking {
                     Input::Peer(PeerNews::Ended) => return End::Ours(EndReason::PeerHungUp),
                     Input::Peer(PeerNews::Camera(on)) => self.set_peer_camera(on),
                     Input::Mute(muted) => {
-                        self.muted = muted;
                         self.talk.audio.set_muted(muted);
-                        self.send_state();
+                        // Zalo named it the wrong way round: 1 is muted.
+                        self.send_state(-1, i8::from(muted));
                     }
                     Input::Camera(on) => self.set_camera(on),
                     Input::Answer { .. } => {}
@@ -1051,23 +1049,25 @@ impl Talking {
         }
     }
 
-    fn send_state(&self) {
+    /// Like ZaloCall, names only what changed; -1 leaves the other as it is.
+    fn send_state(&self, camera: i8, microphone: i8) {
         self.call.queue(
             command::STATE,
             json!({
                 "calleeId": self.call.peer_id, "callId": self.call.id,
-                "isOnCam": u8::from(self.camera.is_some()),
-                // Named the wrong way round by Zalo: 1 is muted.
-                "isOnMic": u8::from(self.muted),
-                "data": ""
+                "isOnCam": camera, "isOnMic": microphone, "data": ""
             }),
         );
+    }
+
+    fn send_camera_state(&self) {
+        self.send_state(i8::from(self.camera.is_some()), -1);
     }
 
     /// Tells the peer on both ways whether our camera runs.
     fn tell_camera(&self) {
         self.talk.media.link.forward_camera(self.camera.is_some());
-        self.send_state();
+        self.send_camera_state();
     }
 
     /// Opens the camera beside the call: it can take seconds.

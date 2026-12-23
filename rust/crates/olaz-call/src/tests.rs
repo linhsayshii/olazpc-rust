@@ -247,6 +247,9 @@ async fn a_video_call_with_the_servers_key() {
     let own = lock(&b.app.camera).clone().unwrap();
     eventually(|| own.take_key_frame_wanted()).await;
 
+    // It is off until it runs.
+    b.until(CallPhase::PeerCamera(false)).await;
+    b.until(CallPhase::PeerCamera(true)).await;
     a.engine.set_camera(a.id(), false);
     b.until(CallPhase::PeerCamera(false)).await;
     assert!(lock(&a.app.camera).is_none());
