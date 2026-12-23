@@ -152,8 +152,8 @@ private final class LocalServer: @unchecked Sendable {
         #expect(server.hits == 2)
     }
 
-    /// An empty answer must not stay in the cache as the photo.
-    @Test func anEmptyBodyIsNotCached() async throws {
+    /// An empty body in the cache (also one an older build stored) is not read as the photo.
+    @Test func anEmptyCachedBodyIsDownloadedAgain() async throws {
         let server = try LocalServer(body: Data())
         try await server.start()
         defer { server.stop() }

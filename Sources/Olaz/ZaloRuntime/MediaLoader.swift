@@ -269,8 +269,17 @@ actor MediaLoader {
         for key in failures.keys where key.hasPrefix(prefix) { failures[key] = nil }
         guard let media = ZaloMediaURL.parse(url, allowPlainHTTP: allowPlainHTTP) else { return }
         for source in [media, media.jxlTranscodedURL.flatMap { ZaloMediaURL.parse($0, allowPlainHTTP: allowPlainHTTP) }] {
-            if let source { urlCache.removeCachedResponse(for: URLRequest(url: Self.cacheURL(for: source))) }
+            guard let source else { continue }
+            let cacheURL = Self.cacheURL(for: source)
+            // Overwritten: `removeCachedResponse` leaves the entry readable for seconds (seen on macOS 27.3).
+            if cachedBody(for: cacheURL) != nil { store(Data(), for: cacheURL, contentType: nil) }
         }
+    }
+
+    /// The cached body of `url`. An empty one counts as absent: it is no photo, but a dropped entry or an empty answer.
+    private func cachedBody(for url: URL) -> Data? {
+        guard let data = urlCache.cachedResponse(for: URLRequest(url: url))?.data, !data.isEmpty else { return nil }
+        return data
     }
 
     /// The `urlCache` key of a body: decrypted ones are kept apart from what the CDN serves.
@@ -384,7 +393,7 @@ actor MediaLoader {
             throw LoadError.undecodable
         case .stream:
             let cacheURL = Self.cacheURL(for: media)
-            if let cached = urlCache.cachedResponse(for: URLRequest(url: cacheURL)) { return cached.data }
+            if let cached = cachedBody(for: cacheURL) { return cached }
             return try await join(key: "d:dec:" + media.originalURL.absoluteString) { [self] in
                 let plain = try await Self.rustData(self.rustMedia, media: media, deadline: deadline)
                 await self.store(plain, for: cacheURL, contentType: nil)
@@ -392,7 +401,7 @@ actor MediaLoader {
             }
         case .none:
             let cleanURL = media.networkURL
-            if let cached = urlCache.cachedResponse(for: URLRequest(url: cleanURL)) { return cached.data }
+            if let cached = cachedBody(for: cleanURL) { return cached }
             return try await join(key: "d:" + cleanURL.absoluteString) { [self] in
                 let data = try await Self.rustData(self.rustMedia, media: media, deadline: deadline)
                 await self.store(data, for: cleanURL, contentType: nil)
@@ -443,9 +452,9 @@ actor MediaLoader {
         return roots.contains { path.hasPrefix($0 + "/") }
     }
 
-    /// Only ever called with complete (framed) bodies. An empty one is no photo and would hide it until the next launch.
+    /// Only ever called with complete (framed) bodies.
     private func store(_ data: Data, for url: URL, contentType: String?) {
-        guard !data.isEmpty, let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
+        guard let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
             "Content-Type": contentType ?? "application/octet-stream",
             "Content-Length": String(data.count),
         ]) else { return }
