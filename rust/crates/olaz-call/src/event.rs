@@ -147,6 +147,45 @@ fn collect_direct(value: &Value, out: &mut Vec<SocketAddr>) {
     }
 }
 
+/// The names of the fields in `value`, for the log: no values, apart from small numbers, which
+/// tell a state. A name that could be an id is left out.
+fn field_names(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (name, v) in map {
+                if out.len() >= 60 {
+                    return;
+                }
+                if name.len() <= 24
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && name.bytes().filter(u8::is_ascii_digit).count() < 4
+                {
+                    let state = number(v).filter(|n| *n < 100);
+                    let known = state.map_or_else(|| name.clone(), |n| format!("{name}={n}"));
+                    if !out.contains(&known) {
+                        out.push(known);
+                    }
+                }
+                field_names(v, out);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| field_names(v, out)),
+        Value::String(s) => {
+            if let Some(inner) = embedded(s) {
+                field_names(&inner, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Which fields an event has, to learn what the clients send. See [`field_names`].
+pub fn shape(raw_data: &Value) -> String {
+    let mut out = Vec::new();
+    field_names(raw_data, &mut out);
+    out.join(" ")
+}
+
 impl CallEvent {
     /// `raw_data` is the event's `data`, an object or JSON text. `None` without a call id.
     pub fn new(act: &str, raw_data: &Value) -> Option<Self> {
@@ -154,7 +193,7 @@ impl CallEvent {
             Value::String(s) => embedded(s)?,
             other => other.clone(),
         };
-        let call_id = short_id(data.get("callId")?)?;
+        let call_id = find(&data, &["callId"], &short_id)?;
         Some(Self {
             act: act.to_owned(),
             call_id,
@@ -433,6 +472,12 @@ mod tests {
             assert!(e.is_video());
             assert_eq!(e.key(), None);
         }
+        assert_eq!(
+            shape(&data),
+            "callId uidFrom params rtpSerIp sessId status=3 extraData extendData callType=1 \
+             serverAddr rtp p2p ip port port=1"
+        );
+        assert_eq!(shape(&json!({"3000000000000000001": "x"})), "");
         assert!(CallEvent::new("answer", &json!({"act": 1})).is_none());
         assert!(CallEvent::new("answer", &json!("no json")).is_none());
     }

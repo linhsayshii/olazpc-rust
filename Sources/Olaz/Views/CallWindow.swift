@@ -46,7 +46,6 @@ final class CallWindow: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = .black
-        window.contentMinSize = NSSize(width: 300, height: 400)
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
         window.contentView = NSHostingView(rootView: CallWindowView(calls: calls))
         window.delegate = self
@@ -91,12 +90,15 @@ struct CallWindowView: View {
                         .frame(width: 160, height: 120)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .shadow(radius: 6)
-                        .padding(.top, 40)
+                        // Below the caption.
+                        .padding(.top, 72)
                         .padding(.trailing, 16)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .accessibilityLabel("Camera của bạn")
                 }
             }
+            // The window's smallest size, 300 × 400 with the title bar. The hosting view overwrites `contentMinSize`.
+            .frame(minWidth: 300, minHeight: 368)
             .ignoresSafeArea()
             .foregroundStyle(.white)
             .environment(\.locale, Locale(identifier: "vi_VN"))
@@ -122,13 +124,15 @@ struct CallWindowView: View {
     private func caption(_ call: RustCall) -> some View {
         HStack(spacing: 8) {
             Text(call.name).fontWeight(.semibold).lineLimit(1)
-            CallStatusLine(call: call).foregroundStyle(.white.opacity(0.8))
+            // A long name gives way, not the time.
+            CallStatusLine(call: call).fixedSize().foregroundStyle(.white.opacity(0.8))
         }
         .font(.system(size: 13))
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(.black.opacity(0.45), in: Capsule())
-        .padding(.top, 10)
+        // Below the window's buttons, which a long name would reach in a narrow window.
+        .padding(.top, 36)
     }
 }
 
@@ -180,14 +184,17 @@ private struct CallControls: View {
         }
     }
 
-    private func button(_ title: String, symbol: String, color: Color = .white.opacity(0.18), isOff: Bool = false,
+    /// Grey over the peer's picture: it must stand out from a bright picture and from the black beside it.
+    private var plain: Color { call.showsPeerPicture ? Color(white: 0.25).opacity(0.85) : .white.opacity(0.18) }
+
+    private func button(_ title: String, symbol: String, color: Color? = nil, isOff: Bool = false,
                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(isOff ? .black : .white)
                 .frame(width: 54, height: 54)
-                .background(isOff ? .white : color, in: Circle())
+                .background(isOff ? .white : color ?? plain, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

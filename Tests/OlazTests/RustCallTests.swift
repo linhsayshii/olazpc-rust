@@ -47,7 +47,7 @@ import VideoToolbox
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let engine = ZaloEngine(dataDirectory: root, userDefaultsSuiteName: suite, useKeychain: false)
+        let engine = ZaloEngine(dataDirectory: root, useKeychain: false, userDefaultsSuiteName: suite)
         engine.call.helperInstalled = false
         let chat = ZaloEngine.ConversationSummary(id: "200", isGroup: false, name: "Lan", avatar: nil, pinned: false, members: 0, unread: 0, preview: nil)
 
@@ -92,7 +92,7 @@ import VideoToolbox
     }
 
     /// What the encoder makes is what the peer's side reads: parameter sets with every key frame, and a picture that decodes.
-    @Test func videoSurvivesTheTrip() throws {
+    @Test @MainActor func videoSurvivesTheTrip() throws {
         final class Frames: @unchecked Sendable {
             private let lock = NSLock()
             private var frames: [Data] = []
@@ -110,7 +110,9 @@ import VideoToolbox
         #expect(types.filter { $0.contains(7) && $0.contains(8) && $0.contains(5) }.count == 2, "\(types)")
 
         let first = H264.nalUnits(try #require(frames.all.first))
-        let format = try #require(H264.format(sps: try #require(first.first { H264.type($0) == 7 }), pps: try #require(first.first { H264.type($0) == 8 })))
+        let sps = try #require(first.first { H264.type($0) == 7 })
+        let pps = try #require(first.first { H264.type($0) == 8 })
+        let format = try #require(H264.format(sps: sps, pps: pps))
         #expect(CMVideoFormatDescriptionGetDimensions(format).width == 640)
         var session: VTDecompressionSession?
         VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,

@@ -176,10 +176,11 @@ final class CallCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     }
 
     @objc private func cameraFailed(_ note: Notification) {
+        let isOurs = note.object as? AVCaptureSession === session
+        let device = (note.object as? AVCaptureDevice)?.uniqueID
         control.async { [self] in
-            let used = session.inputs.compactMap { ($0 as? AVCaptureDeviceInput)?.device }
-            guard note.object as? AVCaptureSession === session
-                    || (note.object as? AVCaptureDevice).map(used.contains) == true else { return }
+            let used = session.inputs.compactMap { ($0 as? AVCaptureDeviceInput)?.device.uniqueID }
+            guard isOurs || device.map(used.contains) == true else { return }
             lost()
         }
     }
@@ -243,7 +244,7 @@ final class CallPeerVideo: @unchecked Sendable {
     /// Only on the call's receiving thread.
     private var format: CMVideoFormatDescription?
 
-    init() {
+    @MainActor init() {
         layer.videoGravity = .resizeAspect
         renderer = layer.sampleBufferRenderer
     }

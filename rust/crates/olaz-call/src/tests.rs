@@ -27,6 +27,7 @@ struct FakeApp {
     camera: Mutex<Option<Arc<CallCamera>>>,
     frames: Mutex<Vec<VideoFrame>>,
     no_devices: AtomicBool,
+    no_camera: AtomicBool,
 }
 
 impl CallHost for FakeApp {
@@ -69,6 +70,11 @@ impl CallHost for FakeApp {
     }
 
     fn start_camera(&self, camera: Arc<CallCamera>) -> Result<(), String> {
+        if self.no_camera.load(Ordering::Relaxed) {
+            // Finding out takes a while.
+            std::thread::sleep(Duration::from_millis(400));
+            return Err("no camera".to_owned());
+        }
         *lock(&self.camera) = Some(camera);
         Ok(())
     }
@@ -142,6 +148,7 @@ fn phones(relay: SocketAddr, key: Option<&str>) -> (Arc<FakeServer>, Phone, Phon
             camera: Mutex::default(),
             frames: Mutex::default(),
             no_devices: AtomicBool::new(false),
+            no_camera: AtomicBool::new(false),
         });
         let engine = CallEngine::new(
             server.signals(side),
@@ -267,6 +274,30 @@ async fn a_voice_call_becomes_a_video_call() {
     // B agrees.
     eventually(|| server.sent(1).contains(&12056)).await;
     assert!(lock(&b.app.camera).is_none(), "but its camera stays off");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_call_without_a_camera_says_so() {
+    let relay = FakeRelay::start();
+    let (server, mut a, mut b) = phones(relay.addr, None);
+    b.app.no_camera.store(true, Ordering::Relaxed);
+    connect(&mut a, &mut b, true).await;
+    // Before the camera has been given up.
+    a.until(CallPhase::PeerCamera(false)).await;
+    assert_eq!(server.params(1, 12006)["isOnCam"], 0);
+    b.until(CallPhase::OwnCamera(false)).await;
+    // Never told to be on.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    while let Ok(phase) = a.updates.try_recv() {
+        assert_ne!(phase, CallPhase::PeerCamera(true));
+    }
+    // Hanging up does not wait to tell the peer, and leaves no camera behind.
+    b.app.no_camera.store(false, Ordering::Relaxed);
+    b.engine.set_camera(b.id(), true);
+    b.engine.hang_up(b.id());
+    a.until(CallPhase::Ended(EndReason::PeerHungUp)).await;
+    b.until(CallPhase::Ended(EndReason::HungUp)).await;
+    assert!(lock(&b.app.camera).is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
