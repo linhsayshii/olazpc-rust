@@ -118,7 +118,7 @@ fn moving(n: usize) -> Picture {
 
 #[test]
 fn video_survives_the_codec() {
-    let mut encoder = VideoEncoder::new().unwrap();
+    let mut encoder = VideoEncoder::new(1_000_000).unwrap();
     let mut decoder = VideoDecoder::new().unwrap();
     let (mut bytes, mut shown) = (0, 0);
     for n in 0..60 {

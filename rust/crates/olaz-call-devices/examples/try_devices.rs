@@ -48,7 +48,7 @@ fn camera() -> Result<(), String> {
     use olaz_call_devices::{Camera, V4lCamera, VideoEncoder};
 
     let mut pictures = V4lCamera.open()?;
-    let mut encoder = VideoEncoder::new()?;
+    let mut encoder = VideoEncoder::new(1_000_000)?;
     let (started, mut count, mut bytes) = (Instant::now(), 0, 0);
     while started.elapsed() < Duration::from_secs(3) {
         let picture = pictures.next()?;

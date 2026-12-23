@@ -142,6 +142,11 @@ pub fn build(header: RtpHeader, transport_seq: u16, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Renumbers a packet of [`build`] that goes out again.
+pub fn set_transport_seq(packet: &mut [u8], transport_seq: u16) {
+    packet[17..19].copy_from_slice(&transport_seq.to_be_bytes());
+}
+
 /// Splits an Annex-B stream into NAL units without their start codes.
 pub fn split_nals(stream: &[u8]) -> Vec<&[u8]> {
     let mut starts = Vec::new();
@@ -268,7 +273,7 @@ impl Packetizer {
         }
     }
 
-    fn next_transport_seq(&mut self) -> u16 {
+    pub fn next_transport_seq(&mut self) -> u16 {
         let now = self.transport_seq;
         self.transport_seq = now.wrapping_add(1);
         now

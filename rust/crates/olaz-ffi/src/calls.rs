@@ -156,6 +156,11 @@ impl CoreCallCamera {
     pub fn take_key_frame_wanted(&self) -> bool {
         self.0.take_key_frame_wanted()
     }
+
+    /// Bits a second the encoder should aim for. Follows the line, so ask before every frame.
+    pub fn bit_rate(&self) -> u32 {
+        self.0.bit_rate()
+    }
 }
 
 struct Devices {

@@ -84,7 +84,7 @@ impl CallHost for CallDevices {
             old.stop.store(true, Ordering::Relaxed);
             let _ = old.thread.join();
         }
-        let encoder = VideoEncoder::new()?;
+        let encoder = VideoEncoder::new(camera.bit_rate())?;
         let pictures = self.camera.open()?;
         let stop = Arc::new(AtomicBool::new(false));
         let (stopped, screen) = (Arc::clone(&stop), Arc::clone(&self.screen));
@@ -137,8 +137,16 @@ fn film(
     stop: &AtomicBool,
 ) -> Result<(), String> {
     let started = Instant::now();
+    let mut rate = camera.bit_rate();
     while !stop.load(Ordering::Relaxed) {
         let picture = pictures.next()?;
+        // The crate cannot change the rate of a running encoder, and a new one begins with a key
+        // frame, so only for a real difference.
+        let wanted = camera.bit_rate();
+        if wanted.abs_diff(rate) > rate / 4 {
+            rate = wanted;
+            encoder = VideoEncoder::new(rate)?;
+        }
         let at = started.elapsed();
         if let Some(frame) = encoder.encode(&picture, at, camera.take_key_frame_wanted())? {
             camera.send(&frame, u64::try_from(at.as_micros()).unwrap_or_default());

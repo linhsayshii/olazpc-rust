@@ -6,12 +6,14 @@
 //!
 //! Ported from zalux-r `zalo-core/src/call/transport.rs` (GPL-3.0-only, see NOTICE.md).
 
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::link::{Link, lock};
+use crate::pace::Pace;
 use crate::packet::Stream;
 use crate::rtcp::{self, Feedback, Incoming, Note};
 use crate::rtp::{self, Packetizer, RtpPacket};
@@ -21,6 +23,8 @@ use crate::srtp::{KEY_LEN, SrtpKey, TagLen};
 const KEY_FRAME_INTERVAL: Duration = Duration::from_millis(600);
 /// Video packets sent in one go, so that a key frame does not overflow a router's queue.
 const VIDEO_BURST: usize = 4;
+/// Video packets kept to send again, more than a second's.
+const KEPT_PACKETS: usize = 256;
 
 struct Keys {
     /// Most likely first, never empty.
@@ -102,6 +106,11 @@ pub struct Media {
     totals: [AtomicU32; 3],
     /// The peer asked for a key frame of our video.
     key_frame_wanted: AtomicBool,
+    pace: Mutex<Pace>,
+    /// Our last video packets before encryption, each with its rollover counter.
+    kept: Mutex<VecDeque<(Vec<u8>, u32)>>,
+    /// For the log: video packets sent again, and key frames asked for.
+    repaired: [AtomicU32; 2],
 }
 
 impl Media {
@@ -146,6 +155,9 @@ impl Media {
             pictures: AtomicU32::new(0),
             totals: Default::default(),
             key_frame_wanted: AtomicBool::new(false),
+            pace: Mutex::default(),
+            kept: Mutex::default(),
+            repaired: Default::default(),
         })
     }
 
@@ -194,8 +206,36 @@ impl Media {
             if i > 0 && i % VIDEO_BURST == 0 {
                 std::thread::sleep(Duration::from_micros(250));
             }
+            {
+                let mut kept = lock(&self.kept);
+                if kept.len() == KEPT_PACKETS {
+                    kept.pop_front();
+                }
+                kept.push_back(packet.clone());
+            }
             self.send(Stream::Video, packet);
         }
+    }
+
+    /// Sends the video packets with these numbers once more. Without it the peer's picture stands
+    /// still until the next key frame.
+    fn send_again(&self, missing: &[u16]) {
+        for seq in missing {
+            let found = lock(&self.kept)
+                .iter()
+                .rfind(|(p, _)| p[2..4] == seq.to_be_bytes())
+                .cloned();
+            if let Some((mut packet, roc)) = found {
+                rtp::set_transport_seq(&mut packet, lock(&self.sending).next_transport_seq());
+                self.repaired[0].fetch_add(1, Ordering::Relaxed);
+                self.send(Stream::Video, (packet, roc));
+            }
+        }
+    }
+
+    /// Bits a second for our video, as the line allows now.
+    pub fn video_bit_rate(&self) -> u32 {
+        lock(&self.pace).rate
     }
 
     fn send_rtcp(&self, stream: Stream, packet: &[u8]) {
@@ -360,8 +400,15 @@ impl Media {
                 Note::SenderReport(ntp) if !video => {
                     lock(&self.receiving).sender_report = Some((ntp, Instant::now()));
                 }
-                Note::KeyFrameWanted => self.key_frame_wanted.store(true, Ordering::Relaxed),
-                Note::SenderReport(_) => {}
+                Note::KeyFrameWanted => {
+                    self.repaired[1].fetch_add(1, Ordering::Relaxed);
+                    self.key_frame_wanted.store(true, Ordering::Relaxed);
+                }
+                Note::Arrival(loss, round_trip) if video => {
+                    lock(&self.pace).report(loss, round_trip, self.started.elapsed());
+                }
+                Note::Missing(numbers) if video => self.send_again(&numbers),
+                Note::SenderReport(_) | Note::Arrival(..) | Note::Missing(_) => {}
             }
         }
     }
@@ -379,10 +426,25 @@ impl Media {
     /// What went through, to see afterwards which half of a bad call failed.
     pub fn log_totals(&self, call_id: u32) {
         let [audio, video, refused] = [0, 1, 2].map(|i| self.totals[i].load(Ordering::Relaxed));
-        let (audio_sent, video_sent) = {
+        let (audio_sent, video_sent, video_octets) = {
             let sent = lock(&self.sending);
-            (sent.audio_sent.packets, sent.video_sent.packets)
+            let video = sent.video_sent;
+            (sent.audio_sent.packets, video.packets, video.octets)
         };
+        let [again, key_frames] = [0, 1].map(|i| self.repaired[i].load(Ordering::Relaxed));
+        {
+            let pace = lock(&self.pace);
+            let (rate, loss, round_trip) = (pace.rate, pace.loss, pace.round_trip);
+            tracing::info!(
+                video_octets,
+                rate,
+                loss,
+                ?round_trip,
+                again,
+                key_frames,
+                "call video"
+            );
+        }
         tracing::info!(
             call_id,
             audio_sent,
@@ -525,5 +587,28 @@ mod tests {
         m.request_key_frame();
         m.request_key_frame();
         assert_eq!(kinds(&relay, 0), [0x0f], "one request only");
+        kinds(&peer, 7);
+
+        // The peer misses the second frame.
+        let number = {
+            let kept = lock(&m.kept);
+            [kept[1].0[2], kept[1].0[3]]
+        };
+        let nack = |number: [u8; 2]| {
+            let [high, low] = number;
+            [0x81, 205, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1, high, low, 0, 0]
+        };
+        m.receive_rtcp(true, &nack(number));
+        m.receive_rtcp(true, &nack([0xff, 0xff]));
+        let mut buf = [0; 2048];
+        let (len, _) = peer.recv_from(&mut buf).unwrap();
+        let again = &buf[9..len];
+        assert_eq!((buf[7], &again[2..4]), (0x08, &number[..]));
+        assert_eq!(
+            rtp::transport_seq(again),
+            Some(5),
+            "a new number of its own"
+        );
+        assert!(kinds(&peer, 7).is_empty(), "nothing for an unknown number");
     }
 }
