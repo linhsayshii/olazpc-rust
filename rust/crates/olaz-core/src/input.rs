@@ -326,6 +326,8 @@ pub enum Command {
     WriteThroughRemoveWindow {
         conv_id: String,
     },
+    /// Phone → computer sync ([`crate::phone_sync`]).
+    PhoneSync(crate::reduce::phone_sync::SyncWrite),
     RefreshReactionNames {
         conv_id: Option<String>,
     },
@@ -1175,6 +1177,7 @@ impl fmt::Debug for Command {
                 .field("has_more", has_more)
                 .finish(),
             Self::WriteThroughRemoveWindow { .. } => f.write_str("WriteThroughRemoveWindow"),
+            Self::PhoneSync(write) => f.debug_tuple("PhoneSync").field(write).finish(),
             Self::RefreshReactionNames { .. } => f.write_str("RefreshReactionNames"),
             Self::SeedHistoryFreshness(m) => f
                 .debug_struct("SeedHistoryFreshness")

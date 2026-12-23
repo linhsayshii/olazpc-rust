@@ -22,6 +22,7 @@ olaz-crypto = { path = "../olaz-crypto" }
 olaz-json = { path = "../olaz-json" }
 olaz-net = { path = "../olaz-net" }
 olaz-store = { path = "../olaz-store" }
+olaz-sync = { path = "../olaz-sync" }
 olaz-wire = { path = "../olaz-wire" }
 olaz-ws = { path = "../olaz-ws", features = ["transport"] }
 serde = { version = "1", features = ["derive"] }
@@ -31,6 +32,9 @@ tokio = { version = "1", features = ["rt", "sync", "time"] }
 tracing = "0.1"
 
 [dev-dependencies]
+base64 = "0.23.1"
+olaz-sync = { path = "../olaz-sync", features = ["fake-phone"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "test-util"] }
 url = "2"
+zstd = { version = "0.13", default-features = false }

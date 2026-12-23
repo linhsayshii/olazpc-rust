@@ -259,8 +259,10 @@ extension ZaloEngine {
                                             pinned: false, members: row.members, unread: 0, preview: preview))
         }
         if list.count != conversations.count {
+            sortConversations(&list)
             conversations = list
-            flushSyncedConversationsNow()
+            rebuildConversationFlags()
+            rebuildConversationExtras()
             await persistConversationsToSQLite()
         }
 

@@ -40,6 +40,7 @@ mod links;
 mod me;
 mod messaging;
 mod notify;
+mod pc_backup;
 mod pins;
 mod poll;
 mod profiles;

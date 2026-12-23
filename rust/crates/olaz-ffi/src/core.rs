@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use olaz_api::{LinkCard, PollState, SendMessageResult};
@@ -17,6 +17,7 @@ use olaz_core::composer::{ComposerConfirm, ComposerOutcome, MyCardInfo, Reminder
 use olaz_core::conversations::{BatchApplyDelta, ConversationSummary, sort_conversations};
 use olaz_core::input::{E2eeQuoteArg, StickerSendError};
 use olaz_core::messages::{HistoryFreshness, MuteEntry};
+use olaz_core::phone_sync::PhoneSyncRunner;
 use olaz_core::reduce::classify::{MobileSyncEvent, Route, classify};
 use olaz_core::reduce::reduce;
 use olaz_core::runner::{BatchHookOutcome, ParsedEventsHookOutcome, SharedStoreSlot, WsDriver};
@@ -71,6 +72,7 @@ use crate::notify::{
     SuggestedStickerRecord, alias_map_to_records, default_failed_respond_reminder_record,
     default_unsupported_card_record,
 };
+use crate::phone_sync::{self, PhoneSyncSlot, PhoneSyncStateRecord};
 use crate::polls::{
     PollActionOutcomeRecord, PollCapabilitiesOutcomeRecord, PollConfigRecord,
     PollCreateDraftRecord, PollDetailRecord, PollMessageNoticeRecord, PollPinActionOutcomeRecord,
@@ -2655,6 +2657,8 @@ pub trait CoreHost: Send + Sync {
     async fn persist_poll_state(&self, state: PollStateRecord);
     async fn persist_ws_cursors(&self, cursors: Vec<CursorEntry>);
     async fn mobile_sync(&self, events: Vec<MobileSyncEventRecord>);
+    /// The card of a phone sync ([`CoreEngine::start_phone_sync`]) changed.
+    async fn phone_sync_changed(&self, state: PhoneSyncStateRecord);
     async fn e2ee_signal(&self, cmd: u16, payload_json: String);
     async fn e2ee_deliver_reports(&self, cmd: u16, payload_json: String);
     async fn e2ee_connected(&self, uid: String);
@@ -2854,7 +2858,19 @@ pub trait CoreHost: Send + Sync {
     ) -> Option<String>;
 }
 
-struct FfiHostBridge(Arc<dyn CoreHost>);
+/// The host, and the phone sync that also listens to some of its callbacks.
+struct FfiHostBridge(Arc<dyn CoreHost>, PhoneSyncSlot);
+
+impl FfiHostBridge {
+    /// The account is going away.
+    async fn stop_phone_sync(&self) {
+        if let Some(sync) = self.1.get().and_then(Weak::upgrade)
+            && sync.is_running()
+        {
+            sync.cancel().await;
+        }
+    }
+}
 
 #[async_trait::async_trait]
 impl Host for FfiHostBridge {
@@ -3088,6 +3104,7 @@ impl Host for FfiHostBridge {
     }
 
     async fn reset_domains(&self) {
+        self.stop_phone_sync().await;
         self.0.reset_domains().await;
     }
 
@@ -3096,10 +3113,12 @@ impl Host for FfiHostBridge {
     }
 
     async fn clear_session(&self) {
+        self.stop_phone_sync().await;
         self.0.clear_session().await;
     }
 
     async fn mark_expired(&self, snapshot_json: String) {
+        self.stop_phone_sync().await;
         self.0.mark_expired(snapshot_json).await;
     }
 
@@ -3136,6 +3155,9 @@ impl Host for FfiHostBridge {
     }
 
     async fn mobile_sync(&self, events: Vec<MobileSyncEvent>) {
+        if let Some(sync) = self.1.get().and_then(Weak::upgrade) {
+            sync.on_events(events.clone());
+        }
         self.0
             .mobile_sync(events.into_iter().map(Into::into).collect())
             .await;
@@ -3595,6 +3617,7 @@ pub struct CoreEngine {
     session_client: Arc<SessionClient<ReqwestTransport>>,
     ws_driver: Arc<dyn WsDriver>,
     shared_store: SharedStoreSlot,
+    pub(crate) phone_sync: Arc<PhoneSyncRunner<ReqwestTransport>>,
 }
 
 impl CoreEngine {
@@ -3633,9 +3656,13 @@ impl CoreEngine {
     pub fn new(session: Arc<CoreSession>, host: Arc<dyn CoreHost>) -> Result<Arc<Self>, CoreError> {
         let rt_handle = runtime()?.handle().clone();
         let session_client = Arc::clone(&session.client);
+        let phone_sync_slot = PhoneSyncSlot::default();
         let runner = Arc::new(SessionEffectRunner::with_default_domains(
             Arc::clone(&session_client),
-            Arc::new(FfiHostBridge(host)),
+            Arc::new(FfiHostBridge(
+                Arc::clone(&host),
+                Arc::clone(&phone_sync_slot),
+            )),
             rt_handle.clone(),
             session.default_domains.clone(),
         ));
@@ -3643,13 +3670,16 @@ impl CoreEngine {
         let shared_store = runner.shared_store_slot();
         let runner_dyn: Arc<dyn olaz_core::EffectRunner> =
             Arc::clone(&runner) as Arc<dyn olaz_core::EffectRunner>;
-        let handle = CoreHandle::start(runner_dyn, rt_handle);
+        let handle = Arc::new(CoreHandle::start(runner_dyn, rt_handle.clone()));
+        let phone_sync = phone_sync::runner(&runner, &handle, host, rt_handle);
+        let _ = phone_sync_slot.set(Arc::downgrade(&phone_sync));
         Ok(Arc::new(Self {
-            handle: Arc::new(handle),
+            handle,
             runner,
             session_client,
             ws_driver,
             shared_store,
+            phone_sync,
         }))
     }
 
@@ -7173,11 +7203,13 @@ impl CoreEngine {
 mod tests {
     use super::*;
     use crate::conversations::ConversationPreviewRecord;
+    use crate::phone_sync::PhoneSyncPhaseRecord;
 
     #[derive(Default)]
     struct NoopCoreHost {
         saved_session: Option<String>,
         allow_ws: bool,
+        sync_phases: Mutex<Vec<PhoneSyncPhaseRecord>>,
     }
 
     #[async_trait::async_trait]
@@ -7278,6 +7310,12 @@ mod tests {
         async fn show_batch_typing(&self, _conv_id: String, _sender_id: String) {}
         async fn transport_batch_settled(&self) {}
         async fn engine_log(&self, _message: String) {}
+        async fn phone_sync_changed(&self, state: PhoneSyncStateRecord) {
+            self.sync_phases
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(state.phase);
+        }
         async fn offer_first_login_transfer(&self, _force: bool) {}
         async fn reset_domains(&self) {}
         async fn persist_session(&self, _snapshot_json: String) {}
@@ -7765,6 +7803,7 @@ mod tests {
             Arc::new(NoopCoreHost {
                 saved_session: Some(snapshot),
                 allow_ws: true,
+                ..NoopCoreHost::default()
             }),
         )?;
         engine.start();
@@ -7783,6 +7822,43 @@ mod tests {
         );
         assert!(!headers.contains_key("zpw_sek"));
         assert!(!headers.contains_key("cookie")); // local host must not receive the session secret
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn phone_sync_state_reaches_the_host() -> Result<(), Box<dyn std::error::Error>> {
+        // Nobody is signed in, and nothing answers.
+        let nowhere = "http://127.0.0.1:9".to_owned();
+        let domains = olaz_net::ZaloDomains {
+            auth: nowhere.clone(),
+            wpa_chat: nowhere,
+            isolated: true,
+            ..Default::default()
+        };
+        let domains = serde_json::to_string(&domains)?;
+        let session = CoreSession::with_config("imei-sync".into(), "Mac".into(), Some(domains))?;
+        let host = Arc::new(NoopCoreHost::default());
+        let engine = CoreEngine::new(session, Arc::clone(&host) as Arc<dyn CoreHost>)?;
+        let seen = async |phase| {
+            for _ in 0..500 {
+                if host
+                    .sync_phases
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .last()
+                    == Some(&phase)
+                {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            false
+        };
+        engine.start_phone_sync(7 * 3600);
+        assert!(seen(PhoneSyncPhaseRecord::Transferring).await);
+        engine.cancel_phone_sync().await?;
+        assert!(seen(PhoneSyncPhaseRecord::Idle).await);
+        engine.stop();
         Ok(())
     }
 

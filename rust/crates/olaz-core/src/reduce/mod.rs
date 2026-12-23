@@ -13,6 +13,7 @@ pub mod groups;
 pub mod media;
 pub mod messages;
 pub mod notify;
+pub mod phone_sync;
 pub mod pins;
 // U12
 pub mod polls;
@@ -465,6 +466,14 @@ pub fn reduce(state: &mut CoreState, input: Input) -> ReduceOutput {
         | Input::GroupLinkFetched { .. } => {
             groups::reduce_groups(state, input, &mut out);
         }
+
+        Input::Command(Command::PhoneSync(write)) => {
+            phone_sync::reduce_phone_sync(state, write, None, &mut out);
+        }
+        Input::OpRequest {
+            op_id,
+            cmd: Command::PhoneSync(write),
+        } => phone_sync::reduce_phone_sync(state, write, Some(op_id), &mut out),
 
         // U9
         Input::Command(cmd) if is_contacts_command(&cmd) => {

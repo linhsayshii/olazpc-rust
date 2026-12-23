@@ -108,9 +108,6 @@ extension ZaloEngine {
         pendingCoreCommands.removeAll()
         bootTask?.cancel()
         qrTask?.cancel()
-        transferTask?.cancel()
-        batchImportTask?.cancel()
-        activeSyncBatchTasks.values.forEach { $0.cancel() }
         e2eePrepareTask?.cancel()
         webkitMigrateTask?.cancel()
         openConversationTask?.cancel()
@@ -290,15 +287,6 @@ extension ZaloEngine {
         bootTask = nil
         _ = await qrTask?.value
         qrTask = nil
-        _ = await transferTask?.value
-        transferTask = nil
-        _ = await batchImportTask?.value
-        batchImportTask = nil
-        while !activeSyncBatchTasks.isEmpty {
-            let tasks = Array(activeSyncBatchTasks.values)
-            activeSyncBatchTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
         _ = await e2eePrepareTask?.value
         e2eePrepareTask = nil
         _ = await webkitMigrateTask?.value
@@ -346,7 +334,6 @@ extension ZaloEngine {
         persistConversationsTask = nil
         _ = await pendingCleanupTask?.value
         pendingCleanupTask = nil
-        await phoneSync.resetAll()
         await e2eeManager.reset()
         await webSocket.stop()
         let oldStore = sqliteStore
@@ -354,7 +341,7 @@ extension ZaloEngine {
         await oldStore?.close()
     }
 
-    internal static func serializeMobileSyncEvents(_ events: [ZaloMobileSyncEvent]) -> [[String: Any]] {
+    internal static func serializeMobileSyncEvents(_ events: [MobileSyncEventRecord]) -> [[String: Any]] {
         events.map { ev in
             switch ev {
             case .transferAfterLogin(let tempKey):
@@ -372,8 +359,8 @@ extension ZaloEngine {
                     "kind": "upload_batch",
                     "sync_id": syncId,
                     "url": url,
-                    "batch_type": batchType,
-                    "idx": idx,
+                    "batch_type": Int(batchType),
+                    "idx": Int(idx),
                     "is_last": isLast,
                 ]
             }

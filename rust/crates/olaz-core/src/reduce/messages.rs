@@ -338,25 +338,7 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
             resolved_global_ids,
             mut cache_updated,
         } => {
-            for (uid, raw_row) in profiles_map {
-                let Some(row) = raw_row.as_object() else {
-                    continue;
-                };
-                let trimmed = strip_user_prefix(&uid);
-                let clean = sanitize_profile_uid(&trimmed).unwrap_or(trimmed);
-                let fetched_name = preferred_contact_name(row);
-                let avt = olaz_wire::lossless::string(row.get("avatar").or_else(|| row.get("avt")));
-                if !clean.is_empty() && (!fetched_name.is_empty() || !avt.is_empty()) {
-                    state.contacts.cached_profiles.insert(
-                        clean,
-                        CachedProfile {
-                            name: fetched_name,
-                            avatar: avt,
-                        },
-                    );
-                    cache_updated = true;
-                }
-            }
+            cache_updated |= cache_profiles(state, profiles_map);
 
             // Repair already persisted Sync2 rows in each completed chunk. This also
             // survives a profile lookup failure and does not wait for the final chunk.
@@ -1601,6 +1583,28 @@ pub(crate) fn emit_pass2_events(
         }
     }
     preview_overrides
+}
+
+/// Remembers the names and avatars of fetched profile rows. `false`: there was none.
+pub(crate) fn cache_profiles(state: &mut CoreState, profiles: Map<String, Value>) -> bool {
+    let mut updated = false;
+    for (uid, raw_row) in profiles {
+        let Some(row) = raw_row.as_object() else {
+            continue;
+        };
+        let trimmed = strip_user_prefix(&uid);
+        let clean = sanitize_profile_uid(&trimmed).unwrap_or(trimmed);
+        let name = preferred_contact_name(row);
+        let avatar = olaz_wire::lossless::string(row.get("avatar").or_else(|| row.get("avt")));
+        if !clean.is_empty() && (!name.is_empty() || !avatar.is_empty()) {
+            state
+                .contacts
+                .cached_profiles
+                .insert(clean, CachedProfile { name, avatar });
+            updated = true;
+        }
+    }
+    updated
 }
 
 fn complete_op(op_id: Option<u64>, out: &mut ReduceOutput) {
