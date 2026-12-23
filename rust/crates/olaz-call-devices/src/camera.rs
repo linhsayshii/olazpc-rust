@@ -80,11 +80,15 @@ mod v4l_camera {
                 };
                 // Virtual cameras offer formats in which they then send nothing.
                 for code in [b"YUYV", b"MJPG", b"NV12"] {
+                    // The path, not the name, which can be a person's.
+                    let (path, format) = (node.path(), String::from_utf8_lossy(code));
                     match start(&device, FourCC::new(code)) {
-                        Some(Ok(running)) => return Ok(Box::new(running)),
+                        Some(Ok(running)) => {
+                            tracing::info!(?path, %format, "call camera open");
+                            return Ok(Box::new(running));
+                        }
                         Some(Err(error)) => {
-                            let format = String::from_utf8_lossy(code);
-                            tracing::info!(error, %format, "camera gives no picture");
+                            tracing::info!(error, ?path, %format, "camera gives no picture");
                             problem = error;
                         }
                         None => {}
