@@ -96,6 +96,8 @@ pub struct Media {
     sending: Mutex<Packetizer>,
     receiving: Mutex<Receiving>,
     audio_packets: AtomicU32,
+    /// For the log at the end of the call: audio and video packets taken, and those refused.
+    totals: [AtomicU32; 3],
     /// The peer asked for a key frame of our video.
     key_frame_wanted: AtomicBool,
 }
@@ -139,6 +141,7 @@ impl Media {
                 last_key_frame_request: None,
             }),
             audio_packets: AtomicU32::new(0),
+            totals: Default::default(),
             key_frame_wanted: AtomicBool::new(false),
         })
     }
@@ -299,7 +302,12 @@ impl Media {
         let stream = if video { &mut r.video } else { &mut r.audio };
         let index = stream.index(header.seq);
         let roc = u32::try_from(index >> 16).ok()?;
-        let packet = rtp::parse(&self.decrypt(srtp, roc)?)?;
+        let Some(plain) = self.decrypt(srtp, roc) else {
+            self.totals[2].fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
+        let packet = rtp::parse(&plain)?;
+        self.totals[usize::from(video)].fetch_add(1, Ordering::Relaxed);
         if let Some(from) = direct {
             self.link.trust_direct(from);
         }
@@ -324,6 +332,9 @@ impl Media {
     fn decrypt(&self, srtp: &[u8], roc: u32) -> Option<Vec<u8>> {
         let mut keys = lock(&self.keys);
         if let Some(rtp) = keys.list[keys.active].unprotect(srtp, roc, keys.tag) {
+            if !keys.proven {
+                tracing::info!(candidate = keys.active, "call media key works");
+            }
             keys.proven = true;
             return Some(rtp);
         }
@@ -335,7 +346,7 @@ impl Media {
                 .into_iter()
                 .find_map(|tag| Some((i, tag, key.unprotect(srtp, roc, tag)?)))
         })?;
-        tracing::debug!(candidate = active, ?tag, "call media key found");
+        tracing::info!(candidate = active, ?tag, "call media key found");
         (keys.active, keys.tag, keys.proven) = (active, tag, true);
         Some(rtp)
     }
@@ -360,6 +371,26 @@ impl Media {
     /// Audio packets since the last call.
     pub fn take_audio_packets(&self) -> u32 {
         self.audio_packets.swap(0, Ordering::Relaxed)
+    }
+
+    /// What went through, to see afterwards which half of a bad call failed.
+    pub fn log_totals(&self, call_id: u32) {
+        let [audio, video, refused] = [0, 1, 2].map(|i| self.totals[i].load(Ordering::Relaxed));
+        let (audio_sent, video_sent) = {
+            let sent = lock(&self.sending);
+            (sent.audio_sent.packets, sent.video_sent.packets)
+        };
+        tracing::info!(
+            call_id,
+            audio_sent,
+            video_sent,
+            audio,
+            video,
+            refused,
+            relay = self.link.relay.is_some(),
+            direct = self.link.direct_alive(),
+            "call packets"
+        );
     }
 
     /// Time since the last video packet, `None` before the first.

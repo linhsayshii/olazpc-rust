@@ -260,6 +260,7 @@ async fn a_voice_call_becomes_a_video_call() {
     let (server, mut a, mut b) = phones(relay.addr, None);
     connect(&mut a, &mut b, false).await;
     a.engine.set_camera(a.id(), true);
+    a.until(CallPhase::OwnCamera(true)).await;
     a.until(CallPhase::Video).await;
     b.until(CallPhase::Video).await;
     b.until(CallPhase::PeerCamera(true)).await;

@@ -142,6 +142,8 @@ pub enum CallPhase {
     },
     /// Either side turned a voice call into a video call.
     Video,
+    /// Our camera runs, or it stopped or could not start.
+    OwnCamera(bool),
     PeerMuted(bool),
     PeerCamera(bool),
     Ended(EndReason),
@@ -160,6 +162,40 @@ pub enum EndReason {
     Missed,
     ConnectionLost,
     Failed,
+}
+
+impl CallPhase {
+    /// The line under the peer's name. `None` once connected: the app shows the time there.
+    pub fn text(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Incoming { video: true, .. } => "Cuộc gọi video đến",
+            Self::Incoming { video: false, .. } => "Cuộc gọi thoại đến",
+            Self::Calling { .. } => "Đang gọi…",
+            Self::Ringing => "Đang đổ chuông…",
+            Self::Connecting => "Đang kết nối…",
+            Self::Ended(reason) => reason.text(),
+            Self::Connected { .. }
+            | Self::Video
+            | Self::OwnCamera(_)
+            | Self::PeerMuted(_)
+            | Self::PeerCamera(_) => return None,
+        })
+    }
+}
+
+impl EndReason {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::HungUp | Self::PeerHungUp => "Cuộc gọi đã kết thúc",
+            Self::Declined => "Cuộc gọi bị từ chối",
+            Self::Busy => "Người nhận đang bận",
+            Self::NoAnswer => "Không có người trả lời",
+            Self::AnsweredElsewhere => "Đã xử lý trên thiết bị khác",
+            Self::Missed => "Cuộc gọi nhỡ",
+            Self::ConnectionLost => "Mất kết nối",
+            Self::Failed => "Không thực hiện được cuộc gọi",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -905,6 +941,7 @@ impl Call {
         };
         talking.stop_camera();
         let talk = talking.talk;
+        talk.media.log_totals(self.id);
         let host = Arc::clone(&self.shared.host);
         let _ = tokio::task::spawn_blocking(move || {
             talk.media.send_end();
@@ -1005,10 +1042,9 @@ impl Talking {
             Ok(Ok(())) => self.camera = Some(camera),
             failure => tracing::warn!(?failure, "no camera for the call"),
         }
-        self.talk
-            .flags
-            .own_camera
-            .store(self.camera.is_some(), Ordering::Relaxed);
+        let on = self.camera.is_some();
+        self.talk.flags.own_camera.store(on, Ordering::Relaxed);
+        self.call.update(CallPhase::OwnCamera(on));
     }
 
     fn stop_camera(&mut self) {
@@ -1016,6 +1052,7 @@ impl Talking {
             camera.on.store(false, Ordering::Relaxed);
             self.call.shared.host.stop_camera();
             self.talk.flags.own_camera.store(false, Ordering::Relaxed);
+            self.call.update(CallPhase::OwnCamera(false));
         }
     }
 

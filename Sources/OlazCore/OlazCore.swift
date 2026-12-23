@@ -688,6 +688,538 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
+ * Takes the lines the call code logs: shapes and counts, no ids of people, keys or addresses.
+ */
+public protocol CallLogSink: AnyObject, Sendable {
+    
+    func line(line: String) 
+    
+}
+/**
+ * Takes the lines the call code logs: shapes and counts, no ids of people, keys or addresses.
+ */
+open class CallLogSinkImpl: CallLogSink, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_olaz_ffi_fn_clone_calllogsink(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_olaz_ffi_fn_free_calllogsink(handle, $0) }
+    }
+
+    
+
+    
+open func line(line: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_calllogsink_line(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(line),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceCallLogSink {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceCallLogSink = UniffiVTableCallbackInterfaceCallLogSink(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeCallLogSink.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface CallLogSink: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeCallLogSink.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface CallLogSink: handle missing in uniffiClone")
+            }
+        },
+        line: { (
+            uniffiHandle: UInt64,
+            line: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeCallLogSink.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.line(
+                     line: try FfiConverterString.lift(line)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceCallLogSink> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceCallLogSink>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitCallLogSink() {
+    uniffi_olaz_ffi_fn_init_callback_vtable_calllogsink(UniffiCallbackInterfaceCallLogSink.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCallLogSink: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<CallLogSink>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = CallLogSink
+
+    public static func lift(_ handle: UInt64) throws -> CallLogSink {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return CallLogSinkImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: CallLogSink) -> UInt64 {
+         if let rustImpl = value as? CallLogSinkImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CallLogSink {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: CallLogSink, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallLogSink_lift(_ handle: UInt64) throws -> CallLogSink {
+    return try FfiConverterTypeCallLogSink.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallLogSink_lower(_ value: CallLogSink) -> UInt64 {
+    return FfiConverterTypeCallLogSink.lower(value)
+}
+
+
+
+
+
+
+/**
+ * The app's side of a call. Called from the call's threads, never the main one; everything but
+ * `start_camera` must return quickly.
+ */
+public protocol CallScreenHost: AnyObject, Sendable {
+    
+    func callChanged(update: CallUpdateRecord) 
+    
+    /**
+     * Runs the camera and its encoder until `stop_camera`. False without a camera.
+     */
+    func startCamera(camera: CoreCallCamera)  -> Bool
+    
+    func stopCamera() 
+    
+    /**
+     * One encoded frame of the peer's video (Annex-B). False asks the peer for a key frame.
+     */
+    func peerFrame(annexb: Data, key: Bool, hevc: Bool)  -> Bool
+    
+}
+/**
+ * The app's side of a call. Called from the call's threads, never the main one; everything but
+ * `start_camera` must return quickly.
+ */
+open class CallScreenHostImpl: CallScreenHost, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_olaz_ffi_fn_clone_callscreenhost(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_olaz_ffi_fn_free_callscreenhost(handle, $0) }
+    }
+
+    
+
+    
+open func callChanged(update: CallUpdateRecord)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_callscreenhost_call_changed(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeCallUpdateRecord_lower(update),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Runs the camera and its encoder until `stop_camera`. False without a camera.
+     */
+open func startCamera(camera: CoreCallCamera) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_callscreenhost_start_camera(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeCoreCallCamera_lower(camera),uniffiCallStatus
+    )
+})
+}
+    
+open func stopCamera()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_callscreenhost_stop_camera(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * One encoded frame of the peer's video (Annex-B). False asks the peer for a key frame.
+     */
+open func peerFrame(annexb: Data, key: Bool, hevc: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_callscreenhost_peer_frame(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(annexb),
+        FfiConverterBool.lower(key),
+        FfiConverterBool.lower(hevc),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceCallScreenHost {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceCallScreenHost = UniffiVTableCallbackInterfaceCallScreenHost(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeCallScreenHost.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface CallScreenHost: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeCallScreenHost.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface CallScreenHost: handle missing in uniffiClone")
+            }
+        },
+        callChanged: { (
+            uniffiHandle: UInt64,
+            update: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeCallScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.callChanged(
+                     update: try FfiConverterTypeCallUpdateRecord_lift(update)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        startCamera: { (
+            uniffiHandle: UInt64,
+            camera: UInt64,
+            uniffiOutReturn: UnsafeMutablePointer<Int8>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> Bool in
+                guard let uniffiObj = try? FfiConverterTypeCallScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.startCamera(
+                     camera: try FfiConverterTypeCoreCallCamera_lift(camera)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterBool.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        stopCamera: { (
+            uniffiHandle: UInt64,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeCallScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.stopCamera(
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        peerFrame: { (
+            uniffiHandle: UInt64,
+            annexb: RustBuffer,
+            key: Int8,
+            hevc: Int8,
+            uniffiOutReturn: UnsafeMutablePointer<Int8>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> Bool in
+                guard let uniffiObj = try? FfiConverterTypeCallScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.peerFrame(
+                     annexb: try FfiConverterData.lift(annexb),
+                     key: try FfiConverterBool.lift(key),
+                     hevc: try FfiConverterBool.lift(hevc)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterBool.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceCallScreenHost> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceCallScreenHost>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitCallScreenHost() {
+    uniffi_olaz_ffi_fn_init_callback_vtable_callscreenhost(UniffiCallbackInterfaceCallScreenHost.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCallScreenHost: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<CallScreenHost>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = CallScreenHost
+
+    public static func lift(_ handle: UInt64) throws -> CallScreenHost {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return CallScreenHostImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: CallScreenHost) -> UInt64 {
+         if let rustImpl = value as? CallScreenHostImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CallScreenHost {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: CallScreenHost, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallScreenHost_lift(_ handle: UInt64) throws -> CallScreenHost {
+    return try FfiConverterTypeCallScreenHost.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallScreenHost_lower(_ value: CallScreenHost) -> UInt64 {
+    return FfiConverterTypeCallScreenHost.lower(value)
+}
+
+
+
+
+
+
+/**
  * Chat-path API over a shared [`CoreSession`]. Every method is async and runs on the shared
  * runtime; failures throw `CoreError` (`.session(isAuth: true)` means re-login).
  */
@@ -1425,6 +1957,372 @@ public func FfiConverterTypeCoreApi_lift(_ handle: UInt64) throws -> CoreApi {
 #endif
 public func FfiConverterTypeCoreApi_lower(_ value: CoreApi) -> UInt64 {
     return FfiConverterTypeCoreApi.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Where the app's encoder delivers our video.
+ */
+public protocol CoreCallCameraProtocol: AnyObject, Sendable {
+    
+    /**
+     * One H.264 frame in Annex-B, a key frame with its parameter sets.
+     */
+    func send(annexb: Data, captureUs: UInt64) 
+    
+    /**
+     * The next frame must be a key frame. True once per request.
+     */
+    func takeKeyFrameWanted()  -> Bool
+    
+}
+/**
+ * Where the app's encoder delivers our video.
+ */
+open class CoreCallCamera: CoreCallCameraProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_olaz_ffi_fn_clone_corecallcamera(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_olaz_ffi_fn_free_corecallcamera(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * One H.264 frame in Annex-B, a key frame with its parameter sets.
+     */
+open func send(annexb: Data, captureUs: UInt64)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecallcamera_send(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(annexb),
+        FfiConverterUInt64.lower(captureUs),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The next frame must be a key frame. True once per request.
+     */
+open func takeKeyFrameWanted() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecallcamera_take_key_frame_wanted(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCoreCallCamera: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = CoreCallCamera
+
+    public static func lift(_ handle: UInt64) throws -> CoreCallCamera {
+        return CoreCallCamera(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: CoreCallCamera) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreCallCamera {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: CoreCallCamera, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoreCallCamera_lift(_ handle: UInt64) throws -> CoreCallCamera {
+    return try FfiConverterTypeCoreCallCamera.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoreCallCamera_lower(_ value: CoreCallCamera) -> UInt64 {
+    return FfiConverterTypeCoreCallCamera.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Places and takes 1-1 calls, one at a time. Methods return at once; the host hears the rest.
+ */
+public protocol CoreCallsProtocol: AnyObject, Sendable {
+    
+    /**
+     * Takes the ringing call.
+     */
+    func answer(callId: UInt32, camera: Bool) 
+    
+    /**
+     * A `voip` event of the realtime connection, `age_ms` after the server sent it.
+     */
+    func handleEvent(act: String, rawDataJson: String, ageMs: UInt64) 
+    
+    /**
+     * Ends, cancels or refuses the call.
+     */
+    func hangUp(callId: UInt32) 
+    
+    func setCamera(callId: UInt32, on: Bool) 
+    
+    func setMuted(callId: UInt32, muted: Bool) 
+    
+    /**
+     * Calls `peer_id`; the updates carry the new call's id. False while another call goes on.
+     */
+    func start(peerId: String, video: Bool)  -> Bool
+    
+}
+/**
+ * Places and takes 1-1 calls, one at a time. Methods return at once; the host hears the rest.
+ */
+open class CoreCalls: CoreCallsProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_olaz_ffi_fn_clone_corecalls(self.handle, $0) }
+    }
+public convenience init(api: CoreApi, screen: CallScreenHost)throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_constructor_corecalls_new(
+        FfiConverterTypeCoreApi_lower(api),
+        FfiConverterTypeCallScreenHost_lower(screen),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_olaz_ffi_fn_free_corecalls(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Takes the ringing call.
+     */
+open func answer(callId: UInt32, camera: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecalls_answer(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(callId),
+        FfiConverterBool.lower(camera),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * A `voip` event of the realtime connection, `age_ms` after the server sent it.
+     */
+open func handleEvent(act: String, rawDataJson: String, ageMs: UInt64)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecalls_handle_event(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(act),
+        FfiConverterString.lower(rawDataJson),
+        FfiConverterUInt64.lower(ageMs),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Ends, cancels or refuses the call.
+     */
+open func hangUp(callId: UInt32)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecalls_hang_up(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(callId),uniffiCallStatus
+    )
+}
+}
+    
+open func setCamera(callId: UInt32, on: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecalls_set_camera(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(callId),
+        FfiConverterBool.lower(on),uniffiCallStatus
+    )
+}
+}
+    
+open func setMuted(callId: UInt32, muted: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecalls_set_muted(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(callId),
+        FfiConverterBool.lower(muted),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Calls `peer_id`; the updates carry the new call's id. False while another call goes on.
+     */
+open func start(peerId: String, video: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecalls_start(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(peerId),
+        FfiConverterBool.lower(video),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCoreCalls: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = CoreCalls
+
+    public static func lift(_ handle: UInt64) throws -> CoreCalls {
+        return CoreCalls(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: CoreCalls) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreCalls {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: CoreCalls, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoreCalls_lift(_ handle: UInt64) throws -> CoreCalls {
+    return try FfiConverterTypeCoreCalls.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoreCalls_lower(_ value: CoreCalls) -> UInt64 {
+    return FfiConverterTypeCoreCalls.lower(value)
 }
 
 
@@ -18332,6 +19230,80 @@ public func FfiConverterTypeCachedProfileEntry_lower(_ value: CachedProfileEntry
 }
 
 
+public struct CallUpdateRecord: Equatable, Hashable {
+    public var callId: UInt32
+    /**
+     * Account id of the other side; an incoming call may name it by its noised id.
+     */
+    public var peerId: String
+    public var phase: CallPhaseRecord
+    /**
+     * The line under the name, when this update changes it.
+     */
+    public var status: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(callId: UInt32, 
+        /**
+         * Account id of the other side; an incoming call may name it by its noised id.
+         */peerId: String, phase: CallPhaseRecord, 
+        /**
+         * The line under the name, when this update changes it.
+         */status: String?) {
+        self.callId = callId
+        self.peerId = peerId
+        self.phase = phase
+        self.status = status
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CallUpdateRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCallUpdateRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CallUpdateRecord {
+        return
+            try CallUpdateRecord(
+                callId: FfiConverterUInt32.read(from: &buf), 
+                peerId: FfiConverterString.read(from: &buf), 
+                phase: FfiConverterTypeCallPhaseRecord.read(from: &buf), 
+                status: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CallUpdateRecord, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.callId, into: &buf)
+        FfiConverterString.write(value.peerId, into: &buf)
+        FfiConverterTypeCallPhaseRecord.write(value.phase, into: &buf)
+        FfiConverterOptionString.write(value.status, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallUpdateRecord_lift(_ buf: RustBuffer) throws -> CallUpdateRecord {
+    return try FfiConverterTypeCallUpdateRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallUpdateRecord_lower(_ value: CallUpdateRecord) -> RustBuffer {
+    return FfiConverterTypeCallUpdateRecord.lower(value)
+}
+
+
 public struct CardButtonRecord: Equatable, Hashable {
     public var reference: String
     public var label: String
@@ -33442,6 +34414,151 @@ public func FfiConverterTypeAvailabilityRecord_lower(_ value: AvailabilityRecord
 
 
 
+public enum CallPhaseRecord: Equatable, Hashable {
+    
+    case incoming(video: Bool, name: String, avatar: String
+    )
+    case calling(video: Bool
+    )
+    case ringing
+    case connecting
+    case connected(video: Bool
+    )
+    /**
+     * The voice call became a video call.
+     */
+    case video
+    case ownCamera(on: Bool
+    )
+    case peerMuted(muted: Bool
+    )
+    case peerCamera(on: Bool
+    )
+    case ended
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CallPhaseRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCallPhaseRecord: FfiConverterRustBuffer {
+    typealias SwiftType = CallPhaseRecord
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CallPhaseRecord {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .incoming(video: try FfiConverterBool.read(from: &buf), name: try FfiConverterString.read(from: &buf), avatar: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 2: return .calling(video: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 3: return .ringing
+        
+        case 4: return .connecting
+        
+        case 5: return .connected(video: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 6: return .video
+        
+        case 7: return .ownCamera(on: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 8: return .peerMuted(muted: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 9: return .peerCamera(on: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 10: return .ended
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CallPhaseRecord, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .incoming(video,name,avatar):
+            writeInt(&buf, Int32(1))
+            FfiConverterBool.write(video, into: &buf)
+            FfiConverterString.write(name, into: &buf)
+            FfiConverterString.write(avatar, into: &buf)
+            
+        
+        case let .calling(video):
+            writeInt(&buf, Int32(2))
+            FfiConverterBool.write(video, into: &buf)
+            
+        
+        case .ringing:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .connecting:
+            writeInt(&buf, Int32(4))
+        
+        
+        case let .connected(video):
+            writeInt(&buf, Int32(5))
+            FfiConverterBool.write(video, into: &buf)
+            
+        
+        case .video:
+            writeInt(&buf, Int32(6))
+        
+        
+        case let .ownCamera(on):
+            writeInt(&buf, Int32(7))
+            FfiConverterBool.write(on, into: &buf)
+            
+        
+        case let .peerMuted(muted):
+            writeInt(&buf, Int32(8))
+            FfiConverterBool.write(muted, into: &buf)
+            
+        
+        case let .peerCamera(on):
+            writeInt(&buf, Int32(9))
+            FfiConverterBool.write(on, into: &buf)
+            
+        
+        case .ended:
+            writeInt(&buf, Int32(10))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallPhaseRecord_lift(_ buf: RustBuffer) throws -> CallPhaseRecord {
+    return try FfiConverterTypeCallPhaseRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallPhaseRecord_lower(_ value: CallPhaseRecord) -> RustBuffer {
+    return FfiConverterTypeCallPhaseRecord.lower(value)
+}
+
+
+
+
 public enum CardActionOutcomeRecord: Equatable, Hashable {
     
     case done
@@ -43521,6 +44638,16 @@ public func searchBanks(banks: [BankRecord], query: String) -> [BankRecord]  {
 })
 }
 /**
+ * Sends the log lines of calls to `sink`. Only the first call in a process counts.
+ */
+public func startCallLog(sink: CallLogSink)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_start_call_log(
+        FfiConverterTypeCallLogSink_lower(sink),uniffiCallStatus
+    )
+}
+}
+/**
  * Pure control-envelope classifier backed by `olaz_core::reduce::classify::classify`.
  * Used by `ZaloEngine.processControlEnvelope` so Swift holds zero duplicate control parsing logic.
  */
@@ -44376,6 +45503,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_search_banks() != 51276) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_func_start_call_log() != 65389) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_func_classify_control_envelope() != 37537) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -44689,6 +45819,45 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_historybatch_raw_json() != 50277) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_calllogsink_line() != 1261) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_callscreenhost_call_changed() != 65239) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_callscreenhost_start_camera() != 9489) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_callscreenhost_stop_camera() != 38433) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_callscreenhost_peer_frame() != 12252) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecallcamera_send() != 36748) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecallcamera_take_key_frame_wanted() != 39774) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecalls_answer() != 47006) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecalls_handle_event() != 34384) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecalls_hang_up() != 3655) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecalls_set_camera() != 52908) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecalls_set_muted() != 1670) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecalls_start() != 37177) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_delete_bank_card() != 7518) {
@@ -46143,6 +47312,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_constructor_coreapi_new() != 49715) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_constructor_corecalls_new() != 40960) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_constructor_coreengine_new() != 28052) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46180,6 +47352,8 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
 
+    uniffiCallbackInitCallLogSink()
+    uniffiCallbackInitCallScreenHost()
     uniffiCallbackInitCoreHost()
     uniffiCallbackInitMediaProgress()
     uniffiCallbackInitMediaPublishHook()
