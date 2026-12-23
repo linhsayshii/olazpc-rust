@@ -23,7 +23,8 @@ import Testing
             func varint() throws -> UInt64 {
                 var value: UInt64 = 0
                 for shift in stride(from: UInt64(0), to: 64, by: 7) {
-                    let byte = try #require(bytes.popFirst())
+                    let next = bytes.popFirst()
+                    let byte = try #require(next)
                     value |= UInt64(byte & 0x7F) << shift
                     if byte < 0x80 { break }
                 }
