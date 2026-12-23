@@ -14,13 +14,17 @@
 //! (reach them with [`ZaloApi::client`]).
 //!
 //! Not ported here (later waves): media upload and file send, polls and reminders, cloud, stickers,
-//! group management, contact cards, friend-request mutations, call signalling, mute set.
+//! group management, contact cards, friend-request mutations, mute set.
+//!
+//! Call signalling ([`build_call_signal`]) is here for `olaz-call`; the macOS app still sends its
+//! own from Swift (ADR-039).
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod api;
 mod autodelete;
 mod bank;
+mod calls;
 mod cloud;
 mod contacts;
 mod conversations;
@@ -53,6 +57,7 @@ pub use autodelete::{
     build_update_auto_delete_payload, parse_auto_delete_settings,
 };
 pub use bank::{BankCardRow, BankRow, parse_bank_cards, parse_banks};
+pub use calls::{CallSignalRequest, ResolvedCallIds, build_call_signal, parse_noised_call_ids};
 pub use cloud::{CloudPlanKind, CloudServerSnapshot, parse_cloud_usage_snapshot};
 pub use contacts::{
     BlockedUserEntry, build_accept_friend_request_payload, build_fid_imei_payload,

@@ -231,7 +231,7 @@ fn flag(v: Option<&Value>) -> bool {
 /// runtime; failures throw `CoreError` (`.session(isAuth: true)` means re-login).
 #[derive(uniffi::Object)]
 pub struct CoreApi {
-    api: Arc<Api>,
+    pub(crate) api: Arc<Api>,
 }
 
 impl CoreApi {
@@ -299,10 +299,16 @@ impl CoreApi {
     }
 
     /// Official `getFullAvatar(fid)`: the full-size avatar of a user, `None` when the server has none.
-    pub async fn fetch_full_avatar(&self, uid: String) -> Result<Option<FullAvatarRecord>, CoreError> {
+    pub async fn fetch_full_avatar(
+        &self,
+        uid: String,
+    ) -> Result<Option<FullAvatarRecord>, CoreError> {
         let api = Arc::clone(&self.api);
         let full = run(async move { api.fetch_full_avatar(&uid).await }).await??;
-        Ok(full.map(|f| FullAvatarRecord { url: f.url, backup: f.backup }))
+        Ok(full.map(|f| FullAvatarRecord {
+            url: f.url,
+            backup: f.backup,
+        }))
     }
 
     /// `{"data": {"profiles": {uid: row}}}` as lossless JSON.

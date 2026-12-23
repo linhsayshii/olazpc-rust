@@ -1,0 +1,334 @@
+//! `CoreCalls`: 1-1 voice and video calls (`olaz-call`, ADR-039) for the macOS app.
+//!
+//! The sound runs in Rust. The camera, H.264 and the pictures stay in Swift, which has them from
+//! the system.
+
+use std::io::Write;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use olaz_call::{
+    CallAudio, CallCamera, CallEngine, CallHost, CallPhase, CallUpdate, Signals, VideoFrame,
+};
+use olaz_call_devices::Sound;
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+use crate::api::CoreApi;
+use crate::error::CoreError;
+use crate::runtime::runtime;
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum CallPhaseRecord {
+    Incoming {
+        video: bool,
+        name: String,
+        avatar: String,
+    },
+    Calling {
+        video: bool,
+    },
+    Ringing,
+    Connecting,
+    Connected {
+        video: bool,
+    },
+    /// The voice call became a video call.
+    Video,
+    OwnCamera {
+        on: bool,
+    },
+    PeerMuted {
+        muted: bool,
+    },
+    PeerCamera {
+        on: bool,
+    },
+    Ended,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CallUpdateRecord {
+    pub call_id: u32,
+    /// Account id of the other side; an incoming call may name it by its noised id.
+    pub peer_id: String,
+    pub phase: CallPhaseRecord,
+    /// The line under the name, when this update changes it.
+    pub status: Option<String>,
+}
+
+impl From<CallUpdate> for CallUpdateRecord {
+    fn from(update: CallUpdate) -> Self {
+        let status = update.phase.text().map(str::to_owned);
+        let phase = match update.phase {
+            CallPhase::Incoming {
+                video,
+                name,
+                avatar,
+            } => CallPhaseRecord::Incoming {
+                video,
+                name,
+                avatar,
+            },
+            CallPhase::Calling { video } => CallPhaseRecord::Calling { video },
+            CallPhase::Ringing => CallPhaseRecord::Ringing,
+            CallPhase::Connecting => CallPhaseRecord::Connecting,
+            CallPhase::Connected { video } => CallPhaseRecord::Connected { video },
+            CallPhase::Video => CallPhaseRecord::Video,
+            CallPhase::OwnCamera(on) => CallPhaseRecord::OwnCamera { on },
+            CallPhase::PeerMuted(muted) => CallPhaseRecord::PeerMuted { muted },
+            CallPhase::PeerCamera(on) => CallPhaseRecord::PeerCamera { on },
+            CallPhase::Ended(_) => CallPhaseRecord::Ended,
+        };
+        Self {
+            call_id: update.call_id,
+            peer_id: update.peer_id,
+            phase,
+            status,
+        }
+    }
+}
+
+/// The app's side of a call. Called from the call's threads, never the main one; everything but
+/// `start_camera` must return quickly.
+#[uniffi::export(with_foreign)]
+pub trait CallScreenHost: Send + Sync {
+    fn call_changed(&self, update: CallUpdateRecord);
+    /// Runs the camera and its encoder until `stop_camera`. False without a camera.
+    fn start_camera(&self, camera: Arc<CoreCallCamera>) -> bool;
+    fn stop_camera(&self);
+    /// One encoded frame of the peer's video (Annex-B). False asks the peer for a key frame.
+    fn peer_frame(&self, annexb: Vec<u8>, key: bool, hevc: bool) -> bool;
+}
+
+/// Takes the lines the call code logs: shapes and counts, no ids of people, keys or addresses.
+#[uniffi::export(with_foreign)]
+pub trait CallLogSink: Send + Sync {
+    fn line(&self, line: String);
+}
+
+struct LogWriter(Arc<dyn CallLogSink>);
+
+impl Write for LogWriter {
+    /// Gets one whole event at a time.
+    fn write(&mut self, event: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .line(String::from_utf8_lossy(event).trim_end().to_owned());
+        Ok(event.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Sends the log lines of calls to `sink`. Only the first call in a process counts.
+#[uniffi::export]
+pub fn start_call_log(sink: Arc<dyn CallLogSink>) {
+    let lines = tracing_subscriber::fmt::layer()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || LogWriter(Arc::clone(&sink)));
+    let calls = Targets::new()
+        .with_target("olaz_call", LevelFilter::DEBUG)
+        .with_target("olaz_call_devices", LevelFilter::DEBUG);
+    let _ = tracing_subscriber::registry()
+        .with(calls)
+        .with(lines)
+        .try_init();
+}
+
+/// Where the app's encoder delivers our video.
+#[derive(uniffi::Object)]
+pub struct CoreCallCamera(Arc<CallCamera>);
+
+#[uniffi::export]
+impl CoreCallCamera {
+    /// One H.264 frame in Annex-B, a key frame with its parameter sets.
+    // UniFFI hands bytes over as a `Vec`.
+    #[expect(clippy::needless_pass_by_value)]
+    pub fn send(&self, annexb: Vec<u8>, capture_us: u64) {
+        self.0.send(&annexb, capture_us);
+    }
+
+    /// The next frame must be a key frame. True once per request.
+    pub fn take_key_frame_wanted(&self) -> bool {
+        self.0.take_key_frame_wanted()
+    }
+}
+
+struct Devices {
+    screen: Arc<dyn CallScreenHost>,
+    sound: Mutex<Option<Sound>>,
+}
+
+impl Devices {
+    fn set_sound(&self, sound: Option<Sound>) {
+        *self.sound.lock().unwrap_or_else(PoisonError::into_inner) = sound;
+    }
+}
+
+impl CallHost for Devices {
+    fn changed(&self, update: CallUpdate) {
+        self.screen.call_changed(update.into());
+    }
+
+    fn start_audio(&self, audio: Arc<CallAudio>) -> Result<(), String> {
+        self.set_sound(Some(Sound::open(audio)?));
+        Ok(())
+    }
+
+    fn stop_audio(&self) {
+        self.set_sound(None);
+    }
+
+    fn start_camera(&self, camera: Arc<CallCamera>) -> Result<(), String> {
+        self.screen
+            .start_camera(Arc::new(CoreCallCamera(camera)))
+            .then_some(())
+            .ok_or_else(|| "the app has no camera".to_owned())
+    }
+
+    fn stop_camera(&self) {
+        self.screen.stop_camera();
+    }
+
+    fn video_frame(&self, frame: VideoFrame) -> bool {
+        self.screen.peer_frame(frame.annexb, frame.key, frame.hevc)
+    }
+}
+
+/// Places and takes 1-1 calls, one at a time. Methods return at once; the host hears the rest.
+#[derive(uniffi::Object)]
+pub struct CoreCalls(CallEngine);
+
+impl CoreCalls {
+    fn over(
+        signals: Arc<dyn Signals>,
+        screen: Arc<dyn CallScreenHost>,
+    ) -> Result<Arc<Self>, CoreError> {
+        let devices = Devices {
+            screen,
+            sound: Mutex::default(),
+        };
+        let runtime = runtime()?.handle().clone();
+        Ok(Arc::new(Self(CallEngine::new(
+            signals,
+            Arc::new(devices),
+            runtime,
+        ))))
+    }
+}
+
+#[uniffi::export]
+impl CoreCalls {
+    #[uniffi::constructor]
+    pub fn new(api: Arc<CoreApi>, screen: Arc<dyn CallScreenHost>) -> Result<Arc<Self>, CoreError> {
+        Self::over(Arc::clone(&api.api) as Arc<dyn Signals>, screen)
+    }
+
+    /// Calls `peer_id`; the updates carry the new call's id. False while another call goes on.
+    // UniFFI hands strings over by value.
+    #[expect(clippy::needless_pass_by_value)]
+    pub fn start(&self, peer_id: String, video: bool) -> bool {
+        self.0.start(&peer_id, video).is_ok()
+    }
+
+    /// Takes the ringing call.
+    pub fn answer(&self, call_id: u32, camera: bool) {
+        self.0.answer(call_id, camera);
+    }
+
+    /// Ends, cancels or refuses the call.
+    pub fn hang_up(&self, call_id: u32) {
+        self.0.hang_up(call_id);
+    }
+
+    pub fn set_muted(&self, call_id: u32, muted: bool) {
+        self.0.set_muted(call_id, muted);
+    }
+
+    pub fn set_camera(&self, call_id: u32, on: bool) {
+        self.0.set_camera(call_id, on);
+    }
+
+    /// A `voip` event of the realtime connection, `age_ms` after the server sent it.
+    #[expect(clippy::needless_pass_by_value)]
+    pub fn handle_event(&self, act: String, raw_data_json: String, age_ms: u64) {
+        let data = serde_json::from_str(&raw_data_json)
+            .unwrap_or(serde_json::Value::String(raw_data_json));
+        self.0
+            .handle_event(&act, &data, Duration::from_millis(age_ms));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::sync::mpsc::{Sender, channel};
+
+    use olaz_call::testing::{ACCOUNT, FakeRelay, FakeServer};
+
+    use super::*;
+
+    struct Screen(Mutex<Sender<CallUpdateRecord>>);
+
+    impl CallScreenHost for Screen {
+        fn call_changed(&self, update: CallUpdateRecord) {
+            let _ = self.0.lock().unwrap().send(update);
+        }
+        fn start_camera(&self, _: Arc<CoreCallCamera>) -> bool {
+            false
+        }
+        fn stop_camera(&self) {}
+        fn peer_frame(&self, _: Vec<u8>, _: bool, _: bool) -> bool {
+            true
+        }
+    }
+
+    struct Lines(Mutex<Vec<String>>);
+
+    impl CallLogSink for Lines {
+        fn line(&self, line: String) {
+            self.0.lock().unwrap().push(line);
+        }
+    }
+
+    #[test]
+    fn a_refused_call_reaches_both_screens_and_the_log() {
+        let lines = Arc::new(Lines(Mutex::default()));
+        start_call_log(Arc::clone(&lines) as Arc<dyn CallLogSink>);
+        let relay = FakeRelay::start();
+        let server = FakeServer::new(relay.addr, None);
+        let phone = |side: usize| {
+            let (sender, updates) = channel();
+            let screen = Arc::new(Screen(Mutex::new(sender)));
+            let calls = CoreCalls::over(server.signals(side), screen).unwrap();
+            server.connect(side, &calls.0);
+            (calls, updates)
+        };
+        let ((a, at_a), (b, at_b)) = (phone(0), phone(1));
+        let wait = Duration::from_secs(20);
+
+        assert!(a.start(ACCOUNT[1].to_owned(), true));
+        assert!(!a.start(ACCOUNT[1].to_owned(), true), "one call at a time");
+        let ring = at_b.recv_timeout(wait).unwrap();
+        assert_eq!(ring.peer_id, ACCOUNT[0]);
+        assert_eq!(ring.status.as_deref(), Some("Cuộc gọi video đến"));
+        b.hang_up(ring.call_id);
+        let end = at_a
+            .iter()
+            .find(|u| u.phase == CallPhaseRecord::Ended)
+            .unwrap();
+        assert_eq!(end.status.as_deref(), Some("Cuộc gọi bị từ chối"));
+        assert!(
+            lines
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("call ended"))
+        );
+    }
+}

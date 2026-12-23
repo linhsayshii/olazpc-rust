@@ -11,6 +11,7 @@
 //! | store | [`CoreStore`] (+ [`ConversationRow`], [`MessageRow`], [`MessagesAroundRow`]) |
 //! | session | [`CoreSession`] (restore/snapshot, QR login, status), [`QrListener`] |
 //! | api | [`CoreApi`] over a shared [`CoreSession`], [`poll_state_initial`] |
+//! | calls | [`CoreCalls`] (1-1 voice and video, ADR-039), callbacks via [`CallScreenHost`], [`start_call_log`] |
 //! | http | [`CoreHttp`]: generic signed GET / POST / multipart for every other endpoint |
 //! | media | [`CoreMedia`] (image bytes, files cache, header/staged downloads, DoH + pinned TLS), [`MediaCancel`] |
 //! | wire | [`parse_wire_event`], [`parse_wire_batch`] -> [`WireEvent`] |
@@ -40,6 +41,7 @@
 
 mod api;
 mod bank_card;
+mod calls;
 mod chat;
 mod community;
 mod conversations;
@@ -70,6 +72,10 @@ pub use api::{
     CoreApi, HistoryBatch, HistoryRecord, MentionRecord, PollOutcomeRecord, PollQueueRecord,
     PollStateRecord, SendResultRecord, SendTextRecord, history_record_from_json,
     poll_state_initial,
+};
+pub use calls::{
+    CallLogSink, CallPhaseRecord, CallScreenHost, CallUpdateRecord, CoreCallCamera, CoreCalls,
+    start_call_log,
 };
 pub use chat::*;
 pub use community::{CommunityGateRecord, CommunityVerifySendRecord};
