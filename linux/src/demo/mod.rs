@@ -1,5 +1,12 @@
 //! Made-up people and messages for `olaz --demo`: to compare looks and to test without an account. Nothing here is real.
 
+mod app;
+mod cards;
+mod compose;
+mod groups;
+mod lists;
+mod people;
+
 use std::collections::BTreeMap;
 
 use gtk::{gdk, glib};
@@ -19,7 +26,7 @@ pub fn picture(name: &str) -> Option<gdk::Texture> {
     thread_local!(static CACHE: std::cell::RefCell<BTreeMap<String, gdk::Texture>> = const { std::cell::RefCell::new(BTreeMap::new()) });
     macro_rules! asset {
         ($file:literal) => {
-            &include_bytes!(concat!("../../Sources/Olaz/Resources/Olaz/", $file))[..]
+            &include_bytes!(concat!("../../../Sources/Olaz/Resources/Olaz/", $file))[..]
         };
     }
     CACHE.with_borrow_mut(|cache| {
@@ -181,7 +188,17 @@ pub fn act(model: &mut Model, command: Command) {
             people(model, &group_id, &|list| list.extend(new.iter().cloned()));
         }
         Command::LeaveGroup { group_id, .. } => model.conversations.retain(|c| c.id != group_id),
-        _ => {}
+        command => {
+            let rest = people::act(model, command)
+                .and_then(|c| groups::act(model, c))
+                .and_then(|c| cards::act(model, c))
+                .and_then(|c| compose::act(model, c))
+                .and_then(|c| lists::act(model, c))
+                .and_then(|c| app::act(model, c));
+            if rest.is_some() {
+                eprintln!("olaz: the demo does not know this command");
+            }
+        }
     }
 }
 
@@ -408,6 +425,12 @@ pub fn model(bulk: usize) -> Model {
         });
     }
     model.typing.insert("12".to_owned(), TypingStatus { name: HUY.1.to_owned(), on_pc: false });
+    people::fill(&mut model);
+    groups::fill(&mut model);
+    cards::fill(&mut model);
+    compose::fill(&mut model);
+    lists::fill(&mut model);
+    app::fill(&mut model);
     model
 }
 

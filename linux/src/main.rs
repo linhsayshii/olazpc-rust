@@ -7,6 +7,7 @@ mod engine;
 mod host;
 mod model;
 mod picture;
+mod prefs;
 mod ui;
 mod upload;
 mod watchdog;

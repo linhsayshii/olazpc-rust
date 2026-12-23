@@ -20,6 +20,8 @@ use crate::model::{MessageRow, is_bubble};
 pub struct Paint {
     pub dark: bool,
     pub images: Rc<Images>,
+    /// For what a widget of a row does when it is clicked.
+    pub ui: std::rc::Weak<super::Ui>,
 }
 
 pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
@@ -387,6 +389,15 @@ fn quote(m: &ChatMessage) -> Option<gtk::Widget> {
     Some(button.upcast())
 }
 
+/// The line of the conversation list, for a kind that has no look of its own.
+pub fn plain(m: &ChatMessage) -> gtk::Widget {
+    let line = label(&message_preview_label(m), &[]);
+    line.set_wrap(true);
+    line.set_max_width_chars(58);
+    line.set_width_chars(8);
+    line.upcast()
+}
+
 /// The bubble (or the bare picture / sticker) of one message.
 fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     let m = &r.message;
@@ -429,12 +440,8 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
             return Bubble::new(Shape { tail: false, ..shape }, None, &text).upcast();
         }
         Kind::Text => text_label(m, paint).upcast(),
-        _ => {
-            let line = label(&message_preview_label(m), &[]);
-            line.set_wrap(true);
-            line.set_max_width_chars(58);
-            line.upcast()
-        }
+        Kind::Poll(_) => super::groups::poll_card(r, paint),
+        _ => super::cards::card(r, paint),
     };
     let inner = column(6);
     if let Some(q) = quote(m) {

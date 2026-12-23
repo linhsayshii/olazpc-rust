@@ -1,11 +1,19 @@
 //! The window: sidebar, conversation list, chat, and the login page.
 
 mod actions;
+mod app;
 mod bubble;
 mod call;
+mod cards;
+mod compose;
+mod groups;
 mod hug;
 mod images;
 mod info;
+mod lists;
+mod parts;
+mod people;
+mod places;
 mod received;
 mod rows;
 mod search;
@@ -28,11 +36,13 @@ use olaz_wire::{ChatMessage, strip_user_prefix};
 use crate::engine::{Engine, Event};
 use crate::host::HostEvent;
 use crate::model::{Mailbox, MessageRow, Model, diff};
+use crate::prefs::Prefs;
 use crate::{Options, demo};
 use actions::Reply;
 use call::CallWindow;
 use images::Images;
 use info::Info;
+use places::{Place, Places};
 use rows::Paint;
 use search::Find;
 use tray::{Tray, Waiting};
@@ -64,8 +74,7 @@ struct Ui {
     pages: gtk::Stack,
     login: Login,
     sidebar: gtk::Box,
-    nav: gtk::ListBox,
-    counts: Vec<(Mailbox, gtk::Label)>,
+    places: Places,
     account: gtk::Box,
     search: gtk::SearchEntry,
     list_title: gtk::Label,
@@ -102,6 +111,15 @@ struct Ui {
     toast_seen: Cell<i64>,
     info: Info,
     call: RefCell<Option<Rc<CallWindow>>>,
+    prefs: Prefs,
+
+    // One part of the app each; what a part keeps is its own business.
+    people: people::People,
+    groups: groups::Groups,
+    cards: cards::Cards,
+    compose: compose::Compose,
+    lists: lists::Lists,
+    app: app::App,
 }
 
 struct Login {
@@ -126,7 +144,9 @@ pub fn open(app: &adw::Application, options: &Options) {
             }
         }
     };
-    let ui = Ui::build(app, engine);
+    // The demo starts from the defaults and leaves nothing behind.
+    let prefs = Prefs::open((!options.demo).then(|| crate::data_dir().join("settings.json")));
+    let ui = Ui::build(app, engine, prefs);
     if options.demo {
         ui.model.replace(demo::model(if options.bench { 5000 } else { 0 }));
         if options.login_preview {
@@ -207,15 +227,8 @@ fn pending(button: gtk::Button) -> gtk::Button {
     button
 }
 
-const NAV: &[(&str, &str, Option<Mailbox>)] = &[
-    ("chat-message-new-symbolic", "Tin nhắn", Some(Mailbox::Inbox)),
-    ("folder-symbolic", "Khác", Some(Mailbox::Other)),
-    ("mail-unread-symbolic", "Chưa đọc", Some(Mailbox::Unread)),
-    ("dialog-question-symbolic", "Người lạ", Some(Mailbox::Strangers)),
-];
-
 impl Ui {
-    fn build(app: &adw::Application, engine: Option<Engine>) -> Rc<Self> {
+    fn build(app: &adw::Application, engine: Option<Engine>, prefs: Prefs) -> Rc<Self> {
         let css = gtk::CssProvider::new();
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -229,21 +242,7 @@ impl Ui {
             .build();
 
         // Sidebar
-        let nav = gtk::ListBox::builder().css_classes(["nav"]).vexpand(true).build();
-        let mut counts = Vec::new();
-        for (icon, title, mailbox) in NAV {
-            let count = gtk::Label::builder().css_classes(["count"]).visible(false).valign(gtk::Align::Center).build();
-            if let Some(mailbox) = mailbox {
-                counts.push((*mailbox, count.clone()));
-            }
-            nav.append(&nav_row(icon, title, Some(&count)));
-        }
-        nav.append(&nav_section("Lưu trữ"));
-        nav.append(&nav_soon(nav_row("weather-overcast-symbolic", "Cloud của tôi", None)));
-        nav.append(&nav_section("Danh bạ"));
-        nav.append(&nav_soon(nav_row("avatar-default-symbolic", "Bạn bè", None)));
-        nav.append(&nav_soon(nav_row("system-users-symbolic", "Nhóm và cộng đồng", None)));
-        nav.append(&nav_soon(nav_row("contact-new-symbolic", "Lời mời kết bạn", None)));
+        let places = Places::new();
         let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 0);
         sidebar.add_css_class("sidebar-pane");
         sidebar.set_size_request(212, -1);
@@ -252,7 +251,11 @@ impl Ui {
         top.set_size_request(-1, 46);
         sidebar.append(&gtk::WindowHandle::builder().child(&top).build());
         sidebar.append(
-            &gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&nav).vexpand(true).build(),
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .child(&places.list)
+                .vexpand(true)
+                .build(),
         );
         let account = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         account.add_css_class("account");
@@ -387,12 +390,15 @@ impl Ui {
         chat.add_named(&empty, Some("empty"));
         chat.add_named(&open_chat, Some("chat"));
 
+        let chats = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        chats.append(&list);
+        chats.append(&chat);
+        let info = Info::new();
+        chats.append(&info.root);
+        places.body.add_named(&chats, Some("chats"));
         let shell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         shell.append(&sidebar);
-        shell.append(&list);
-        shell.append(&chat);
-        let info = Info::new();
-        shell.append(&info.root);
+        shell.append(&places.body);
         let login = Login::new();
         let pages = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
         pages.add_named(&login.page, Some("login"));
@@ -414,8 +420,7 @@ impl Ui {
             pages,
             login,
             sidebar,
-            nav,
-            counts,
+            places,
             account,
             search,
             list_title,
@@ -447,6 +452,13 @@ impl Ui {
             toast_seen: Cell::new(0),
             info,
             call: RefCell::default(),
+            prefs,
+            people: people::People::default(),
+            groups: groups::Groups::default(),
+            cards: cards::Cards::default(),
+            compose: compose::Compose::default(),
+            lists: lists::Lists::default(),
+            app: app::App::default(),
         });
         ui.connect(&conversation_view);
         ui.restyle();
@@ -501,18 +513,6 @@ impl Ui {
             let id = child.widget_name();
             ui.select(&id);
         }));
-        self.nav.connect_row_selected(on!(|ui, _, row| {
-            let picked = row.and_then(|r| usize::try_from(r.index()).ok()).and_then(|i| NAV.get(i)).and_then(|n| n.2);
-            if let Some(mailbox) = picked {
-                ui.mailbox.set(mailbox);
-                ui.refresh_list();
-            }
-        }));
-        self.nav.connect_row_activated(on!(|ui, _, row| {
-            if !row.is_selectable() {
-                ui.show_toast(SOON);
-            }
-        }));
         let soon = gio::SimpleAction::new("soon", None);
         soon.connect_activate(on!(|ui, _, _| ui.show_toast(SOON)));
         self.window.add_action(&soon);
@@ -524,7 +524,13 @@ impl Ui {
         self.add_message_actions();
         self.add_find_actions();
         self.add_info_actions();
-        self.nav.select_row(self.nav.row_at_index(0).as_ref());
+        self.connect_people();
+        self.connect_groups();
+        self.connect_cards();
+        self.connect_compose();
+        self.connect_lists();
+        self.connect_app();
+        self.connect_places();
         self.search.connect_search_changed(on!(|ui, _| ui.refresh_list()));
 
         // Composer: Enter sends, Shift+Enter breaks the line. The input method sees the key first: Enter also ends a
@@ -685,8 +691,9 @@ impl Ui {
         true
     }
 
-    fn paint(&self) -> Paint {
-        Paint { dark: adw::StyleManager::default().is_dark(), images: Rc::clone(&self.images) }
+    fn paint(self: &Rc<Self>) -> Paint {
+        let dark = adw::StyleManager::default().is_dark();
+        Paint { dark, images: Rc::clone(&self.images), ui: Rc::downgrade(self) }
     }
 
     fn restyle(&self) {
@@ -710,6 +717,12 @@ impl Ui {
             self.refresh_account();
             self.refresh_list();
             self.refresh_chat();
+            self.refresh_people();
+            self.refresh_groups();
+            self.refresh_cards();
+            self.refresh_compose();
+            self.refresh_lists();
+            self.refresh_app();
         } else {
             // Another account may sign in next: do not come back to a chat of this one.
             self.leave_chat();
@@ -740,19 +753,16 @@ impl Ui {
         self.account.append(&pending(icon_button("emblem-system-symbolic", "Cài đặt")));
     }
 
-    fn refresh_list(&self) {
+    fn refresh_list(self: &Rc<Self>) {
         let model = self.model.borrow();
-        for (mailbox, label) in &self.counts {
+        for mailbox in [Mailbox::Inbox, Mailbox::Other, Mailbox::Strangers] {
             // As on the Mac, the unread mailbox itself has no number.
-            let count = if *mailbox == Mailbox::Unread { 0 } else { model.unread_chats(*mailbox) };
-            label.set_label(&count.to_string());
-            label.set_visible(count > 0);
+            self.places.count(Place::Mail(mailbox), model.unread_chats(mailbox));
         }
         let query = self.search.text();
         let searching = !query.trim().is_empty();
         let mailbox = self.mailbox.get();
-        let title =
-            if searching { "Tìm kiếm" } else { NAV.iter().find(|n| n.2 == Some(mailbox)).map_or("", |n| n.1) };
+        let title = if searching { "Tìm kiếm" } else { places::title(Place::Mail(mailbox)) };
         self.list_title.set_label(title);
 
         let muted = |id: &str| model.is_muted(id, crate::now_ms());
@@ -789,7 +799,9 @@ impl Ui {
         self.syncing.set(false);
     }
 
+    /// Opens a chat, from wherever the user is.
     fn select(self: &Rc<Self>, id: &str) {
+        self.places.show_chats();
         if self.selected.borrow().as_deref() == Some(id) {
             return;
         }
@@ -1119,34 +1131,6 @@ impl Ui {
             });
         });
     }
-}
-
-fn nav_row(icon: &str, title: &str, count: Option<&gtk::Label>) -> gtk::ListBoxRow {
-    let image = gtk::Image::from_icon_name(icon);
-    let out = gtk::Box::new(gtk::Orientation::Horizontal, 9);
-    out.append(&image);
-    let name = rows::label(title, &[]);
-    name.set_hexpand(true);
-    out.append(&name);
-    if let Some(count) = count {
-        out.append(count);
-    }
-    gtk::ListBoxRow::builder().child(&out).tooltip_text(title).build()
-}
-
-fn nav_section(title: &str) -> gtk::ListBoxRow {
-    gtk::ListBoxRow::builder()
-        .child(&rows::label(title, &["section"]))
-        .selectable(false)
-        .activatable(false)
-        .css_classes(["header"])
-        .build()
-}
-
-fn nav_soon(row: gtk::ListBoxRow) -> gtk::ListBoxRow {
-    row.set_selectable(false);
-    row.set_tooltip_text(Some(SOON));
-    row
 }
 
 fn composer_row(

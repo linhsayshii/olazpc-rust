@@ -45,6 +45,16 @@ pub fn css(dark: bool) -> String {
     for (name, light, night) in COLORS {
         css.push_str(&format!("@define-color {name} {};\n", if dark { night } else { light }));
     }
-    css.push_str(include_str!("style.css"));
+    for part in [
+        include_str!("style.css"),
+        include_str!("people/style.css"),
+        include_str!("groups/style.css"),
+        include_str!("cards/style.css"),
+        include_str!("compose/style.css"),
+        include_str!("lists/style.css"),
+        include_str!("app/style.css"),
+    ] {
+        css.push_str(part);
+    }
     css
 }

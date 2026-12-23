@@ -2,7 +2,7 @@
 //! Wording and order of the Mac's `ChatInspector` and `SharedMediaBrowser`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -13,10 +13,12 @@ use olaz_core::media::SharedMediaKind;
 use olaz_core::{Command, GroupRoles, MentionCandidate};
 use olaz_wire::{ChatMessage, Kind};
 
+use super::parts::{
+    Choice, Item, Pick, column, item, line, link_button, list, nothing, row, scrolled, section, waiting,
+};
 use super::{Ui, icon_button, rows};
-use crate::demo;
 use crate::download::Received;
-use crate::model::{fold, shared};
+use crate::model::shared;
 
 /// Kind, title, tab, what stands for an empty list, how many the first page shows.
 const KINDS: [(SharedMediaKind, &str, &str, &str, usize); 3] = [
@@ -138,17 +140,6 @@ pub struct Info {
     about: RefCell<About>,
 }
 
-fn column(spacing: i32) -> gtk::Box {
-    gtk::Box::new(gtk::Orientation::Vertical, spacing)
-}
-
-fn scrolled(content: &gtk::Box) -> gtk::ScrolledWindow {
-    content.set_margin_start(14);
-    content.set_margin_end(14);
-    content.set_margin_bottom(20);
-    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(content).vexpand(true).build()
-}
-
 impl Info {
     pub fn new() -> Self {
         let title = gtk::Label::builder().label("Thông tin").css_classes(["title"]).hexpand(true).build();
@@ -212,67 +203,6 @@ impl Info {
 }
 
 // MARK: What it is made of
-
-fn section(into: &gtk::Box, title: &str, more: Option<gtk::Button>) -> gtk::Box {
-    let line = gtk::Box::builder().css_classes(["section"]).build();
-    let name = rows::label(title, &["dim"]);
-    name.set_hexpand(true);
-    line.append(&name);
-    if let Some(more) = more {
-        line.append(&more);
-    }
-    into.append(&line);
-    list(into)
-}
-
-fn list(into: &gtk::Box) -> gtk::Box {
-    let list = column(0);
-    list.add_css_class("group-list");
-    into.append(&list);
-    list
-}
-
-fn link_button(text: &str) -> gtk::Button {
-    gtk::Button::builder().label(text).css_classes(["link-button"]).focus_on_click(false).build()
-}
-
-fn line(icon: &str, title: &str, detail: &str) -> gtk::Box {
-    let out = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    out.append(&gtk::Image::from_icon_name(icon));
-    let text = column(0);
-    text.set_valign(gtk::Align::Center);
-    text.append(&rows::label(title, &[]));
-    if !detail.is_empty() {
-        text.append(&rows::label(detail, &["small", "dim"]));
-    }
-    out.append(&text);
-    out
-}
-
-fn row(content: &impl IsA<gtk::Widget>) -> gtk::Button {
-    gtk::Button::builder().child(content).css_classes(["row"]).focus_on_click(false).build()
-}
-
-fn nothing(text: &str) -> gtk::Label {
-    rows::label(text, &["row", "small", "dim"])
-}
-
-fn waiting() -> gtk::Spinner {
-    gtk::Spinner::builder().spinning(true).height_request(38).build()
-}
-
-type Run = Box<dyn Fn(&Rc<Ui>)>;
-
-struct Item {
-    title: String,
-    /// `Some` draws a check mark or its place.
-    checked: Option<bool>,
-    run: Run,
-}
-
-fn item(title: impl Into<String>, run: impl Fn(&Rc<Ui>) + 'static) -> Item {
-    Item { title: title.into(), checked: None, run: Box::new(run) }
-}
 
 /// The group's words for a community (official `HnA5.get`).
 fn say(roles: &GroupRoles, text: &str) -> String {
@@ -342,38 +272,6 @@ impl Ui {
         };
         bar.connect_value_changed(near_end(Rc::downgrade(self)));
         bar.connect_changed(near_end(Rc::downgrade(self)));
-    }
-
-    fn on_click(self: &Rc<Self>, button: &gtk::Button, run: impl Fn(&Rc<Self>) + 'static) {
-        let weak = Rc::downgrade(self);
-        button.connect_clicked(move |_| {
-            if let Some(ui) = weak.upgrade() {
-                run(&ui);
-            }
-        });
-    }
-
-    fn menu(self: &Rc<Self>, content: &impl IsA<gtk::Widget>, tip: &str, items: Vec<Item>) -> gtk::MenuButton {
-        let (model, actions) = (gio::Menu::new(), gio::SimpleActionGroup::new());
-        for (i, item) in items.into_iter().enumerate() {
-            let name = i.to_string();
-            model.append(Some(&item.title), Some(&format!("menu.{name}")));
-            let action = match item.checked {
-                Some(on) => gio::SimpleAction::new_stateful(&name, None, &on.to_variant()),
-                None => gio::SimpleAction::new(&name, None),
-            };
-            let weak = Rc::downgrade(self);
-            action.connect_activate(move |_, _| {
-                if let Some(ui) = weak.upgrade() {
-                    (item.run)(&ui);
-                }
-            });
-            actions.add_action(&action);
-        }
-        let button = gtk::MenuButton::builder().child(content).menu_model(&model).tooltip_text(tip).build();
-        button.update_property(&[gtk::accessible::Property::Label(tip)]);
-        button.insert_action_group("menu", Some(&actions));
-        button
     }
 
     // MARK: Asking and doing
@@ -454,17 +352,7 @@ impl Ui {
         });
     }
 
-    /// The core tells of a failure itself (`announce`).
-    async fn run(self: &Rc<Self>, command: Command) -> bool {
-        if let Some(engine) = &self.engine {
-            return engine.core.request_bool(command).await;
-        }
-        demo::act(&mut self.model.borrow_mut(), command);
-        self.refresh();
-        true
-    }
-
-    fn act(self: &Rc<Self>, command: Command) {
+    pub(super) fn act(self: &Rc<Self>, command: Command) {
         let ui = Rc::clone(self);
         glib::spawn_future_local(async move {
             let of_group = matches!(
@@ -482,7 +370,7 @@ impl Ui {
         });
     }
 
-    fn act_if(self: &Rc<Self>, title: String, text: String, yes: &'static str, command: Command) {
+    pub(super) fn act_if(self: &Rc<Self>, title: String, text: String, yes: &'static str, command: Command) {
         let ui = Rc::clone(self);
         glib::spawn_future_local(async move {
             if ui.confirm(&title, &text, yes).await {
@@ -504,7 +392,7 @@ impl Ui {
         });
     }
 
-    fn open_person(self: &Rc<Self>, member: &MentionCandidate) {
+    pub(super) fn open_person(self: &Rc<Self>, member: &MentionCandidate) {
         if self.model.borrow().conversation(&member.id).is_none() {
             self.model.borrow_mut().newcomer = Some(ConversationSummary {
                 id: member.id.clone(),
@@ -921,33 +809,11 @@ impl Ui {
         }
     }
 
-    // MARK: Dialogs
-
     fn rename_group(self: &Rc<Self>, title: &str, id: &str, name: &str) {
-        let dialog = adw::AlertDialog::new(Some(title), None);
-        let field = gtk::Entry::builder()
-            .text(name)
-            .placeholder_text("Nhập tên nhóm...")
-            .max_length(50)
-            .activates_default(true)
-            .build();
-        dialog.set_extra_child(Some(&field));
-        dialog.add_responses(&[("cancel", "Hủy"), ("save", "Lưu")]);
-        dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("save"));
-        dialog.set_close_response("cancel");
-        dialog.set_response_enabled("save", false);
-        let (weak, old) = (dialog.downgrade(), name.trim().to_owned());
-        field.connect_changed(move |field| {
-            if let Some(dialog) = weak.upgrade() {
-                let text = field.text();
-                dialog.set_response_enabled("save", !text.trim().is_empty() && text.trim() != old);
-            }
-        });
         let (ui, group_id) = (Rc::clone(self), id.to_owned());
+        let (title, name) = (title.to_owned(), name.to_owned());
         glib::spawn_future_local(async move {
-            if dialog.choose_future(Some(&ui.window)).await == "save" {
-                let name = field.text().trim().to_owned();
+            if let Some(name) = ui.ask_text(&title, &name, "Nhập tên nhóm...", 50, "Lưu").await {
                 ui.act(Command::RenameGroup { group_id, name, now_ms: crate::now_ms() });
             }
         });
@@ -955,90 +821,26 @@ impl Ui {
 
     fn add_members(self: &Rc<Self>) {
         let group_id = self.info.about.borrow().chat.clone();
-        let friends: BTreeMap<String, (String, String, Option<String>)> = {
+        let friends: Vec<Choice> = {
             let (about, model) = (self.info.about.borrow(), self.model.borrow());
             let inside: BTreeSet<&str> = about.members.iter().flatten().map(|m| m.id.as_str()).collect();
             let outside = model.contacts.friends.iter().filter(|f| !inside.contains(f.id.as_str()));
-            outside.map(|f| (f.id.clone(), (f.name.clone(), fold(&f.name), f.avatar.clone()))).collect()
+            outside.map(|f| Choice { id: f.id.clone(), name: f.name.clone(), avatar: f.avatar.clone() }).collect()
         };
-        let picked: Rc<RefCell<BTreeSet<String>>> = Rc::default();
-        let search = gtk::SearchEntry::builder().placeholder_text("Tìm bạn bè...").build();
-        let list = column(0);
-        let count = rows::label("Chọn thành viên muốn thêm", &["small", "dim"]);
-        count.set_hexpand(true);
-        let add = gtk::Button::builder().label("Thêm").css_classes(["suggested-action"]).sensitive(false).build();
-        let foot = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        foot.append(&count);
-        foot.append(&add);
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(10)
-            .margin_start(14)
-            .margin_end(14)
-            .margin_bottom(14)
-            .css_classes(["olaz", "picker"])
-            .build();
-        content.append(&search);
-        let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&list);
-        content.append(&scroll.vexpand(true).build());
-        content.append(&foot);
-        let page = adw::ToolbarView::builder().content(&content).build();
-        page.add_top_bar(&adw::HeaderBar::new());
-        let dialog =
-            adw::Dialog::builder().title("Thêm thành viên").child(&page).content_width(380).content_height(520).build();
-
-        let (images, chosen) = (Rc::clone(&self.images), Rc::clone(&picked));
-        let button = add.clone();
-        let fill = move |query: &str| {
-            while let Some(child) = list.first_child() {
-                list.remove(&child);
+        let ui = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            let ask = Pick {
+                title: "Thêm thành viên",
+                search: "Tìm bạn bè...",
+                hint: "Chọn thành viên muốn thêm",
+                empty: "Không còn bạn bè để thêm",
+                yes: "Thêm",
+                limit: usize::MAX,
+            };
+            if let Some(member_ids) = ui.pick(ask, friends).await {
+                ui.act(Command::InviteGroupMembers { group_id, member_ids, now_ms: crate::now_ms() });
             }
-            let query = fold(query);
-            let mut found: Vec<_> = friends.iter().filter(|(_, f)| f.1.contains(&query)).collect();
-            found.sort_by(|a, b| a.1.1.cmp(&b.1.1));
-            if found.is_empty() {
-                list.append(&nothing(if query.is_empty() {
-                    "Không còn bạn bè để thêm"
-                } else {
-                    "Không tìm thấy"
-                }));
-            }
-            // shortcut: 200 at a time, the search finds the others; a list view would show them all.
-            for (id, (name, _, avatar)) in found.into_iter().take(200) {
-                let person = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-                person.append(&rows::avatar(avatar.as_deref(), name, 30, &images));
-                let label = rows::label(name, &[]);
-                label.set_ellipsize(pango::EllipsizeMode::End);
-                person.append(&label);
-                let check = gtk::CheckButton::builder().child(&person).active(chosen.borrow().contains(id)).build();
-                let (id, chosen, count, button) = (id.clone(), Rc::clone(&chosen), count.clone(), button.clone());
-                check.connect_toggled(move |check| {
-                    let mut chosen = chosen.borrow_mut();
-                    if check.is_active() {
-                        chosen.insert(id.clone())
-                    } else {
-                        chosen.remove(&id)
-                    };
-                    button.set_sensitive(!chosen.is_empty());
-                    count.set_label(&match chosen.len() {
-                        0 => "Chọn thành viên muốn thêm".to_owned(),
-                        n => format!("Đã chọn {n}"),
-                    });
-                });
-                list.append(&check);
-            }
-        };
-        fill("");
-        search.connect_search_changed(move |search| fill(&search.text()));
-        let (weak, picker) = (Rc::downgrade(self), dialog.downgrade());
-        add.connect_clicked(move |_| {
-            let (Some(ui), Some(picker)) = (weak.upgrade(), picker.upgrade()) else { return };
-            let member_ids = picked.borrow().iter().cloned().collect();
-            ui.act(Command::InviteGroupMembers { group_id: group_id.clone(), member_ids, now_ms: crate::now_ms() });
-            picker.close();
         });
-        dialog.present(Some(&self.window));
-        search.grab_focus();
     }
 }
 

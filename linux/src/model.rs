@@ -1,15 +1,24 @@
 //! What the window shows, kept from the core's change stream. No GTK here.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use olaz_core::conversations::{ConversationActionsState, ConversationExtras, ConversationSummary};
+use olaz_core::conversations::{
+    CachedGroup, CachedProfile, ConversationActionUI, ConversationActionsState, ConversationExtras, ConversationPrompt,
+    ConversationSummary,
+};
 use olaz_core::groups::{GroupRoles, GroupsState};
 use olaz_core::media::SharedMediaKind;
 use olaz_core::messages::{ContactsState, WindowDelta};
 use olaz_core::notify::NotificationSettingsSnapshot;
+use olaz_core::pins::PinsSnapshot;
+use olaz_core::polls::{PollDetail, PollsState};
+use olaz_core::read_receipts::ReadReceipts;
 use olaz_core::typing::TypingStatus;
-use olaz_core::{CoreChanges, SessionSnapshot};
-use olaz_wire::{ChatMessage, Status, sanitize_profile_uid, strip_user_prefix};
+use olaz_core::{
+    CloudSnapshotState, ComposerConfirm, CoreChanges, DeleteUndoSnapshot, ForwardRequest, MessageConfirmState,
+    SessionSnapshot, StickerSuggestSetting,
+};
+use olaz_wire::{ChatMessage, Kind, Status, sanitize_profile_uid, strip_user_prefix};
 
 use crate::download::Received;
 
@@ -19,6 +28,8 @@ pub enum Mailbox {
     Other,
     Unread,
     Strangers,
+    /// Locked away behind a PIN.
+    Hidden,
 }
 
 /// One line of the chat: the message and how it joins its neighbours.
@@ -34,6 +45,8 @@ pub struct MessageRow {
     pub shows_status: bool,
     pub received: Option<Received>,
     pub highlighted: bool,
+    /// The state of the poll of a poll message, once the server told it.
+    pub poll: Option<PollDetail>,
 }
 
 #[derive(Default)]
@@ -50,6 +63,26 @@ pub struct Model {
     pub groups: GroupsState,
     /// Lifetime of new messages by chat, in ms; `None` until the server was asked.
     pub auto_delete: Option<BTreeMap<String, i64>>,
+    pub ui: ConversationActionUI,
+    pub prompt: Option<ConversationPrompt>,
+    pub receipts: ReadReceipts,
+    pub forward: Option<ForwardRequest>,
+    pub delete_undo: Option<DeleteUndoSnapshot>,
+    pub message_confirm: Option<MessageConfirmState>,
+    pub starred: BTreeSet<String>,
+    pub profiles: BTreeMap<String, CachedProfile>,
+    pub aliases: BTreeMap<String, String>,
+    pub pins: PinsSnapshot,
+    pub cached_groups: BTreeMap<String, CachedGroup>,
+    pub polls: PollsState,
+    pub cloud: CloudSnapshotState,
+    pub sticker_suggest: Option<StickerSuggestSetting>,
+    pub composer_confirm: Option<ComposerConfirm>,
+    pub queued_confirms: Vec<ComposerConfirm>,
+    /// Client ids of the uploads the user cancelled.
+    pub cancelled_uploads: Vec<String>,
+    /// Goes up each time the core ends a selection of messages (a forward of several went out).
+    pub selections_ended: u64,
     /// Someone whose chat was opened from a member list before they ever wrote.
     pub newcomer: Option<ConversationSummary>,
     /// Files downloaded since the program started, by message id.
@@ -60,33 +93,40 @@ pub struct Model {
 
 impl Model {
     pub fn apply(&mut self, changes: CoreChanges) {
-        if let Some(v) = changes.session {
-            self.session = v;
+        macro_rules! take {
+            ($($field:ident = $change:ident),* $(,)?) => {
+                $(if let Some(v) = changes.$change { self.$field = v; })*
+            };
         }
-        if let Some(v) = changes.conversations {
-            self.conversations = v;
-        }
-        if let Some(v) = changes.conversation_flags {
-            self.flags = v;
-        }
-        if let Some(v) = changes.conversation_extras {
-            self.extras = v;
-        }
-        if let Some(v) = changes.typing {
-            self.typing = v;
-        }
-        if let Some(v) = changes.notification_settings {
-            self.notifications = v;
-        }
-        if let Some(v) = changes.contacts {
-            self.contacts = v;
-        }
-        if let Some(v) = changes.groups {
-            self.groups = v;
-        }
-        if let Some(v) = changes.auto_delete {
-            self.auto_delete = v;
-        }
+        take!(
+            session = session,
+            conversations = conversations,
+            flags = conversation_flags,
+            extras = conversation_extras,
+            typing = typing,
+            notifications = notification_settings,
+            contacts = contacts,
+            groups = groups,
+            auto_delete = auto_delete,
+            ui = conversation_ui,
+            prompt = conversation_prompt,
+            receipts = read_receipts,
+            forward = forward_request,
+            delete_undo = delete_undo,
+            message_confirm = message_confirm,
+            starred = starred_ids,
+            profiles = cached_profiles,
+            aliases = aliases,
+            pins = pins,
+            cached_groups = cached_groups,
+            polls = polls,
+            cloud = cloud,
+            sticker_suggest = sticker_suggest,
+            composer_confirm = composer_confirm,
+            queued_confirms = queued_composer_confirms,
+            cancelled_uploads = cancelled_upload_ids,
+        );
+        self.selections_ended += u64::from(changes.clear_selection);
         if changes.messages_reset_all {
             self.windows.clear();
             self.has_more.clear();
@@ -158,8 +198,13 @@ impl Model {
         const ARCHIVED: i32 = olaz_core::conversations::FLAG_ARCHIVED;
         let archived = self.flags.flags_for(&c.id) & ARCHIVED != 0;
         let stranger = strangers.contains(c.id.as_str());
+        if mailbox == Mailbox::Hidden {
+            // shortcut: empty until the PIN screen of `ui/lists` unlocks it.
+            return false;
+        }
         !self.flags.is_hidden(&c.id)
             && match mailbox {
+                Mailbox::Hidden => false,
                 Mailbox::Inbox => !archived && !stranger,
                 Mailbox::Other => archived,
                 Mailbox::Unread => c.unread > 0 || self.flags.has_unread_mark(&c.id),
@@ -232,6 +277,10 @@ impl Model {
                 shows_status: Some(i) == last_mine,
                 received: self.received.get(&m.id).cloned(),
                 highlighted: self.highlighted.as_ref() == Some(&m.id),
+                poll: match &m.kind {
+                    Kind::Poll(poll) => self.polls.details.get(&poll.poll_id).cloned(),
+                    _ => None,
+                },
             })
             .collect()
     }
@@ -239,7 +288,7 @@ impl Model {
 
 /// Everything except the centred lines ("… đã thêm …", notices).
 pub fn is_bubble(m: &ChatMessage) -> bool {
-    !matches!(m.kind, olaz_wire::Kind::System | olaz_wire::Kind::Notice { .. })
+    !matches!(m.kind, Kind::System | Kind::Notice { .. })
 }
 
 /// What a chat shared of one kind, newest first: what the store gave and what the chat has loaded, whose copy counts
@@ -340,7 +389,7 @@ mod tests {
     fn shared_photos_join_the_store_and_the_chat() {
         let photo = |id: &str, at: i64| {
             let mut m = message("c", id, ("2", "An"), at, "");
-            m.kind = olaz_wire::Kind::Photo { url: None, width: 1, height: 1 };
+            m.kind = Kind::Photo { url: None, width: 1, height: 1 };
             m
         };
         let ids = |more: bool, loaded: &[ChatMessage]| -> Vec<String> {
@@ -351,7 +400,7 @@ mod tests {
         failed.status = Status::Failed;
         // "7" was recalled, "99" was just sent, "1" is older than what the store gave so far.
         let mut recalled = photo("7", 70);
-        recalled.kind = olaz_wire::Kind::Recalled;
+        recalled.kind = Kind::Recalled;
         let loaded = [photo("1", 10), recalled, message("c", "8", ("2", "An"), 80, "chữ"), failed, photo("99", 99)];
         assert_eq!(ids(true, &loaded), ["99", "9", "5"]);
         assert_eq!(ids(false, &loaded), ["99", "9", "5", "1"]);

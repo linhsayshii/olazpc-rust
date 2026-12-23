@@ -4,10 +4,12 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use olaz_api::ZaloApi;
 use olaz_call::CallEngine;
 use olaz_call_devices::{CallDevices, V4lCamera};
 use olaz_core::composer::ComposerOutcome;
 use olaz_core::media::FileResolution;
+use olaz_core::runner::SharedStoreSlot;
 use olaz_core::{Command, CoreChanges, CoreHandle, EffectRunner, SessionEffectRunner, StickerEntry, StickerSource};
 use olaz_e2ee::LiveServer;
 use olaz_media::{MediaConfig, MediaCore, MediaOptions};
@@ -31,7 +33,11 @@ pub struct Engine {
     pub calls: CallEngine,
     /// The peer's camera and our own.
     pub films: [Film; 2],
-    client: Arc<SessionClient<ReqwestTransport>>,
+    /// The server, for what the core does not keep in its state (`olaz_core::features` and friends). Use [`Self::ask`].
+    pub api: Arc<ZaloApi<ReqwestTransport>>,
+    /// The account's open store, empty before the login.
+    pub store: SharedStoreSlot,
+    pub client: Arc<SessionClient<ReqwestTransport>>,
     runtime: Runtime,
 }
 
@@ -74,11 +80,18 @@ impl Engine {
             }
         });
         core.send(Command::Start);
-        Ok((Self { core, media, calls, films, client, runtime }, rx))
+        let (api, store) = (Arc::clone(runner.api()), runner.shared_store_slot());
+        Ok((Self { core, media, calls, films, api, store, client, runtime }, rx))
     }
 
     pub fn handle(&self) -> Handle {
         self.runtime.handle().clone()
+    }
+
+    /// Runs `work` on the engine's threads and gives its answer to the GTK thread. Everything that uses the network or
+    /// the store outside the core goes through here. `None` when it panicked.
+    pub async fn ask<T: Send + 'static>(&self, work: impl Future<Output = T> + Send + 'static) -> Option<T> {
+        self.runtime.spawn(work).await.ok()
     }
 
     /// False when nothing was sent.
