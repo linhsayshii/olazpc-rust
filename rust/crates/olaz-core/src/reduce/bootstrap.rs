@@ -471,9 +471,16 @@ pub(crate) fn reduce_bootstrap(state: &mut CoreState, input: Input, out: &mut Re
             if !matches_stage(state, boot_gen, BootstrapStage::ResolveNames) {
                 return;
             }
-            let (cache_changed, convs_changed) = state
-                .conversations
-                .apply_resolved_profiles(&mut state.contacts, &profiles_map);
+            let my_avatar = state
+                .session
+                .profile
+                .as_ref()
+                .and_then(|p| p.avatar.as_deref());
+            let (cache_changed, convs_changed) = state.conversations.apply_resolved_profiles(
+                &mut state.contacts,
+                &profiles_map,
+                my_avatar,
+            );
             profiles_cache_changed |= cache_changed;
             if convs_changed {
                 out.dirty.insert(DirtyKey::Conversations);
@@ -910,9 +917,14 @@ fn start_finalize_resolve_names(state: &mut CoreState, out: &mut ReduceOutput) {
         return;
     };
     let self_conv_id = state.session.self_conversation_id.clone();
-    let missing = state
-        .conversations
-        .missing_name_uids(self_conv_id.as_deref());
+    let missing = state.conversations.missing_name_uids(
+        self_conv_id.as_deref(),
+        state
+            .session
+            .profile
+            .as_ref()
+            .map(|p| p.display_name.as_str()),
+    );
     if missing.is_empty() {
         after_resolve_names(state, out);
         return;

@@ -1751,15 +1751,21 @@ impl ConversationsState {
         } else {
             let identity =
                 self.lookup_conversation_identity(contacts, groups, &input.conv_id, self_conv_id);
+            // The sender of our own message is us, not the person this chat is with.
+            let from_peer = !input.is_mine && !is_grp;
             list.push(ConversationSummary {
                 id: input.conv_id.clone(),
                 is_group: is_grp,
-                name: if identity.0.is_empty() {
+                name: if !identity.0.is_empty() {
+                    identity.0
+                } else if from_peer {
                     input.sender_name.clone()
                 } else {
-                    identity.0
+                    UNKNOWN_NAME.to_owned()
                 },
-                avatar: identity.1.or_else(|| input.sender_avatar.clone()),
+                avatar: identity
+                    .1
+                    .or_else(|| input.sender_avatar.clone().filter(|_| from_peer)),
                 pinned: self.pinned_ids.contains(&input.conv_id),
                 members: identity.2,
                 unread: i64::from(increment_unread),
@@ -1774,9 +1780,14 @@ impl ConversationsState {
     }
 
     /// Collects 1-1 non-self UIDs missing a proper name or avatar, in current display order
-    /// (`resolveMissingConversationNames`).
+    /// (`resolveMissingConversationNames`). A chat under our own name counts too: until beta 13 a chat that our own
+    /// message had started took our name and picture, and kept them.
     #[must_use]
-    pub fn missing_name_uids(&self, self_conv_id: Option<&str>) -> Vec<String> {
+    pub fn missing_name_uids(
+        &self,
+        self_conv_id: Option<&str>,
+        my_name: Option<&str>,
+    ) -> Vec<String> {
         self.conversations
             .iter()
             .filter_map(|conv| {
@@ -1787,6 +1798,8 @@ impl ConversationsState {
                 if trimmed.is_empty()
                     || trimmed == conv.id
                     || trimmed == UNKNOWN_NAME
+                    || trimmed == "Bạn"
+                    || my_name.is_some_and(|mine| trimmed == mine.trim())
                     || conv.avatar.is_none()
                 {
                     Some(conv.id.clone())
@@ -1803,6 +1816,7 @@ impl ConversationsState {
         &mut self,
         contacts: &mut ContactsState,
         profiles_map: &Map<String, Value>,
+        my_avatar: Option<&str>,
     ) -> (bool, bool) {
         if profiles_map.is_empty() {
             return (false, false);
@@ -1846,7 +1860,8 @@ impl ConversationsState {
                 conv.name = best_name;
                 convs_changed = true;
             }
-            if !avt.is_empty() && conv.avatar.is_none() {
+            let no_avatar = conv.avatar.is_none() || conv.avatar.as_deref() == my_avatar;
+            if !avt.is_empty() && no_avatar && conv.avatar.as_ref() != Some(&avt) {
                 conv.avatar = Some(avt);
                 convs_changed = true;
             }
