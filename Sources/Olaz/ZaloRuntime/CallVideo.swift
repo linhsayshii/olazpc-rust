@@ -306,9 +306,11 @@ final class CallCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             }
         }
         encoder?.bitRate = bitRate
-        let time = CMSampleBufferGetPresentationTimeStamp(sample)
-        encoder?.encode(image, at: time, key: target.takeKeyFrameWanted())
-        note(age: Self.now - time.seconds)
+        // The time it came, not the time it was filmed: an iPhone's pictures come 30 to 300 ms late, never the same, and
+        // the peer would take that for a restless line and hold every picture back. ZaloCall does the same.
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        encoder?.encode(image, at: now, key: target.takeKeyFrameWanted())
+        note(age: (now - CMSampleBufferGetPresentationTimeStamp(sample)).seconds)
     }
 
     func captureOutput(_ output: AVCaptureOutput, didDrop sample: CMSampleBuffer, from connection: AVCaptureConnection) { tally.dropped += 1 }

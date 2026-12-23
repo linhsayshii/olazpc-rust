@@ -10,6 +10,7 @@ use crate::audio::CallAudio;
 use crate::h264::{FrameAssembler, VideoFrame};
 use crate::link::Incoming;
 use crate::media::{Media, Received};
+use crate::outbox;
 
 const TICK: Duration = Duration::from_millis(100);
 /// Without video for this long, ask for a key frame again.
@@ -63,6 +64,15 @@ impl Talk {
         talk.spawn("call-microphone", |media, audio, flags| {
             if let Err(error) = audio.run_sender(&flags.stop, |opus| media.send_audio(opus)) {
                 tracing::error!(error, "call encoder stopped");
+            }
+        })?;
+        talk.spawn("call-video-out", |media, _, flags| {
+            let mut last = Instant::now();
+            while !flags.stop.load(Ordering::Relaxed) {
+                std::thread::sleep(outbox::STEP);
+                let now = Instant::now();
+                media.send_due_video(now - last);
+                last = now;
             }
         })?;
         talk.spawn("call-upkeep", move |media, _, flags| {

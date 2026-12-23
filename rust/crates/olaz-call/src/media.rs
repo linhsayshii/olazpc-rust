@@ -6,13 +6,13 @@
 //!
 //! Ported from zalux-r `zalo-core/src/call/transport.rs` (GPL-3.0-only, see NOTICE.md).
 
-use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::link::{Link, lock};
+use crate::outbox::Outbox;
 use crate::pace::Pace;
 use crate::packet::Stream;
 use crate::rtcp::{self, Feedback, Incoming, Note};
@@ -21,10 +21,6 @@ use crate::srtp::{KEY_LEN, SrtpKey, TagLen};
 
 /// At most one key frame request in this time.
 const KEY_FRAME_INTERVAL: Duration = Duration::from_millis(600);
-/// Video packets sent in one go, so that a key frame does not overflow a router's queue.
-const VIDEO_BURST: usize = 4;
-/// Video packets kept to send again, more than a second's.
-const KEPT_PACKETS: usize = 256;
 
 struct Keys {
     /// Most likely first, never empty.
@@ -107,8 +103,7 @@ pub struct Media {
     /// The peer asked for a key frame of our video.
     key_frame_wanted: AtomicBool,
     pace: Mutex<Pace>,
-    /// Our last video packets before encryption, each with its rollover counter.
-    kept: Mutex<VecDeque<(Vec<u8>, u32)>>,
+    outbox: Outbox,
     /// For the log: video packets sent again, and key frames asked for.
     repaired: [AtomicU32; 2],
 }
@@ -156,7 +151,7 @@ impl Media {
             totals: Default::default(),
             key_frame_wanted: AtomicBool::new(false),
             pace: Mutex::default(),
-            kept: Mutex::default(),
+            outbox: Outbox::default(),
             repaired: Default::default(),
         })
     }
@@ -199,36 +194,31 @@ impl Media {
         self.send(Stream::Audio, packet);
     }
 
-    /// One encoded H.264 frame, in Annex-B.
+    /// One encoded H.264 frame, in Annex-B. [`Self::send_due_video`] sends it.
     pub fn send_video(&self, annexb: &[u8], capture_us: u64) {
         let packets = lock(&self.sending).video(annexb, capture_us);
-        for (i, packet) in packets.into_iter().enumerate() {
-            if i > 0 && i % VIDEO_BURST == 0 {
-                std::thread::sleep(Duration::from_micros(250));
-            }
-            {
-                let mut kept = lock(&self.kept);
-                if kept.len() == KEPT_PACKETS {
-                    kept.pop_front();
-                }
-                kept.push_back(packet.clone());
-            }
-            self.send(Stream::Video, packet);
+        self.outbox.add(packets);
+    }
+
+    /// Sends the part of our video that is due, `passed` after the call before.
+    pub fn send_due_video(&self, passed: Duration) {
+        for packet in self.outbox.due(self.video_bit_rate(), passed) {
+            self.send_numbered(packet);
         }
+    }
+
+    fn send_numbered(&self, (mut packet, roc): (Vec<u8>, u32)) {
+        rtp::set_transport_seq(&mut packet, lock(&self.sending).next_transport_seq());
+        self.send(Stream::Video, (packet, roc));
     }
 
     /// Sends the video packets with these numbers once more. Without it the peer's picture stands
     /// still until the next key frame.
     fn send_again(&self, missing: &[u16]) {
         for seq in missing {
-            let found = lock(&self.kept)
-                .iter()
-                .rfind(|(p, _)| p[2..4] == seq.to_be_bytes())
-                .cloned();
-            if let Some((mut packet, roc)) = found {
-                rtp::set_transport_seq(&mut packet, lock(&self.sending).next_transport_seq());
+            if let Some(packet) = self.outbox.find(*seq) {
                 self.repaired[0].fetch_add(1, Ordering::Relaxed);
-                self.send(Stream::Video, (packet, roc));
+                self.send_numbered(packet);
             }
         }
     }
@@ -268,7 +258,7 @@ impl Media {
     }
 
     pub fn send_video_report(&self) {
-        let sent = lock(&self.sending).video_sent;
+        let sent = lock(&self.sending).video_sent_now();
         let report = {
             let mut r = lock(&self.receiving);
             let peer = r.video_ssrc;
@@ -468,6 +458,7 @@ impl Media {
 mod tests {
     use super::*;
     use crate::link::Relay;
+    use crate::outbox::STEP;
 
     const SESSION: &str =
         "SessionStringOfTheCallWithMoreThanSixtyCharactersSoThatOffsetsExistToo0123";
@@ -530,7 +521,8 @@ mod tests {
         let a = media(1, 2, &[]);
         let b = media(2, 1, &[]);
         let nal = [0, 0, 0, 1, 0x65, 7];
-        let (video, roc) = lock(&b.sending).video(&nal, 0).remove(0);
+        let (mut video, roc) = lock(&b.sending).video(&nal, 0).remove(0);
+        rtp::set_transport_seq(&mut video, 1);
         let srtp = lock(&b.keys).list[0]
             .protect(&video, roc, TagLen::Bits80)
             .unwrap();
@@ -578,10 +570,12 @@ mod tests {
         let frame = [0, 0, 0, 1, 0x65, 7];
         m.send_audio(&[1]);
         m.send_video(&frame, 0);
+        m.send_due_video(STEP);
         assert_eq!(kinds(&relay, 0), [0x03, 0x0d]);
         m.link.trust_direct(peer.local_addr().unwrap());
         m.send_audio(&[1]);
         m.send_video(&frame, 40_000);
+        m.send_due_video(STEP);
         assert_eq!(kinds(&relay, 0), [0x03]);
         assert_eq!(kinds(&peer, 7), [0x06, 0x08]);
         m.request_key_frame();
@@ -590,10 +584,11 @@ mod tests {
         kinds(&peer, 7);
 
         // The peer misses the second frame.
-        let number = {
-            let kept = lock(&m.kept);
-            [kept[1].0[2], kept[1].0[3]]
-        };
+        let number = (lock(&m.sending).video(&frame, 80_000)[0].0[2..4])
+            .try_into()
+            .map(|next| u16::from_be_bytes(next) - 1)
+            .unwrap()
+            .to_be_bytes();
         let nack = |number: [u8; 2]| {
             let [high, low] = number;
             [0x81, 205, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1, high, low, 0, 0]

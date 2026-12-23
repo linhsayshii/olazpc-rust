@@ -5,6 +5,8 @@
 //!
 //! Ported from zalux-r `zalo-core/src/call/rtp.rs` (GPL-3.0-only, see NOTICE.md).
 
+use std::time::{Duration, Instant};
+
 pub const PT_OPUS: u8 = 112;
 /// H.264 frame without parameter sets.
 pub const PT_H264: u8 = 97;
@@ -249,6 +251,8 @@ pub struct Packetizer {
     video_ts_base: u32,
     /// Capture time of the first video frame, in microseconds.
     video_start_us: Option<u64>,
+    /// When the last video frame came.
+    video_at: Option<Instant>,
     pub audio_sent: SentStats,
     pub video_sent: SentStats,
 }
@@ -268,6 +272,7 @@ impl Packetizer {
             audio_ts: 0,
             video_ts_base: rand::random::<u32>() & 0x7fff_ffff,
             video_start_us: None,
+            video_at: None,
             audio_sent: SentStats::default(),
             video_sent: SentStats::default(),
         }
@@ -295,7 +300,20 @@ impl Packetizer {
         (build(header, transport_seq, opus), roc)
     }
 
-    /// One encoded H.264 frame (Annex-B) captured at `capture_us`.
+    /// For a sender report: the video clock as it stands now, not at the last frame. The peer
+    /// lines our picture up with our voice by it.
+    pub fn video_sent_now(&self) -> SentStats {
+        let since = self.video_at.map_or(Duration::ZERO, |at| at.elapsed());
+        #[expect(clippy::cast_possible_truncation, reason = "RTP time wraps at 32 bits")]
+        let ticks = (since.as_micros() * 9 / 100) as u32;
+        SentStats {
+            timestamp: self.video_sent.timestamp.wrapping_add(ticks),
+            ..self.video_sent
+        }
+    }
+
+    /// One encoded H.264 frame (Annex-B) captured at `capture_us`. The transport-wide number is
+    /// left open, for [`set_transport_seq`] when a packet really goes out.
     pub fn video(&mut self, annexb: &[u8], capture_us: u64) -> Vec<(Vec<u8>, u32)> {
         let mut params = Vec::new();
         let mut slices = Vec::new();
@@ -334,6 +352,7 @@ impl Packetizer {
             self.video_start_us = Some(capture_us);
         }
 
+        self.video_at = Some(Instant::now());
         let chunks = split_frame(&params);
         let count = chunks.len();
         chunks
@@ -349,8 +368,7 @@ impl Packetizer {
                     ssrc: self.ssrc,
                 };
                 self.video_sent.add(timestamp, chunk.len());
-                let transport_seq = self.next_transport_seq();
-                (build(header, transport_seq, &chunk), roc)
+                (build(header, 0, &chunk), roc)
             })
             .collect()
     }
@@ -374,10 +392,7 @@ mod tests {
         let a2 = parse(&p.audio(&[4]).0).unwrap();
         assert_eq!((a1.seq, v1[0].seq, a2.seq), (10, 500, 11));
         assert_eq!(a2.timestamp - a1.timestamp, 320);
-        assert_eq!(
-            [a1.transport_seq, v1[0].transport_seq, a2.transport_seq],
-            [Some(1), Some(2), Some(3)]
-        );
+        assert_eq!([a1.transport_seq, a2.transport_seq], [Some(1), Some(2)]);
         assert_eq!((a1.payload_type, a1.ssrc, a1.marker), (PT_OPUS, 7, false));
         assert_eq!(a1.payload, [1, 2, 3]);
         assert_eq!(p.audio_sent.octets, 4);
