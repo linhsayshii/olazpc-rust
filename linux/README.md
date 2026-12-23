@@ -45,9 +45,11 @@ The panel beside the chat (Ctrl+Alt+I) has mute, pin, self-deleting messages, bl
 the owner and deputies may do, rename, add members, leave or disband, and every photo, file and link ever shared.
 
 1-1 voice and video calls, from the two buttons above a chat, and calls that come in, through `olaz-call` and
-`olaz-call-devices`. **Never tried with a real call yet.** The system's default microphone, loudspeaker and first camera
-are used; the ring sounds need `pw-play` (PipeWire) and the freedesktop sound theme. When a call fails, start `olaz` in
-a terminal: it prints why, without names or contents. `--demo-call` shows the window without an account.
+`olaz-call-devices`. Tried with a phone, both ways: sound and the phone's picture; our own camera is untried, the only
+machine so far has one that gives no picture. In a voice call the camera button is locked, as in Zalo PC. The system's
+default microphone, loudspeaker and first camera are used; the ring sounds need `pw-play` (PipeWire) and the freedesktop
+sound theme. When a call fails, start `olaz` in a terminal: it prints why, without names or contents. `--demo-call`
+shows the window without an account.
 
 ## What does not yet
 
@@ -67,6 +69,7 @@ Buttons for missing parts say so when pressed.
 
 - `src/host.rs`: files, store and account; implements `olaz_core::runner::Host`. No GTK.
 - `src/engine.rs`: starts the core on its own threads.
+- `src/watchdog.rs`: logs where the main thread stands when the window does not answer for four seconds.
 - `src/call.rs`: from the threads of a call to the window, and what the call window shows.
 - `src/upload.rs`, `src/download.rs`: photos and files on their way out and in.
 - `src/model.rs`: the core's changes as list rows. No GTK.
