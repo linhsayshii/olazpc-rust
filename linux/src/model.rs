@@ -47,6 +47,16 @@ pub struct MessageRow {
     pub highlighted: bool,
     /// The state of the poll of a poll message, once the server told it.
     pub poll: Option<PollDetail>,
+    pub poll_look: PollLook,
+}
+
+/// What else decides how a poll message looks.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct PollLook {
+    /// No later message is about the same poll.
+    pub newest: bool,
+    pub failed: bool,
+    pub pinned: bool,
 }
 
 #[derive(Default)]
@@ -271,6 +281,15 @@ impl Model {
         })
     }
 
+    fn poll_look(&self, id: &str, later: &[ChatMessage]) -> PollLook {
+        let again = later.iter().any(|m| matches!(&m.kind, Kind::Poll(p) if p.poll_id == id));
+        PollLook {
+            newest: !again,
+            failed: self.polls.failed.contains(id),
+            pinned: self.polls.pins.get(id).is_some_and(|p| p.pinned),
+        }
+    }
+
     /// `day_of` maps a time in ms to its local day; injected so the rule is testable.
     pub fn rows(&self, conv_id: &str, day_of: impl Fn(i64) -> i64) -> Vec<MessageRow> {
         let Some(messages) = self.windows.get(conv_id) else { return Vec::new() };
@@ -299,6 +318,10 @@ impl Model {
                 poll: match &m.kind {
                     Kind::Poll(poll) => self.polls.details.get(&poll.poll_id).cloned(),
                     _ => None,
+                },
+                poll_look: match &m.kind {
+                    Kind::Poll(poll) => self.poll_look(&poll.poll_id, &messages[i + 1..]),
+                    _ => PollLook::default(),
                 },
             })
             .collect()

@@ -302,7 +302,7 @@ impl Ui {
         title_row.set_margin_start(16);
         title_row.set_margin_end(10);
         title_row.append(&list_title);
-        title_row.append(&pending(icon_button("document-edit-symbolic", "Tin nhắn mới")));
+        title_row.append(&groups::new_menu());
         title_row.set_size_request(-1, 46);
         list.append(&gtk::WindowHandle::builder().child(&title_row).build());
         let search_row = gtk::Box::builder().margin_start(12).margin_end(12).margin_bottom(9).build();
