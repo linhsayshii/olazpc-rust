@@ -51,7 +51,7 @@ impl Ui {
         let active = self.active_label(&model).map(|l| l.id.clone());
         let unread: std::collections::HashSet<&str> =
             model.visible().filter(|c| c.unread > 0).map(|c| c.id.as_str()).collect();
-        let line = |child: &gtk::Box, on: Option<bool>, run: Box<dyn Fn(&Rc<Self>)>| {
+        let line = |child: &gtk::Box, on: Option<bool>, run: super::Run| {
             let check = gtk::Image::from_icon_name("object-select-symbolic");
             check.set_opacity(if on == Some(true) { 1.0 } else { 0.0 });
             child.prepend(&check);

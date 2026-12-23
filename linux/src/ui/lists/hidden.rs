@@ -222,6 +222,8 @@ fn pin_field(done: impl Fn(String) + 'static) -> gtk::Entry {
     field
 }
 
+type Press = Box<dyn Fn(&Rc<Ui>, &Rc<Sheet>)>;
+
 struct Sheet {
     flow: RefCell<Flow>,
     dialog: adw::Dialog,
@@ -516,7 +518,7 @@ impl Ui {
             body.append(&centred(&glib::markup_escape_text(error), &["error", "small"]));
         }
         let line = gtk::Box::builder().spacing(10).halign(gtk::Align::Center).margin_top(4).build();
-        let button = |title: &str, class: Option<&str>, run: Box<dyn Fn(&Rc<Self>, &Rc<Sheet>)>| {
+        let button = |title: &str, class: Option<&str>, run: Press| {
             let button = gtk::Button::with_label(title);
             if let Some(class) = class {
                 button.add_css_class(class);

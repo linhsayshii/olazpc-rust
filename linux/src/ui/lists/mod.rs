@@ -31,6 +31,9 @@ use crate::model::Mailbox;
 pub(super) use entries::{Entry, MY_CLOUD};
 use entries::{add_strangers, chat_row, mailbox_entries};
 
+/// What a button or an action does.
+type Run = Box<dyn Fn(&Rc<Ui>)>;
+
 pub(super) struct Lists {
     view: gtk::ListView,
     /// The label button beside the search field.
@@ -141,7 +144,7 @@ impl Ui {
         self.connect_switcher();
         self.connect_cloud();
         self.connect_network();
-        let go = |name: &str, keys: &[&str], run: Box<dyn Fn(&Rc<Self>)>| {
+        let go = |name: &str, keys: &[&str], run: Run| {
             let action = gio::SimpleAction::new(name, None);
             let weak = Rc::downgrade(self);
             action.connect_activate(move |_, _| {
