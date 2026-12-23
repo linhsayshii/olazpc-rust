@@ -321,10 +321,12 @@ import VideoToolbox
         #expect(sizes.withLock { $0 } == [[848, 480]])
     }
 
-    @Test @MainActor func tones() {
-        for tone in [CallTones.Tone.incoming, .ringback] {
-            #expect(NSSound(data: CallTones.wave(tone)) != nil)
-        }
-        #expect(CallTones.wave(.ringback).count == 44 + 5 * 22_050 * 2)
+    @Test @MainActor func tones() throws {
+        func seconds(_ tone: CallTones.Tone) throws -> Double { try #require(CallTones.sound(tone)).duration }
+        #expect(try abs(seconds(.incoming) - 2.972) < 0.01)
+        #expect(try abs(seconds(.ringback) - 5) < 0.01)
+        #expect(try abs(seconds(.ended) - 0.468) < 0.01)
+        let stages: [RustCall.Stage] = [.incoming, .calling, .ringing, .connecting, .talking, .ended]
+        #expect(stages.map { CallTones.Tone($0) } == [.incoming, nil, .ringback, nil, nil, .ended])
     }
 }
