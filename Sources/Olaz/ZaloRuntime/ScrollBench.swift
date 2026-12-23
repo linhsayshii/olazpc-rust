@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
 /// and are appended to `<outdir>/bench.txt`. Safe to run while the real Olaz is running (it shares nothing with it).
 ///
 /// Env: `OLAZ_BENCH_MSGS` (default 1200), `OLAZ_BENCH_SPEED` (pt/s, default 2400), `OLAZ_BENCH_SCREEN=builtin|main`,
+/// `OLAZ_BENCH_MODE=convlist|lock` (the conversation column, or locking and unlocking the whole window),
 /// `OLAZ_BENCH_POINTER=over|away` (window under the resting pointer or away from it), `OLAZ_BENCH_SHOT` (screenshots).
 @MainActor
 enum ScrollBench {
@@ -44,6 +45,8 @@ enum ScrollBench {
             Task { @MainActor in
                 if ProcessInfo.processInfo.environment["OLAZ_BENCH_MODE"] == "convlist" {
                     await ScrollBench.runConversationList(out: out, label: label)
+                } else if ProcessInfo.processInfo.environment["OLAZ_BENCH_MODE"] == "lock" {
+                    await ScrollBench.runLock(out: out, label: label)
                 } else {
                     await ScrollBench.run(out: out, label: label)
                 }
@@ -683,5 +686,96 @@ extension ScrollBench {
         } else {
             try? text.write(to: file, atomically: true, encoding: .utf8)
         }
+    }
+}
+
+// MARK: - App lock (OLAZ_BENCH_MODE=lock)
+
+extension ScrollBench {
+    /// The whole window (`RootView`) with 700 synthetic chats and one of `OLAZ_BENCH_MSGS` messages open, locked and unlocked
+    /// six times. For each: every late frame (its length and when it ended) and the main thread's longest run-loop passes.
+    static func runLock(out: URL, label: String) async {
+        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "lock bench")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
+        var report: [String] = []
+        func log(_ s: String) { print("bench: " + s); report.append(s) }
+        let env = ProcessInfo.processInfo.environment
+
+        let images = makeImages(in: out.appendingPathComponent("img", isDirectory: true))
+        let suite = "olaz.bench.lock"
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let engine = ZaloEngine(dataDirectory: out.appendingPathComponent("data", isDirectory: true), useKeychain: false,
+                                userDefaultsSuiteName: suite)
+        let shell = ShellModel()
+        let messages = synthesize(count: Int(env["OLAZ_BENCH_MSGS"] ?? "") ?? 200, images: images)
+        engine.messages[conversationId] = messages
+        engine.hasMoreHistory[conversationId] = false
+        var list: [ZaloEngine.ConversationSummary] = []
+        for i in 0..<700 {
+            let date = Date().addingTimeInterval(-Double(i) * 600)
+            let preview = ZaloEngine.ConversationSummary.Preview(text: "Tin nhắn \(i)", date: date, fromMe: false)
+            list.append(ZaloEngine.ConversationSummary(
+                id: i == 0 ? conversationId : "\(200_000 + i)", isGroup: i == 0, name: "Bạn \(i)",
+                avatar: images.avatars[i % images.avatars.count], pinned: false, members: i == 0 ? 6 : 0, unread: 0, preview: preview))
+        }
+        engine.conversations = list
+        engine.rebuildConversationFlags()
+        engine.rebuildConversationExtras()
+        engine.conversationActions.hiddenKnown = true
+        engine.applySessionMirror(phase: .ready, profile: .init(userId: "me", displayName: "Bạn", avatar: images.avatars[0], phone: nil),
+                                  signOutNotice: nil, selfConversationId: nil, clientVersion: nil)
+        try? engine.appLock.setCode("1234", uid: "me")
+        shell.selection = conversationId
+
+        let screen = pickScreen(env["OLAZ_BENCH_SCREEN"])
+        let frame = NSRect(x: screen.visibleFrame.minX + 60, y: screen.visibleFrame.minY + 60, width: 1200, height: 800)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false, screen: screen)
+        window.toolbarStyle = .unified
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: RootView().olazAppearance(engine: engine, shell: shell))
+        host.sceneBridgingOptions = .all
+        window.contentView = host
+        window.setFrame(frame, display: true)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        let clock = FrameClock()
+        let link = host.displayLink(target: clock, selector: #selector(FrameClock.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        let busy = BusyMeter()
+        busy.install()
+        defer { busy.remove() }
+        try? await Task.sleep(for: .seconds(3))
+        let refresh = clock.refresh * 1000
+        log(String(format: "label=%@ mode=lock msgs=%d refresh=%.2fms toolbar=%d", label, engine.messages[conversationId]?.count ?? 0, refresh,
+                   window.toolbar?.items.count ?? -1))
+
+        func measure(_ name: String, _ action: () -> Void) async {
+            clock.stamps.removeAll()
+            busy.reset()
+            let start = CACurrentMediaTime()
+            action()
+            let returned = (CACurrentMediaTime() - start) * 1000
+            try? await Task.sleep(for: .seconds(1.5))
+            var late: [String] = []
+            var previous = start
+            for stamp in clock.stamps {
+                let ms = (stamp - previous) * 1000
+                if ms > refresh * 1.5 { late.append(String(format: "%.0f@%.0f", ms, (stamp - start) * 1000)) }
+                previous = stamp
+            }
+            let passes = busy.take().sorted(by: >).prefix(4).map { String(format: "%.0f", $0) }
+            log(String(format: "%@ call=%.0fms", name, returned) + " late(ms@end)=" + late.joined(separator: " ") + " passes=" + passes.joined(separator: " "))
+        }
+        for _ in 0..<6 {
+            await measure("LOCK") { engine.lockApp(keepingShell: shell.canStayUnderLock) }
+            await measure("UNLOCK") { _ = engine.unlockApp("1234") }
+        }
+        log("after msgs=\(engine.messages[conversationId]?.count ?? 0) toolbar=\(window.toolbar?.items.count ?? -1)")
+        await holdIfRequested(window)
+        try? (report.joined(separator: "\n") + "\n").write(to: out.appendingPathComponent("lock-\(label).txt"), atomically: true, encoding: .utf8)
     }
 }

@@ -6,7 +6,8 @@ extension ZaloEngine {
     // MARK: - Open / Close / History
 
     func openConversation(_ id: String) {
-        guard !id.isEmpty else { return }
+        // Locked, nobody reads: an open chat would neither notify nor count its new messages.
+        guard !id.isEmpty, !appLock.isLocked else { return }
         let changed = openConversationId != id
         openConversationId = id
         if changed { dropMessagePrompts() }

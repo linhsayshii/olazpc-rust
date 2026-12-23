@@ -39,14 +39,7 @@ struct CallOverlay: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .top) {
-                if let incoming = engine.call.incoming {
-                    IncomingCallBanner(incoming: incoming)
-                        .padding(.top, 10)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
-            .animation(.smooth(duration: 0.25), value: engine.call.incoming)
+            .modifier(IncomingCallOverlay())
             .sheet(item: Binding(get: { engine.appLock.isLocked ? nil : engine.call.picker }, set: { _ in })) { picker in
                 GroupCallPickerSheet(picker: picker)
             }
@@ -56,6 +49,23 @@ struct CallOverlay: ViewModifier {
             } message: {
                 Text(engine.call.notice?.message ?? "")
             }
+    }
+}
+
+/// The banner alone, also over the lock screen.
+struct IncomingCallOverlay: ViewModifier {
+    @Environment(ZaloEngine.self) private var engine
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if let incoming = engine.call.incoming {
+                    IncomingCallBanner(incoming: incoming)
+                        .padding(.top, 10)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.smooth(duration: 0.25), value: engine.call.incoming)
     }
 }
 

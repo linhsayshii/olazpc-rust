@@ -279,24 +279,16 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if oldIds != newIds {
             apply(newIds.difference(from: oldIds))
         }
-        // Re-root the visible lines whose data changed (and every header line, which reads column state).
+        // Re-root the lines whose data changed (and every header line, which reads column state; every line for new colors):
+        // all the table holds, since rows prepared just outside the visible area are shown again without asking `viewFor`,
+        // and none is "visible" while the lock screen hides the window.
         let oldById = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let visible = tableView.rows(in: tableView.visibleRect)
         var heightsChanged = IndexSet()
-        if envChanged {
-            // Every row the table holds, not only the visible ones: rows prepared just outside the visible area are shown
-            // again without asking `viewFor`, and kept the old colors.
-            tableView.enumerateAvailableRowViews { rowView, row in
-                guard row < entries.count, let cell = rowView.view(atColumn: 0) as? ConversationCell else { return }
-                cell.configure(entries[row], content: rowContent(entries[row]), environment: environment)
-            }
-        } else {
-            for row in visible.lowerBound..<min(visible.upperBound, entries.count) {
-                let entry = entries[row]
-                guard entry.refreshesAlways || oldById[entry.id] != entry,
-                      let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ConversationCell else { continue }
-                cell.configure(entry, content: rowContent(entry), environment: environment)
-            }
+        tableView.enumerateAvailableRowViews { rowView, row in
+            guard row < entries.count, let cell = rowView.view(atColumn: 0) as? ConversationCell else { return }
+            let entry = entries[row]
+            guard envChanged || entry.refreshesAlways || oldById[entry.id] != entry else { return }
+            cell.configure(entry, content: rowContent(entry), environment: environment)
         }
         if sizeChanged {
             heightsChanged = IndexSet(integersIn: 0..<entries.count)

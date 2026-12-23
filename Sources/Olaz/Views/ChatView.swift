@@ -685,6 +685,10 @@ private struct ChatReadTracker: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: false) }
             }
+            // What arrived while the app was locked is read now.
+            .onChange(of: engine.appLock.isLocked) { _, locked in
+                if !locked { markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: false) }
+            }
     }
 
     /// Marks read only when there is something unread: `unread > 0`, or an incoming

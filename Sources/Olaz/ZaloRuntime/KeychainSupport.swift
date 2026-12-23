@@ -171,11 +171,6 @@ enum Keychain {
         guard status == errSecSuccess else { throw KeychainSupportError(message: "Keychain write failed (\(status))") }
     }
 
-    static func delete(account: String) {
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                       kSecAttrAccount as String: account] as CFDictionary)
-    }
-
     static func deleteAll() {
         for service in [service, legacyService] {
             SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
