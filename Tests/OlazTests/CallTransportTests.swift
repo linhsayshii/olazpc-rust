@@ -542,11 +542,11 @@ private final class CallHarness {
     @Test func stubsAreReplacedByRealState() {
         let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
-        #expect(!engine.canUseZaloCall)               // nothing reported yet
+        #expect(!engine.canCall)               // nothing reported yet
         status(engine)
-        #expect(engine.canUseZaloCall)
+        #expect(engine.canCall)
         engine.call.helperProblem = "x"
-        #expect(!engine.canUseZaloCall)
+        #expect(!engine.canCall)
     }
 
     @Test func headerAvailabilityFollowsOfficialRules() {

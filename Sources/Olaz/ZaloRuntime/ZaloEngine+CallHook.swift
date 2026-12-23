@@ -7,7 +7,7 @@ import Foundation
 // (ZaloCall, from Olaz's copy of Zalo.app) that draws the call window and handles mic / camera.
 //
 // Entry points used by the UI (chat header buttons, contact card "Gọi", call-log "Gọi lại"):
-//   engine.canCall(uid)                              calls are available
+//   engine.canCall                                   calls are available
 //   engine.startCall(to: uid, video: Bool)           the chat header's own action (groups: video only → participant picker,
 //                                                     ZaloEngine+GroupCall.swift)
 
