@@ -400,12 +400,12 @@ impl Ui {
                     });
                 });
             }
-            list.append(&self.person_line(person, &[&refuse, &accept]));
+            list.append(&self.pending_line(person, &[&refuse, &accept]));
         }
         body.append(&list);
     }
 
-    fn person_line(self: &Rc<Self>, person: &GroupPendingMember, buttons: &[&gtk::Button]) -> gtk::Box {
+    fn pending_line(self: &Rc<Self>, person: &GroupPendingMember, buttons: &[&gtk::Button]) -> gtk::Box {
         let name = if person.name.is_empty() { "Người dùng Zalo" } else { &person.name };
         let line = gtk::Box::builder().spacing(10).css_classes(["row"]).build();
         line.append(&rows::avatar(person.avatar.as_deref(), name, 28, &self.images));
@@ -453,7 +453,7 @@ impl Ui {
         let left = Rc::new(RefCell::new(people.len()));
         for person in people {
             let free = button("Bỏ chặn", "");
-            let line = self.person_line(&person, &[&free]);
+            let line = self.pending_line(&person, &[&free]);
             list.append(&line);
             let (line, list, empty) = (line.downgrade(), list.downgrade(), empty.downgrade());
             let (group_id, uid, left) = (group_id.clone(), person.id, Rc::clone(&left));

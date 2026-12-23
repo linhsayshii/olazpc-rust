@@ -2,7 +2,6 @@
 //! Wording and behaviour of the Mac's `CreateGroupSheet`, `GroupAdminSheets`, `CommunitySheets`, `PollViews`, `ReminderViews`.
 
 mod admin;
-mod avatar;
 mod broadcast;
 mod community;
 mod create;

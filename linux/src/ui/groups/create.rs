@@ -11,7 +11,7 @@ use olaz_core::community::{CommunityGate, CommunityPurpose};
 use olaz_core::{Command, GroupAvatarUpload, GroupCreateOutcome};
 
 use super::picker::{Picker, Refusal};
-use super::{avatar, button, clip, column, foot, page, say, wrapped};
+use super::{button, clip, column, foot, page, say, wrapped};
 use crate::ui::parts::Choice;
 use crate::ui::{Ui, rows};
 
@@ -349,7 +349,7 @@ impl Ui {
 
     /// Says why when the picture cannot be used.
     pub(super) async fn read_avatar(&self, path: PathBuf) -> Option<GroupAvatarUpload> {
-        let read = gio::spawn_blocking(move || avatar::read(&path)).await;
+        let read = gio::spawn_blocking(move || crate::picture::avatar(&path)).await;
         match read {
             Ok(Ok(picture)) => Some(picture),
             Ok(Err(why)) => {
