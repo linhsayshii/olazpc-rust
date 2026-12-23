@@ -1,13 +1,14 @@
 # Releasing Olaz
 
-Releases are built by GitHub Actions on a `macos-26` runner. Workflows live in `.github/workflows/`.
+Releases are built by GitHub Actions: the Mac app on a `macos-26` runner, the Linux packages on Ubuntu and in an Arch container. Workflows live in `.github/workflows/`.
 
 ## Workflows
 
 | File | Trigger | What it does |
 |---|---|---|
 | `ci.yml` | push, pull request | Rust build and `cargo test`, `swift build`, `swift test` (fails if a run stops early or a test count drops below the floors in `scripts/gate-core.sh`) |
-| `release.yml` | tag `v*` pushed, or manual run | builds a universal (arm64 + x86_64) `Olaz.app`, makes DMG and ZIP, publishes a GitHub Release with SHA-256 sums |
+| `release.yml` | tag `v*` pushed, or manual run | builds a universal (arm64 + x86_64) `Olaz.app`, makes DMG and ZIP, has `linux.yml` build and try the Linux packages of the same commit, publishes a GitHub Release with SHA-256 sums |
+| `linux.yml` | push, pull request, `release.yml` | tests the Linux app, builds the `.deb` (x86-64, ARM) and the Arch package |
 
 ## Cutting a release
 
@@ -16,7 +17,7 @@ git tag v1.2.0
 git push origin v1.2.0
 ```
 
-Or run the `release` workflow manually from the Actions tab. The published release contains `Olaz-<version>.dmg` and `Olaz-<version>.zip` (named `Olaz-<version>-unsigned.*` when built without any certificate) plus `SHA256SUMS.txt`. Verify with `shasum -a 256 -c SHA256SUMS.txt`. A version with a suffix (`v1.2.0-beta.1`) is published as a pre-release.
+Or run the `release` workflow manually from the Actions tab. The published release contains `Olaz-<version>.dmg` and `Olaz-<version>.zip` (named `Olaz-<version>-unsigned.*` when built without any certificate), `Olaz-<version>-linux-amd64.deb`, `Olaz-<version>-linux-arm64.deb` and `Olaz-<version>-arch-x86_64.pkg.tar.zst`, plus `SHA256SUMS.txt`. Verify with `shasum -a 256 -c SHA256SUMS.txt`. A version with a suffix (`v1.2.0-beta.1`) is published as a pre-release. If a Linux job fails, nothing is published. Inside, the Linux packages keep their own version, `0.1.0+<commit time>`, which is what lets `apt` and `pacman` see a newer one.
 
 ## Signing modes
 
