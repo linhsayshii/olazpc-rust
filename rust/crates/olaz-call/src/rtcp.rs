@@ -13,6 +13,9 @@ use crate::rtp::SentStats;
 /// Seconds from 1900 to 1970.
 const NTP_EPOCH_OFFSET: u64 = 2_208_988_800;
 const MAX_FEEDBACK_PACKETS: i64 = 400;
+/// Packets sent again for one request: reports are not signed, and a forged one must not make us
+/// send much.
+const MAX_MISSING: usize = 64;
 /// Packets remembered to drop copies (the relay and the direct path carry the same ones).
 const COPY_WINDOW: u64 = 512;
 
@@ -264,6 +267,27 @@ fn description(ssrc: u32) -> Vec<u8> {
     packet(1, 202, ssrc, &[1, 0, 0, 0])
 }
 
+/// Seconds and their fraction, as in a sender report.
+fn ntp_now() -> (u32, u32) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    #[expect(clippy::cast_possible_truncation, reason = "NTP seconds wrap in 2036")]
+    let seconds = (now.as_secs() + NTP_EPOCH_OFFSET) as u32;
+    #[expect(clippy::cast_possible_truncation, reason = "a fraction below 2^32")]
+    let fraction = ((u64::from(now.subsec_nanos()) << 32) / 1_000_000_000) as u32;
+    (seconds, fraction)
+}
+
+/// The time since our sender report `report` left, without the `delay` the peer held it.
+/// `None` when it names none, or a clock was changed.
+fn round_trip(report: u32, delay: u32) -> Option<Duration> {
+    let (seconds, fraction) = ntp_now();
+    let now = seconds << 16 | fraction >> 16;
+    let units = now.wrapping_sub(report).wrapping_sub(delay);
+    (report != 0 && units < 10 << 16).then(|| Duration::from_secs_f64(f64::from(units) / 65_536.0))
+}
+
 /// Sender report when we send this stream, receiver report when we only receive it, nothing
 /// before either started. `last_report` is the peer's last sender report and its age.
 pub fn report(
@@ -277,13 +301,7 @@ pub fn report(
     let count = u8::from(block.is_some());
     let block = block.unwrap_or_default();
     let mut out = if sent.packets > 0 {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        #[expect(clippy::cast_possible_truncation, reason = "NTP seconds wrap in 2036")]
-        let seconds = (now.as_secs() + NTP_EPOCH_OFFSET) as u32;
-        #[expect(clippy::cast_possible_truncation, reason = "a fraction below 2^32")]
-        let fraction = ((u64::from(now.subsec_nanos()) << 32) / 1_000_000_000) as u32;
+        let (seconds, fraction) = ntp_now();
         let fields = [seconds, fraction, sent.timestamp, sent.packets, sent.octets];
         let mut body: Vec<u8> = fields.iter().flat_map(|v| v.to_be_bytes()).collect();
         body.extend_from_slice(&block);
@@ -307,11 +325,19 @@ pub fn bye(ssrc: u32) -> Vec<u8> {
 }
 
 /// What the peer's RTCP asks or tells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Note {
     /// Middle 32 bits of the NTP time in its sender report.
     SenderReport(u32),
     KeyFrameWanted,
+    /// How our stream arrives: loss since the report before in 1/256, and the round trip.
+    Arrival(u8, Option<Duration>),
+    /// Numbers of our packets that did not arrive.
+    Missing(Vec<u16>),
+}
+
+fn be32(b: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
 pub fn parse(mut data: &[u8]) -> Vec<Note> {
@@ -321,10 +347,28 @@ pub fn parse(mut data: &[u8]) -> Vec<Note> {
         let Some((one, rest)) = data.split_at_checked(len) else {
             break;
         };
+        if one[1] == 200 && len >= 28 {
+            notes.push(Note::SenderReport(be32(one, 10)));
+        }
         match (one[1], one[0] & 0x1f) {
-            (200, _) if len >= 28 => notes.push(Note::SenderReport(u32::from_be_bytes([
-                one[10], one[11], one[12], one[13],
-            ]))),
+            // The first report block; we send one stream of each kind.
+            (kind @ (200 | 201), 1..) => {
+                let at = if kind == 200 { 28 } else { 8 };
+                if len >= at + 24 {
+                    let time = round_trip(be32(one, at + 16), be32(one, at + 20));
+                    notes.push(Note::Arrival(one[at + 4], time));
+                }
+            }
+            (205, 1) if len > 12 => {
+                // A number, and a bit for each of the 16 after it.
+                let missing = one[12..].chunks_exact(4).flat_map(|c| {
+                    let first = u16::from_be_bytes([c[0], c[1]]);
+                    let more = u16::from_be_bytes([c[2], c[3]]);
+                    let more = (0..16).filter(move |i| more >> i & 1 == 1);
+                    std::iter::once(first).chain(more.map(move |i| first.wrapping_add(i + 1)))
+                });
+                notes.push(Note::Missing(missing.take(MAX_MISSING).collect()));
+            }
             // Picture loss, or a full intra request.
             (206, 1 | 4) if len >= 12 => notes.push(Note::KeyFrameWanted),
             _ => {}
@@ -423,7 +467,23 @@ mod tests {
         assert_eq!(sr[32], 0, "nothing lost since");
         assert_eq!(sr[44..52], [0, 0, 0, 7, 0, 1, 0, 0]);
         let ntp = u32::from_be_bytes(sr[10..14].try_into().unwrap());
-        assert_eq!(parse(&sr), [Note::SenderReport(ntp)]);
+        assert_eq!(
+            parse(&sr),
+            [Note::SenderReport(ntp), Note::Arrival(0, None)],
+            "a report of ours that never was"
+        );
+        assert_eq!(parse(&rr), [Note::Arrival(64, None)]);
+
+        // The peer got our report and answers half a second later.
+        let half = Duration::from_millis(500);
+        let back = report(2, 1, SentStats::default(), &mut s, Some((ntp, half))).unwrap();
+        assert_eq!(parse(&back), [Note::Arrival(0, None)], "from the future");
+        let earlier = ntp.wrapping_sub(3 << 15);
+        let back = report(2, 1, SentStats::default(), &mut s, Some((earlier, half))).unwrap();
+        let [Note::Arrival(0, Some(time))] = parse(&back)[..] else {
+            panic!()
+        };
+        assert!((1.0..1.5).contains(&time.as_secs_f64()), "{time:?}");
     }
 
     #[test]
@@ -433,6 +493,8 @@ mod tests {
         assert_eq!(parse(&pli), [Note::KeyFrameWanted]);
         assert_eq!(bye(5), [0x81, 203, 0, 1, 0, 0, 0, 5]);
         assert_eq!(parse(&bye(5)), []);
+        let nack = packet(1, 205, 1, &[0, 0, 0, 2, 0xff, 0xff, 0x80, 0x01]);
+        assert_eq!(parse(&nack), [Note::Missing(vec![65_535, 0, 15])]);
         assert_eq!(parse(&[0x81, 206, 0xff, 0xff, 0, 0]), []);
     }
 

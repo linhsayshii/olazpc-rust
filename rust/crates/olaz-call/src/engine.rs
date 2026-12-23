@@ -115,6 +115,11 @@ impl CallCamera {
     pub fn take_key_frame_wanted(&self) -> bool {
         self.media.take_key_frame_wanted()
     }
+
+    /// Bits a second the encoder should aim for. Follows the line, so ask before every frame.
+    pub fn bit_rate(&self) -> u32 {
+        self.media.video_bit_rate()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

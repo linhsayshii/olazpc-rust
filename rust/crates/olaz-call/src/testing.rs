@@ -68,6 +68,10 @@ impl FakeRelay {
                     socket.send_to(&reply, from).unwrap();
                     continue;
                 }
+                if p[0] == 1 && p.get(18) == Some(&0x20) {
+                    let receipt = [&[2], &p[1..21], &[0; 4]].concat();
+                    socket.send_to(&receipt, from).unwrap();
+                }
                 let Some(other) = streams.values().find(|a| **a != from) else {
                     continue;
                 };

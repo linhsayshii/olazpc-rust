@@ -16,6 +16,7 @@ mod event;
 mod h264;
 mod link;
 mod media;
+mod pace;
 mod packet;
 mod rtcp;
 mod rtp;

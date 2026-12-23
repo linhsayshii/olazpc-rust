@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 import OlazCore
+import os
 import VideoToolbox
 
 // The video half of a call in Rust (`RustCalls`): camera, H.264 and the peer's picture, all from macOS. `olaz-call`
@@ -110,44 +111,85 @@ enum H264 {
     }
 }
 
-/// H.264 as Zalo's phones take it: baseline, no reordering, 700 kbit/s.
+/// H.264 as Zalo's phones take it: baseline, no reordering.
 final class H264Encoder {
     private let session: VTCompressionSession
     private let output: @Sendable (Data, CMTime) -> Void
+    /// The encoder left out a frame that had to be a key frame.
+    private let owesKey = OSAllocatedUnfairLock(initialState: false)
 
-    init?(width: Int32, height: Int32, bitRate: Int = 700_000, output: @escaping @Sendable (Data, CMTime) -> Void) {
+    /// The low-latency encoder tells in its parameter sets that no frame waits for a later one; without that a phone may
+    /// hold back several. The SDK promises it for High profiles only, so one frame shows whether it makes baseline.
+    private static let hasLowLatency: Bool = {
+        let frames = OSAllocatedUnfairLock(initialState: [Data]())
+        var image: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &image)
+        guard let image, let encoder = H264Encoder(width: 640, height: 480, lowLatency: true, output: { frame, _ in
+            frames.withLock { $0.append(frame) }
+        }) else { return false }
+        encoder.encode(image, at: .zero, key: true)
+        encoder.finish()
+        let sps = frames.withLock { $0.first }.flatMap { H264.nalUnits($0).first { H264.type($0) == 7 } }
+        return sps.map { $0.count > 1 && [UInt8]($0)[1] == 66 } ?? false
+    }()
+
+    /// Bits a second. Can change while the camera runs.
+    var bitRate: Int {
+        didSet { if bitRate != oldValue { applyBitRate() } }
+    }
+
+    convenience init?(width: Int32, height: Int32, bitRate: Int = 1_000_000, output: @escaping @Sendable (Data, CMTime) -> Void) {
+        self.init(width: width, height: height, bitRate: bitRate, lowLatency: Self.hasLowLatency, output: output)
+    }
+
+    private init?(width: Int32, height: Int32, bitRate: Int = 1_000_000, lowLatency: Bool, output: @escaping @Sendable (Data, CMTime) -> Void) {
+        let specification = lowLatency ? [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary : nil
         var created: VTCompressionSession?
         guard VTCompressionSessionCreate(allocator: nil, width: width, height: height, codecType: kCMVideoCodecType_H264,
-                                         encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil,
+                                         encoderSpecification: specification, imageBufferAttributes: nil, compressedDataAllocator: nil,
                                          outputCallback: nil, refcon: nil, compressionSessionOut: &created) == noErr,
               let created else { return nil }
         session = created
         self.output = output
+        self.bitRate = bitRate
         let properties: [CFString: Any] = [
             kVTCompressionPropertyKey_RealTime: true,
-            kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Baseline_AutoLevel,
+            kVTCompressionPropertyKey_ProfileLevel: lowLatency ? kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel : kVTProfileLevel_H264_Baseline_AutoLevel,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
-            // shortcut: fixed, follow the peer's bandwidth feedback when calls on slow networks stutter.
-            kVTCompressionPropertyKey_AverageBitRate: bitRate,
-            // At most half as much again in any second, so that a key frame does not clog the line.
-            kVTCompressionPropertyKey_DataRateLimits: [bitRate / 8 * 3 / 2, 1],
             kVTCompressionPropertyKey_ExpectedFrameRate: 30,
-            kVTCompressionPropertyKey_MaxKeyFrameInterval: 120,
+            // Rare: a key frame takes the bits of many others, and the peer asks for one when it needs it.
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: 300,
         ]
         for (key, value) in properties {
             // An encoder without one of these still works.
             VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
         }
+        applyBitRate()
+    }
+
+    private func applyBitRate() {
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: bitRate as CFNumber)
+        // At most half as much again in any second, so that a key frame does not clog the line. The low-latency encoder
+        // keeps to its rate by itself and ignores this.
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [bitRate / 8 * 3 / 2, 1] as CFArray)
     }
 
     deinit { VTCompressionSessionInvalidate(session) }
 
     func encode(_ image: CVPixelBuffer, at time: CMTime, key: Bool) {
-        let options = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
-        let output = output
+        let isKey = owesKey.withLock { owed -> Bool in
+            defer { owed = false }
+            return key || owed
+        }
+        let options = isKey ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        let (output, owesKey) = (output, owesKey)
         VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: time, duration: .invalid,
                                         frameProperties: options, infoFlagsOut: nil) { status, _, sample in
-            guard status == noErr, let sample, let frame = H264.annexB(sample) else { return }
+            guard status == noErr, let sample, let frame = H264.annexB(sample) else {
+                if isKey { owesKey.withLock { $0 = true } }
+                return
+            }
             output(frame, time)
         }
     }
@@ -231,11 +273,13 @@ final class CallCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let target, let image = CMSampleBufferGetImageBuffer(sample) else { return }
+        let bitRate = Int(target.bitRate())
         if encoder == nil {
-            encoder = H264Encoder(width: Int32(CVPixelBufferGetWidth(image)), height: Int32(CVPixelBufferGetHeight(image))) { frame, time in
+            encoder = H264Encoder(width: Int32(CVPixelBufferGetWidth(image)), height: Int32(CVPixelBufferGetHeight(image)), bitRate: bitRate) { frame, time in
                 target.send(annexb: frame, captureUs: UInt64(max(0, time.seconds) * 1_000_000))
             }
         }
+        encoder?.bitRate = bitRate
         encoder?.encode(image, at: CMSampleBufferGetPresentationTimeStamp(sample), key: target.takeKeyFrameWanted())
     }
 }

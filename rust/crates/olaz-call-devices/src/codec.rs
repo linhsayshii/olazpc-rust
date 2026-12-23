@@ -11,18 +11,15 @@ use openh264::{OpenH264API, Timestamp, decoder};
 use crate::Picture;
 
 pub const FRAMES_PER_SECOND: u32 = 30;
-/// What zalux-r sends at 640x480. shortcut: fixed, follow the peer's bandwidth feedback when calls
-/// on slow networks stutter.
-const BITS_PER_SECOND: u32 = 700_000;
 
 pub struct VideoEncoder(Encoder);
 
 impl VideoEncoder {
-    pub fn new() -> Result<Self, String> {
+    pub fn new(bits_per_second: u32) -> Result<Self, String> {
         #[expect(clippy::cast_precision_loss, reason = "30")]
         let rate = FrameRate::from_hz(FRAMES_PER_SECOND as f32);
         let config = EncoderConfig::new()
-            .bitrate(BitRate::from_bps(BITS_PER_SECOND))
+            .bitrate(BitRate::from_bps(bits_per_second))
             .max_frame_rate(rate)
             .rate_control_mode(RateControlMode::Bitrate)
             // Phones decode it all in hardware, and one slice is what zalux-r found them to take.

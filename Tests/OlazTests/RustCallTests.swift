@@ -240,6 +240,7 @@ import VideoToolbox
         let first = H264.nalUnits(try #require(frames.all.first))
         let sps = try #require(first.first { H264.type($0) == 7 })
         let pps = try #require(first.first { H264.type($0) == 8 })
+        #expect([UInt8](sps)[1] == 66, "phones are only known to take baseline")
         let format = try #require(H264.format(sps: sps, pps: pps))
         #expect(CMVideoFormatDescriptionGetDimensions(format).width == 640)
         var session: VTDecompressionSession?

@@ -378,7 +378,9 @@ impl Link {
                 _ => data.first(),
             };
             if kind.is_some_and(|k| is_first(&self.unknown_logged, *k)) {
-                tracing::info!(?kind, len, "call relay packet not known");
+                // The start only: ids come after it.
+                let start = data.get(1..5);
+                tracing::info!(?kind, len, ?start, "call relay packet not known");
             }
             return Incoming::Nothing;
         };
@@ -390,6 +392,11 @@ impl Link {
             FromRelay::CallEnded(id) if id == 0 || id == self.call_id => Incoming::PeerEnded,
             FromRelay::CallEnded(_) => Incoming::Nothing,
             FromRelay::Forward { kind, seq, body } => {
+                // The relay's receipt for a message of ours. Taken for the peer's, our own camera
+                // looked like the peer's.
+                if body == [0; 4] {
+                    return Incoming::Nothing;
+                }
                 self.log_forward(kind, body);
                 match kind {
                     packet::FORWARD_CAMERA_ON => return Incoming::PeerCamera(true),
