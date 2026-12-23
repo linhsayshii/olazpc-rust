@@ -555,7 +555,6 @@ enum ZaloWebKitMigrator {
 
         if let msgSid = storeMap["message"], initialMessageLimit > 0 {
             var batch: [StoredMessage] = []
-            batch.reserveCapacity(2500)
             forEachRecordDescending(db: db, storeId: msgSid, beforeRecordID: Int64.max, limit: initialMessageLimit) { recId, raw in
                 fetchedMsgRows += 1
                 lowestRecordID = recId
@@ -582,15 +581,9 @@ enum ZaloWebKitMigrator {
                         senderName: stored.senderName
                     )
                 }
-                if batch.count >= 2500 {
-                    // Flush outside C callback below
-                }
             }
-            if !batch.isEmpty {
-                for start in stride(from: 0, to: batch.count, by: 2500) {
-                    let slice = Array(batch[start..<min(start + 2500, batch.count)])
-                    try? await store.saveMessages(slice)
-                }
+            for start in stride(from: 0, to: batch.count, by: 2500) {
+                try? await store.saveMessages(Array(batch[start..<min(start + 2500, batch.count)]))
             }
         }
 

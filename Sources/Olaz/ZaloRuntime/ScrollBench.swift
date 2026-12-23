@@ -203,13 +203,11 @@ enum ScrollBench {
         try? await Task.sleep(for: .seconds(1.5))
         var pageIntervals: [Double] = []
         var pageBusy: [Double] = []
-        var drift: [Double] = []
         var pageCPU = 0.0
         var pageInstr = 0.0
         var loaded = keep
         while loaded < messages.count, pageIntervals.count < 2000 {
             _ = await scrollPass(scroll, clock: clock, busy: busy, direction: -1, speed: speed, maxSeconds: 8, stopAtEdge: true)
-            let anchorBefore = topVisibleAnchor(scroll)
             loaded = min(messages.count, loaded + 50)
             clock.stamps.removeAll()
             busy.reset()
@@ -220,7 +218,6 @@ enum ScrollBench {
             pageBusy += r.busy
             pageCPU += r.cpu
             pageInstr += r.instructions
-            if let a = anchorBefore, let after = position(of: a.view, in: scroll) { drift.append(abs(after - a.y) - 180) }
             if loaded - keep >= 250 { break }
         }
         log(String(format: "memory rss=%.0fMB footprint=%.0fMB", residentMB(), footprintMB()))
@@ -233,7 +230,6 @@ enum ScrollBench {
         } else {
             try? text.write(to: file, atomically: true, encoding: .utf8)
         }
-        _ = drift
         await holdIfRequested(window)
     }
 
@@ -344,24 +340,6 @@ enum ScrollBench {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count) }
         }
         return kr == KERN_SUCCESS ? Double(info.resident_size) / 1_048_576 : -1
-    }
-
-    // MARK: Anchor (prepend drift)
-
-    private static func topVisibleAnchor(_ scroll: NSScrollView) -> (view: NSView, y: Double)? {
-        guard let doc = scroll.documentView else { return nil }
-        let visible = scroll.contentView.bounds
-        var best: (NSView, Double)?
-        for v in doc.subviews where v.frame.intersects(visible) {
-            let y = Double(scroll.convert(v.bounds, from: v).minY)
-            if best == nil || y < best!.1 { best = (v, y) }
-        }
-        return best.map { ($0.0, $0.1) }
-    }
-
-    private static func position(of view: NSView, in scroll: NSScrollView) -> Double? {
-        guard view.window != nil else { return nil }
-        return Double(scroll.convert(view.bounds, from: view).minY)
     }
 
     private static func largestScrollView(in root: NSView) -> NSScrollView? {

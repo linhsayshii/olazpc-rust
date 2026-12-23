@@ -1217,16 +1217,6 @@ enum StickerRecorderHarness {
         engine.composerConfirmSleep = { ms in
             await confirmClock.sleep(ms: ms)
         }
-        await engine.sessionClient.setRawDownloadURLTransform { url in
-            if url.scheme == "https",
-               let host = url.host,
-               host == "127.0.0.1" || host == "localhost",
-               var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-                comps.scheme = "http"
-                return comps.url ?? url
-            }
-            return url
-        }
 
         defer {
             EngineLog.shared.onAppend = nil
@@ -1328,20 +1318,16 @@ enum StickerRecorderHarness {
         var lastSendResult: Bool?
         var results: [String: CaseJSON] = [:]
 
-        func installLogHooks(forwardingTo prev: ((String) -> Void)?) {
-            EngineLog.shared.onAppend = { rawLine in
-                prev?(rawLine)
-                if let sp = rawLine.firstIndex(of: " ") {
-                    let msg = String(rawLine[rawLine.index(after: sp)...])
-                    if msg.hasPrefix("bootstrap: ") { bootstrapLogs.append(msg) }
-                    if msg.hasPrefix("sendText ") { sendLogs.append(msg) }
-                    if msg.hasPrefix("recall failed:") || msg.hasPrefix("react failed:") {
-                        actionLogs.append(msg)
-                    }
+        EngineLog.shared.onAppend = { rawLine in
+            if let sp = rawLine.firstIndex(of: " ") {
+                let msg = String(rawLine[rawLine.index(after: sp)...])
+                if msg.hasPrefix("bootstrap: ") { bootstrapLogs.append(msg) }
+                if msg.hasPrefix("sendText ") { sendLogs.append(msg) }
+                if msg.hasPrefix("recall failed:") || msg.hasPrefix("react failed:") {
+                    actionLogs.append(msg)
                 }
             }
         }
-        installLogHooks(forwardingTo: nil)
 
         let suppressedTransports = Set(
             scenario.seed["suppress"]?.arrayValue?.compactMap(\.stringValue) ?? []
@@ -1432,8 +1418,6 @@ enum StickerRecorderHarness {
                     switch cmd {
                     case "start":
                         engine.start()
-                        let engineAppend = EngineLog.shared.onAppend
-                        installLogHooks(forwardingTo: engineAppend)
                         transitionRecorder.recordTransition()
                     case "open":
                         guard let convId = args?["id"]?.stringValue, !convId.isEmpty else {
@@ -1557,13 +1541,12 @@ enum StickerRecorderHarness {
                         }
                         await engine.settleForRecording()
                     case "drop_confirms":
-                        engine.dropComposerConfirms()
+                        engine.coreLifecycle.core?.dropComposerConfirms()
                         await engine.settleForRecording()
                     case "composer_report":
                         let convId = args?["conv_id"]?.stringValue ?? ""
-                        let outcomeObj = args?["outcome"]?.toFoundation() as? [String: Any]
-                        let outcome = ComposerOutcome(json: outcomeObj)
-                        engine.report(outcome, in: convId)
+                        // Every recorded report is a failure.
+                        engine.report(.failed(args?["outcome"]?["text"]?.stringValue ?? ""), in: convId)
                     default:
                         throw RecorderError.invalidStep(scenario: scenario.name, detail: "Unknown cmd '\(cmd)'")
                     }
@@ -1656,7 +1639,6 @@ enum StickerRecorderHarness {
             )
             let requests = server.canonicalRequests().map { normalizeRecordedURLs($0) }
 
-            await engine.sessionClient.setRawDownloadURLTransform(nil)
             engine.cancelTasksForRecording()
             engine.transportSettleTrace = nil
             server.stop()
@@ -1702,7 +1684,6 @@ enum StickerRecorderHarness {
             let pending = signalWaiters
             signalWaiters.removeAll()
             for cont in pending.values { cont.resume() }
-            await engine.sessionClient.setRawDownloadURLTransform(nil)
             engine.cancelTasksForRecording()
             engine.transportSettleTrace = nil
             server.stop()

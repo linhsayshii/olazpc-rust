@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Native Liquid Glass UI for the phone → PC message transfer ("Đồng bộ tin nhắn").
-/// The flow itself (offer, phone confirmation, progress, result) is driven by the official
-/// Zalo client (`ZaloEngine.transfer`, see `transfer-adapter.js`); this view only renders it.
+/// The flow itself (offer, phone confirmation, progress, result) runs in the core (`ZaloEngine.transfer`); this view only
+/// renders it.
 ///
 /// Drop onto the main window: `.overlay { TransferOverlay() }` — renders nothing while
 /// `engine.transfer == nil`, so it never intercepts clicks in that case.
@@ -95,11 +95,11 @@ private struct TransferCard: View {
                 .font(.system(size: 20, weight: .bold))
                 .multilineTextAlignment(.center)
             VStack(spacing: 8) {
-                Text(state.officialDescription ?? state.message
+                Text(state.message
                      ?? "Để đảm bảo tính bảo mật, Zalo chỉ hiển thị tin nhắn từ sau lần đăng nhập đầu tiên trên thiết bị này.")
                     .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
-                Text(state.officialSuggestion ?? "Đồng bộ từ điện thoại để xem đầy đủ nội dung các cuộc trò chuyện.")
+                Text("Đồng bộ từ điện thoại để xem đầy đủ nội dung các cuộc trò chuyện.")
                     .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
             }

@@ -295,9 +295,6 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
         guard let engine else { return }
         await engine.sessionClient.syncMirrorFromCoreSession()
         let swiftAccount = ZaloLoginAccount(coreRecord: account)
-        await MainActor.run {
-            engine.hostNotePrepareStoreStarted()
-        }
         await engine.prepareStoreAndLocalCache(for: swiftAccount)
     }
 
@@ -641,7 +638,6 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
         await engine.webSocket.syncPersistedCursors(cursors)
         await engine.persistWSQueueCursors(ZaloWebSocket.cursorSnapshots(from: cursors))
     }
-
 
     func mobileSync(events: [MobileSyncEventRecord]) async {
         guard let engine, !events.isEmpty else { return }
@@ -1313,16 +1309,12 @@ extension CardActionOutcome {
     init(coreRecord record: CardActionOutcomeRecord) {
         switch record {
         case .done: self = .done
-        case .openChat(let id): self = .openChat(id)
-        case .openProfile(let uid): self = .openProfile(uid)
-        case .openUrl(let url):
-            self = URL(string: url).map(Self.openURL) ?? .failed("Không thực hiện được thao tác.")
-        case .copy(let text): self = .copy(text)
-        case .present: self = .unsupported(Self.defaultUnsupported)
         case .unsupported(let text): self = .unsupported(text)
         case .locked(let text): self = .locked(text)
         case .failed(let text): self = .failed(text)
         case .pending(let text): self = .pending(text)
+        // The core has no action that opens a chat, a profile or a link.
+        default: self = .unsupported(Self.defaultUnsupported)
         }
     }
 }
@@ -1598,9 +1590,7 @@ extension ZaloEngine {
             return existing
         }
         if coreLifecycle.isShutDown {
-            pendingCoreCommands.removeAll()
-            failAllMirrorWaiters()
-            coreLifecycle.finishAllGates()
+            abandonCoreStart()
             return nil
         }
         if let existingTask = coreInitTask {
@@ -1610,24 +1600,18 @@ extension ZaloEngine {
         let initTask = Task<CoreEngine?, Never> { @MainActor [weak self] in
             guard let self else { return nil }
             guard !self.coreLifecycle.isShutDown else {
-                self.pendingCoreCommands.removeAll()
-                self.failAllMirrorWaiters()
-                self.coreLifecycle.finishAllGates()
+                self.abandonCoreStart()
                 return nil
             }
             guard let coreSession = await self.sessionClient.sharedCoreSession() else {
                 EngineLog.shared.write("core: failed to create shared CoreSession")
-                self.pendingCoreCommands.removeAll()
-                self.failAllMirrorWaiters()
-                self.coreLifecycle.finishAllGates()
+                self.abandonCoreStart()
                 return nil
             }
             let host = ZaloEngineCoreHost(engine: self)
             guard let core = try? CoreEngine(session: coreSession, host: host) else {
                 EngineLog.shared.write("core: failed to start CoreEngine")
-                self.pendingCoreCommands.removeAll()
-                self.failAllMirrorWaiters()
-                self.coreLifecycle.finishAllGates()
+                self.abandonCoreStart()
                 return nil
             }
 
@@ -1635,9 +1619,7 @@ extension ZaloEngine {
             guard !self.coreLifecycle.isShutDown else {
                 await self.webSocket.detachCore()
                 core.stop()
-                self.pendingCoreCommands.removeAll()
-                self.failAllMirrorWaiters()
-                self.coreLifecycle.finishAllGates()
+                self.abandonCoreStart()
                 return nil
             }
 
@@ -1666,9 +1648,7 @@ extension ZaloEngine {
                 await self.webSocket.detachCore()
                 changeTask.cancel()
                 core.stop()
-                self.pendingCoreCommands.removeAll()
-                self.failAllMirrorWaiters()
-                self.coreLifecycle.finishAllGates()
+                self.abandonCoreStart()
                 return nil
             }
 
@@ -1684,7 +1664,7 @@ extension ZaloEngine {
             self.pushCoreGroupsIfRunning()
             self.pushCoreHistoryFreshnessIfRunning()
             self.pushCorePinsIfRunning()
-            if let openId = self.openConversationId {
+            if let openId = self.watchedConversationId {
                 core.setOpenConversation(id: openId)
             }
             if !self.conversations.isEmpty {
@@ -1773,6 +1753,13 @@ extension ZaloEngine {
         return result
     }
 
+    /// The core will not start: nobody may keep waiting for it.
+    private func abandonCoreStart() {
+        pendingCoreCommands.removeAll()
+        failAllMirrorWaiters()
+        coreLifecycle.finishAllGates()
+    }
+
     /// Sends a command to `CoreEngine`, preserving FIFO order if `CoreEngine` is still initializing.
     internal func dispatchCoreCommand(_ command: PendingCoreCommand) {
         guard !coreLifecycle.isShutDown else { return }
@@ -1849,10 +1836,6 @@ extension ZaloEngine {
         failAllMirrorWaiters()
     }
 
-    internal func hostNotePrepareStoreStarted() {
-        // Shape-only hook; keeps MainActor visibility clean if future domains log transitions.
-    }
-
     internal struct CoreNameContext: Sendable {
         let myUid: String
         let selfConvId: String?
@@ -1871,7 +1854,6 @@ extension ZaloEngine {
         pollState = state
         await persistPollState()
     }
-
 
     internal func hostLookupNameContext(uids: [String]) -> CoreNameContext {
         var names: [NameEntry] = []
@@ -2981,7 +2963,6 @@ extension ZaloEngine {
         )
     }
 
-
     internal func mapMessageConfirmAction(_ action: MessageConfirmActionRecord, convId: String) -> MessageActionConfirm.Action? {
         let list = messages[convId] ?? []
         func find(_ id: String) -> ChatMessage? {
@@ -3013,6 +2994,12 @@ extension ZaloEngine {
         for (convId, ttl) in newMap where oldMap[convId] != ttl {
             core.setAutoDeleteTtl(convId: convId, ttlMs: ttl)
         }
+    }
+
+    /// The number an E2EE request carries for a message's client id.
+    private func clientIdNumber(_ id: String) async -> Int64 {
+        if let number = Int64(id) { return number }
+        return await sessionClient.nextClientId()
     }
 
     internal func hostSendE2EEText(
@@ -3060,12 +3047,7 @@ extension ZaloEngine {
                     return .aborted
                 }
 
-                let cliInt: Int64
-                if let parsed = Int64(cliId) {
-                    cliInt = parsed
-                } else {
-                    cliInt = await sessionClient.nextClientId()
-                }
+                let cliInt = await clientIdNumber(cliId)
                 let qMsgInt = quote.flatMap { Int64($0.msgId.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 let quoteOwner = quote.map { ZaloWireParser.stripUserPrefix($0.senderId.isEmpty ? myUid : $0.senderId) } ?? ""
                 var ownerGlobalId = ""
@@ -3197,12 +3179,7 @@ extension ZaloEngine {
                 }
                 let senderIid = await e2eeManager.localRegistrationId()
                 let imei = await sessionClient.imei
-                let cliInt: Int64
-                if let parsed = Int64(cliId) {
-                    cliInt = parsed
-                } else {
-                    cliInt = await sessionClient.nextClientId()
-                }
+                let cliInt = await clientIdNumber(cliId)
                 let listParams: [E2EEListParamEntry] = encryptedDevices.compactMap { dev in
                     guard dev.ciphers.count >= 3 else { return nil }
                     let extra: [String: Any] = [
@@ -3280,12 +3257,7 @@ extension ZaloEngine {
                     EngineLog.shared.write("sendContactCard e2ee failed: no open Signal session for peer=\(convId)")
                     return .aborted
                 }
-                let cliInt: Int64
-                if let parsed = Int64(cliId) {
-                    cliInt = parsed
-                } else {
-                    cliInt = await sessionClient.nextClientId()
-                }
+                let cliInt = await clientIdNumber(cliId)
                 let cleanContact = ZaloWireParser.stripUserPrefix(contactUid)
                 let gUid: String
                 if let cached = cachedFriendGlobalIds[cleanContact], !cached.isEmpty {
@@ -4220,5 +4192,4 @@ extension ZaloEngine {
             }
         }
     }
-
 }

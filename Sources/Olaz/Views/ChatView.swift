@@ -105,25 +105,25 @@ struct ChatView: View {
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .background(.bar)
             } else {
-            ChatComposer(
-                name: conversation.displayName,
-                conversationId: id,
-                isGroup: conversation.isGroup,
-                draft: $draft,
-                mentions: $draftMentions,
-                styles: $draftStyles,
-                urgency: $draftUrgency,
-                replyTo: $replyTo,
-                attachments: $attachments,
-                linkPreview: linkPreview,
-                focusTick: focusTick,
-                send: send,
-                sendLike: {
-                    sendTick += 1
-                    let (engine, id) = (engine, id)
-                    Task { if await !engine.sendText("👍", to: id) { notice = .like } }
-                })
-            .id(id)
+                ChatComposer(
+                    name: conversation.displayName,
+                    conversationId: id,
+                    isGroup: conversation.isGroup,
+                    draft: $draft,
+                    mentions: $draftMentions,
+                    styles: $draftStyles,
+                    urgency: $draftUrgency,
+                    replyTo: $replyTo,
+                    attachments: $attachments,
+                    linkPreview: linkPreview,
+                    focusTick: focusTick,
+                    send: send,
+                    sendLike: {
+                        sendTick += 1
+                        let (engine, id) = (engine, id)
+                        Task { if await !engine.sendText("👍", to: id) { notice = .like } }
+                    })
+                .id(id)
             }
         }
         .task(id: id) {
@@ -155,8 +155,8 @@ struct ChatView: View {
             startConversation()
         }
         .onChange(of: engine.failedDrafts.revision) { _, _ in restoreFailedDraft() }
-        // ⌘R: reply to the newest incoming message.
         .onChange(of: shell.chatSearchTick) { _, _ in toggleSearch() }
+        // ⌘R: reply to the newest incoming message.
         .onChange(of: shell.replyTick) { _, _ in
             if let newest = engine.messages(in: id)?.last(where: { !$0.isMine && !$0.kind.isStandalone && $0.kind != .recalled }) { reply(newest) }
         }
@@ -270,24 +270,8 @@ struct ChatView: View {
     private func openPin(_ item: PinnedItem) {
         switch item.kind {
         case .message:
-            // Loads it from the local store when it is older than the shown page, then scrolls there and flashes it.
-            jumpGeneration += 1
-            let gen = jumpGeneration
-            jumpTask?.cancel()
-            jumpTask = Task {
-                guard let target = await engine.loadPinnedMessage(item, in: id) else {
-                    if !Task.isCancelled {
-                        CardActionCenter.shared.show("Tin nhắn đã ghim chưa được tải. Kéo lên để xem tin nhắn cũ hơn.", in: id)
-                    }
-                    return
-                }
-                guard !Task.isCancelled, gen == jumpGeneration else { return }
-                try? await Task.sleep(for: .milliseconds(20))
-                guard !Task.isCancelled, gen == jumpGeneration else { return }
-                highlightedMessageId = target
-                jumpTarget = target
-                try? await Task.sleep(for: .seconds(1.6))
-                if !searchOpen, gen == jumpGeneration, highlightedMessageId == target { highlightedMessageId = nil }
+            jump(missing: "Tin nhắn đã ghim chưa được tải. Kéo lên để xem tin nhắn cũ hơn.") { [engine, id] in
+                await engine.loadPinnedMessage(item, in: id)
             }
         case .poll:
             if let pollId = item.ref.split(separator: ":").last.map(String.init), !pollId.isEmpty {
@@ -451,17 +435,22 @@ struct ChatView: View {
         jumpToSearchMatch(searchMatches[searchMatchIndex])
     }
 
-    /// A tap on a reply's quote: loads the quoted message when it is older than the shown page, scrolls there and
-    /// flashes it.
+    /// A tap on a reply's quote.
     private func jumpToQuoted(_ request: QuoteJumpRequest?) {
         guard let request, request.message.conversationId == id else { return }
         CardActionCenter.shared.quoteJump = nil
+        jump(missing: "Không tìm thấy tin nhắn gốc.") { [engine, id] in await engine.loadQuotedMessage(of: request.message, in: id) }
+    }
+
+    /// Scrolls to the message `load` returns (it reads one older than the shown page from the local store) and flashes it;
+    /// says `missing` when there is none.
+    private func jump(missing: String, load: @escaping @MainActor () async -> String?) {
         jumpGeneration += 1
         let gen = jumpGeneration
         jumpTask?.cancel()
         jumpTask = Task {
-            guard let target = await engine.loadQuotedMessage(of: request.message, in: id) else {
-                if !Task.isCancelled { CardActionCenter.shared.show("Không tìm thấy tin nhắn gốc.", in: id) }
+            guard let target = await load() else {
+                if !Task.isCancelled { CardActionCenter.shared.show(missing, in: id) }
                 return
             }
             guard !Task.isCancelled, gen == jumpGeneration else { return }

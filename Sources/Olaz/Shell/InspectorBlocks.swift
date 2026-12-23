@@ -17,8 +17,8 @@ struct InspectorList<Content: View>: View {
         Group {
             if lazy { LazyVStack(spacing: 0) { content } } else { VStack(spacing: 0) { content } }
         }
-            .frame(maxWidth: .infinity)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -128,7 +128,6 @@ struct SharedFileRow: View {
                 name: name,
                 size: size,
                 url: url,
-                mine: false,
                 conversationId: message.conversationId,
                 messageId: message.id,
                 folderName: message.folderName,
@@ -139,23 +138,8 @@ struct SharedFileRow: View {
             .contextMenu {
                 Button("Xem trước", systemImage: "eye") { showPreview = true }
                     .disabled(url == nil && message.id.isEmpty)
-                Button("Tải về", systemImage: "arrow.down.circle") {
-                    Task {
-                        let res: FileResolution
-                        if let engine {
-                            res = await engine.resolveFile(conversationId: message.conversationId, messageId: message.id, name: name, url: url)
-                        } else {
-                            res = await ChatFileResolver.resolve(name: name, url: url)
-                        }
-                        if case .ready(let staged) = res,
-                           case .success(let chosen?) = await ChatFileSavePanel.saveAs(staged: staged, displayName: name),
-                           let engine {
-                            let key = engine.fileDownloadKey(conversationId: message.conversationId, messageId: message.id, url: url, name: name)
-                            engine.downloadedFilePaths[key] = chosen
-                        }
-                    }
-                }
-                .disabled(url == nil && message.id.isEmpty)
+                Button("Tải về", systemImage: "arrow.down.circle") { engine?.downloadFile(message) }
+                    .disabled(url == nil && message.id.isEmpty)
             }
         }
     }

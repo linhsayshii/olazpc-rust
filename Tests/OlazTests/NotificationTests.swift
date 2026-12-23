@@ -84,37 +84,6 @@ import UserNotifications
         #expect(state.activeMutes(now: now).map(\.id) == ["789", "g456"])
     }
 
-    // MARK: IPC payload
-
-    @Test func parsesElectronNotificationArguments() throws {
-        let png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3]).base64EncodedString()
-        let request = try #require(NativeNotificationRequest.parse([
-            "Nhóm A", ["body": "Người A: họp lúc mấy giờ", "tag": "g12345", "silent": true, "icon": "data:image/png;base64,\(png)"],
-        ]))
-        #expect(request.title == "Nhóm A")
-        #expect(request.body == "Người A: họp lúc mấy giờ")
-        #expect(request.tag == "g12345")
-        #expect(request.silent)
-        #expect(request.icon == .inline(Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])))
-    }
-
-    @Test func parsesIconKinds() {
-        #expect(NativeNotificationRequest.parseIcon("https://s120-ava-talk.zadn.vn/a/b/c") == .remote(URL(string: "https://s120-ava-talk.zadn.vn/a/b/c")!))
-        #expect(NativeNotificationRequest.parseIcon("assets/avatar_stranger_notif.5b53.png?v=1") == .bundled("assets/avatar_stranger_notif.5b53.png"))
-        #expect(NativeNotificationRequest.parseIcon("") == nil)
-        #expect(NativeNotificationRequest.parseIcon("data:image/png;base64,@@@") == nil)
-        #expect(NativeNotificationRequest.parseIcon("file:///etc/passwd") == nil)
-    }
-
-    @Test func tagMayBeNumberAndDefaultsAreSafe() throws {
-        let numeric = try #require(NativeNotificationRequest.parse(["Tên", ["body": "xin chào", "tag": NSNumber(value: 42)]]))
-        #expect(numeric.tag == "42" && !numeric.silent && numeric.icon == nil)
-        #expect(NativeNotificationRequest.parse([]) == nil)
-        #expect(NativeNotificationRequest.parse(["", [:]]) == nil)
-        let titleOnly = NativeNotificationRequest.parse(["Zalo"])
-        #expect(titleOnly?.body == "" && titleOnly?.tag == "")
-    }
-
     // MARK: policy
 
     @Test func previewToggle() {
@@ -133,21 +102,6 @@ import UserNotifications
         #expect(!suppress(open: nil))
         #expect(!suppress(tag: ""))
         #expect(!suppress(idle: 600))   // user stepped away: official idle rule still notifies
-    }
-
-    @Test func attachmentTypeSniffing() {
-        #expect(NotificationPolicy.attachmentType(for: Data([0x89, 0x50, 0x4E, 0x47, 0x0D]))?.ext == "png")
-        #expect(NotificationPolicy.attachmentType(for: Data([0xFF, 0xD8, 0xFF, 0xE0]))?.ext == "jpg")
-        #expect(NotificationPolicy.attachmentType(for: Data("GIF89a".utf8))?.ext == "gif")
-        #expect(NotificationPolicy.attachmentType(for: Data("RIFF....WEBP".utf8)) == nil)
-        #expect(NotificationPolicy.attachmentType(for: Data()) == nil)
-    }
-
-    @Test func soundURLAllowList() {
-        #expect(NotificationPolicy.isSoundURLAllowed(URL(string: "https://stc-chat.zdn.vn/sound/noti.mp3")!))
-        #expect(!NotificationPolicy.isSoundURLAllowed(URL(string: "http://stc-chat.zdn.vn/sound/noti.mp3")!))
-        #expect(!NotificationPolicy.isSoundURLAllowed(URL(string: "https://evil.example.com/sound/noti.mp3")!))
-        #expect(!NotificationPolicy.isSoundURLAllowed(URL(string: "https://stc-chat.zdn.vn/other.mp3")!))
     }
 
     @Test func normalizedAvatarPNGDataConvertsJPEGAndNonSquareToSquarePNG() throws {
@@ -171,7 +125,7 @@ import UserNotifications
         #expect(CGImageDestinationFinalize(dest))
 
         let png = try #require(NotificationPolicy.normalizedAvatarPNGData(from: jpegData as Data, maxPixelSize: 64))
-        #expect(NotificationPolicy.attachmentType(for: png)?.ext == "png")
+        #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
 
         let pngSource = try #require(CGImageSourceCreateWithData(png as CFData, nil))
         let outImg = try #require(CGImageSourceCreateImageAtIndex(pngSource, 0, nil))
@@ -182,7 +136,7 @@ import UserNotifications
 
     @Test func monogramAvatarPNGDataProducesValidSquarePNG() throws {
         let png = try #require(NotificationPolicy.monogramAvatarPNGData(for: "Minh Anh", size: 96))
-        #expect(NotificationPolicy.attachmentType(for: png)?.ext == "png")
+        #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
 
         let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
         let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
@@ -197,7 +151,7 @@ import UserNotifications
             body: "Xin chào",
             tag: "200",
             silent: false,
-            icon: nil,
+            avatarURL: nil,
             senderId: "200",
             senderName: "Lan",
             isGroup: false
@@ -219,7 +173,7 @@ import UserNotifications
             body: "Xin chào",
             tag: "g999",
             silent: false,
-            icon: nil,
+            avatarURL: nil,
             senderId: "201",
             senderName: "Người A",
             isGroup: true

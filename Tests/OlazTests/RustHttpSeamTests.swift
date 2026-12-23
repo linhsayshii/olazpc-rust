@@ -1,6 +1,5 @@
 import Foundation
 import OlazCore
-import os
 import Testing
 @testable import Olaz
 
@@ -8,13 +7,6 @@ private extension ZaloSessionClient {
     /// The raw `[String: Any]` answers are not Sendable; tests read them through the engine's `ZaloJSONBox`.
     func postBox(service: String, path: String, payload: [String: Any]) async throws -> ZaloJSONBox {
         ZaloJSONBox(try await post(service: service, path: path, encryptedPayload: payload))
-    }
-
-    func multipartBox(file: String, offset: UInt64, length: UInt64?) async throws -> ZaloJSONBox {
-        ZaloJSONBox(try await postMultipart(
-            service: "file", path: "/api/x/upload", encryptedPayload: ["chunkId": 1],
-            fieldName: "chunkContent", fileName: "up.bin", mimeType: "application/octet-stream",
-            filePath: file, offset: offset, length: length))
     }
 }
 
@@ -83,29 +75,5 @@ private extension ZaloSessionClient {
         #expect((timeout as? URLError)?.code == .timedOut)
         let board = RustCore.mapError(CoreError.Session(code: 112, message: "", isAuth: false), path: "/api/board/oneone/list")
         #expect((board as? ZaloSessionError)?.code == 112)
-    }
-
-    @Test func coreHttpReadsTheFileSliceForMultipart() async throws {
-        let dir = Self.tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let file = dir.appendingPathComponent("up.bin")
-        try Data("0123456789".utf8).write(to: file)
-
-        let captured = OSAllocatedUnfairLock<FakeZaloServer.HTTPRequest?>(initialState: nil)
-        let server = try FakeZaloServer { req in
-            captured.withLock { $0 = req }
-            return .json(200, ["error_code": 0, "data": ["ok": 1]])
-        }
-        try await server.start()
-        defer { server.stop() }
-
-        let client = ZaloSessionClient(dataDirectory: dir, useKeychain: false)
-        await Self.login(client, domains: server.domains(for: ["file"]))
-        let resp = try await client.multipartBox(file: file.path, offset: 2, length: 5)
-        #expect(JSONLossless.int64((resp.dict["data"] as? [String: Any])?["ok"]) == 1)
-        let req = try #require(captured.withLock { $0 })
-        #expect((req.header("content-type") ?? "").hasPrefix("multipart/form-data; boundary=----WebKitFormBoundary"))
-        #expect(req.body.range(of: Data("23456".utf8)) != nil)
-        #expect(req.body.range(of: Data("0123456".utf8)) == nil)
     }
 }

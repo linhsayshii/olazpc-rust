@@ -579,13 +579,13 @@ import os
         #expect(JSONLossless.int64(photoEntry["platform"]) == 2)
         #expect(JSONLossless.int64(photoEntry["photoId"]) == 88001)
 
-        func decryptFromURL(_ urlStr: String, ciphertext: Data) throws -> Data {
+        func decryptFromURL(_ urlStr: String, ciphertext: Data) async throws -> Data? {
             guard let parsedURL = URL(string: urlStr),
                   let mediaURL = ZaloMediaURL.parse(parsedURL),
                   case .stream(let stream) = mediaURL.encryption else {
                 throw NSError(domain: "E2EETest", code: 1, userInfo: [NSLocalizedDescriptionKey: "Expected valid SecureStream"])
             }
-            return try stream.decrypt(ciphertext)
+            return try await stream.decrypted(ciphertext)
         }
 
         // Bob decrypts the Signal ciphers embedded in URLs + prmE2EE, then AES-256-GCM decrypts uploaded photo & thumb.
@@ -610,10 +610,11 @@ import os
         #expect(JSONLossless.int64(photoParamsObj["height"]) == 1)
         #expect(photoParamsObj["hd"] as? String == "https://cdn.example/e2ee_photo_hd.jpg?e2esession=\(decHdSession)")
 
-        let recoveredPNG = try decryptFromURL("https://cdn.example/e2ee_photo_hd.jpg?e2esession=\(decHdSession)", ciphertext: uploadedPhotoBytes)
+        let recoveredPNG = try await decryptFromURL("https://cdn.example/e2ee_photo_hd.jpg?e2esession=\(decHdSession)", ciphertext: uploadedPhotoBytes)
         #expect(recoveredPNG == plainPNG)
 
-        let recoveredThumb = try decryptFromURL("https://cdn.example/e2ee_photo_thumb.jpg?e2esession=\(decThumbSession)", ciphertext: uploadedThumbBytes)
+        let recoveredThumb = try #require(
+            try await decryptFromURL("https://cdn.example/e2ee_photo_thumb.jpg?e2esession=\(decThumbSession)", ciphertext: uploadedThumbBytes))
         #expect(recoveredThumb.starts(with: [0xFF, 0xD8, 0xFF]))
 
         // 1b) A photo with a description ("Mô tả"): `desc` is the first value of the official key bundle and is
@@ -686,8 +687,8 @@ import os
         #expect(JSONLossless.int64(vidParamsObj["video_height"]) == 720)
         #expect(JSONLossless.int64(vidParamsObj["fileSize"]) == Int64(plainVideo.count))
 
-        #expect(try decryptFromURL("https://cdn.example/e2ee_video.mp4?e2esession=\(decVidSession)", ciphertext: uploadedVidBytes) == plainVideo)
-        #expect(try decryptFromURL("https://cdn.example/e2ee_video_thumb.jpg?e2esession=\(decVidThumbSession)", ciphertext: uploadedVidThumbBytes) == plainVideoThumb)
+        #expect(try await decryptFromURL("https://cdn.example/e2ee_video.mp4?e2esession=\(decVidSession)", ciphertext: uploadedVidBytes) == plainVideo)
+        #expect(try await decryptFromURL("https://cdn.example/e2ee_video_thumb.jpg?e2esession=\(decVidThumbSession)", ciphertext: uploadedVidThumbBytes) == plainVideoThumb)
 
         // 3) E2EE Video fallback (cmd 16005) when 16012 rejects: falls back to /api/e2ee/pc/message/file, NEVER plaintext.
         captured.withLock { $0.removeAll() }
@@ -722,7 +723,7 @@ import os
         #expect(decFileName == "fallback.mp4")
         #expect(decFileParams.contains("\"fileExt\":\"mp4\""))
         let uploadedAsyncBytes = try #require(asyncUp.chunkBytes)
-        #expect(try decryptFromURL("https://cdn.example/e2ee_video_as_file.mp4?e2esession=\(decFileSession)", ciphertext: uploadedAsyncBytes) == plainVideo)
+        #expect(try await decryptFromURL("https://cdn.example/e2ee_video_as_file.mp4?e2esession=\(decFileSession)", ciphertext: uploadedAsyncBytes) == plainVideo)
 
         // 4) Fail-closed when recipient has no E2EE session: zero upload/send requests leave the device.
         captured.withLock { $0.removeAll() }

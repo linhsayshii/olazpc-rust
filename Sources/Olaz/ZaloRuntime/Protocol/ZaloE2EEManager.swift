@@ -14,7 +14,6 @@ actor ZaloE2EEManager {
     static let e2eeThreadsPrefKey = "e2eeThreadsV1"
 
     static let cmdSessionOffline: UInt16 = 516
-    static let cmdPushMissE2EE: UInt16 = 535
     static let cmdSubmitBundle: UInt16 = 540
     static let cmdGetBundle: UInt16 = 541
     static let cmdSubmitPreKeys: UInt16 = 542
@@ -22,8 +21,6 @@ actor ZaloE2EEManager {
     static let cmdAckInitSession: UInt16 = 544
     static let cmdDoneProcessSession: UInt16 = 545
     static let cmdRequestPreKeys: UInt16 = 549
-    static let cmdReceiveOneOne: UInt16 = 551
-    static let cmdReceiveGroup: UInt16 = 552
     static let cmdDeliverSeenOneOne: UInt16 = 553
     static let cmdDeleteQueueAckOneOne: UInt16 = 557
     static let cmdGetListUserE2EE: UInt16 = 563
@@ -64,7 +61,7 @@ actor ZaloE2EEManager {
     /// `cliMsgId.deviceId` already resent after a failed delivery report (official `MAX_RETRY_COUNT` is 1).
     private var resentDeliveries: Set<String> = []
     private var didLoadThreadsFromStore = false
-    /// Global id -> uid (`/api/gid/decrypt`), for the owner of an E2EE quote.
+    /// Global id -> uid (`/api/gid/decrypt`), for the owner of an E2EE quote:
     /// `(globalId, candidate uids)` -> (uid, how it was found).
     typealias GlobalIdResolver = @Sendable (String, [String]) async -> (uid: String, via: String)?
     private var globalIdResolver: GlobalIdResolver?
@@ -638,18 +635,16 @@ actor ZaloE2EEManager {
         switch cmd {
         case Self.cmdRequestPreKeys:
             guard let (opKeys, exported) = await refillPreKeys(uid: uid, count: 40), !opKeys.isEmpty else { return }
-            do {
-                if !exported.isEmpty {
-                    try? await store?.setPreferenceString(key: Self.storePrefKey, value: exported)
-                }
-                _ = await webSocket.sendRequestFrame(
-                    cmd: Self.cmdSubmitPreKeys,
-                    subCmd: 0,
-                    version: 1,
-                    innerData: ZaloJSONBox(Self.buildSubmitPreKeysInnerData(registrationId: registrationId, opKeys: opKeys)),
-                    timeoutSeconds: 8
-                )
+            if !exported.isEmpty {
+                try? await store?.setPreferenceString(key: Self.storePrefKey, value: exported)
             }
+            _ = await webSocket.sendRequestFrame(
+                cmd: Self.cmdSubmitPreKeys,
+                subCmd: 0,
+                version: 1,
+                innerData: ZaloJSONBox(Self.buildSubmitPreKeysInnerData(registrationId: registrationId, opKeys: opKeys)),
+                timeoutSeconds: 8
+            )
 
         case Self.cmdInitSession, Self.cmdSessionOffline:
             let dataNode = payload.dict["data"] as? [String: Any] ?? payload.dict
@@ -1235,16 +1230,6 @@ actor ZaloE2EEManager {
             for (k, v) in dict {
                 if k == "msgs" || k == "groupMsgs" || k == "pageMsgs" || k == "data" || k == "items" {
                     out[k] = await transformNode(v, myUid: myUid, store: store)
-                } else if let str = v as? String,
-                          (k == "data" || k == "msgs"),
-                          str.first == "{" || str.first == "[",
-                          let raw = str.data(using: .utf8),
-                          let parsed = JSONLossless.parseAny(raw) {
-                    let dec = await transformNode(parsed, myUid: myUid, store: store)
-                    if let reserialized = try? JSONSerialization.data(withJSONObject: dec),
-                       let reStr = String(data: reserialized, encoding: .utf8) {
-                        out[k] = reStr
-                    }
                 }
             }
             return out
@@ -1601,7 +1586,7 @@ actor ZaloE2EEManager {
 
     static func envelopeContainsSignalCipher(_ node: Any) -> Bool {
         if let str = node as? String {
-            for prefix in signalCipherPrefixes where str.hasPrefix(prefix) || str.contains(prefix) {
+            for prefix in signalCipherPrefixes where str.contains(prefix) {
                 return true
             }
             return false

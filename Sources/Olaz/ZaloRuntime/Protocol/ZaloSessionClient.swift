@@ -103,11 +103,8 @@ actor ZaloSessionClient {
     var zpwSek: String?
     var account: ZaloLoginAccount?
     var expiredAt: TimeInterval?
-    var cachedStickerCategories: [[String: Any]]?
     var globalIdToUidCache: [String: String] = [:]
     var uidToGlobalIdCache: [String: String] = [:]
-    var cloudViewerKey: String?
-    var cloudEnk: String?
 
     private var serverSelfG: Int = 0
     private var serverQrForm: Int = 0
@@ -115,7 +112,6 @@ actor ZaloSessionClient {
     private var lastClientIdMs: Int64 = 0
     private var seededNextClientId: Int64?
     private var sessionTrace: (@MainActor @Sendable (String) -> Bool)?
-    private var rawDownloadURLTransform: (@Sendable (URL) -> URL)?
 
     private static let keychainIdentifier = "olaz.native.session"
     private static let imeiDefaultsKey = "olaz.native.pc.imei"
@@ -305,20 +301,9 @@ actor ZaloSessionClient {
         coreHttpHandle = CoreHttp(session: created)
         coreOwned = true
         corePushedSnapshot = ""
-        if let account {
-            let snapshot = StoredNativeSession(
-                zpwType: ZaloDomains.zpwType,
-                imei: imei,
-                computerName: computerName,
-                domains: domains,
-                sealedSecretsBase64: nil,
-                plainAccount: account,
-                expiredAt: expiredAt
-            )
-            if let data = try? JSONEncoder().encode(snapshot),
-               let json = String(data: data, encoding: .utf8) {
-                _ = try? created.restore(snapshotJson: json)
-            }
+        if account != nil, let data = try? JSONEncoder().encode(currentStoredSession),
+           let json = String(data: data, encoding: .utf8) {
+            _ = try? created.restore(snapshotJson: json)
         }
         return created
     }
@@ -329,17 +314,8 @@ actor ZaloSessionClient {
             guard let coreSession else { return false }
             return coreSession.isAuthenticated()
         }
-        guard let account else { return false }
-        let snapshot = StoredNativeSession(
-            zpwType: ZaloDomains.zpwType,
-            imei: imei,
-            computerName: computerName,
-            domains: domains,
-            sealedSecretsBase64: nil,
-            plainAccount: account,
-            expiredAt: expiredAt
-        )
-        guard let data = try? JSONEncoder().encode(snapshot), let json = String(data: data, encoding: .utf8) else { return false }
+        guard account != nil, let data = try? JSONEncoder().encode(currentStoredSession),
+              let json = String(data: data, encoding: .utf8) else { return false }
         if coreSession == nil {
             guard let created = try? CoreSession.withClientConfig(
                 imei: imei, computerName: computerName, domainsJson: nil,
@@ -406,19 +382,8 @@ actor ZaloSessionClient {
         self.zpwSek = zpwSek
         if let domains { self.domains = domains }
         self.expiredAt = nil
-        self.cloudViewerKey = nil
-        self.cloudEnk = nil
         if coreOwned, let coreSession {
-            let snapshot = StoredNativeSession(
-                zpwType: ZaloDomains.zpwType,
-                imei: imei,
-                computerName: computerName,
-                domains: self.domains,
-                sealedSecretsBase64: nil,
-                plainAccount: updated,
-                expiredAt: nil
-            )
-            if let data = try? JSONEncoder().encode(snapshot),
+            if let data = try? JSONEncoder().encode(currentStoredSession),
                let json = String(data: data, encoding: .utf8) {
                 _ = try? coreSession.restore(snapshotJson: json)
             }
@@ -441,19 +406,8 @@ actor ZaloSessionClient {
               var stored = try? JSONDecoder().decode(StoredNativeSession.self, from: data) else {
             return nil
         }
-        if let sealedB64 = stored.sealedSecretsBase64,
-           let sealedData = Data(base64Encoded: sealedB64) {
-            var loadedAccount: ZaloLoginAccount?
-            if sealedData.first == Self.vaultMagic,
-               let unsealed = unsealWithVaultKey(sealedData),
-               let decoded = try? JSONDecoder().decode(ZaloLoginAccount.self, from: unsealed) {
-                loadedAccount = decoded
-            } else if sealedData.first == 0x49, useKeychain,
-                      let unsealed = try? KeychainCipher().decrypt(identifier: Self.keychainIdentifier, items: [sealedData]).first,
-                      let decoded = try? JSONDecoder().decode(ZaloLoginAccount.self, from: unsealed) {
-                loadedAccount = decoded
-            }
-            guard let loadedAccount else { return nil }
+        if let sealedData = stored.sealedSecretsBase64.flatMap({ Data(base64Encoded: $0) }) {
+            guard let loadedAccount = unsealAccount(sealedData) else { return nil }
             stored.plainAccount = loadedAccount
             stored.sealedSecretsBase64 = nil
         }
@@ -462,6 +416,18 @@ actor ZaloSessionClient {
             return nil
         }
         return json
+    }
+
+    /// The account sealed with the local vault key, or with the Keychain cipher of older builds.
+    private func unsealAccount(_ sealed: Data) -> ZaloLoginAccount? {
+        let plain: Data? = if sealed.first == Self.vaultMagic {
+            unsealWithVaultKey(sealed)
+        } else if sealed.first == 0x49, useKeychain {
+            try? KeychainCipher().decrypt(identifier: Self.keychainIdentifier, items: [sealed]).first
+        } else {
+            nil
+        }
+        return plain.flatMap { try? JSONDecoder().decode(ZaloLoginAccount.self, from: $0) }
     }
 
     /// Reads any legacy WKWebView `zpw_sek` cookie and `olaz.imei` default for migration on boot.
@@ -484,31 +450,23 @@ actor ZaloSessionClient {
         }
         applyMirror(from: decoded)
         guard writeDisk else { return }
-        do {
-            try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
-            var sealedB64: String?
-            var plain: ZaloLoginAccount? = decoded.plainAccount
-            if useKeychain, let acc = decoded.plainAccount,
-               let encodedAcc = try? JSONEncoder().encode(acc),
-               let sealed = try? sealWithVaultKey(encodedAcc) {
-                sealedB64 = sealed.base64EncodedString()
-                plain = nil
-            }
-            let stored = StoredNativeSession(
-                zpwType: decoded.zpwType ?? ZaloDomains.zpwType,
-                imei: decoded.imei,
-                computerName: decoded.computerName,
-                domains: decoded.domains,
-                sealedSecretsBase64: sealedB64,
-                plainAccount: plain,
-                expiredAt: decoded.expiredAt
-            )
-            let data = try JSONEncoder().encode(stored)
-            try data.write(to: sessionFileURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sessionFileURL.path)
-        } catch {
-            // File write errors match legacy `try? saveSession()` behavior without logging credentials.
+        // A failed file write is ignored, without logging credentials.
+        try? writeSession(decoded)
+    }
+
+    /// Writes `native-session.json`, sealing the account with the local vault key when `useKeychain` is on.
+    private func writeSession(_ session: StoredNativeSession) throws {
+        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        var stored = session
+        stored.zpwType = session.zpwType ?? ZaloDomains.zpwType
+        if useKeychain, let account = session.plainAccount, let encoded = try? JSONEncoder().encode(account),
+           let sealed = try? sealWithVaultKey(encoded) {
+            stored.sealedSecretsBase64 = sealed.base64EncodedString()
+            stored.plainAccount = nil
         }
+        let data = try JSONEncoder().encode(stored)
+        try data.write(to: sessionFileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sessionFileURL.path)
     }
 
     /// Persists an expired `CoreSession` snapshot (with `expiredAt` already set by Rust).
@@ -520,13 +478,10 @@ actor ZaloSessionClient {
     /// Does not touch `coreSession` (already cleared by `olaz-core`).
     func clearSessionStorage(clearDisk: Bool = true, resetDomains: Bool = true) {
         corePushedSnapshot = ""
-        // U17: remove when ZaloAPIService is gone
         account = nil
         zpwSek = nil
         secretKey = nil
         expiredAt = nil
-        cloudViewerKey = nil
-        cloudEnk = nil
         globalIdToUidCache.removeAll()
         uidToGlobalIdCache.removeAll()
         if resetDomains {
@@ -556,7 +511,6 @@ actor ZaloSessionClient {
         applyMirror(from: stored)
     }
 
-    // U17: remove when ZaloAPIService is gone
     private func applyMirror(from stored: StoredNativeSession) {
         if !stored.imei.isEmpty {
             self.imei = stored.imei
@@ -584,10 +538,6 @@ actor ZaloSessionClient {
         self.sessionTrace = trace
     }
 
-    func setRawDownloadURLTransform(_ transform: (@Sendable (URL) -> URL)?) {
-        self.rawDownloadURLTransform = transform
-    }
-
     private func persistSessionIfAllowed() async {
         if let sessionTrace, !(await sessionTrace("persist_session")) {
             return
@@ -595,27 +545,14 @@ actor ZaloSessionClient {
         try? saveSession()
     }
 
-    func saveSession() throws {
-        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
-        var sealedB64: String?
-        var plain: ZaloLoginAccount? = account
-        if useKeychain, let account, let encoded = try? JSONEncoder().encode(account),
-           let sealed = try? sealWithVaultKey(encoded) {
-            sealedB64 = sealed.base64EncodedString()
-            plain = nil
-        }
-        let stored = StoredNativeSession(
-            zpwType: ZaloDomains.zpwType,
-            imei: imei,
-            computerName: computerName,
-            domains: domains,
-            sealedSecretsBase64: sealedB64,
-            plainAccount: plain,
-            expiredAt: expiredAt
-        )
-        let data = try JSONEncoder().encode(stored)
-        try data.write(to: sessionFileURL, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sessionFileURL.path)
+    private func saveSession() throws {
+        try writeSession(currentStoredSession)
+    }
+
+    private var currentStoredSession: StoredNativeSession {
+        StoredNativeSession(
+            zpwType: ZaloDomains.zpwType, imei: imei, computerName: computerName, domains: domains,
+            sealedSecretsBase64: nil, plainAccount: account, expiredAt: expiredAt)
     }
 
     func loadSavedSession() -> Bool {
@@ -643,22 +580,8 @@ actor ZaloSessionClient {
         self.domains.healFromVerified()
         self.expiredAt = stored.expiredAt
 
-        var loadedAccount: ZaloLoginAccount?
-        if let sealedB64 = stored.sealedSecretsBase64,
-           let sealedData = Data(base64Encoded: sealedB64) {
-            if sealedData.first == Self.vaultMagic,
-               let unsealed = unsealWithVaultKey(sealedData),
-               let decoded = try? JSONDecoder().decode(ZaloLoginAccount.self, from: unsealed) {
-                loadedAccount = decoded
-            } else if sealedData.first == 0x49, useKeychain,
-                      let unsealed = try? KeychainCipher().decrypt(identifier: Self.keychainIdentifier, items: [sealedData]).first,
-                      let decoded = try? JSONDecoder().decode(ZaloLoginAccount.self, from: unsealed) {
-                loadedAccount = decoded
-            }
-        } else if let plain = stored.plainAccount {
-            loadedAccount = plain
-        }
-
+        let sealedData = stored.sealedSecretsBase64.flatMap { Data(base64Encoded: $0) }
+        let loadedAccount = if let sealedData { unsealAccount(sealedData) } else { stored.plainAccount }
         guard let loadedAccount, !loadedAccount.zpwSek.isEmpty, !loadedAccount.zpwEnk.isEmpty else {
             return false
         }
@@ -680,24 +603,7 @@ actor ZaloSessionClient {
 
     func clearSession(clearDisk: Bool = true, resetDomains: Bool = true) {
         coreSession?.clearSession()
-        corePushedSnapshot = ""
-        account = nil
-        zpwSek = nil
-        secretKey = nil
-        expiredAt = nil
-        cloudViewerKey = nil
-        cloudEnk = nil
-        globalIdToUidCache.removeAll()
-        uidToGlobalIdCache.removeAll()
-        if resetDomains {
-            domains = ZaloDomains()
-        }
-        if clearDisk {
-            try? FileManager.default.removeItem(at: sessionFileURL)
-            for cookie in cookieStorage.cookies ?? [] where cookie.name == "zpw_sek" {
-                cookieStorage.deleteCookie(cookie)
-            }
-        }
+        clearSessionStorage(clearDisk: clearDisk, resetDomains: resetDomains)
     }
 
     // MARK: Pre-Login Server Discovery & QR Login Flow (`zpw_type=23`)
@@ -762,7 +668,7 @@ actor ZaloSessionClient {
         guard let rawJSON = JSONLossless.parseObject(data) else {
             throw ZaloTransportError.invalidJSON
         }
-        let json = maybeDecrypt(rawJSON, key: cipher.keyData)
+        let json = Self.unwrapDecryptedResponse(rawJSON, key: cipher.keyData)
         let code = JSONLossless.int64(json["error_code"]).map(Int.init) ?? 0
         if code != 0 {
             let msg = JSONLossless.string(json["error_message"])
@@ -846,7 +752,7 @@ actor ZaloSessionClient {
                     lastError = ZaloTransportError.invalidJSON
                     continue
                 }
-                let decrypted = maybeDecrypt(raw, key: cipher.keyData)
+                let decrypted = Self.unwrapDecryptedResponse(raw, key: cipher.keyData)
                 let code = JSONLossless.int64(decrypted["error_code"]).map(Int.init) ?? 0
                 if code == 0 {
                     if !Self.isValidZpwSek(self.zpwSek), let cookieSek, Self.isValidZpwSek(cookieSek) {
@@ -1014,37 +920,6 @@ actor ZaloSessionClient {
         return object
     }
 
-    /// `postMultipart` with the file part read from disk (`length` bytes from `offset`, to EOF when `nil`).
-    func postMultipart(
-        service: String,
-        path: String,
-        queryParams: [String: String] = [:],
-        encryptedPayload: [String: Any],
-        fieldName: String,
-        fileName: String,
-        mimeType: String,
-        filePath: String,
-        offset: UInt64 = 0,
-        length: UInt64? = nil
-    ) async throws -> [String: Any] {
-        guard let http = coreHttp() else { throw ZaloTransportError.notAuthenticated }
-        let record = try coreRecord(
-            method: .post, service: service, path: path, queryParams: queryParams, headers: [:],
-            payload: encryptedPayload, rawEncrypted: nil, decryptResponse: true)
-        let part = UploadPartRecord(fieldName: fieldName, fileName: fileName, mimeType: mimeType)
-        do {
-            return try Self.coreAnswer(
-                try await http.postMultipartFile(request: record, part: part, filePath: filePath, offset: offset, length: length))
-        } catch { throw RustCore.mapError(error, path: path) }
-    }
-
-    func rawDownloadData(url: URL, timeout: TimeInterval = 20) async throws -> Data {
-        let effectiveURL = rawDownloadURLTransform?(url) ?? url
-        let raw = try coreRaw()
-        do { return try await raw.download(url: effectiveURL.absoluteString, timeoutSecs: timeout) }
-        catch { throw RustCore.mapError(error, quietTimeout: true) }
-    }
-
     func post(
         service: String,
         path: String,
@@ -1077,10 +952,6 @@ actor ZaloSessionClient {
         do {
             return try Self.coreAnswer(try await http.postMultipart(request: record, part: part, data: chunkData))
         } catch { throw RustCore.mapError(error, path: path) }
-    }
-
-    func maybeDecrypt(_ response: [String: Any], key: Data?) -> [String: Any] {
-        Self.unwrapDecryptedResponse(response, key: key)
     }
 
     static func unwrapDecryptedResponse(_ response: [String: Any], key: Data?) -> [String: Any] {
@@ -1145,20 +1016,6 @@ actor ZaloSessionClient {
             return false
         }
         return true
-    }
-
-    static func extractZpwSek(from json: [String: Any]) -> String? {
-        let dataDict = json["data"] as? [String: Any]
-        let accountDict = dataDict?["account"] as? [String: Any]
-        for container in [json, dataDict, accountDict].compactMap({ $0 }) {
-            if let val = container["zpw_sek"] as? String {
-                let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
-                if isValidZpwSek(trimmed) {
-                    return trimmed
-                }
-            }
-        }
-        return nil
     }
 
     static func urlEncode(_ string: String) -> String {

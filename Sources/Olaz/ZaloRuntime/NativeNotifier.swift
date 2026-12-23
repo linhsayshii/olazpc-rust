@@ -12,69 +12,21 @@ private let notifierLog = Logger(subsystem: "app.olaz", category: "notifications
 
 // MARK: - Pure logic (unit tested in NotificationTests.swift)
 
-/// What the official renderer hands to `$znoti.createNotification(title, options)` — Electron's
-/// `Notification` constructor arguments (`HostScripts/notification-adapter.js` forwards the web
-/// `Notification(title, {body, icon, tag, silent})` of the official OOAN notifier unchanged).
+/// One incoming message to announce with a banner.
 struct NativeNotificationRequest: Equatable {
-    enum Icon: Equatable {
-        /// `https://…` avatar (1-1 contact).
-        case remote(URL)
-        /// `data:image/png;base64,…` (group mosaics are rendered to a canvas by the official code).
-        case inline(Data)
-        /// Relative asset of the client bundle, e.g. `assets/avatar_stranger_notif.<hash>.png`.
-        case bundled(String)
-    }
-
     var title: String
     var body: String
-    /// Conversation id (`fromUid` for 1-1, `g…` for groups): the official click handler opens it.
+    /// Conversation id (`fromUid` for 1-1, `g…` for groups), opened by a click.
     var tag: String
     var silent: Bool
-    var icon: Icon?
+    var avatarURL: URL?
     var senderId: String = ""
     var senderName: String = ""
     var isGroup: Bool = false
-
-    static func parse(_ args: [Any]) -> NativeNotificationRequest? {
-        let title = args.string(0) ?? ""
-        let options = args.dict(1) ?? [:]
-        let body = options["body"] as? String ?? ""
-        guard !title.isEmpty || !body.isEmpty else { return nil }
-        let tag: String
-        switch options["tag"] {
-        case let text as String: tag = text
-        case let number as NSNumber: tag = number.stringValue
-        default: tag = ""
-        }
-        return NativeNotificationRequest(
-            title: title, body: body, tag: tag,
-            silent: (options["silent"] as? NSNumber)?.boolValue ?? false,
-            icon: (options["icon"] as? String).flatMap(parseIcon)
-        )
-    }
-
-    static func parseIcon(_ raw: String) -> Icon? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty { return nil }
-        if text.hasPrefix("data:") {
-            guard let comma = text.firstIndex(of: ","), text[..<comma].contains(";base64"),
-                  let data = Data(base64Encoded: String(text[text.index(after: comma)...])), !data.isEmpty else { return nil }
-            return .inline(data)
-        }
-        if let url = URL(string: text), url.scheme == "https" || url.scheme == "http", url.host() != nil {
-            return .remote(url)
-        }
-        if text.contains("://") { return nil }
-        // Relative asset path (strip cache-busting query).
-        let path = text.split(separator: "?", maxSplits: 1).first.map(String.init) ?? text
-        return path.isEmpty ? nil : .bundled(path)
-    }
 }
 
 enum NotificationPolicy {
-    /// The official client also hides banners while the app is focused (FocusDetector). That detector
-    /// is fed from the native window (`NativeNotifier.startFocusBridge`); this is the native backstop for
-    /// the one case that must never notify: the user is looking at the very conversation the message is in.
+    /// The one case that must never notify: the user is looking at the very conversation the message is in.
     static func shouldSuppress(appIsActive: Bool, mainWindowVisible: Bool, openConversation: String?,
                                tag: String, userIdleSeconds: TimeInterval, idleThreshold: TimeInterval = 180) -> Bool {
         OlazCore.notificationPolicyShouldSuppress(
@@ -108,21 +60,6 @@ enum NotificationPolicy {
     }
 
     static func body(_ body: String, showsPreview: Bool) -> String { OlazCore.notificationPolicyBody(rawBody: body, showsPreview: showsPreview) }
-
-    /// Image type UNNotificationAttachment accepts, sniffed from the bytes (the CDN URLs have no extension).
-    static func attachmentType(for data: Data) -> (type: UTType, ext: String)? {
-        let bytes = [UInt8](data.prefix(12))
-        if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return (.png, "png") }
-        if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return (.jpeg, "jpg") }
-        if bytes.starts(with: [0x47, 0x49, 0x46, 0x38]) { return (.gif, "gif") }
-        return nil
-    }
-
-    /// Only Zalo CDN hosts over https may be fetched for the notification sound.
-    static func isSoundURLAllowed(_ url: URL) -> Bool {
-        guard url.scheme == "https", let host = url.host() else { return false }
-        return MediaLoader.isZaloCDN(host) && url.path().hasSuffix("/sound/noti.mp3")
-    }
 
     private static func encodePNG(_ cgImage: CGImage) -> Data? {
         let mutableData = NSMutableData()
@@ -323,27 +260,19 @@ enum NotificationPolicy {
 
 // MARK: - UNUserNotificationCenter bridge
 
-/// Renders the official client's notifications as native macOS banners.
-///
-/// The official renderer decides when to notify (settings, mutes, app focus…) and calls
-/// `$znoti.createNotification` / `closeNotification` (channels `_noti_*`, installed on the bridge by
-/// `ZaloMainProcess`). This class answers them with `UNUserNotificationCenter` and pushes `_noti_on-show`
-/// / `_noti_on-click` / `_noti_on-close` back so the official callbacks run (open conversation, timers).
+/// Shows incoming messages as native macOS banners. The core decides when to notify (settings, mutes); this class applies
+/// what only the Mac knows (focus, idle time, app lock, authorization) and handles clicks and inline replies.
 @MainActor
 final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NativeNotifier()
 
     static let messageCategory = "app.olaz.message"
     static let replyAction = "app.olaz.message.reply"
-    /// Title of the development renderer window — never the user-facing window.
-    private static let debugWindowTitle = "Zalo renderer (debug)"
-
     weak var engine: ZaloEngine?
     /// Opens (or re-creates) the main window after Cmd+W closed it; set by `OlazApp`.
     var openMainWindow: (() -> Void)?
 
     private var focusObservers: [NSObjectProtocol] = []
-    private var sounds: [NSSound] = []
     private var accountBadgeCache: (key: String, png: Data?)?
     private var attached = false
     private var orphanDrafts = FailedDraftStore()
@@ -371,7 +300,7 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
             body: body,
             tag: conversationId,
             silent: silent,
-            icon: avatarURL.map { .remote($0) },
+            avatarURL: avatarURL,
             senderId: senderId,
             senderName: senderName,
             isGroup: isGroup
@@ -406,8 +335,7 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
 
         if engine?.appLock.isLocked == true {
-            do { try await center.add(UNNotificationRequest(identifier: id, content: NotificationPolicy.lockedContent(for: request, id: id), trigger: nil)) }
-            catch { notifierLog.error("add notification failed: \(error.localizedDescription, privacy: .public)") }
+            await add(NotificationPolicy.lockedContent(for: request, id: id), id: id, to: center)
             return
         }
 
@@ -424,7 +352,7 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
         if !request.silent { content.sound = .default }
 
         let senderDisplayName = request.senderName.isEmpty ? request.title : request.senderName
-        let avatarPNG = await resolveAvatarPNGData(for: request.icon, fallbackName: senderDisplayName)
+        let avatarPNG = await resolveAvatarPNGData(for: request.avatarURL, fallbackName: senderDisplayName)
         let intent = NotificationPolicy.buildCommunicationIntent(
             for: request,
             body: content.body,
@@ -452,27 +380,25 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
             finalContent = content
         }
 
+        // The avatar can take seconds: the app may have been locked meanwhile.
+        let locked = engine?.appLock.isLocked == true
+        await add(locked ? NotificationPolicy.lockedContent(for: request, id: id) : finalContent, id: id, to: center)
+    }
+
+    private func add(_ content: UNNotificationContent, id: String, to center: UNUserNotificationCenter) async {
         do {
-            try await center.add(UNNotificationRequest(identifier: id, content: finalContent, trigger: nil))
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         } catch {
             notifierLog.error("add notification failed: \(error.localizedDescription, privacy: .public)")
-            return
         }
     }
 
-    private func resolveAvatarPNGData(for icon: NativeNotificationRequest.Icon?, fallbackName: String) async -> Data? {
+    private func resolveAvatarPNGData(for url: URL?, fallbackName: String) async -> Data? {
         var rawData: Data?
-        if let icon {
-            switch icon {
-            case .inline(let bytes):
-                rawData = bytes
-            case .bundled:
-                rawData = nil
-            case .remote(let url):
-                rawData = await Self.withTimeout(seconds: 3) {
-                    try? await MediaLoader.shared.data(for: url, deadline: 3)
-                } ?? nil
-            }
+        if let url {
+            rawData = await Self.withTimeout(seconds: 3) {
+                try? await MediaLoader.shared.data(for: url, deadline: 3)
+            } ?? nil
         }
         if let rawData, let normalized = NotificationPolicy.normalizedAvatarPNGData(from: rawData) {
             return normalized
@@ -486,7 +412,7 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
         guard let profile = engine?.profile else { return nil }
         let key = profile.userId + "|" + (profile.avatar?.absoluteString ?? "")
         if let accountBadgeCache, accountBadgeCache.key == key { return accountBadgeCache.png }
-        let png = await resolveAvatarPNGData(for: profile.avatar.map { .remote($0) }, fallbackName: profile.displayName)
+        let png = await resolveAvatarPNGData(for: profile.avatar, fallbackName: profile.displayName)
         // Keep a monogram fallback only briefly: a failed download should be retried on the next banner.
         if profile.avatar == nil || png != NotificationPolicy.monogramAvatarPNGData(for: profile.displayName) {
             accountBadgeCache = (key, png)
@@ -577,7 +503,6 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: Lifecycle
 
-    /// Called when the main renderer reports `ready` (first and every later page load).
     func attach(engine: ZaloEngine) {
         self.engine = engine
         for (id, draft) in orphanDrafts.drain() { engine.failedDrafts.stash(draft, for: id) }
@@ -624,39 +549,20 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func syncFocusState() {
-        if NSApp?.isActive == true { Task { await engine?.refreshNotificationAuthorization() } }
-    }
-
     private func startFocusBridge() {
         focusObservers = [
             NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                _ = MainActor.assumeIsolated {
-                    Task { await self?.engine?.refreshNotificationAuthorization() }
-                }
+                Task { @MainActor in await self?.engine?.refreshNotificationAuthorization() }
             }
         ]
     }
 
-    // MARK: Sound (official `noti.mp3`, requested by the renderer's own sound rules)
-
-    func playNotificationSound(_ raw: String) {
-        guard let url = URL(string: raw), NotificationPolicy.isSoundURLAllowed(url) else { return }
-        Task {
-            guard let file = try? await MediaLoader.shared.localFile(for: url),
-                  let sound = NSSound(contentsOf: file, byReference: true) else { return }
-            sounds.removeAll { !$0.isPlaying }
-            sounds.append(sound)
-            sound.play()
-        }
-    }
-
     // MARK: Helpers
 
-    /// The app's chat window: not the debug renderer, a panel, or the media viewer (which can be key and main too, but
+    /// The app's chat window: not a panel or the media viewer (which can be key and main too, but
     /// is not where messages are read, and must not be what "bring Olaz to the front" raises).
     private func mainWindow() -> NSWindow? {
-        (NSApp?.windows ?? []).first { $0.canBecomeMain && !($0 is NSPanel) && !($0 is MediaViewerWindow) && $0.title != Self.debugWindowTitle }
+        (NSApp?.windows ?? []).first { $0.canBecomeMain && !($0 is NSPanel) && !($0 is MediaViewerWindow) }
     }
 
     func bringAppToFront() {

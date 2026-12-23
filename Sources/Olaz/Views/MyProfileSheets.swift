@@ -7,6 +7,7 @@ struct MyProfileEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var form: MyProfileForm?
     @State private var original: MyProfileForm?
+    @State private var loadFailed = false
     @State private var busy = false
     @State private var message: (ok: Bool, text: String)?
     @State private var pickingAvatar = false
@@ -53,6 +54,9 @@ struct MyProfileEditSheet: View {
                     }
                 }
                 .formStyle(.grouped)
+            } else if loadFailed {
+                Text("Có lỗi xảy ra, vui lòng thử lại sau").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -68,10 +72,10 @@ struct MyProfileEditSheet: View {
         }
         .frame(width: 420, height: 520)
         .task {
-            let loaded = await engine.loadMyProfileForm()
-                ?? MyProfileForm(name: engine.profile?.displayName ?? "", gender: 0, birthday: nil)
-            form = loaded
-            original = loaded
+            // No form without the real values: "Cập nhật" sends them all, so made-up ones would replace the gender and birthday.
+            form = await engine.loadMyProfileForm()
+            original = form
+            loadFailed = form == nil
         }
         .fileImporter(isPresented: $pickingAvatar, allowedContentTypes: [.image]) { result in
             if case .success(let url) = result { uploadAvatar(url) }

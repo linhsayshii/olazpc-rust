@@ -87,15 +87,6 @@ struct MainShellView: View {
         }
         // Other views (contacts, notifications…) ask to show a conversation.
         .onChange(of: engine.navigationRequest) { _, id in consumeNavigationRequest(id) }
-        // Side-bar actions of message cards (`action.open.tab.chat` / `.tab.contact` / `.grouplist`).
-        .onReceive(NotificationCenter.default.publisher(for: SectionRouter.notification)) { note in
-            switch (note.object as? String).flatMap(SidebarTarget.init(rawValue:)) {
-            case .chats: shell.destination = .inbox
-            case .groups: shell.destination = .groups
-            case .contacts, nil: shell.destination = .friends
-            }
-            SectionRouter.wantsGroupList = false
-        }
         .task {
             consumeNavigationRequest(engine.navigationRequest)
             applyOfficialFilter(shell.destination)
@@ -167,17 +158,21 @@ struct MainShellView: View {
     }
 }
 
-/// Invisible: reports selection changes and the end of a call to `MainShellView` without making it observe either.
+/// Invisible: reports selection changes and the end of a call to `MainShellView` without making it observe either, and tells
+/// the engine whether the open chat is in front of the user (as `ChatReadTracker` sees it).
 private struct ShellSelectionWatcher: View {
     let onSelection: (String?) -> Void
     /// A conversation that stayed open during a call is closed once the call is over.
     let onCallEnded: () -> Void
     @Environment(ZaloEngine.self) private var engine
     @Environment(ShellModel.self) private var shell
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Color.clear
             .accessibilityHidden(true)
+            .onChange(of: scenePhase, initial: true) { _, phase in engine.isWatchingOpenChat = phase == .active }
+            .onDisappear { engine.isWatchingOpenChat = false }
             .onChange(of: shell.selection) { _, new in onSelection(new) }
             .onChange(of: engine.isInCall) { _, inCall in if !inCall { onCallEnded() } }
     }

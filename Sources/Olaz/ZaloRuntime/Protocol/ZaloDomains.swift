@@ -5,10 +5,8 @@ import Foundation
 struct ZaloDomains: Codable, Sendable {
     static let zpwVer = RustCore.clientIdentity.clientVersion
     static let zpwType = RustCore.clientIdentity.clientType
-    static let zpwPCType = RustCore.clientIdentity.clientType
     static let zpwWebType = RustCore.clientIdentity.webClientType
     static let userAgent = RustCore.clientIdentity.userAgent
-    static let wsOrigin = RustCore.clientIdentity.wsOrigin
 
     /// Authoritative `zpw_service_map_v3` defaults returned by `wpa.zaloapp.com` for `type=23`.
     static let defaultServiceMapV3: [String: [String]] = [
@@ -215,13 +213,6 @@ struct ZaloDomains: Codable, Sendable {
             }
         }
         return list
-    }
-
-    mutating func rememberWinner(for service: String, host: String) {
-        let key = Self.canonicalService(service)
-        let norm = Self.normalizeHost(host)
-        guard !norm.isEmpty else { return }
-        preferredHosts[key] = norm
     }
 
     private func firstURL(from raw: Any?) -> String? {

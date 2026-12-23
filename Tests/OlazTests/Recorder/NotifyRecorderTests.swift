@@ -1439,20 +1439,16 @@ enum NotifyRecorderHarness {
         let lastSendResult: Bool? = nil
         var results: [String: CaseJSON] = [:]
 
-        func installLogHooks(forwardingTo prev: ((String) -> Void)?) {
-            EngineLog.shared.onAppend = { rawLine in
-                prev?(rawLine)
-                if let sp = rawLine.firstIndex(of: " ") {
-                    let msg = String(rawLine[rawLine.index(after: sp)...])
-                    if msg.hasPrefix("bootstrap: ") { bootstrapLogs.append(msg) }
-                    if msg.hasPrefix("sendText ") { sendLogs.append(msg) }
-                    if msg.hasPrefix("recall failed:") || msg.hasPrefix("react failed:") {
-                        actionLogs.append(msg)
-                    }
+        EngineLog.shared.onAppend = { rawLine in
+            if let sp = rawLine.firstIndex(of: " ") {
+                let msg = String(rawLine[rawLine.index(after: sp)...])
+                if msg.hasPrefix("bootstrap: ") { bootstrapLogs.append(msg) }
+                if msg.hasPrefix("sendText ") { sendLogs.append(msg) }
+                if msg.hasPrefix("recall failed:") || msg.hasPrefix("react failed:") {
+                    actionLogs.append(msg)
                 }
             }
         }
-        installLogHooks(forwardingTo: nil)
 
         let suppressedTransports = Set(
             scenario.seed["suppress"]?.arrayValue?.compactMap(\.stringValue) ?? []
@@ -1566,8 +1562,6 @@ enum NotifyRecorderHarness {
                     switch cmd {
                     case "start":
                         engine.start()
-                        let engineAppend = EngineLog.shared.onAppend
-                        installLogHooks(forwardingTo: engineAppend)
                         transitionRecorder.recordTransition()
                     case "open":
                         guard let convId = args?["id"]?.stringValue, !convId.isEmpty else {
@@ -1944,8 +1938,6 @@ enum NotifyRecorderHarness {
 
         private var waiters: [Waiter] = []
         private(set) var registeredCount: Int = 0
-
-        var hasWaiter: Bool { !waiters.isEmpty }
 
         func sleep(seconds: Double) async -> Bool {
             let ms = max(1, Int64((seconds * 1000).rounded()))

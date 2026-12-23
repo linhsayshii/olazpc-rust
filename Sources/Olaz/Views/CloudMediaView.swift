@@ -80,6 +80,8 @@ final class CloudListModel {
         if isSelecting { pendingRefresh = true; return }
         generation += 1
         let mine = generation
+        // The page this overtakes gives up without a word, and nothing would load further.
+        isLoading = false
         let wanted = max(items.count, 60)
         var fresh: [CloudItem] = []
         var more = false

@@ -59,7 +59,7 @@ import VideoToolbox
 
         let group = ZaloEngine.ConversationSummary(id: "g777", isGroup: true, name: "Nhà", avatar: nil, pinned: false, members: 5, unread: 0, preview: nil)
         engine.call.conversationId = "g777"
-        engine.call.conversationGroup = GroupGate(disabled: false, feature: true)
+        engine.call.conversationGroupDisabled = false
 
         engine.userDefaults.set(false, forKey: OlazPrefs.rustCalls)
         #expect(!engine.rustCalls.takesEvents)
@@ -71,7 +71,7 @@ import VideoToolbox
         #expect(engine.callAvailability(for: chat, video: true) == .available)
         #expect(engine.callAvailability(for: group, video: true) == .available)
         #expect(engine.callAvailability(for: group, video: false) == .hidden)
-        engine.call.conversationGroup?.disabled = true
+        engine.call.conversationGroupDisabled = true
         #expect(engine.callAvailability(for: group, video: true) != .available)
         engine.call.inRustCall = true
         #expect(engine.call.busy && engine.callAvailability(for: chat, video: false) != .available)
@@ -160,8 +160,8 @@ import VideoToolbox
         }
     }
 
-    @Test @MainActor func aGroupIsCalledAndMorePeopleAreAdded() async throws {
-        try await withCalls { engine, calls, core in
+    @Test @MainActor func aGroupIsCalledAndMorePeopleAreAdded() async {
+        await withCalls { engine, calls, core in
             engine.cachedGroups["g777"] = ZaloWebKitMigrator.CachedGroup(name: "Nhà", avatar: "", members: 3)
             func picker(adding: Bool, existing: Set<String> = []) -> GroupCallPicker {
                 GroupCallPicker(id: "p", groupId: "g777", adding: adding, video: true, groupName: "Nhà", maxSelectable: 10, existing: existing,

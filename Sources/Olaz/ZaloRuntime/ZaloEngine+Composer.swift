@@ -17,32 +17,6 @@ enum ComposerOutcome: Equatable, Sendable {
     case pending(String)
 
     static let genericFailure = "Không gửi được. Hãy thử lại."
-
-    init(json: Any?) {
-        guard let root = json as? [String: Any], let status = root["status"] as? String else {
-            self = .failed(Self.genericFailure)
-            return
-        }
-        let text = (root["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        switch status {
-        case "done": self = .done
-        case "cancelled": self = .cancelled
-        case "invalid": self = text.map(Self.failed) ?? .cancelled
-        case "pending": self = .pending(text ?? CardActionOutcome.defaultPending)
-        case "not-open": self = .failed("Cuộc trò chuyện chưa sẵn sàng, hãy thử lại sau giây lát.")
-        case "not-ready": self = .failed("Zalo chưa sẵn sàng, hãy thử lại sau giây lát.")
-        default: self = .failed(text ?? Self.genericFailure)
-        }
-    }
-
-    var logName: String {
-        switch self {
-        case .done: "done"
-        case .cancelled: "cancelled"
-        case .failed: "failed"
-        case .pending: "pending"
-        }
-    }
 }
 
 /// An official confirm asked while a composer action ran (e.g. "Gửi dưới dạng file" for a photo over the limit).
@@ -55,14 +29,6 @@ struct ComposerConfirm: Identifiable, Equatable {
     var cancel: String
 }
 
-/// "Chia sẻ" from the screenshot tool: the shot (or its recognised text) waiting for the conversations to send it to.
-struct ScreenshotShare: Identifiable, Equatable {
-    let id = UUID()
-    var image: URL?
-    var text: String?
-    var conversationId: String
-}
-
 /// My own contact card as the official "Gửi danh thiếp" modal would send it.
 struct MyCardInfo: Equatable {
     var uid: String
@@ -72,15 +38,6 @@ struct MyCardInfo: Equatable {
     var phone: String
     /// The official "Gửi kèm số điện thoại" choice remembered for this account.
     var withPhone: Bool
-
-    init?(json: Any?) {
-        guard let row = json as? [String: Any], let uid = row["uid"] as? String, !uid.isEmpty else { return nil }
-        self.uid = uid
-        name = row["name"] as? String ?? ""
-        avatar = (row["avatar"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
-        phone = row["phone"] as? String ?? ""
-        withPhone = row["withPhone"] as? Bool ?? true
-    }
 }
 
 /// What the official chat-bar gate and compose modal allow for a conversation.
@@ -96,18 +53,6 @@ struct ReminderComposeInfo: Equatable {
     var pinToggle: Bool
     var titleMaxChars: Int
     var titleMaxBytes: Int
-
-    init?(json: Any?) {
-        guard let row = json as? [String: Any] else { return nil }
-        allowed = row["allowed"] as? Bool ?? false
-        hidden = row["hidden"] as? Bool ?? false
-        text = row["text"] as? String ?? ""
-        isGroup = row["isGroup"] as? Bool ?? false
-        canPin = row["canPin"] as? Bool ?? false
-        pinToggle = row["pinToggle"] as? Bool ?? false
-        titleMaxChars = (row["titleMaxChars"] as? NSNumber)?.intValue ?? 3000
-        titleMaxBytes = (row["titleMaxBytes"] as? NSNumber)?.intValue ?? 3700
-    }
 
     /// Official limits: fewer than `titleMaxChars` UTF-16 units of raw text and at most `titleMaxBytes` UTF-8 bytes trimmed.
     func titleTooLong(_ raw: String) -> Bool {
@@ -238,13 +183,7 @@ extension ZaloEngine {
         guard let core = await ensureCoreEngine() else {
             return .failed(ComposerOutcome.genericFailure)
         }
-        if !ZaloWireParser.isGroupId(id) {
-            let loaded = await e2eeManager.hasLoadedPersistedThreads()
-            let threads = e2eeManager.e2eeThreadIdsSync()
-            if loaded || !threads.isEmpty {
-                core.setE2eeThreads(threads: threads)
-            }
-        }
+        await seedE2EEThreads(core, for: id)
         let outcome = await core.sendMediaCore(
             convId: id,
             paths: urls.map(\.path),
@@ -253,26 +192,6 @@ extension ZaloEngine {
         )
         await waitForCoreMirrorDrain()
         return ComposerOutcome(coreRecord: outcome)
-    }
-
-    nonisolated static func validateOutgoingFile(_ url: URL, maxBytes: Int64) -> String? {
-        var isDir: ObjCBool = false
-        let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
-        let vals = exists
-            ? (try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey]))
-            : nil
-        let probe = OutgoingFileProbeRecord(
-            exists: exists && vals != nil,
-            isDir: isDir.boolValue || (vals?.isDirectory == true),
-            readable: true,
-            size: Int64(vals?.fileSize ?? 0),
-            mediaType: nil
-        )
-        return mediaValidateOutgoingFileProbe(
-            name: url.lastPathComponent,
-            probe: probe,
-            maxBytes: maxBytes
-        )
     }
 
     func sendFiles(_ urls: [URL], to id: String) async -> ComposerOutcome {
@@ -297,17 +216,20 @@ extension ZaloEngine {
         return ComposerOutcome(coreRecord: outcome)
     }
 
-    /// Seeds the core before any file send to `id` ("Gửi lại" included, ADR-035 review #1): the E2EE
-    /// chats it decides encryption with (a chat may have become E2EE since the last send) and the
-    /// cloud plan seed.
-    func prepareCoreForFileSend(_ core: CoreEngine, to id: String) async {
-        if !ZaloWireParser.isGroupId(id) {
-            let loaded = await e2eeManager.hasLoadedPersistedThreads()
-            let threads = e2eeManager.e2eeThreadIdsSync()
-            if loaded || !threads.isEmpty {
-                core.setE2eeThreads(threads: threads)
-            }
+    /// The E2EE chats the core decides encryption with: a chat may have become E2EE since the last send.
+    private func seedE2EEThreads(_ core: CoreEngine, for id: String) async {
+        guard !ZaloWireParser.isGroupId(id) else { return }
+        let loaded = await e2eeManager.hasLoadedPersistedThreads()
+        let threads = e2eeManager.e2eeThreadIdsSync()
+        if loaded || !threads.isEmpty {
+            core.setE2eeThreads(threads: threads)
         }
+    }
+
+    /// Seeds the core before any file send to `id` ("Gửi lại" included, ADR-035 review #1): the E2EE
+    /// chats and the cloud plan seed.
+    func prepareCoreForFileSend(_ core: CoreEngine, to id: String) async {
+        await seedE2EEThreads(core, for: id)
         if let fileLimit = cloud.plan?.fileLimit {
             core.seedMediaCloudFileLimit(limit: fileLimit)
         }
@@ -331,7 +253,6 @@ extension ZaloEngine {
         text: String,
         isE2EE: Bool = false
     ) async {
-        let isSelf = (convId == selfConversationId)
         var msg = ChatMessage(
             id: msgId,
             conversationId: convId,
@@ -346,16 +267,7 @@ extension ZaloEngine {
             quote: nil,
             reactions: [],
             isE2EE: isE2EE,
-            mentions: [],
-            cardButtons: [],
-            suggestsStickers: false,
-            menu: MessageMenu(json: [
-                "forward": "ok",
-                "recall": !isSelf,
-                "delete": isSelf ? "plain" : "forMe",
-                "pin": ZaloWireParser.isGroupId(convId) && !isSelf,
-                "star": "star"
-            ]),
+            menu: .ownMessage(isSelfChat: convId == selfConversationId, isGroup: ZaloWireParser.isGroupId(convId)),
             clientId: cliId
         )
         msg.ttlMs = autoDeleteTTL(convId)
@@ -435,19 +347,7 @@ extension ZaloEngine {
         }
     }
 
-    func dropComposerConfirms() {
-        composerConfirmTask?.cancel()
-        composerConfirmTask = nil
-        composerConfirm = nil
-        queuedComposerConfirms = []
-        if !isApplyingCoreMirror {
-            coreLifecycle.core?.dropComposerConfirms()
-        }
-    }
-
     func resetComposer() {
-        composerConfirmTask?.cancel()
-        composerConfirmTask = nil
         composerConfirm = nil
         queuedComposerConfirms = []
         if !isApplyingCoreMirror {

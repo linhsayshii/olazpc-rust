@@ -136,6 +136,19 @@ import Testing
                     loadingOlder: false, insets: EdgeInsets(), environment: environment)
     }
 
+    /// A reused host must not carry a file card's state into another file's row, and keeps it when the message takes its server id.
+    @Test func cardStateBelongsToItsMessage() {
+        func identity(_ id: String, clientId: String, kind: ChatMessage.Kind) -> String? {
+            var m = mine(id, clientId: clientId, at: 0)
+            m.kind = kind
+            return ChatRowModel(row: row(m), isGroup: false, isNewest: false, isHighlighted: false).stateIdentity
+        }
+        let file = ChatMessage.Kind.file(name: "a.pdf", size: 1, url: nil)
+        #expect(identity("1", clientId: "", kind: file) != identity("2", clientId: "", kind: file))
+        #expect(identity("7000", clientId: "1", kind: file) == identity("1", clientId: "1", kind: file))
+        #expect(identity("1", clientId: "1", kind: .text) == nil)
+    }
+
     /// The server acknowledges the newest message: its row keeps its host and its place, and the list is not rebuilt.
     @Test func acknowledgedNewestRowKeepsItsHostAndPlace() throws {
         let (environment, dir) = try messageEnvironment()

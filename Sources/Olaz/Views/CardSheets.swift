@@ -1,9 +1,8 @@
 import SwiftUI
 
-// Native versions of the dialogs that card buttons open in the official client (React modals that do not render in the headless web view):
-// alias ("Đặt tên gợi nhớ", EDIT_ALIAS), group invite (GROUP_PREVIEW) and a sticker category (the sticker dock at that category).
-// Opening a sheet only reads; every write (alias, join, sticker) runs from the sheet's own confirm / click, through the official services
-// (`ZaloEngine+CardActions.swift` → card-actions-adapter.js). Message content, names and ids never go to the log.
+// The alias dialog ("Đặt tên gợi nhớ", EDIT_ALIAS) and the group invite (GROUP_PREVIEW).
+// Opening a sheet only reads; every write (alias, join) runs from the sheet's own confirm. Message content, names and ids
+// never go to the log.
 
 // MARK: - Alias
 
@@ -114,7 +113,7 @@ struct GroupInviteSheet: View {
                 switch preview.state {
                 case .preview: content(preview)
                 case .member: ProgressView().controlSize(.small)
-                case .error: Text(preview.text).font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                case .error: Text(preview.text.isEmpty ? "Đã có lỗi xảy ra. Vui lòng thử lại" : preview.text).font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
             } else {
                 ProgressView().controlSize(.small).padding(.vertical, 40)
@@ -202,89 +201,6 @@ struct GroupInviteSheet: View {
                 dismiss()
             case .error:
                 error = result.text
-            }
-        }
-    }
-}
-
-// MARK: - Sticker category
-
-/// A sticker category (`action.open.sticker`): the stickers come from the official sticker manager; a click sends that sticker to the
-/// conversation the card is in, through the same chat-box send path as the e-card stickers.
-struct StickerCategorySheet: View {
-    let request: StickerCategoryRequest
-    @Environment(ZaloEngine.self) private var engine
-    @Environment(\.dismiss) private var dismiss
-    @State private var category: StickerCategory?
-    @State private var loading = true
-    @State private var sending: String?
-    @State private var error: String?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                if let icon = category?.icon {
-                    RemoteImage(url: icon, contentMode: .fit, maxPixelSize: 80) { Color.clear }.frame(width: 28, height: 28)
-                }
-                Text(category?.name.isEmpty == false ? category?.name ?? "" : "Bộ sticker").font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                Spacer()
-                Button("Đóng") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.glass).controlSize(.small)
-            }
-            .padding(16)
-            Divider()
-            Group {
-                if let category {
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 70, maximum: 90), spacing: 8)], spacing: 8) {
-                            ForEach(category.stickers) { sticker in
-                                Button { send(sticker, in: category) } label: {
-                                    RemoteImage(url: sticker.url, contentMode: .fit, maxPixelSize: 200, animated: true) {
-                                        Image(systemName: "face.smiling").foregroundStyle(.tertiary)
-                                    }
-                                    .frame(width: 64, height: 64)
-                                    .opacity(sending == sticker.ref ? 0.4 : 1)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(sending != nil)
-                                .help("Gửi sticker này")
-                            }
-                        }
-                        .padding(14)
-                    }
-                } else if loading {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    Text("Không tải được bộ sticker này. Hãy thử lại sau.").font(.system(size: 12.5)).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            if let error {
-                Text(error).font(.system(size: 12)).foregroundStyle(.orange).multilineTextAlignment(.center).padding(10)
-            }
-        }
-        .frame(width: 420, height: 480)
-        .task {
-            // The sticker service may not be resolved yet right after launch: a few tries, then give up quietly.
-            for attempt in 0..<3 {
-                if let loaded = await engine.stickerCategory(request.cateId) { category = loaded; loading = false; return }
-                if attempt < 2 { try? await Task.sleep(for: .seconds(1.5)) }
-                if Task.isCancelled { return }
-            }
-            loading = false
-        }
-    }
-
-    private func send(_ sticker: StickerCategory.Item, in category: StickerCategory) {
-        guard sending == nil, engine.openConversationId == request.conversationId else { return }
-        sending = sticker.ref
-        error = nil
-        Task {
-            let outcome = await engine.sendCategorySticker(in: request.conversationId, category: category.id, sticker: sticker.stickerId)
-            sending = nil
-            switch outcome {
-            case .done: dismiss()
-            case .locked(let text), .failed(let text), .unsupported(let text), .pending(let text): error = text
-            default: break
             }
         }
     }

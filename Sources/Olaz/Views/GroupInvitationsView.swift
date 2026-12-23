@@ -50,7 +50,7 @@ struct GroupInvitationDetail: View {
     @Environment(ZaloEngine.self) private var engine
     @Environment(ShellModel.self) private var shell
     @State private var busy = false
-    @State private var declining: GroupInvitationRecord?
+    @State private var declining: DecliningItem?
 
     var body: some View {
         Group {
@@ -63,7 +63,7 @@ struct GroupInvitationDetail: View {
                                        description: Text("Chọn lời mời ở danh sách bên cạnh để xem và trả lời."))
             }
         }
-        .sheet(item: Binding(get: { declining.map(DecliningItem.init) }, set: { declining = $0?.invitation })) { item in
+        .sheet(item: $declining) { item in
             DeclineSheet(invitation: item.invitation) { blockGroup, blockInviter in
                 declining = nil
                 run { await engine.declineGroupInvitation(item.invitation, blockGroup: blockGroup, blockInviter: blockInviter) }
@@ -80,7 +80,7 @@ struct GroupInvitationDetail: View {
                         if inv.pendingReview {
                             Button("Đã yêu cầu tham gia") {}.buttonStyle(.glassProminent).disabled(true)
                         } else {
-                            Button("Từ chối") { declining = inv }.buttonStyle(.glass)
+                            Button("Từ chối") { declining = DecliningItem(invitation: inv) }.buttonStyle(.glass)
                             Button { run { await engine.joinGroupInvitation(inv) } } label: { Text("Tham gia") }
                                 .buttonStyle(.glassProminent)
                         }

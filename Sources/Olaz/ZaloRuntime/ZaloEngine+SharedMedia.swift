@@ -27,20 +27,6 @@ struct SharedMediaPage: Equatable, Sendable {
     /// Pass back as `after` to read the next (older) page.
     var cursor: String?
     var more: Bool
-
-    init(items: [ChatMessage], cursor: String?, more: Bool) {
-        self.items = items
-        self.cursor = cursor
-        self.more = more
-    }
-
-    /// Parses what `page()` resolves to; nil for anything that is not a page (the adapter answers null when the service is unavailable).
-    init?(json: Any?, conversationId: String) {
-        guard let root = json as? [String: Any], let rows = root["items"] as? [[String: Any]] else { return nil }
-        items = rows.compactMap { ChatMessage(json: $0, fallbackConversation: conversationId) }
-        cursor = (root["cursor"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        more = (root["more"] as? NSNumber)?.boolValue ?? false
-    }
 }
 
 /// Where the pages come from: the engine, or a stand-in in tests.

@@ -20,7 +20,6 @@ enum LegacyMigration {
         "swiftzalo.appearance": "olaz.appearance",
         "swiftzalo.imei": "olaz.imei",
         "swiftzalo.notifications.showsPreview": "olaz.notifications.showsPreview",
-        "SwiftZaloDevEval": "OlazDevEval",
     ]
 
     static func runIfNeeded() {

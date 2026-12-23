@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Rows of the conversation list column: the two-line row, the Messages-style pinned tile and the swipe actions.
+// Rows of the conversation list column: the two-line row and the Messages-style pinned tile.
 
 /// Conversation avatar: remote photo, tinted cloud for "Cloud của tôi", and a small people badge on groups.
 struct ConversationListAvatar: View {
@@ -243,4 +243,3 @@ struct ConversationListPinGrid: View {
         }
     }
 }
-

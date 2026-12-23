@@ -56,6 +56,17 @@ struct ChatRowModel: Equatable {
             }
         }
     }
+
+    /// Hosts keep the SwiftUI state of the row they showed before. A card with state of its own (the profile it looked up,
+    /// "Đã tải về", a map) needs an identity, or a reused row shows and acts on the previous message's. The client id stays
+    /// when the server acknowledges a sent message.
+    var stateIdentity: String? {
+        guard case .message(let m, _, _, _) = row.kind else { return nil }
+        switch m.kind {
+        case .voice, .video, .file, .contactCard, .location, .poll, .bankCard, .ecard: return m.clientId.isEmpty ? m.id : m.clientId
+        default: return nil
+        }
+    }
 }
 
 /// The SwiftUI content of one row: a day separator or a message, with the list's side margins, at its natural height.
@@ -112,6 +123,7 @@ struct ChatRowContent: View {
                        onReply: { actions.reply($0) },
                        onReact: { actions.react($0, $1) })
                 .equatable()
+                .id(model.stateIdentity)
                 .background {
                     if model.isHighlighted {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -219,7 +231,7 @@ final class ChatListController: NSObject {
         override var isFlipped: Bool { true }
     }
 
-    private final class Host {
+    @MainActor private final class Host {
         let controller: NSHostingController<ChatRowContent>
         var id: String = ""
         var model: ChatRowModel
@@ -524,9 +536,10 @@ final class ChatListController: NSObject {
     /// keeps `anchor` where it was.
     private func apply(_ newModels: [ChatRowModel], anchor: Anchor?) {
         fullApplyCountForTesting += 1
-        let oldHeights = Dictionary(uniqueKeysWithValues: zip(models.map(\.row.id), heights))
+        let oldHeights = Dictionary(zip(models.map(\.row.id), heights)) { $1 }
         models = newModels
-        indexById = Dictionary(uniqueKeysWithValues: newModels.enumerated().map { ($1.row.id, $0) })
+        // A message listed twice must not crash the chat.
+        indexById = Dictionary(newModels.enumerated().map { ($1.row.id, $0) }) { $1 }
         heights = []
         exact = []
         heights.reserveCapacity(newModels.count)
@@ -672,7 +685,7 @@ final class ChatListController: NSObject {
             lastScrollTime = CACurrentMediaTime()
             ChatScrollActivity.noteScroll()
         }
-        stuckToBottom = maxOriginY - clip.bounds.origin.y < 1
+        stuckToBottom = isAtBottom
         tile()
     }
 
@@ -846,7 +859,7 @@ final class ChatListController: NSObject {
         if let spinnerHost {
             spinnerHost.frame = NSRect(x: 0, y: insets.top + Self.topPadding, width: width, height: Self.spinnerHeight)
         }
-        stuckToBottom = maxOriginY - clip.bounds.origin.y < 1
+        stuckToBottom = isAtBottom
         reportMetrics()
         scheduleIdleMeasuring()
     }
@@ -866,7 +879,6 @@ final class ChatListController: NSObject {
         } else {
             host = Host(controller: makeController(model, id: id, observesSize: true), model: model)
             host.sizeObservation = host.controller.observe(\.preferredContentSize, options: [.new]) { [weak self] controller, _ in
-                nonisolated(unsafe) let controller = controller
                 MainActor.assumeIsolated { self?.contentSizeChanged(of: controller) }
             }
         }
@@ -1006,9 +1018,11 @@ final class ChatListController: NSObject {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             clip.animator().setBoundsOrigin(NSPoint(x: 0, y: target))
         } completionHandler: { [weak self] in
-            guard let self else { return }
-            self.scrollView.reflectScrolledClipView(self.clip)
-            self.tile()
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.scrollView.reflectScrolledClipView(self.clip)
+                self.tile()
+            }
         }
     }
 

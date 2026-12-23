@@ -455,7 +455,6 @@ struct ChatComposer: View {
                 // this toast is the one message about this failure.
                 engine.failedDrafts.stash(taken.draft, for: target, silent: true)
                 CardActionCenter.shared.show(text, in: target)
-            default: break
             }
         }
     }

@@ -103,7 +103,6 @@ extension ZaloEngine {
                 stageCount: 3,
                 stageProgress: state.stageProgress,
                 receivedMessages: Int(state.receivedMessages),
-                errorName: state.errorName,
                 canRetry: state.phase == .failed
             )
         }

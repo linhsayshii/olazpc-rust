@@ -79,6 +79,7 @@ struct GroupApprovalSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var on = false
     @State private var pending: [GroupPendingMember]?
+    @State private var failed = false
     @State private var busy = false
 
     var body: some View {
@@ -117,6 +118,8 @@ struct GroupApprovalSheet: View {
                         }
                         .frame(maxHeight: 260)
                     }
+                } else if failed {
+                    Text("Có lỗi xảy ra. Vui lòng thử lại.").foregroundStyle(.secondary)
                 } else {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 40)
                 }
@@ -126,7 +129,8 @@ struct GroupApprovalSheet: View {
         .frame(width: 420)
         .task {
             on = approvalOn
-            pending = await engine.groupPendingMembers(groupId) ?? []
+            pending = await engine.groupPendingMembers(groupId)
+            failed = pending == nil
         }
     }
 

@@ -2,8 +2,7 @@ import Testing
 import Foundation
 @testable import Olaz
 
-// Shared media of a conversation ("Kho lưu trữ"): the pure list logic, page decoding, the paging model, and the real
-// `media-store-adapter.js` (plus the `resolveMedia` fallback of `chat-adapter.js`) in JavaScriptCore against a fake official media service.
+// Shared media of a conversation ("Kho lưu trữ"): the pure list logic and the paging model.
 // Every fixture is synthetic: no real names, ids or URLs.
 
 private func message(_ id: String, _ kind: ChatMessage.Kind, at seconds: Double, status: ChatMessage.Status = .sent, mine: Bool = false) -> ChatMessage {
@@ -103,46 +102,6 @@ private var utc: Calendar {
         let width = SharedMediaGrid.contentWidth(outer: 300, inset: 16)
         #expect(width == 300 - 32 - SharedMediaGrid.scrollerReserve)
         #expect(SharedMediaGrid.contentWidth(outer: 10, inset: 16) == 0)
-    }
-}
-
-// MARK: - Page decoding
-
-@Suite struct SharedMediaPageTests {
-    private func json(_ text: String) throws -> Any { try JSONSerialization.jsonObject(with: Data(text.utf8)) }
-
-    @Test func decodesAPageShapedLikeTheAdapterEmitsIt() throws {
-        let page = try #require(SharedMediaPage(json: try json("""
-        {"items":[
-          {"id":"5001","conversationId":"u2","senderId":"me1","senderName":"Test Me","senderAvatar":"","isMine":true,
-           "kind":{"type":"photo","url":"https://cdn.example.test/p/n1.jpg","width":1280,"height":960},"text":"[Hình ảnh]",
-           "date":1760000000000,"status":"sent","quote":null,"reactions":[],"mentions":[],"isE2EE":false},
-          {"id":"1000000000000000020","conversationId":"u2","senderId":"u2","senderName":"Test Friend","senderAvatar":"https://cdn.example.test/a.jpg","isMine":false,
-           "kind":{"type":"video","thumbnail":"https://cdn.example.test/p/t2.jpg","url":"https://cdn.example.test/p/v2.mp4","duration":13},"text":"[Video]",
-           "date":1760000100000,"status":"sent","quote":null,"reactions":[],"mentions":[],"isE2EE":false},
-          {"id":"f1","conversationId":"u2","senderId":"u2","senderName":"","senderAvatar":"","isMine":false,
-           "kind":{"type":"file","name":"tai-lieu.pdf","size":2048,"url":"https://cdn.example.test/f/1"},"text":"[Tệp]","date":1760000200000,"status":"sent"},
-          {"id":"l1","kind":{"type":"link","title":"Trang thử","url":"https://site.example.test/x","thumbnail":"","description":"Mô tả","source":"site.example.test"},"date":1760000300000},
-          {"kind":{"type":"photo"}}
-        ],"cursor":"1000000000000000020","more":true}
-        """), conversationId: "u2"))
-        #expect(page.items.map(\.id) == ["5001", "1000000000000000020", "f1", "l1"], "an entry without an id is dropped")
-        #expect(page.cursor == "1000000000000000020" && page.more)
-        #expect(page.items[0].isMine && page.items[0].kind == .photo(url: URL(string: "https://cdn.example.test/p/n1.jpg"), width: 1280, height: 960))
-        #expect(page.items[0].date == Date(timeIntervalSince1970: 1_760_000_000))
-        #expect(page.items[1].kind == .video(thumbnail: URL(string: "https://cdn.example.test/p/t2.jpg"), duration: 13, url: URL(string: "https://cdn.example.test/p/v2.mp4")))
-        #expect(page.items[2].kind == .file(name: "tai-lieu.pdf", size: 2048, url: URL(string: "https://cdn.example.test/f/1")))
-        #expect(page.items[3].kind == .link(title: "Trang thử", url: URL(string: "https://site.example.test/x"), thumbnail: nil, description: "Mô tả", source: "site.example.test"))
-        #expect(page.items[3].conversationId == "u2", "the conversation falls back to the one asked for")
-    }
-
-    @Test func nullOrMalformedIsNotAPage() throws {
-        #expect(SharedMediaPage(json: nil, conversationId: "u2") == nil)
-        #expect(SharedMediaPage(json: NSNull(), conversationId: "u2") == nil)
-        #expect(SharedMediaPage(json: try json(#"{"cursor":"1"}"#), conversationId: "u2") == nil)
-        // An empty page is an answer: nothing (more) shared.
-        let end = try #require(SharedMediaPage(json: try json(#"{"items":[],"cursor":null,"more":false}"#), conversationId: "u2"))
-        #expect(end.items.isEmpty && end.cursor == nil && !end.more)
     }
 }
 

@@ -238,28 +238,10 @@ import Foundation
 
     // MARK: results
 
-    @Test func actionResultParsing() {
-        let ok = ConversationActionResult(json: ["ok": true, "text": "Ghim hội thoại thành công"])
-        #expect(ok.ok && ok.text == "Ghim hội thoại thành công" && !ok.full)
-        let full = ConversationActionResult(json: ["ok": false, "full": true, "text": ""])
-        #expect(!full.ok && full.full)
-        let bad = ConversationActionResult(json: ["ok": false, "badPin": true, "text": "x"])
-        #expect(bad.badPIN)
-        let stale = ConversationActionResult(json: ["ok": false, "pinExists": true, "text": ""])
-        #expect(stale.pinExists && !stale.ok)
-        #expect(ConversationActionResult(json: ["ok": true, "neutral": true, "text": "x"]).neutral)
-        #expect(!ConversationActionResult(json: nil).ok)
-        #expect(!ConversationActionResult(json: ["text": "no ok field"]).ok)
-    }
-
-    @Test func pinBoardParsing() {
-        let board = PinBoard(json: ["tab": 0, "limit": 5, "total": 5, "need": 1, "items": ["a", "b", "c", "d", "e"]])
-        #expect(board != nil)
-        #expect(board?.items.count == 5)
+    @Test func pinBoardNeedsAFreedSlot() {
+        let board = PinBoard(tab: 0, limit: 5, total: 5, need: 1, items: ["a", "b", "c", "d", "e"])
         // Confirm needs at least one removal (official `isChanged`).
-        #expect(board?.freesSlot(removing: 0) == false)
-        #expect(board?.freesSlot(removing: 1) == true)
-        #expect(PinBoard(json: ["limit": 0]) == nil && PinBoard(json: nil) == nil)
+        #expect(!board.freesSlot(removing: 0) && board.freesSlot(removing: 1))
     }
 
     // MARK: mute status line
@@ -353,19 +335,9 @@ import Foundation
     }
 }
 
-// MARK: - Hidden-state gating in the real adapter (JavaScriptCore, fake official modules)
-
-import JavaScriptCore
+// MARK: - Hidden-state gating
 
 @Suite @MainActor struct HiddenLockTimingTests {
-    @Test func stallIsDeclaredAfterTheLimit() {
-        let start = Date(timeIntervalSince1970: 1_000_000)
-        #expect(!HiddenStateGuard.isStalled(waitingSince: nil, now: start))
-        #expect(!HiddenStateGuard.isStalled(waitingSince: start, now: start.addingTimeInterval(HiddenStateGuard.stallLimit - 1)))
-        #expect(HiddenStateGuard.isStalled(waitingSince: start, now: start.addingTimeInterval(HiddenStateGuard.stallLimit)))
-        #expect(HiddenStateGuard.stalledMessage == "Không đọc được trạng thái trò chuyện ẩn — đang thử lại")
-    }
-
     @Test func stalledStateKeepsEverythingLocked() {
         let engine = ZaloEngine.isolated()
         // Never published: nothing is known, nothing is visible, nothing is counted.

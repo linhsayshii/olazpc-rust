@@ -19,14 +19,6 @@ private struct Listing {
     var rows: [ListItem] = []
 
     var isEmpty: Bool { pins.isEmpty && rows.isEmpty }
-
-    /// Chats with unread messages in this list (the navigation subtitle).
-    var unreadChats: Int {
-        let rowChats = rows.reduce(0) { count, item in
-            if case .conversation(let c) = item, c.unread > 0 { count + 1 } else { count }
-        }
-        return rowChats + pins.filter { $0.unread > 0 }.count
-    }
 }
 
 /// Content column for the conversation mailboxes / labels: search field (and the label filter of the inbox) on top,
@@ -127,40 +119,43 @@ struct ConversationListColumn: View {
         }
         .sheet(isPresented: $showLabelManager) { LabelManagerView() }
         .sheet(item: $phoneProfile) { ContactProfileSheet(request: $0) }
-            .background { pinShortcuts(listing.pins) }
-            .task(id: shell.search) {
-                pinMatches = query.count == 4 ? (await engine.hiddenConversations(matching: query) ?? []) : []
-                // The search text really changed (not this view re-appearing) and no longer is the PIN: the bypass of an earlier result ends.
-                // Not while the mailbox itself is unlocked: that lives until "Khoá" or a minute away.
-                if let lastSearch, lastSearch != shell.search, pinMatches.isEmpty, shell.unlockedHiddenIds == nil { engine.conversationUI.relock() }
-                lastSearch = shell.search
+        .background { pinShortcuts(listing.pins) }
+        .task(id: shell.search) {
+            let matches = query.count == 4 ? (await engine.hiddenConversations(matching: query) ?? []) : []
+            // A lookup overtaken by more typing must not list hidden chats under text that is not the PIN.
+            guard !Task.isCancelled else { return }
+            pinMatches = matches
+            // The search text really changed (not this view re-appearing) and no longer is the PIN: the bypass of an earlier result ends.
+            // Not while the mailbox itself is unlocked: that lives until "Khoá" or a minute away.
+            if let lastSearch, lastSearch != shell.search, pinMatches.isEmpty, shell.unlockedHiddenIds == nil { engine.conversationUI.relock() }
+            lastSearch = shell.search
+        }
+        .onChange(of: query) { foundLimit = Self.foundPage }
+        .task(id: MessageSearchRequest(query: query, limit: foundLimit)) {
+            guard isSearching else { found = nil; return }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let result = await engine.searchAllMessages(query: query, limit: foundLimit)
+            guard !Task.isCancelled else { return }
+            found = result ?? GlobalMessageSearch(query: query, hits: [], hasMore: false)
+        }
+        // Official `_searchPhone` from the global search: a phone number is looked up on Zalo as it is typed.
+        .task(id: phoneQuery) {
+            guard let phone = phoneQuery else {
+                // The "Thêm bạn" form shares this state; it resets it itself.
+                if shell.destination != .addFriend, engine.contacts.search.status != .idle { engine.resetFriendSearch() }
+                return
             }
-            .onChange(of: query) { foundLimit = Self.foundPage }
-            .task(id: MessageSearchRequest(query: query, limit: foundLimit)) {
-                guard isSearching else { found = nil; return }
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-                let result = await engine.searchAllMessages(query: query, limit: foundLimit)
-                guard !Task.isCancelled else { return }
-                found = result ?? GlobalMessageSearch(query: query, hits: [], hasMore: false)
-            }
-            // Official `_searchPhone` from the global search: a phone number is looked up on Zalo as it is typed.
-            .task(id: phoneQuery) {
-                guard let phone = phoneQuery else {
-                    // The "Thêm bạn" form shares this state; it resets it itself.
-                    if shell.destination != .addFriend, engine.contacts.search.status != .idle { engine.resetFriendSearch() }
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(400))
-                guard !Task.isCancelled else { return }
-                engine.findFriend(byPhone: phone)
-            }
-            .task(id: engine.conversationActions.hiddenKnown) {
-                hiddenStateStalled = false
-                guard !engine.conversationActions.hiddenKnown else { return }
-                try? await Task.sleep(for: .seconds(HiddenStateGuard.stallLimit))
-                if !Task.isCancelled, !engine.conversationActions.hiddenKnown { hiddenStateStalled = true }
-            }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            engine.findFriend(byPhone: phone)
+        }
+        .task(id: engine.conversationActions.hiddenKnown) {
+            hiddenStateStalled = false
+            guard !engine.conversationActions.hiddenKnown else { return }
+            try? await Task.sleep(for: .seconds(HiddenStateGuard.stallLimit))
+            if !Task.isCancelled, !engine.conversationActions.hiddenKnown { hiddenStateStalled = true }
+        }
     }
 
     // MARK: Header
@@ -174,9 +169,10 @@ struct ConversationListColumn: View {
                     ConversationListLabelFilter(showLabelManager: $showLabelManager)
                         .disabled(isSearching)
                 }
-                AddFriendButton()
-                BroadcastButton()
-                CreateGroupButton()
+                // The buttons of the official list header.
+                HeaderButton(label: "Thêm bạn", symbol: "person.badge.plus", help: "Thêm bạn bằng số điện thoại") { shell.destination = .addFriend }
+                HeaderButton(label: "Gửi tin đồng thời", symbol: "paperplane", help: "Soạn & gửi tin tới nhiều người cùng lúc.") { shell.broadcastCompose = true }
+                HeaderButton(label: "Tạo nhóm", symbol: "person.2.badge.plus", help: "Tạo nhóm trò chuyện (⇧⌘N)") { shell.composeGroup() }
             }
             if let label = activeLabel {
                 HStack(spacing: 0) {
@@ -223,7 +219,6 @@ struct ConversationListColumn: View {
             selection: shell.selection,
             selectionTint: NSColor(accent.color),
             onSelect: { shell.selection = $0 },
-            onActivate: { _ in },
             swipeActions: swipeActions,
             rowContent: rowContent)
     }
@@ -351,25 +346,6 @@ struct ConversationListColumn: View {
 
     // MARK: Chrome
 
-    private var title: String {
-        switch destination {
-        case .inbox, .myCloud, .label: ConversationExtras.inboxTitle
-        case .other: ConversationTypeFilter.other.title
-        case .unread: ConversationTypeFilter.unread.title
-        case .strangers: "Người lạ"
-        case .hidden: "Trò chuyện ẩn"
-        default: ConversationExtras.inboxTitle
-        }
-    }
-
-    private func subtitle(_ listing: Listing) -> String {
-        guard !isLocked, !engine.conversations.isEmpty, engine.conversationActions.hiddenKnown else { return activeLabel?.name ?? "" }
-        let unread = listing.unreadChats
-        let status = unread > 0 ? "\(unread) cuộc trò chuyện chưa đọc" : "Đã đọc hết"
-        // "Gia đình · 2 cuộc trò chuyện chưa đọc": the label filter is named in the subtitle of "Tin nhắn".
-        return activeLabel.map { "\($0.name) · \(status)" } ?? status
-    }
-
     private var hasBanner: Bool {
         switch destination {
         case .strangers, .other: true
@@ -409,13 +385,16 @@ private struct MessageSearchRequest: Equatable {
     let limit: Int
 }
 
-/// "Tạo nhóm" beside the search field, where the official list header has its "Tạo nhóm chat" button. Same glass circle as the label filter.
-private struct CreateGroupButton: View {
-    @Environment(ShellModel.self) private var shell
+/// A round button beside the search field, the same glass circle as the label filter.
+private struct HeaderButton: View {
+    let label: String
+    let symbol: String
+    let help: String
+    let action: () -> Void
 
     var body: some View {
-        Button { shell.composeGroup() } label: {
-            Image(systemName: "person.2.badge.plus")
+        Button(action: action) {
+            Image(systemName: symbol)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 30, height: 30)
@@ -424,48 +403,8 @@ private struct CreateGroupButton: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Tạo nhóm trò chuyện (⇧⌘N)")
-        .accessibilityLabel("Tạo nhóm")
-    }
-}
-
-/// "Gửi tin đồng thời" beside "Tạo nhóm" (the official side-bar tab and list action menu open the same modal).
-private struct BroadcastButton: View {
-    @Environment(ShellModel.self) private var shell
-
-    var body: some View {
-        Button { shell.broadcastCompose = true } label: {
-            Image(systemName: "paperplane")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 30, height: 30)
-                .glassEffect(.regular.interactive(), in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .help("Soạn & gửi tin tới nhiều người cùng lúc.")
-        .accessibilityLabel("Gửi tin đồng thời")
-    }
-}
-
-/// "Thêm bạn" beside the search field, where the official list header has it: opens the find-by-phone form of Danh bạ.
-private struct AddFriendButton: View {
-    @Environment(ShellModel.self) private var shell
-
-    var body: some View {
-        Button { shell.destination = .addFriend } label: {
-            Image(systemName: "person.badge.plus")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 30, height: 30)
-                .glassEffect(.regular.interactive(), in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .help("Thêm bạn bằng số điện thoại")
-        .accessibilityLabel("Thêm bạn")
+        .help(help)
+        .accessibilityLabel(label)
     }
 }
 

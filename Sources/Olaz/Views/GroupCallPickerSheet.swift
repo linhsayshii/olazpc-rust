@@ -17,14 +17,6 @@ struct GroupCallPickerSheet: View {
         VStack(spacing: 0) {
             header
             searchField
-            if let note = picker.note {
-                Label(note, systemImage: "lock")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 6)
-            }
             if rows.isEmpty {
                 ContentUnavailableView(picker.members.isEmpty ? "Không có thành viên để gọi" : "Không tìm thấy",
                                        systemImage: picker.members.isEmpty ? "person.2.slash" : "magnifyingglass")

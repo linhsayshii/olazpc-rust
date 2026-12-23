@@ -6,14 +6,12 @@ import os
 private let runtimeLog = Logger(subsystem: "app.olaz", category: "runtime")
 
 /// The official Zalo PC code Olaz runs, kept in Olaz's own Application Support folder so Zalo PC never has to be
-/// installed. Olaz does not ship VNG's code: on first launch `ZaloRuntimeInstaller` fetches the official installer from
-/// VNG (or copies an installed Zalo.app of the same version), checks VNG's code signature and keeps the parts Olaz uses:
+/// installed. Olaz does not ship VNG's code: `ZaloRuntimeInstaller` fetches the official installer from VNG (or copies an
+/// installed Zalo.app of the same version), checks VNG's code signature and keeps the parts Olaz uses:
 ///
 ///   ZaloRuntime/current/Contents/Info.plist             version
-///   ZaloRuntime/current/Contents/Resources/app.asar     the renderer (`pc-dist`), served by `AsarSchemeHandler`
-///   ZaloRuntime/current/Contents/ZaloHelper.app         ZaloCall (calls) and ZaloCap (screenshots), signed by VNG
+///   ZaloRuntime/current/Contents/ZaloHelper.app         ZaloCall (calls), signed by VNG
 ///
-/// Electron and the main process's native modules (`app.asar.unpacked`) are not needed: Swift plays the main process.
 /// The folder keeps Zalo.app's `Contents/…` layout, so paths resolve as they did inside Zalo.app, but is not named
 /// `.app`: LaunchServices must not register a partial Zalo (it declares `zalo://`).
 enum ZaloRuntime {
@@ -40,7 +38,7 @@ enum ZaloRuntime {
     /// The download button of zalo.me/pc: redirects a Mac browser to the current DMG. Used when the pinned one is gone.
     static let latestLink = URL(string: "https://zalo.me/download/zalo-pc")!
 
-    /// What is copied out of Zalo.app for on-demand calls (zero app.asar / Electron).
+    /// What is copied out of Zalo.app.
     static let parts = ["Contents/Info.plist", "Contents/ZaloHelper.app"]
 
     static var defaultCallAppURL: URL {

@@ -117,10 +117,8 @@ enum EngineProbe {
         }
         print("audit: lp_poll_events=\(lpEventsCount) preload_events=\(preloadCount) cloud_recent_events=\(cloudRecentCount)")
 
-
         let ws = ZaloWebSocket()
         var wsAuthed = false
-        var wsQueues = 0
         var wsFrames = 0
         let stream = await ws.start(endpoints: snap.wsEndpoints, zpwSek: snap.zpwSek ?? "")
         let wsTask = Task {
@@ -128,7 +126,6 @@ enum EngineProbe {
                 wsFrames += 1
                 if ev.cmd == ZaloWebSocket.cmdAuthen {
                     wsAuthed = (JSONLossless.int64(ev.payload["error_code"]) ?? -1) == 0
-                    wsQueues = ZaloWebSocket.queuesFromAuth(ev.payload).count
                     if wsAuthed { break }
                 }
             }
@@ -139,7 +136,7 @@ enum EngineProbe {
         }
         wsTask.cancel()
         await ws.stop()
-        print("audit: ws_authed=\(wsAuthed) ws_queues=\(wsQueues) ws_frames=\(wsFrames)")
+        print("audit: ws_authed=\(wsAuthed) ws_frames=\(wsFrames)")
 
         return (friendsCount >= 0 && preloadCount >= 0 && cloudRecentCount >= 0 && wsAuthed) ? 0 : 1
     }

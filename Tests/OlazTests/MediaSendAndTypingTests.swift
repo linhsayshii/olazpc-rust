@@ -443,6 +443,49 @@ private func makeTinyVideoClip(
         }
     }
 
+    /// A send answered with an HTTP 5xx may have been posted, so no second send follows it.
+    @Test func lostMediaSendIsNotSentAgainAnotherWay() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-media-lost-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sends = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let server = try FakeZaloServer { req in
+            switch req.path {
+            case "/api/message/photo_original/upload":
+                return .json(200, ["error_code": 0, "data": [
+                    "photoId": "701", "normalUrl": "https://cdn.example/n.jpg", "hdUrl": "https://cdn.example/h.jpg",
+                ]])
+            case "/api/message/video/file/upload":
+                return .json(200, ["error_code": 0, "data": ["fileId": "702", "fileUrl": "https://cdn.example/v.mp4"]])
+            default:
+                sends.withLock { $0.append(req.path) }
+                return .json(500, [:])
+            }
+        }
+        try await server.start()
+        defer { server.stop() }
+        let client = ZaloSessionClient(dataDirectory: root, useKeychain: false)
+        var account = ZaloLoginAccount()
+        account.userId = "100"
+        await client.updateCredentials(
+            account: account, secretKey: Data("0123456789abcdef".utf8), zpwSek: "sek.1.2", domains: server.domains(for: ["file"]))
+
+        let bytes = Data(repeating: 0x2A, count: 64)
+        await #expect(throws: (any Error).self) {
+            _ = try await client.uploadAndSendPhoto(convId: "222333", fileName: "scan.png", data: bytes, width: 10, height: 10)
+        }
+        #expect(sends.withLock { $0 } == ["/api/message/photo_original/send"])
+
+        sends.withLock { $0.removeAll() }
+        await #expect(throws: (any Error).self) {
+            _ = try await client.uploadAndSendVideo(
+                convId: "222333", fileName: "clip.mp4", sourceURL: root.appendingPathComponent("unused.mp4"), data: bytes,
+                thumbnailData: Data(), durationMs: 1000, width: 640, height: 360)
+        }
+        #expect(sends.withLock { $0 } == ["/api/message/forward"])
+    }
+
     /// ADR-035: a file send runs the official `asyncfile` chunk loop in Rust (read from disk, parts,
     /// `finished`), then `asyncfile/msg` with the MD5 of the plaintext.
     @Test func fileSendUploadsChunksFromDiskThroughRustThenAsyncFileMsg() async throws {
@@ -661,29 +704,7 @@ private func makeTinyVideoClip(
     }
 
     @MainActor
-    @Test func outgoingTypingThrottleBehaviorAndEditGuards() {
-        let throttle = OutgoingTypingThrottle(interval: 3.5)
-        let t0 = Date(timeIntervalSince1970: 10_000)
-
-        // Empty / whitespace conversation IDs never send
-        #expect(!throttle.shouldSend(in: "", now: t0))
-        #expect(!throttle.shouldSend(in: "   ", now: t0))
-
-        // First edit sends; edits within 3.5s are throttled; >= 3.5s sends again
-        #expect(throttle.shouldSend(in: "convA", now: t0))
-        #expect(!throttle.shouldSend(in: "convA", now: t0.addingTimeInterval(0.5)))
-        #expect(!throttle.shouldSend(in: "convA", now: t0.addingTimeInterval(3.49)))
-        #expect(throttle.shouldSend(in: "convA", now: t0.addingTimeInterval(3.5)))
-        #expect(!throttle.shouldSend(in: "convA", now: t0.addingTimeInterval(4.0)))
-
-        // Other conversations remain independent
-        #expect(throttle.shouldSend(in: "convB", now: t0.addingTimeInterval(0.5)))
-
-        // Reset (e.g. when draft becomes empty or message is sent) lets the next edit send immediately
-        throttle.reset(in: "convA")
-        #expect(throttle.lastSentDate(for: "convA") == nil)
-        #expect(throttle.shouldSend(in: "convA", now: t0.addingTimeInterval(4.1)))
-
+    @Test func typingGatingAndEditGuards() {
         // Engine gating: unauthenticated / non-ready or empty convId skips cleanly
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-typing-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }

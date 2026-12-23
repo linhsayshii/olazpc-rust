@@ -4,17 +4,12 @@ import CoreImage
 import CryptoKit
 import Foundation
 import Security
-import zlib
 
 enum ZaloCryptoError: LocalizedError {
     case invalidKeyLength(Int)
     case invalidPadding
     case invalidBase64
     case cipherFailed(Int32)
-    case inflateFailed
-    case missingCipherKey
-    case invalidGCMBlob(Int)
-    case unsupportedEncryption(UInt8)
 
     var errorDescription: String? {
         switch self {
@@ -22,10 +17,6 @@ enum ZaloCryptoError: LocalizedError {
         case .invalidPadding: "PKCS#7 padding verification failed"
         case .invalidBase64: "Invalid Base64 payload"
         case .cipherFailed(let status): "CommonCrypto failed (\(status))"
-        case .inflateFailed: "Failed to decompress payload"
-        case .missingCipherKey: "Missing WebSocket cipher key"
-        case .invalidGCMBlob(let n): "AES-GCM blob too short (\(n) bytes)"
-        case .unsupportedEncryption(let kind): "Unsupported encryption scheme \(kind)"
         }
     }
 }
@@ -33,7 +24,6 @@ enum ZaloCryptoError: LocalizedError {
 enum ZaloCrypto {
     /// `zsecureSecrets().getParamCipherKey()` — 32 ASCII chars used directly as AES-256-CBC key.
     static let paramCipherKey = Data("3FC4F0D2AB50057BCE0D90D9187A22B1".utf8)
-    static let passwordKeyPrefix = "9fc5vEW3"
     static let zeroIV = Data(count: 16)
 
     // MARK: Digests & Random
@@ -145,47 +135,7 @@ enum ZaloCrypto {
         return Data(trimmed.utf8)
     }
 
-    static func decodeCloudKey(_ base64Key: String) throws -> Data {
-        let trimmed = base64Key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let key = Data(base64Encoded: trimmed, options: .ignoreUnknownCharacters) else {
-            throw ZaloCryptoError.invalidBase64
-        }
-        guard key.count == 16 || key.count == 32 else {
-            throw ZaloCryptoError.invalidKeyLength(key.count)
-        }
-        return key
-    }
-
-    /// Encrypts zCloud payloads using AES-CBC (PKCS#7) with a random 16-byte IV prepended (`IV || ciphertext`).
-    static func encodeCloudAES(base64Key: String, plaintext: String) throws -> String {
-        let key = try decodeCloudKey(base64Key)
-        var ivBytes = [UInt8](repeating: 0, count: kCCBlockSizeAES128)
-        let status = SecRandomCopyBytes(kSecRandomDefault, ivBytes.count, &ivBytes)
-        guard status == errSecSuccess else {
-            throw ZaloCryptoError.cipherFailed(status)
-        }
-        let iv = Data(ivBytes)
-        let cipher = try aesCBCCrypt(Data(plaintext.utf8), key: key, iv: iv, encrypt: true)
-        return (iv + cipher).base64EncodedString()
-    }
-
-    /// Decrypts zCloud AES-CBC Base64 payloads where the first 16 bytes are the random IV.
-    static func decodeCloudAES(base64Key: String, base64Cipher: String) throws -> String {
-        let key = try decodeCloudKey(base64Key)
-        let trimmed = base64Cipher.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let raw = Data(base64Encoded: trimmed, options: .ignoreUnknownCharacters) else {
-            throw ZaloCryptoError.invalidBase64
-        }
-        guard raw.count > kCCBlockSizeAES128 else {
-            throw ZaloCryptoError.invalidPadding
-        }
-        let iv = Data(raw.prefix(kCCBlockSizeAES128))
-        let cipher = Data(raw.dropFirst(kCCBlockSizeAES128))
-        let plain = try aesCBCCrypt(cipher, key: key, iv: iv, encrypt: false)
-        return String(decoding: plain, as: UTF8.self)
-    }
-
-    // MARK: Signkey & PasswordCipher
+    // MARK: Signkey
 
     /// `getSignKey(tag, params)` = `md5("zsecure" + tag + sortedKeys.map { params[k] }.joined())`.
     static func signKey(tag: String, params: [String: String]) -> String {
@@ -243,126 +193,6 @@ enum ZaloCrypto {
             ]
             map["signkey"] = ZaloCrypto.signKey(tag: tag, params: map)
             return map
-        }
-    }
-
-    // MARK: WebSocket AES-GCM + Zlib/Gzip
-
-    static func percentDecode(_ s: String) -> String {
-        let bytes = Array(s.utf8)
-        var out = Data()
-        out.reserveCapacity(bytes.count)
-        var i = 0
-        while i < bytes.count {
-            if bytes[i] == 0x25, i + 2 < bytes.count,
-               let hi = hexNibble(bytes[i + 1]), let lo = hexNibble(bytes[i + 2]) {
-                out.append((hi << 4) | lo)
-                i += 3
-                continue
-            }
-            out.append(bytes[i])
-            i += 1
-        }
-        return String(decoding: out, as: UTF8.self)
-    }
-
-    private static func hexNibble(_ byte: UInt8) -> UInt8? {
-        switch byte {
-        case 48...57: return byte - 48
-        case 97...102: return byte - 87
-        case 65...70: return byte - 55
-        default: return nil
-        }
-    }
-
-    static func inflateZlibOrGzip(_ data: Data, maxBytes: Int = 64 * 1024 * 1024) throws -> Data {
-        guard !data.isEmpty else { return Data() }
-        // windowBits 47 enables automatic gzip + zlib header detection; -15 is raw deflate.
-        for windowBits: Int32 in [47, -15] {
-            if let inflated = try? inflate(data, windowBits: windowBits, maxBytes: maxBytes), !inflated.isEmpty {
-                return inflated
-            }
-        }
-        throw ZaloCryptoError.inflateFailed
-    }
-
-    private static func inflate(_ input: Data, windowBits: Int32, maxBytes: Int) throws -> Data {
-        var capacity = min(maxBytes, max(65_536, input.count * 8))
-        while true {
-            var output = Data(count: capacity)
-            var stream = z_stream()
-            guard inflateInit2_(&stream, windowBits, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
-                throw ZaloCryptoError.inflateFailed
-            }
-            let status: Int32 = output.withUnsafeMutableBytes { dst in
-                input.withUnsafeBytes { src in
-                    stream.next_in = UnsafeMutablePointer(mutating: src.bindMemory(to: UInt8.self).baseAddress)
-                    stream.avail_in = uInt(input.count)
-                    stream.next_out = dst.bindMemory(to: UInt8.self).baseAddress
-                    stream.avail_out = uInt(capacity)
-                    return zlib.inflate(&stream, Z_FINISH)
-                }
-            }
-            let totalOut = Int(stream.total_out)
-            let needsMore = stream.avail_out == 0 && (status == Z_BUF_ERROR || status == Z_OK)
-            inflateEnd(&stream)
-            if status == Z_STREAM_END {
-                output.count = totalOut
-                return output
-            }
-            if !needsMore || capacity >= maxBytes {
-                throw ZaloCryptoError.inflateFailed
-            }
-            capacity = min(maxBytes, capacity * 2)
-        }
-    }
-
-    /// AES-GCM with 16-byte nonce: `iv(16) | aad(16) | ciphertext || tag(16)`.
-    static func gcmDecrypt16(key: Data, blob: Data) throws -> Data {
-        guard blob.count >= 48 else { throw ZaloCryptoError.invalidGCMBlob(blob.count) }
-        let iv = blob.prefix(16)
-        let aad = blob.dropFirst(16).prefix(16)
-        let cipherAndTag = blob.dropFirst(32)
-        let ct = cipherAndTag.dropLast(16)
-        let tag = cipherAndTag.suffix(16)
-        let nonce = try AES.GCM.Nonce(data: iv)
-        let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ct, tag: tag)
-        return try AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: aad)
-    }
-
-    static func gcmEncrypt16(key: Data, plaintext: Data, iv: Data, aad: Data) throws -> Data {
-        guard iv.count == 16, aad.count == 16 else { throw ZaloCryptoError.invalidGCMBlob(iv.count) }
-        let nonce = try AES.GCM.Nonce(data: iv)
-        let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: key), nonce: nonce, authenticating: aad)
-        return iv + aad + sealed.ciphertext + sealed.tag
-    }
-
-    static func decryptWSFrame(cipherKey: Data?, encrypt: UInt8, dataField: String) throws -> Data {
-        switch encrypt {
-        case 0:
-            return Data(dataField.utf8)
-        case 1:
-            guard let raw = Data(base64Encoded: dataField, options: .ignoreUnknownCharacters) else {
-                throw ZaloCryptoError.invalidBase64
-            }
-            return try inflateZlibOrGzip(raw)
-        case 2:
-            guard let key = cipherKey, !key.isEmpty else { throw ZaloCryptoError.missingCipherKey }
-            let decoded = percentDecode(dataField)
-            guard let raw = Data(base64Encoded: decoded, options: .ignoreUnknownCharacters) else {
-                throw ZaloCryptoError.invalidBase64
-            }
-            let plain = try gcmDecrypt16(key: key, blob: raw)
-            return try inflateZlibOrGzip(plain)
-        case 3:
-            guard let key = cipherKey, !key.isEmpty else { throw ZaloCryptoError.missingCipherKey }
-            let decoded = percentDecode(dataField)
-            guard let raw = Data(base64Encoded: decoded, options: .ignoreUnknownCharacters) else {
-                throw ZaloCryptoError.invalidBase64
-            }
-            return try gcmDecrypt16(key: key, blob: raw)
-        default:
-            throw ZaloCryptoError.unsupportedEncryption(encrypt)
         }
     }
 

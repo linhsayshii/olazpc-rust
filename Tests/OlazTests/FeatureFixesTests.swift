@@ -378,33 +378,8 @@ import Testing
     }
 }
 
-@Suite struct ZCloudQuotaTests {
-    @Test func cloudAESRoundTripsWithRandomIVAndRejectsInvalidInputs() throws {
-        let key16 = Data(repeating: 0x2A, count: 16).base64EncodedString()
-        let key32 = Data(repeating: 0x5C, count: 32).base64EncodedString()
-        let plain = #"{"plan":-1,"quota":1073741824,"usage":5242880}"#
-
-        let c1 = try ZaloCrypto.encodeCloudAES(base64Key: key16, plaintext: plain)
-        let c2 = try ZaloCrypto.encodeCloudAES(base64Key: key16, plaintext: plain)
-        #expect(c1 != c2) // random 16-byte IV produces distinct ciphertexts
-        #expect(try ZaloCrypto.decodeCloudAES(base64Key: key16, base64Cipher: c1) == plain)
-        #expect(try ZaloCrypto.decodeCloudAES(base64Key: key16, base64Cipher: c2) == plain)
-
-        let c32 = try ZaloCrypto.encodeCloudAES(base64Key: key32, plaintext: plain)
-        #expect(try ZaloCrypto.decodeCloudAES(base64Key: key32, base64Cipher: c32) == plain)
-
-        let badKey = Data([1, 2, 3]).base64EncodedString()
-        #expect(throws: ZaloCryptoError.self) {
-            _ = try ZaloCrypto.encodeCloudAES(base64Key: badKey, plaintext: "hi")
-        }
-        #expect(throws: ZaloCryptoError.self) {
-            _ = try ZaloCrypto.decodeCloudAES(base64Key: key16, base64Cipher: Data(repeating: 1, count: 16).base64EncodedString())
-        }
-    }
-}
-
 @Suite struct FileSendingTests {
-    @Test func secureStreamEncryptE2EEFileRoundTripsAndDetectsTampering() throws {
+    @Test func secureStreamEncryptE2EEFileRoundTripsAndDetectsTampering() async throws {
         let plaintext = Data("Nội dung tệp bí mật 1234567890!".utf8)
         let encrypted = try SecureStream.encryptE2EEFile(plaintext)
         let sessionData = try #require(Data(base64Encoded: encrypted.base64Session))
@@ -414,14 +389,11 @@ import Testing
             Issue.record("Expected valid AES-GCM SecureStream")
             return
         }
-        let decrypted = try stream.decrypt(encrypted.ciphertext)
-        #expect(decrypted == plaintext)
+        #expect(try await stream.decrypted(encrypted.ciphertext) == plaintext)
 
         var tampered = encrypted.ciphertext
         tampered[0] ^= 0xFF
-        #expect(throws: (any Error).self) {
-            _ = try stream.decrypt(tampered)
-        }
+        #expect(try await stream.decrypted(tampered) == nil)
     }
 
     @Test func asyncFilePayloadUsesFType1EvenForVideoFileAttachment() {
@@ -505,51 +477,6 @@ import Testing
         #expect(extObj["compat_version"] as? Int == 0)
         #expect(extObj["iid"] as? Int == 12)
         #expect(extObj["sender_iid"] as? Int == 34)
-    }
-
-    @Test func webSocketExtractsFileDoneAndVideoDoneEvents() {
-        let payload: [String: Any] = [
-            "data": [
-                "controls": [
-                    [
-                        "content": [
-                            "act_type": "file_done",
-                            "data": [
-                                "fileId": "f1",
-                                "data": ["url": "https://cdn.example.test/f1.pdf"]
-                            ]
-                        ]
-                    ],
-                    [
-                        "content": #"{"act_type":"video_done","data":{"fileId":"v2","url":"https://cdn.example.test/v2.mp4"}}"#
-                    ]
-                ]
-            ]
-        ]
-        let events = ZaloWebSocket.extractFileDoneEvents(payload)
-        #expect(events.count == 2)
-        #expect(events[0].fileId == "f1" && events[0].url == "https://cdn.example.test/f1.pdf")
-        #expect(events[1].fileId == "v2" && events[1].url == "https://cdn.example.test/v2.mp4")
-    }
-
-    @Test func validateOutgoingFileRejectsDirectoryEmptyOversizeAndAcceptsValidFile() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-file-val-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        #expect(ZaloEngine.validateOutgoingFile(root, maxBytes: 1024) != nil)
-
-        let emptyFile = root.appendingPathComponent("empty.txt")
-        try Data().write(to: emptyFile)
-        #expect(ZaloEngine.validateOutgoingFile(emptyFile, maxBytes: 1024) != nil)
-
-        let bigFile = root.appendingPathComponent("big.bin")
-        try Data(repeating: 0x41, count: 2048).write(to: bigFile)
-        #expect(ZaloEngine.validateOutgoingFile(bigFile, maxBytes: 1024) != nil)
-
-        let okFile = root.appendingPathComponent("ok.txt")
-        try Data("hello".utf8).write(to: okFile)
-        #expect(ZaloEngine.validateOutgoingFile(okFile, maxBytes: 1024) == nil)
     }
 }
 
@@ -881,14 +808,6 @@ import Testing
         #expect(afterClear.reactions.isEmpty)
     }
 
-    @Test func webSocketHighestActionIdAdvancesAcrossReactQueues() {
-        let highest = ZaloWebSocket.highestActionId(in: [
-            "reacts": [["actionId": "505"]],
-            "reactGroups": [["actId": "606"]]
-        ])
-        #expect(highest == "606")
-    }
-
     @Test @MainActor func newestFirstReactionBatchesApplyChronologicallyWithoutResurrectingUnreacts() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-chrono-react-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1009,7 +928,7 @@ import Testing
                 eventId: "ev_900",
                 reactClientId: "cli_peer_900"
             )
-            await engine1.recordSeenReactionKeys(["200|77001|cli:local_react_77|3"])
+            try await engine1.coreLifecycle.core?.recordSeenReactionKeys(keys: ["200|77001|cli:local_react_77|3"])
             engine1.pollState.lastActionId = "456789"
             await engine1.persistPollState()
             await engine1.persistWSQueueCursors([
@@ -1331,6 +1250,29 @@ import Testing
             return e
         }
         return (engine, store, root)
+    }
+
+    /// The open chat's messages are read as they come, but not while the user is in another app or closed the window.
+    @Test @MainActor func openChatCountsMessagesNobodySees() async throws {
+        let (engine, _, root) = try await makeEngineAndStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func receive(_ id: String) async throws -> Int? {
+            let msg = ChatMessage(
+                id: id, conversationId: "3003", senderId: "3003", senderName: "Lan",
+                senderAvatar: nil, isMine: false, kind: .text, text: "Hi",
+                date: Date(timeIntervalSince1970: 1_700_001_500), status: .sent,
+                quote: nil, reactions: [], isE2EE: false, clientId: "c" + id
+            )
+            let stored = try #require(ZaloWireParser.encodeChatMessage(msg))
+            await engine.applyParsedEvents([.message(msg, stored)], incrementUnread: true, notifyIncoming: false)
+            return engine.conversations.first { $0.id == "3003" }?.unread
+        }
+        engine.openConversationId = "3003"
+        #expect(try await receive("1") == 0)
+        engine.isWatchingOpenChat = false
+        #expect(try await receive("2") == 1)
+        engine.isWatchingOpenChat = true
+        #expect(try await receive("3") == 1)
     }
 
     @Test @MainActor func batchRecallUpdatesConversationPreviewAndSQLite() async throws {

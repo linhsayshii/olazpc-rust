@@ -1,33 +1,15 @@
 import Foundation
 
-// Stickers: the picker of the composer and the suggestions while typing, bridged to `HostScripts/sticker-adapter.js`
-// (`window.__zaloSticker`; the official entry points are listed in that file's header). Every call goes to the official sticker services.
-// Sending runs only from a click on a sticker (picker or suggestion); nothing else here writes. Typed text goes to the JS side only when the
+// Stickers: the picker of the composer and the suggestions while typing; the calls and the parsing live in `olaz-core`.
+// Sending runs only from a click on a sticker (picker or suggestion); nothing else here writes. Typed text leaves this Mac only when the
 // "Gợi ý Sticker" setting is on, and never for end-to-end encrypted chats. No ids, names or content go to the log.
-//
-// Swift → JS (all async, see the adapter header for the shapes):
-//   categories() → [{id, name, icon, count}]   category(id) → {id, stickers:[{cateId, id, url}]}   search(text) → [Sticker]
-//   suggest(convId, text) → [Sticker]   send(convId, {cateId, id}, source) → {status, text?}   suggestSetting() / setSuggestSetting(on)
 
-/// Where a sticker animates from, when it has an animated source (sticker-adapter.js `animOf`): a sprite sheet (`frames` pictures of the
+/// Where a sticker animates from, when it has an animated source: a sprite sheet (`frames` pictures of the
 /// sticker side by side, `frameMs` each) or an animated image (a GIF, or the animated WebP of `ext === WEBP` stickers). The still picture is
 /// `StickerEntry.url`.
 enum StickerAnimation: Hashable, Sendable {
     case sprite(url: URL, frames: Int, frameMs: Int)
     case animated(url: URL)
-
-    init?(json: Any?) {
-        guard let row = json as? [String: Any], let url = WebLink.sanitized((row["url"] as? String).flatMap { URL(string: $0) }) else { return nil }
-        switch row["kind"] as? String {
-        case "sprite":
-            let frames = (row["frames"] as? NSNumber).map { clampedInt($0.doubleValue) } ?? 0
-            let ms = (row["ms"] as? NSNumber).map { clampedInt($0.doubleValue) } ?? 0
-            guard (2...200).contains(frames) else { return nil }
-            self = .sprite(url: url, frames: frames, frameMs: min(max(ms, 30), 1000))
-        case "gif", "webp": self = .animated(url: url)
-        default: return nil
-        }
-    }
 }
 
 /// A sticker as the picker and the suggestion strip draw it; `url` is an http(s) CDN link (the still picture, same endpoint as the chat bubble).
@@ -37,29 +19,6 @@ struct StickerEntry: Identifiable, Hashable, Sendable {
     var url: URL
     var animation: StickerAnimation?
     var id: String { "\(cateId)_\(stickerId)" }
-
-    init(cateId: Int, stickerId: Int, url: URL, animation: StickerAnimation? = nil) {
-        self.cateId = cateId
-        self.stickerId = stickerId
-        self.url = url
-        self.animation = animation
-    }
-
-    /// Rows that are not a sticker (no ids, no web URL) are dropped; at most `limit` are kept, each sticker once.
-    static func list(json: Any?, limit: Int = 500) -> [StickerEntry] {
-        var seen = Set<String>()
-        var out: [StickerEntry] = []
-        for case let row as [String: Any] in (json as? [Any] ?? []) {
-            guard let cate = (row["cateId"] as? NSNumber).map({ clampedInt($0.doubleValue) }), cate >= 0,
-                  let sticker = (row["id"] as? NSNumber).map({ clampedInt($0.doubleValue) }), sticker > 0,
-                  let url = WebLink.sanitized((row["url"] as? String).flatMap { URL(string: $0) }) else { continue }
-            let entry = StickerEntry(cateId: cate, stickerId: sticker, url: url, animation: StickerAnimation(json: row["anim"]))
-            guard seen.insert(entry.id).inserted else { continue }
-            out.append(entry)
-            if out.count >= limit { break }
-        }
-        return out
-    }
 }
 
 /// One tab of the picker: a downloaded sticker set, or the recent stickers (`recentId`, always first when present).
@@ -71,22 +30,6 @@ struct StickerTab: Identifiable, Hashable, Sendable {
     var icon: URL?
     var count: Int
     var isRecent: Bool { id == Self.recentId }
-
-    /// nil = the list could not be read (not the same as "no sets").
-    static func list(json: Any?) -> [StickerTab]? {
-        guard let rows = json as? [Any] else { return nil }
-        var seen = Set<Int>()
-        var out: [StickerTab] = []
-        for case let row as [String: Any] in rows {
-            guard let id = (row["id"] as? NSNumber).map({ clampedInt($0.doubleValue) }), id >= recentId, seen.insert(id).inserted else { continue }
-            out.append(StickerTab(
-                id: id, name: String((row["name"] as? String ?? "").prefix(200)),
-                icon: WebLink.sanitized((row["icon"] as? String).flatMap { URL(string: $0) }),
-                count: max(0, min(10_000, (row["count"] as? NSNumber).map { clampedInt($0.doubleValue) } ?? 0))))
-            if out.count >= 200 { break }
-        }
-        return out
-    }
 }
 
 /// Where a sticker is sent from; it decides the send source the official client records (106 / 103 / 109 / 101).
@@ -98,12 +41,6 @@ enum StickerSource: String, Sendable {
 struct StickerSuggestSetting: Equatable, Sendable {
     var enabled: Bool
     var debounce: Int
-
-    init?(json: Any?) {
-        guard let root = json as? [String: Any], (root["ok"] as? Bool) == true, let enabled = root["enabled"] as? Bool else { return nil }
-        self.enabled = enabled
-        debounce = max(0, min(2000, (root["debounce"] as? NSNumber).map { clampedInt($0.doubleValue) } ?? 0))
-    }
 }
 
 /// The composer's sticker suggestions for the text being typed: what was offered, for which text, and whether the user hid it.

@@ -30,33 +30,6 @@ final class FakeZaloServer: @unchecked Sendable {
             }
             return nil
         }
-
-        func decodeEncryptedParamsQuery(key: Data) -> [String: Any]? {
-            guard let part = query.split(separator: "&").first(where: { $0.hasPrefix("params=") }) else {
-                return nil
-            }
-            let encoded = String(part.dropFirst("params=".count))
-            let decoded = encoded.removingPercentEncoding ?? encoded
-            guard let plain = try? ZaloCrypto.decodeAES(key: key, base64: decoded),
-                  let obj = JSONLossless.parseObject(Data(plain.utf8)) else {
-                return nil
-            }
-            return obj
-        }
-
-        func decodeEncryptedParamsBody(key: Data) -> [String: Any]? {
-            let bodyStr = String(decoding: body, as: UTF8.self)
-            guard let part = bodyStr.split(separator: "&").first(where: { $0.hasPrefix("params=") }) else {
-                return nil
-            }
-            let encoded = String(part.dropFirst("params=".count))
-            let decoded = encoded.removingPercentEncoding ?? encoded
-            guard let plain = try? ZaloCrypto.decodeAES(key: key, base64: decoded),
-                  let obj = JSONLossless.parseObject(Data(plain.utf8)) else {
-                return nil
-            }
-            return obj
-        }
     }
 
     struct HTTPResponse: Sendable {
@@ -128,6 +101,12 @@ final class FakeZaloServer: @unchecked Sendable {
     private static let defaultWSCipherKeyB64 = Data("0123456789abcdef0123456789abcdef".utf8).base64EncodedString()
     private static let fixedWSIV = Data("0123456789abcdef".utf8)
     private static let fixedWSAAD = Data("fedcba9876543210".utf8)
+
+    /// The WebSocket frame layout: `iv(16) | aad(16) | ciphertext | tag(16)`.
+    private static func gcmEncrypt16(key: Data, plaintext: Data, iv: Data, aad: Data) throws -> Data {
+        let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: key), nonce: AES.GCM.Nonce(data: iv), authenticating: aad)
+        return iv + aad + sealed.ciphertext + sealed.tag
+    }
 
     init(serverScript: [CaseJSON], initialSecretKey: Data? = nil, wsAuthManual: Bool = false) throws {
         self.entries = serverScript.map { item in
@@ -914,13 +893,13 @@ final class FakeZaloServer: @unchecked Sendable {
                     case 2:
                         guard let k = cipherKey,
                               let compressed = try? Self.compressZlib(payloadData),
-                              let gcm = try? ZaloCrypto.gcmEncrypt16(key: k, plaintext: compressed, iv: Self.fixedWSIV, aad: Self.fixedWSAAD) else {
+                              let gcm = try? Self.gcmEncrypt16(key: k, plaintext: compressed, iv: Self.fixedWSIV, aad: Self.fixedWSAAD) else {
                             return ""
                         }
                         return gcm.base64EncodedString()
                     case 3:
                         guard let k = cipherKey,
-                              let gcm = try? ZaloCrypto.gcmEncrypt16(key: k, plaintext: payloadData, iv: Self.fixedWSIV, aad: Self.fixedWSAAD) else {
+                              let gcm = try? Self.gcmEncrypt16(key: k, plaintext: payloadData, iv: Self.fixedWSIV, aad: Self.fixedWSAAD) else {
                             return ""
                         }
                         return gcm.base64EncodedString()
@@ -953,7 +932,7 @@ final class FakeZaloServer: @unchecked Sendable {
             case 2:
                 if let k = cipherKey,
                    let compressed = try? Self.compressZlib(payloadData),
-                   let gcm = try? ZaloCrypto.gcmEncrypt16(key: k, plaintext: compressed, iv: Self.fixedWSIV, aad: Self.fixedWSAAD) {
+                   let gcm = try? Self.gcmEncrypt16(key: k, plaintext: compressed, iv: Self.fixedWSIV, aad: Self.fixedWSAAD) {
                     return .object([
                         "encrypt": .int(2),
                         "data": .string(gcm.base64EncodedString()),
@@ -966,7 +945,7 @@ final class FakeZaloServer: @unchecked Sendable {
                 ])
             case 3:
                 if let k = cipherKey,
-                   let gcm = try? ZaloCrypto.gcmEncrypt16(key: k, plaintext: payloadData, iv: Self.fixedWSIV, aad: Self.fixedWSAAD) {
+                   let gcm = try? Self.gcmEncrypt16(key: k, plaintext: payloadData, iv: Self.fixedWSIV, aad: Self.fixedWSAAD) {
                     return .object([
                         "encrypt": .int(3),
                         "data": .string(gcm.base64EncodedString()),
@@ -1130,7 +1109,7 @@ final class FakeZaloServer: @unchecked Sendable {
     private static func compressZlib(_ input: Data) throws -> Data {
         var stream = z_stream()
         guard deflateInit_(&stream, Z_DEFAULT_COMPRESSION, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
-            throw ZaloCryptoError.inflateFailed
+            throw CocoaError(.coderInvalidValue)
         }
         defer { deflateEnd(&stream) }
         var output = Data(count: max(64, input.count + 64))
@@ -1152,7 +1131,7 @@ final class FakeZaloServer: @unchecked Sendable {
             } while status == Z_OK
         }
         guard status == Z_STREAM_END else {
-            throw ZaloCryptoError.inflateFailed
+            throw CocoaError(.coderInvalidValue)
         }
         output.count = Int(stream.total_out)
         return output

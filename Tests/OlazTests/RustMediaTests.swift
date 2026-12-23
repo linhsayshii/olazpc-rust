@@ -62,6 +62,13 @@ private final class LocalServer: @unchecked Sendable {
     }
 }
 
+extension SecureStream {
+    /// `body` as the app decrypts it, in `olaz-media` (nil: the tag does not match).
+    func decrypted(_ body: Data) async throws -> Data? {
+        try await mediaSecureDecrypt(spec: MediaLoader.secureRecord(self), data: body)
+    }
+}
+
 @Suite(.serialized) struct RustMediaTests {
     private func tempDir() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("olaz-rmedia-\(UUID().uuidString)")
@@ -76,7 +83,7 @@ private final class LocalServer: @unchecked Sendable {
         let urls = ["https://res-zalo.zadn.vn/upload/x.json", "https://a.zdn.vn/p/pic.jpeg?x=1", "https://a.zdn.vn/noext",
                     "https://a.zdn.vn/a.verylongextension99", "https://a.zdn.vn/x.jxl?jxlstatus=1"]
         for text in urls {
-            let media = try? #require(ZaloMediaURL.parse(URL(string: text)!))
+            let media = ZaloMediaURL.parse(URL(string: text)!)
             let swiftName = MediaLoader.cachedFileName(for: media!)
             let ext = media!.networkURL.pathExtension.filter { $0.isLetter || $0.isNumber }.prefix(8)
             #expect(mediaCachedFileName(seed: media!.networkURL.absoluteString, ext: String(ext)) == swiftName, "\(text)")
@@ -86,28 +93,15 @@ private final class LocalServer: @unchecked Sendable {
         }
     }
 
-    @Test func secureStreamDecryptMatchesSwift() async throws {
+    @Test func whatSwiftEncryptsTheCoreDecrypts() async throws {
         let plain = Data((0..<20_000).map { UInt8($0 % 251) })
         let (cipher, token) = try SecureStream.encryptE2EEFile(plain)
         guard case .stream(let gcm) = SecureStream.parseE2EESession(token) else { Issue.record("parse"); return }
-        let rust = try await mediaSecureDecrypt(spec: MediaLoader.secureRecord(gcm), data: cipher)
-        #expect(rust == plain)
-        #expect(try gcm.decrypt(cipher) == plain)
-        // Block CTR (48-byte session): Rust and Swift agree byte for byte, including the pass-through tail.
-        let raw = Data((0..<48).map { UInt8($0 &* 5 &+ 1) })
-        guard case .stream(let ctr) = SecureStream.parseE2EESession(raw.base64EncodedString(), version: "2") else {
-            Issue.record("parse ctr"); return
-        }
-        let blob = Data((0..<(4096 * 3 + 77)).map { UInt8($0 % 233) })
-        #expect(try await mediaSecureDecrypt(spec: MediaLoader.secureRecord(ctr), data: blob) == (try ctr.decrypt(blob)))
+        #expect(try await gcm.decrypted(cipher) == plain)
         // A bad tag is rejected, not returned as garbage.
         var bad = MediaLoader.secureRecord(gcm)
         bad.tag = Data(repeating: 0, count: 16)
         #expect(try await mediaSecureDecrypt(spec: bad, data: cipher) == nil)
-        // Rust encryption decrypts with Swift.
-        let enc = try mediaEncryptE2eeFile(plaintext: plain, key: Data(repeating: 7, count: 32), iv: Data(repeating: 9, count: 12))
-        guard case .stream(let back) = SecureStream.parseE2EESession(enc.token.base64EncodedString()) else { Issue.record("parse"); return }
-        #expect(try back.decrypt(enc.ciphertext) == plain)
     }
 
     // MARK: Network through MediaLoader on the Rust path (local server)
@@ -185,33 +179,6 @@ private final class LocalServer: @unchecked Sendable {
         #expect(ContinuousClock.now - started < .seconds(20))   // well under the 60 s deadline: cancel, not timeout
         await pollUntil { server.closed > 0 }
         #expect(server.closed == 1, "the client connection must be closed after cancel")
-    }
-
-    @Test func downloadManagerStagesThroughRust() async throws {
-        let server = try LocalServer(body: Data("file-bytes".utf8))
-        try await server.start()
-        defer { server.stop() }
-        let dir = tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let loader = MediaLoader(cacheDirectory: dir, allowPlainHTTP: true)
-        let destination = dir.appendingPathComponent("saved/out.bin")
-        let job = DownloadManager.Job(url: URL(string: "http://127.0.0.1:\(server.port)/f.bin")!, destination: destination,
-                                      type: "File", headers: [:], secure: .none, ttfb: 0,
-                                      tempDirectory: dir.appendingPathComponent("tmp"))
-        let outcome = await DownloadManager.execute(job, loader: loader)
-        #expect(outcome.failure == nil)
-        #expect(try Data(contentsOf: destination) == Data("file-bytes".utf8))
-        let quarantine = try destination.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
-        #expect(quarantine?["LSQuarantineAgentName"] as? String == "Olaz")
-        let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("tmp").path)) ?? []
-        #expect(leftovers.isEmpty)
-        // Secure "invalid" never saves ciphertext and reports the official code.
-        var bad = job
-        bad.secure = .invalid
-        bad.destination = dir.appendingPathComponent("saved/bad.bin")
-        let failed = await DownloadManager.execute(bad, loader: loader)
-        #expect(failed.failure?.code == 14998)
-        #expect(!FileManager.default.fileExists(atPath: bad.destination.path))
     }
 
     /// Informational: 200 distinct fetches through `MediaLoader.data` against a local server.

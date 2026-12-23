@@ -4,7 +4,7 @@ import OlazCore
 // Native conversation context-menu actions: pin / unpin, "Khác" / "Ưu tiên", mark read / unread, hide / unhide, delete.
 // Backed by Zalo Web APIs + SQLite3 local state. Conversation ids, names and PINs never go to the log.
 
-/// Per-conversation facts of the official menu (`render()`); the bit values are the adapter's `F` table.
+/// Per-conversation facts of the official menu (`render()`); the bit values are shared with `olaz-core`.
 struct ConversationActionFlags: OptionSet, Sendable {
     let rawValue: Int
     static let pinned = ConversationActionFlags(rawValue: 1)
@@ -88,7 +88,7 @@ struct ConversationMenuPlan: Equatable {
     }
 }
 
-/// Mirror of the adapter's snapshot (rebuilt only when the page's data changes; toasts and unlocks live in `ConversationActionUI`).
+/// Mirror of the core's snapshot ( toasts and unlocks live in `ConversationActionUI`).
 struct ConversationActionsState: Equatable {
     /// The full snapshot has arrived (flags, leave types).
     var loaded = false
@@ -101,7 +101,7 @@ struct ConversationActionsState: Equatable {
     var hasHiddenPIN = false
     var hiddenIds: Set<String> = []
     var markUnreadEnabled = false
-    /// Last `late` outcome (an archive / delete that answered "pending") already shown: the page's epoch and the sequence within it.
+    /// Last `late` outcome (an archive / delete that answered "pending") already shown: the core's epoch and the sequence within it.
     var lateEpoch: Int64 = 0
     var lateSeq = 0
 
@@ -228,7 +228,7 @@ final class ConversationActionUI {
     }
 }
 
-/// Result of an adapter action; `text` is the official toast text.
+/// Result of a conversation action; `text` is the official toast text.
 struct ConversationActionResult: Equatable, Sendable {
     var ok: Bool
     var text: String
@@ -240,21 +240,6 @@ struct ConversationActionResult: Equatable, Sendable {
     var pinExists = false
     /// The official client shows this one as a plain message, not a success toast ("Đã chuyển sang mục Khác").
     var neutral = false
-
-    init(ok: Bool, text: String, full: Bool = false, badPIN: Bool = false, pinExists: Bool = false, neutral: Bool = false) {
-        self.ok = ok; self.text = text; self.full = full; self.badPIN = badPIN; self.pinExists = pinExists; self.neutral = neutral
-    }
-
-    /// Parses the adapter's `{ok, text, full?, badPin?}`; no answer / bad shape is a failure with a plain text.
-    init(json: Any?) {
-        guard let root = json as? [String: Any], let ok = root["ok"] as? Bool else {
-            self.init(ok: false, text: "Chưa nhận được phản hồi. Hãy kiểm tra lại trước khi thử lại.")
-            return
-        }
-        self.init(ok: ok, text: String((root["text"] as? String ?? "").prefix(300)),
-                  full: (root["full"] as? Bool) ?? false, badPIN: (root["badPin"] as? Bool) ?? false,
-                  pinExists: (root["pinExists"] as? Bool) ?? false, neutral: (root["neutral"] as? Bool) ?? false)
-    }
 }
 
 /// The full-board dialog of the official client (`POP_PINNED_CONVERSATION`).
@@ -266,19 +251,6 @@ struct PinBoard: Equatable, Sendable {
     let need: Int
     /// Pinned conversation ids, newest first.
     let items: [String]
-
-    init?(json: Any?) {
-        guard let root = json as? [String: Any], let limit = (root["limit"] as? NSNumber)?.intValue, limit > 0 else { return nil }
-        tab = (root["tab"] as? NSNumber)?.intValue ?? 0
-        self.limit = limit
-        total = (root["total"] as? NSNumber)?.intValue ?? 0
-        need = (root["need"] as? NSNumber)?.intValue ?? 0
-        items = root["items"] as? [String] ?? []
-    }
-
-    init(tab: Int, limit: Int, total: Int, need: Int, items: [String]) {
-        self.tab = tab; self.limit = limit; self.total = total; self.need = need; self.items = items
-    }
 
     /// The confirm button is enabled once the chosen removals free a slot (`isChanged`).
     func freesSlot(removing count: Int) -> Bool { items.count - count < limit }
@@ -306,15 +278,10 @@ enum ConversationPrompt: Identifiable, Equatable {
 
 /// Timing rules of the hidden-chat lock (pure, unit tested).
 enum HiddenStateGuard {
-    /// Waiting for the page's hidden-chat state longer than this shows the explicit "can't read" message instead of the spinner.
+    /// Waiting for the hidden-chat state longer than this shows the explicit "can't read" message instead of the spinner.
     static let stallLimit: TimeInterval = 30
     /// The PIN bypass ends after the app was inactive this long (checked when it becomes active again).
     static let relockAfterInactivity: TimeInterval = 60
-
-    static func isStalled(waitingSince: Date?, now: Date = .now) -> Bool {
-        guard let waitingSince else { return false }
-        return now.timeIntervalSince(waitingSince) >= stallLimit
-    }
 
     /// A short focus loss (the ZaloCall helper window taking focus, a system dialog) must not relock.
     static func shouldRelock(inactiveFor seconds: TimeInterval) -> Bool { seconds >= relockAfterInactivity }
@@ -525,10 +492,6 @@ extension ZaloEngine {
         }
         let batch = offlineConversationsCore().resetConversationActions()
         applyCoreChanges(batch)
-    }
-
-    func republishConversationActions() {
-        rebuildConversationFlags()
     }
 
     internal func rebuildConversationFlags() {

@@ -3,8 +3,6 @@ import Foundation
 import OlazCore
 
 // Native macOS notifications + notification settings, forwarded to and mirrored from `olaz-core`.
-// Official adapter reference: `HostScripts/notification-adapter.js` (`window.__zaloNotification`;
-// posts {page:'main', notification:{kind, …}}).
 //
 // Who decides what:
 //   * `olaz-core` owns settings, timed/per-conversation mutes, incoming banner decisions and text.

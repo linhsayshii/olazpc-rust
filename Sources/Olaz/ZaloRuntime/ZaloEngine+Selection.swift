@@ -80,8 +80,7 @@ extension ZaloEngine {
 
     func forwardSelection() {
         let list = selectedMessages()
-        guard let first = list.first else { return }
-        guard let core = coreLifecycle.core else { return }
+        guard !list.isEmpty, let core = coreLifecycle.core else { return }
         core.forwardSelection(messages: list.map(ChatMessageRecord.init(message:)))
     }
 

@@ -147,8 +147,6 @@ struct CloudConversationsView: View {
         return list
     }
 
-    private func displayName(_ conv: CloudState.Conversation) -> String { conv.name }
-
     var body: some View {
         let shownRows = rows  // evaluated once per pass (it folds and sorts every conversation)
         NavigationStack(path: $path) {
@@ -173,9 +171,9 @@ struct CloudConversationsView: View {
                     List(shownRows) { conv in
                         Button { path = [conv] } label: {
                             HStack(spacing: 12) {
-                                RemoteAvatar(url: conv.avatar, name: displayName(conv), size: 40)
+                                RemoteAvatar(url: conv.avatar, name: conv.name, size: 40)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(displayName(conv)).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
+                                    Text(conv.name).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
                                     Text(conv.isGroup ? "Nhóm" : "Cá nhân").font(.system(size: 11.5)).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -194,7 +192,7 @@ struct CloudConversationsView: View {
             }
             .navigationTitle("Theo trò chuyện")
             .navigationDestination(for: CloudState.Conversation.self) { conv in
-                CloudMediaView(scope: .conversation(id: conv.id, name: displayName(conv)))
+                CloudMediaView(scope: .conversation(id: conv.id, name: conv.name))
                     .id(conv.id)
             }
         }
@@ -446,7 +444,7 @@ struct CloudSettingsView: View {
             Button("Huỷ", role: .cancel) { confirming = nil }
         } message: {
             Text(confirming == true
-                 ? "Nội dung đã lưu trên zCloud sẽ được gỡ khỏi máy sau \(max(settings.ttlDays, 1)) ngày. Bạn có thể xem lại những nội dung này bất kỳ lúc nào."
+                 ? description
                  : "Zalo sẽ không tự động gỡ nội dung đã lưu trên zCloud khỏi máy nữa.")
         }
     }

@@ -2,11 +2,6 @@ import OlazCore
 import Foundation
 
 extension ZaloEngine {
-    /// Returns `true` when `message` matches `query` case-insensitively across its text/caption/card content.
-    nonisolated static func messageMatchesSearchQuery(_ message: ChatMessage, query: String) -> Bool {
-        coreMessageMatchesSearchQuery(message: ChatMessageRecord(message: message), query: query)
-    }
-
     /// Searches in-memory messages and SQLite history for `convId`, deduplicated by message/client ID and ordered newest-first.
     func searchMessages(in convId: String, query: String, limit: Int = 50) async -> [ChatMessage] {
         guard let core = coreLifecycle.core else { return [] }

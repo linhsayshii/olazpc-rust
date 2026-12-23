@@ -646,7 +646,11 @@ extension ZaloSessionClient {
                 sendPayload["toid"] = cleanId
             }
             let sendPath = isGroup ? "/api/group/photo_original/send" : "/api/message/photo_original/send"
-            sendResp = try? await post(service: "file", path: sendPath, encryptedPayload: sendPayload)
+            do {
+                sendResp = try await post(service: "file", path: sendPath, encryptedPayload: sendPayload)
+            } catch where Self.serverRefusedSend(error) {
+                sendResp = nil
+            }
         }
 
         if sendResp == nil {
@@ -695,8 +699,6 @@ extension ZaloSessionClient {
     /// core-provided value (video fallback, probe). File sends take the core's server value.
     static let defaultChunkSize: Int64 = 256_000
 
-    /// One upload through `CoreEngine.uploadFileChunked`: Rust reads the file at `fileURL` (and
-    /// encrypts it for E2EE), so no file bytes cross FFI. Writes one shape-only `upload:` line.
     /// Chunk size of the one retry after a refused first chunk (`asyncfile/upload` code 112).
     static let retryChunkSize: Int64 = 512_000
 
@@ -728,6 +730,8 @@ extension ZaloSessionClient {
         }
     }
 
+    /// One upload through `CoreHttp.uploadFileChunked`: Rust reads the file at `fileURL` (and
+    /// encrypts it for E2EE), so no file bytes cross FFI. Writes one shape-only `upload:` line.
     private func uploadChunkedOnce(
         fileURL: URL,
         convId: String,
@@ -769,10 +773,6 @@ extension ZaloSessionClient {
         return rec
     }
 
-    private static func isAuthUploadError(_ error: ZaloSessionError) -> Bool {
-        error.code == -108 || error.code == -104 || error.code == 401
-    }
-
     /// Plain file send: Rust chunk upload, then `/api/{message,group}/asyncfile/msg`.
     func uploadAndSendFile(
         convId: String,
@@ -793,76 +793,40 @@ extension ZaloSessionClient {
         let cliId = "\(cliInt)"
         let ext = URL(fileURLWithPath: fileName).pathExtension.lowercased()
 
-        var fileId = ""
-        var fileUrl = ""
-        var checksum = ""
-        var capturedError: Error?
-
-        do {
-            let uploaded = try await uploadChunked(
-                fileURL: fileURL,
-                convId: convId,
-                fileName: fileName,
-                size: size,
-                clientId: cliInt,
-                isE2EE: false,
-                chunkSize: chunkSize,
-                progress: progress,
-                cancel: cancel,
-                webSocket: webSocket
-            )
-            fileId = uploaded.fileId
-            fileUrl = uploaded.url
-            checksum = uploaded.md5Hex
-        } catch let sessionErr as ZaloSessionError {
-            if Self.isAuthUploadError(sessionErr) {
-                throw sessionErr
-            }
-            capturedError = sessionErr
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            capturedError = error
-        }
-
-        var sendResp: [String: Any]?
-        if !fileId.isEmpty && !fileUrl.isEmpty {
-            let msgSpec = Self.buildAsyncFileMsgPayload(
-                cleanConvId: cleanId,
-                isGroup: isGroup,
-                fileId: fileId,
-                fileUrl: fileUrl,
-                fileName: fileName,
-                ext: ext,
-                fileSize: Int(size),
-                checksum: checksum,
-                clientId: cliInt,
-                imei: imei,
-                folder: folder,
-                ttl: ttl
-            )
-            do {
-                sendResp = try await post(service: "file", path: msgSpec.path, encryptedPayload: msgSpec.payload)
-            } catch let sessionErr as ZaloSessionError {
-                if Self.isAuthUploadError(sessionErr) {
-                    throw sessionErr
-                }
-                capturedError = sessionErr
-            } catch {
-                capturedError = error
-            }
-        }
-
+        let uploaded = try await uploadChunked(
+            fileURL: fileURL,
+            convId: convId,
+            fileName: fileName,
+            size: size,
+            clientId: cliInt,
+            isE2EE: false,
+            chunkSize: chunkSize,
+            progress: progress,
+            cancel: cancel,
+            webSocket: webSocket
+        )
         // The old `sharefile_full` fallback answers 405 now and only hid the real error.
-        if sendResp == nil {
-            throw capturedError ?? ZaloSessionError(code: -1, message: "Tải tệp lên thất bại.", url: "/api/message/asyncfile/upload")
+        guard !uploaded.fileId.isEmpty, !uploaded.url.isEmpty else {
+            throw ZaloSessionError(code: -1, message: "Tải tệp lên thất bại.", url: "/api/message/asyncfile/upload")
         }
-
-        let d = sendResp?["data"] as? [String: Any] ?? [:]
+        let msgSpec = Self.buildAsyncFileMsgPayload(
+            cleanConvId: cleanId,
+            isGroup: isGroup,
+            fileId: uploaded.fileId,
+            fileUrl: uploaded.url,
+            fileName: fileName,
+            ext: ext,
+            fileSize: Int(size),
+            checksum: uploaded.md5Hex,
+            clientId: cliInt,
+            imei: imei,
+            folder: folder,
+            ttl: ttl
+        )
+        let sendResp = try await post(service: "file", path: msgSpec.path, encryptedPayload: msgSpec.payload)
         let msgId = Self.extractUploadedMsgId(from: sendResp)
-        let finalUrl = fileUrl.isEmpty ? JSONLossless.string(d["fileUrl"] ?? d["url"] ?? d["href"]) : fileUrl
         return UploadedMediaResult(
-            url: finalUrl,
+            url: uploaded.url,
             msgId: msgId.isEmpty ? cliId : msgId,
             cliMsgId: cliId,
             width: 0,
@@ -993,9 +957,8 @@ extension ZaloSessionClient {
             clientId: cliInt,
             listParams: listParams
         )
-        let sep = uploaded.url.contains("?") ? "&e2esession=" : "?e2esession="
         return UploadedMediaResult(
-            url: "\(uploaded.url)\(sep)\(sessionB64)",
+            url: Self.appendE2EESession(uploaded.url, session: sessionB64),
             msgId: sendResult.msgId,
             cliMsgId: sendResult.cliMsgId,
             width: 0,

@@ -135,16 +135,6 @@ enum StickerSnapshot {
         switch outcome {
         case .done:
             return .object(["status": .string("done"), "text": .null])
-        case .openChat(let id):
-            return .object(["status": .string("open_chat"), "text": .string(id)])
-        case .openProfile(let uid):
-            return .object(["status": .string("open_profile"), "text": .string(uid)])
-        case .openURL(let url):
-            return .object(["status": .string("open_url"), "text": .string(url.absoluteString)])
-        case .copy(let text):
-            return .object(["status": .string("copy"), "text": .string(text)])
-        case .present:
-            return .object(["status": .string("present"), "text": .null])
         case .unsupported(let text):
             return .object(["status": .string("unsupported"), "text": .string(text)])
         case .locked(let text):

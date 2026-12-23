@@ -3,9 +3,7 @@ import Foundation
 import OlazCore
 
 // Card buttons (e-card actions, suggested stickers, contact card, info-message links, reminder cards), delegated to
-// `olaz-core` (U16). Swift retains only UI sheet/navigation views and sticker-category sheet projection.
-// Official adapter reference: `HostScripts/card-actions-adapter.js` (`window.__zaloChat.performAction` & co.;
-// contract in ChatModels.swift). Requests start only after a click or when a card is shown.
+// `olaz-core` (U16). Requests start only after a click or when a card is shown.
 // Message content never goes to the log.
 extension ZaloEngine {
     func performCardAction(in conversationId: String, message messageId: String, ref: String) async -> CardActionOutcome {
@@ -23,11 +21,7 @@ extension ZaloEngine {
             return .unsupported(CardActionOutcome.defaultUnsupported)
         }
         await waitForMirrorVersion(core.currentVersion())
-        return Self.mapCardActionOutcomeRecord(rec)
-    }
-
-    nonisolated internal static func mapCardActionOutcomeRecord(_ rec: CardActionOutcomeRecord) -> CardActionOutcome {
-        CardActionOutcome(coreRecord: rec)
+        return CardActionOutcome(coreRecord: rec)
     }
 
     nonisolated internal static func mapCardActionOutcomeToRecord(_ outcome: CardActionOutcome) -> CardActionOutcomeRecord {
@@ -37,7 +31,6 @@ extension ZaloEngine {
         case .locked(let text): .locked(text: text)
         case .failed(let text): .failed(text: text)
         case .pending(let text): .pending(text: text)
-        default: .done
         }
     }
 
@@ -183,30 +176,25 @@ extension ZaloEngine {
         guard let rec = try? await core.groupInvitePreview(url: url.absoluteString) else {
             return GroupInvitePreview()
         }
+        var preview = GroupInvitePreview()
         switch rec.state {
-        case "member":
-            return GroupInvitePreview(json: ["state": "member", "groupId": rec.groupId])
-        case "preview":
-            let members: [[String: Any]] = rec.members.map { m in
-                var row: [String: Any] = ["id": m.id, "name": m.name, "admin": m.admin]
-                if let av = m.avatar, !av.isEmpty { row["avatar"] = av }
-                return row
-            }
-            return GroupInvitePreview(json: [
-                "state": "preview",
-                "groupId": rec.groupId,
-                "name": rec.name,
-                "avatar": rec.avatar ?? "",
-                "totalMember": Int(rec.totalMember),
-                "desc": rec.desc,
-                "community": rec.community,
-                "creatorName": rec.creatorName,
-                "members": members,
-            ])
+        case "member": preview.state = .member
+        case "preview": preview.state = .preview
         default:
-            if rec.text.isEmpty { return GroupInvitePreview() }
-            return GroupInvitePreview(json: ["state": "error", "text": rec.text])
+            preview.text = rec.text
+            return preview
         }
+        preview.groupId = rec.groupId
+        preview.name = rec.name
+        preview.avatar = rec.avatar.flatMap { WebLink.sanitized(URL(string: $0)) }
+        preview.totalMember = Int(rec.totalMember)
+        preview.desc = rec.desc
+        preview.community = rec.community
+        preview.creatorName = rec.creatorName
+        preview.members = rec.members.prefix(12).map {
+            .init(id: $0.id, name: $0.name, avatar: $0.avatar.flatMap { WebLink.sanitized(URL(string: $0)) }, admin: $0.admin)
+        }
+        return preview
     }
 
     func joinGroup(_ url: URL, previewGroupId: String? = nil) async -> GroupJoinResult {
@@ -224,12 +212,6 @@ extension ZaloEngine {
         default: .error
         }
         return GroupJoinResult(state: state, groupId: rec.groupId, text: rec.text)
-    }
-
-    func stickerCategory(_ id: Int) async -> StickerCategory? {
-        guard let items = await stickers(inTab: id), !items.isEmpty else { return nil }
-        let rows: [[String: Any]] = items.map { ["ref": "\(id)_\($0.stickerId)", "url": $0.url.absoluteString] }
-        return StickerCategory(json: ["id": id, "name": "Bộ sticker", "icon": "", "stickers": rows])
     }
 
     func sendCategorySticker(in conversationId: String, category: Int, sticker: Int) async -> CardActionOutcome {
@@ -315,29 +297,18 @@ extension ZaloEngine {
             return nil
         }
         await waitForMirrorVersion(core.currentVersion())
-        let mapPeople: ([ReminderResponderPersonRecord]) -> [[String: Any]] = { list in
-            list.map { p in
-                [
-                    "uid": p.uid,
-                    "name": p.name,
-                    "avatar": p.avatar ?? "",
-                    "isMe": p.isMe,
-                ]
-            }
+        func people(_ list: [ReminderResponderPersonRecord]) -> [ReminderResponders.Person] {
+            list.map { .init(uid: $0.uid, name: $0.name, avatar: $0.avatar.flatMap { URL(string: $0) }, isMe: $0.isMe) }
         }
-        return ReminderResponders(json: [
-            "ok": true,
-            "accept": mapPeople(rec.accept),
-            "reject": mapPeople(rec.reject),
-            "acceptTotal": Int(rec.acceptTotal),
-            "rejectTotal": Int(rec.rejectTotal),
-            "acceptMore": Int(rec.acceptMore),
-            "rejectMore": Int(rec.rejectMore),
-        ])
+        return ReminderResponders(
+            accept: people(rec.accept), reject: people(rec.reject),
+            acceptTotal: Int(rec.acceptTotal), rejectTotal: Int(rec.rejectTotal),
+            acceptMore: Int(rec.acceptMore), rejectMore: Int(rec.rejectMore)
+        )
     }
 }
 
-/// How the add-friend form was reached; it decides which request source the official client records (card-actions-adapter.js).
+/// How the add-friend form was reached; it decides which request source the official client records.
 enum FriendRequestOrigin: String, Sendable {
     /// The contact card's KẾT BẠN (`_onAddFriend`).
     case add
@@ -345,22 +316,4 @@ enum FriendRequestOrigin: String, Sendable {
     case card
     /// A profile action (`action.open.profile`): no source is recorded.
     case none
-}
-
-extension CardActionOutcome {
-    /// Status word for the log (never the message text).
-    var logName: String {
-        switch self {
-        case .done: "done"
-        case .openChat: "openChat"
-        case .openProfile: "openProfile"
-        case .openURL: "openURL"
-        case .copy: "copy"
-        case .present: "present"
-        case .unsupported: "unsupported"
-        case .locked: "locked"
-        case .failed: "failed"
-        case .pending: "pending"
-        }
-    }
 }

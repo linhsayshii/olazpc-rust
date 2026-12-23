@@ -2,15 +2,9 @@ import AppKit
 import Foundation
 import OlazCore
 
-// Group calls: the participant picker. The official renderer opens its GROUP_CALL modal (invisible here) for two
-// things — the chat header's video button on a group, and the native call helper's "add participant" request.
-// HostScripts/call-adapter.js hands both to the app as `{kind:'picker'}` and runs the modal's own `onConfirm` /
-// `onCancel` when the user answers (`pickerConfirm` → `callHelper.makeCall(ids, isVideo, true, …)` for a new call,
-// `callHelper.sendAddUserResponse(groupId, callees)` for an add-participant request).
-//
-// The list, the limit and the rules are the renderer's (see the adapter); this file only models and answers.
+// Group calls: the participant picker, for the chat header's video button on a group and for adding people to a
+// running call. The limit and the rules are those of the official GROUP_CALL modal.
 
-/// What the renderer's GROUP_CALL modal would show.
 struct GroupCallPicker: Equatable, Identifiable {
     struct Member: Equatable, Identifiable {
         let id: String
@@ -24,7 +18,7 @@ struct GroupCallPicker: Equatable, Identifiable {
     var groupId: String
     /// The helper asked to add people to a running call (instead of starting one).
     var adding: Bool
-    /// nil: unknown (add-participant: the renderer does not know whether the running call has video).
+    /// nil: unknown (add-participant: the helper does not say whether the running call has video).
     var video: Bool?
     var groupName: String
     var groupAvatar: URL?
@@ -32,8 +26,6 @@ struct GroupCallPicker: Equatable, Identifiable {
     var maxSelectable: Int
     /// Already in the call (add-participant): shown ticked and disabled, not counted.
     var existing: Set<String>
-    /// Group-privacy notice of the modal header ("Bạn chỉ có thể gọi cho trưởng/phó nhóm.").
-    var note: String?
     var members: [Member]
 
     var title: String { adding ? "Thêm người vào cuộc gọi" : "Tạo cuộc gọi" }
@@ -41,7 +33,7 @@ struct GroupCallPicker: Equatable, Identifiable {
     var searchPlaceholder: String { "Tìm kiếm thành viên" }
 
     init(id: String, groupId: String = "", adding: Bool, video: Bool?, groupName: String, groupAvatar: URL? = nil, maxSelectable: Int,
-         existing: Set<String> = [], note: String? = nil, members: [Member]) {
+         existing: Set<String> = [], members: [Member]) {
         self.id = id
         self.groupId = groupId
         self.adding = adding
@@ -50,32 +42,7 @@ struct GroupCallPicker: Equatable, Identifiable {
         self.groupAvatar = groupAvatar
         self.maxSelectable = maxSelectable
         self.existing = existing
-        self.note = note
         self.members = members
-    }
-
-    /// `{kind:'picker', token, add, video, group:{id,name,avatar}, max, existing, note, members:[{id,name,avatar}]}`.
-    init?(json: [String: Any]) {
-        guard let token = json["token"] as? String, !token.isEmpty else { return nil }
-        let group = json["group"] as? [String: Any] ?? [:]
-        let rows = (json["members"] as? [[String: Any]] ?? []).compactMap { row -> Member? in
-            guard let id = row["id"] as? String, !id.isEmpty else { return nil }
-            let name = (row["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return Member(id: id, name: name.isEmpty ? "Người dùng Zalo" : name,
-                          avatar: (row["avatar"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) })
-        }
-        let name = (group["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawGroupId = (group["id"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        self.init(id: token,
-                  groupId: rawGroupId,
-                  adding: json["add"] as? Bool ?? false,
-                  video: json["video"] as? Bool,
-                  groupName: name.isEmpty ? "Nhóm" : name,
-                  groupAvatar: (group["avatar"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) },
-                  maxSelectable: max(0, (json["max"] as? NSNumber)?.intValue ?? 10),
-                  existing: Set((json["existing"] as? [Any] ?? []).compactMap { $0 as? String }),
-                  note: (json["note"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                  members: rows)
     }
 
     /// Official over-limit toast (`STR_MAX_1_MEM_INVITE_TOAST` / `STR_MAX_MEM_INVITE_TOAST`, same text).
@@ -151,24 +118,8 @@ extension ZaloEngine {
         }
 
         let missing = cleanIds.filter { lookupPersonInfo($0) == nil }
-        if !missing.isEmpty {
-            for offset in stride(from: 0, to: min(missing.count, 100), by: 50) {
-                let slice = Array(missing[offset..<min(offset + 50, missing.count)])
-                if let profileRows = try? await sessionClient.fetchProfileRows(uids: slice) {
-                    var nextProfiles = cachedProfiles
-                    for (uid, row) in profileRows.objectValues {
-                        let c = ZaloWireParser.stripUserPrefix(uid)
-                        let n = ZaloWireParser.preferredName(row)
-                        let a = JSONLossless.string(row["avatar"] ?? row["avt"])
-                        if !c.isEmpty, (!n.isEmpty || !a.isEmpty) {
-                            nextProfiles[c] = ZaloWebKitMigrator.CachedProfile(name: n, avatar: a)
-                        }
-                    }
-                    if nextProfiles != cachedProfiles {
-                        cachedProfiles = nextProfiles
-                    }
-                }
-            }
+        for offset in stride(from: 0, to: min(missing.count, 100), by: 50) {
+            await cacheProfiles(of: Array(missing[offset..<min(offset + 50, missing.count)]))
         }
 
         return cleanIds.map { uid in
@@ -187,7 +138,7 @@ extension ZaloEngine {
         let ids = selected.filter { id in picker.members.contains { $0.id == id } && !picker.existing.contains(id) }
         guard !ids.isEmpty, ids.count <= picker.maxSelectable else { return }
 
-        let memberById = Dictionary(uniqueKeysWithValues: picker.members.map { ($0.id, $0) })
+        let memberById = Dictionary(picker.members.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let cleanGroupId = ZaloWireParser.cleanGroupId(picker.groupId)
         if picker.adding ? rustCalls.current != nil : rustCalls.isOn {
             let people = ids.map { uid in
@@ -212,18 +163,7 @@ extension ZaloEngine {
                     "avatar": memberById[uid]?.avatar?.absoluteString ?? lookupPersonInfo(uid)?.avatar ?? "",
                 ]
             }
-            let resp: [String: Any] = [
-                "type": "response",
-                "command": "addUser",
-                "data": [
-                    "groupId": cleanGroupId,
-                    "calleeIds": callees,
-                ],
-            ]
-            if let data = try? JSONSerialization.data(withJSONObject: resp),
-               let json = String(data: data, encoding: .utf8) {
-                callBridge?.sendToRunningNative(json: json)
-            }
+            replyToCallHelper("addUser", data: ["groupId": cleanGroupId, "calleeIds": callees])
         } else {
             let partners: [(id: String, name: String, avatar: String)] = ids.map { uid in
                 let m = memberById[uid]
@@ -252,18 +192,10 @@ extension ZaloEngine {
         guard call.picker?.id == picker.id else { return }
         call.picker = nil
         if picker.adding, rustCalls.current == nil {
-            let resp: [String: Any] = [
-                "type": "response",
-                "command": "addUser",
-                "data": [
-                    "groupId": ZaloWireParser.cleanGroupId(picker.groupId),
-                    "calleeIds": [] as [[String: Any]],
-                ],
-            ]
-            if let data = try? JSONSerialization.data(withJSONObject: resp),
-               let json = String(data: data, encoding: .utf8) {
-                callBridge?.sendToNative(json: json, optional: true)
-            }
+            replyToCallHelper("addUser", data: [
+                "groupId": ZaloWireParser.cleanGroupId(picker.groupId),
+                "calleeIds": [] as [[String: Any]],
+            ])
         }
     }
 }
