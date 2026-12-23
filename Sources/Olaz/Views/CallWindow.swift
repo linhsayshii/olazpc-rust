@@ -280,8 +280,8 @@ private struct CallControls: View {
                     button(!call.video ? "Camera chỉ dành cho cuộc gọi video" : call.cameraOn ? "Tắt camera" : "Bật camera",
                            symbol: call.cameraOn ? "video.fill" : "video.slash.fill",
                            isOff: call.video && !call.cameraOn) { calls.setCamera(!call.cameraOn) }
-                        .disabled(!call.video)
-                        .opacity(call.video ? 1 : 0.5)
+                        .disabled(!call.video && !calls.triesVideo)
+                        .opacity(call.video || calls.triesVideo ? 1 : 0.5)
                     if call.video { CallDeviceMenu(title: "Chọn camera", kinds: [.camera], calls: calls, overPicture: call.showsPeerPicture) }
                 }
                 if call.isGroup {

@@ -216,6 +216,9 @@ final class RustCalls {
     }
 
     var isOn: Bool { engine.map { $0.userDefaults.object(forKey: OlazPrefs.rustCalls) as? Bool ?? true } ?? false }
+    /// Trial: unlocks the camera in a voice call, to learn what Zalo's server answers.
+    /// `defaults write app.olaz.mac olaz.callToVideoTrial -bool true`
+    var triesVideo: Bool { engine?.userDefaults.bool(forKey: "olaz.callToVideoTrial") == true && current?.isGroup == false }
     var cameraSession: AVCaptureSession { bridge.camera.session }
     var peerLayer: CALayer { bridge.peerVideo.layer }
     func layer(of member: UInt32) -> CALayer? { bridge.face(member)?.layer }
