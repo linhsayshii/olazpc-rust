@@ -16,8 +16,7 @@ const LIST: &[Group] = &[
         "Olaz",
         &[
             ("Đi tới cuộc trò chuyện…", "win.quick-switch", ""),
-            ("Tạo nhóm…", "win.new-group", ""),
-            ("Thêm bạn", "win.add-friend", ""),
+            ("Tạo nhóm…", "win.new-group(@as [])", ""),
             ("Cài đặt", "win.settings", ""),
             ("Khóa màn hình", "win.lock", ""),
             ("Phím tắt", "win.shortcuts", ""),

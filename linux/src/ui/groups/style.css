@@ -3,11 +3,11 @@
 @define-color accent_color @o_accent;
 /* Sheets of a group, polls, pages. */
 .olaz.sheet, .olaz .sheet { padding: 4px 16px 16px 16px; }
-.olaz .people { background: transparent; }
-.olaz .people > row { padding: 0; border-radius: 10px; background: transparent; }
-.olaz .people > row:hover { background: alpha(@o_text,0.05); }
-.olaz .people .person { padding: 5px 8px; }
-.olaz .people .section { padding: 10px 8px 3px 8px; font-size: 9pt; font-weight: 600; }
+.olaz .pick-people { background: transparent; }
+.olaz .pick-people > row { padding: 0; border-radius: 10px; background: transparent; }
+.olaz .pick-people > row:hover { background: alpha(@o_text,0.05); }
+.olaz .pick-people .person { padding: 5px 8px; }
+.olaz .pick-people .section { padding: 10px 8px 3px 8px; font-size: 9pt; font-weight: 600; }
 .olaz .chip { background: alpha(@o_accent,0.14); border-radius: 99px; padding: 1px 3px 1px 10px; }
 .olaz .chip button { background: transparent; border: none; box-shadow: none; min-width: 20px; min-height: 20px; padding: 0; border-radius: 99px; -gtk-icon-size: 11px; }
 .olaz .notice-line { color: #C2570C; }

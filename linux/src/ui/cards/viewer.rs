@@ -472,7 +472,7 @@ impl Viewer {
         let expired = matches!(found, FileResolution::Expired);
         let texture = match found {
             FileResolution::Ready(path) => {
-                gio::spawn_blocking(move || gdk::Texture::from_filename(path).ok()).await.ok().flatten()
+                gio::spawn_blocking(move || crate::picture::texture_of(Path::new(&path))).await.ok().flatten()
             }
             _ => None,
         };

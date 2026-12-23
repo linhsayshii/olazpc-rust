@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 use adw::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gio, glib};
 use olaz_core::media::FileResolution;
 use olaz_wire::{ChatMessage, Kind};
 
@@ -97,7 +97,7 @@ fn ask_why(m: &ChatMessage, frame: &gtk::Overlay, view: &gtk::Picture, what: Sub
         let expired = matches!(found, FileResolution::Expired);
         let texture = match found {
             FileResolution::Ready(path) => {
-                gio::spawn_blocking(move || gdk::Texture::from_filename(path).ok()).await.ok().flatten()
+                gio::spawn_blocking(move || crate::picture::texture_of(Path::new(&path))).await.ok().flatten()
             }
             _ => None,
         };

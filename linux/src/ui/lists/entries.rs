@@ -187,7 +187,7 @@ pub(super) fn dot(color: &str, size: i32) -> gtk::Label {
     gtk::Label::builder().label("●").attributes(&look).valign(gtk::Align::Center).build()
 }
 
-pub(super) fn cloud_face(size: i32) -> gtk::Widget {
+pub(in crate::ui) fn cloud_face(size: i32) -> gtk::Widget {
     let icon = gtk::Image::builder().icon_name("weather-overcast-symbolic").pixel_size(size * 43 / 100);
     let face = icon.css_classes(["cloud-face"]).width_request(size).height_request(size);
     face.halign(gtk::Align::Center).valign(gtk::Align::Center).build().upcast()

@@ -468,7 +468,8 @@ impl Browser {
         let item = &shown.item;
         let check = shown.chosen.map(|on| {
             let icon = if on { "object-select-symbolic" } else { "" };
-            let check = gtk::Image::builder().icon_name(icon).css_classes(["check"]).valign(gtk::Align::Center).build();
+            let check =
+                gtk::Image::builder().icon_name(icon).css_classes(["tile-check"]).valign(gtk::Align::Center).build();
             if on {
                 check.add_css_class("on");
             }
@@ -604,8 +605,9 @@ impl Browser {
             let expired = path == Err(true);
             let texture = match path {
                 Ok(path) => gio::spawn_blocking(move || {
-                    let small = gdk_pixbuf::Pixbuf::from_file_at_scale(path, THUMB, THUMB, true).ok()?;
-                    Some(gdk::Texture::for_pixbuf(&small.apply_embedded_orientation().unwrap_or(small)))
+                    let small = gdk_pixbuf::Pixbuf::from_file_at_scale(&path, THUMB, THUMB, true);
+                    let small = small.map(|p| p.apply_embedded_orientation().unwrap_or(p));
+                    Some(gdk::Texture::for_pixbuf(&small.ok().or_else(|| crate::picture::read(Path::new(&path)))?))
                 })
                 .await
                 .ok()
@@ -784,7 +786,11 @@ impl Ui {
     async fn save_cloud(&self, file: &CloudFile, item: &CloudItem) -> Option<Result<(), String>> {
         let from = PathBuf::from(&file.path);
         let read = from.clone();
-        let own = gio::spawn_blocking(move || extension(&read)).await.ok().flatten();
+        let mut own = gio::spawn_blocking(move || extension(&read)).await.ok().flatten();
+        if own.as_deref() == Some("jxl") && item.kind == CloudItemKind::Photo {
+            // The name decides: .jpg and .png are converted, .jxl keeps the original.
+            own = Some("jpg".to_owned());
+        }
         let name = output_name(item, own.as_deref());
         let dialog = gtk::FileDialog::builder().title("Lưu về máy").accept_label("Lưu").initial_name(name).build();
         if let Some(folder) = glib::user_special_dir(glib::UserDirectory::Downloads) {
@@ -896,7 +902,7 @@ impl Preview {
         self.ready.replace(Some(file));
         if item.kind == CloudItemKind::Photo {
             let read = path.clone();
-            let picture = gio::spawn_blocking(move || gdk::Texture::from_filename(read).ok()).await.ok().flatten();
+            let picture = gio::spawn_blocking(move || crate::picture::texture_of(&read)).await.ok().flatten();
             if let Some(picture) = picture {
                 super::cloud::clear(&self.content);
                 self.content.set_valign(gtk::Align::Fill);
@@ -1002,7 +1008,16 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     let mut beside = to.file_name().unwrap_or_default().to_owned();
     beside.push(".olaz-tmp");
     let beside = to.with_file_name(beside);
-    let done = std::fs::copy(from, &beside).and_then(|_| std::fs::rename(&beside, to));
+    let format = match to.extension().map(|e| e.to_ascii_lowercase()).and_then(|e| e.into_string().ok()).as_deref() {
+        Some("jpg" | "jpeg") => Some("jpeg"),
+        Some("png") => Some("png"),
+        _ => None,
+    };
+    let done = match format.and_then(|format| crate::picture::converted(from, format)) {
+        Some(photo) => std::fs::write(&beside, photo),
+        None => std::fs::copy(from, &beside).map(drop),
+    };
+    let done = done.and_then(|()| std::fs::rename(&beside, to));
     if done.is_err() {
         let _ = std::fs::remove_file(&beside);
     }

@@ -24,7 +24,7 @@ Version: $version+$(git log -1 --format=%cd --date=format:%Y%m%d%H%M)
 Architecture: $arch
 Maintainer: Olaz <noreply@github.com>
 Depends: $depends
-Recommends: webp-pixbuf-loader, pipewire-bin, ffmpeg, sound-theme-freedesktop
+Recommends: webp-pixbuf-loader, pipewire-bin, ffmpeg, sound-theme-freedesktop, libgtk-4-media-gstreamer, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav
 Section: net
 Priority: optional
 Homepage: https://github.com/linhsayshii/olazpc-rust

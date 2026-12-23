@@ -1,8 +1,10 @@
-//! Reads the photos to be sent. Uses gdk-pixbuf only, which needs no display.
+//! Reads photos: those to be sent, and JPEG XL ones, which GTK cannot. Needs no display.
 
 use std::path::Path;
 
-use gtk::gdk_pixbuf::{InterpType, Pixbuf};
+use gtk::gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
+use gtk::{gdk, glib};
+use jxl_oxide::{AllocTracker, EnumColourEncoding, JxlImage, RenderingIntent};
 use olaz_core::GroupAvatarUpload;
 
 /// Longest side of the small copy an encrypted photo carries.
@@ -15,9 +17,56 @@ pub fn is_photo(path: &Path) -> bool {
     matches!(crate::upload::extension(&name).as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp")
 }
 
-fn read(path: &Path) -> Option<Pixbuf> {
-    let picture = Pixbuf::from_file(path).ok()?;
+/// The photo as shown, turned upright.
+pub fn read(path: &Path) -> Option<Pixbuf> {
+    let Ok(picture) = Pixbuf::from_file(path) else { return jxl(&std::fs::read(path).ok()?) };
     Some(picture.apply_embedded_orientation().unwrap_or(picture))
+}
+
+/// A picture for the screen.
+pub fn texture(bytes: &[u8]) -> Option<gdk::Texture> {
+    gdk::Texture::from_bytes(&glib::Bytes::from(bytes)).ok().or_else(|| Some(gdk::Texture::for_pixbuf(&jxl(bytes)?)))
+}
+
+pub fn texture_of(path: &Path) -> Option<gdk::Texture> {
+    texture(&std::fs::read(path).ok()?)
+}
+
+/// `None` for a file in another format: other programs rarely open JPEG XL, so a saved photo becomes this.
+pub fn converted(path: &Path, format: &str) -> Option<Vec<u8>> {
+    let picture = jxl(&std::fs::read(path).ok()?)?;
+    let options: &[(&str, &str)] = if format == "jpeg" { &[("quality", "92")] } else { &[] };
+    picture.save_to_bufferv(format, options).ok()
+}
+
+/// Phones send encrypted photos as JPEG XL, and those have no JPEG copy on the server.
+fn jxl(bytes: &[u8]) -> Option<Pixbuf> {
+    if !(bytes.starts_with(&[0xff, 0x0a]) || bytes.starts_with(b"\0\0\0\x0cJXL ")) {
+        return None;
+    }
+    // A small file can claim to be a huge picture.
+    let mut image = JxlImage::builder().alloc_tracker(AllocTracker::with_limit(1 << 30)).read(bytes).ok()?;
+    // shortcut: a photo with its own colour profile keeps it unread, its colours may be a little off; needs a CMS.
+    if image.original_icc().is_none() {
+        image.request_color_encoding(EnumColourEncoding::srgb(RenderingIntent::Relative));
+    }
+    let frame = image.render_frame(0).ok()?;
+    let mut from = frame.stream();
+    let (width, height, channels) = (from.width() as usize, from.height() as usize, from.channels() as usize);
+    let mut data = vec![0_u8; width * height * channels];
+    from.write_to_buffer(&mut data);
+    if channels < 3 {
+        data = data.chunks(channels).flat_map(|p| [p[0]; 3].into_iter().chain(p[1..].iter().copied())).collect();
+    }
+    let channels = data.len() / (width * height);
+    let alpha = match channels {
+        3 => false,
+        4 => true,
+        _ => return None,
+    };
+    let (w, h, stride) = (i32::try_from(width), i32::try_from(height), i32::try_from(width * channels));
+    let data = glib::Bytes::from_owned(data);
+    Some(Pixbuf::from_bytes(&data, Colorspace::Rgb, alpha, 8, w.ok()?, h.ok()?, stride.ok()?))
 }
 
 /// Width and height as shown.
@@ -76,7 +125,24 @@ pub fn avatar(path: &Path) -> Result<GroupAvatarUpload, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gtk::gdk_pixbuf::Colorspace;
+
+    #[test]
+    fn a_jpeg_xl_photo_is_read_and_saved_as_jpeg() {
+        // The sample of jxl-oxide's documentation.
+        const PHOTO: [u8; 42] = [
+            0xff, 0x0a, 0x30, 0x54, 0x10, 0x09, 0x08, 0x06, 0x01, 0x00, 0x78, 0x00, 0x4b, 0x38, 0x41, 0x3c, 0xb6, 0x3a,
+            0x51, 0xfe, 0x00, 0x47, 0x1e, 0xa0, 0x85, 0xb8, 0x27, 0x1a, 0x48, 0x45, 0x84, 0x1b, 0x71, 0x4f, 0xa8, 0x3e,
+            0x8e, 0x30, 0x03, 0x92, 0x84, 0x01,
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jxl");
+        std::fs::write(&path, PHOTO).unwrap();
+        let (width, height) = size(&path).unwrap();
+        assert!(width > 0 && height > 0);
+        assert!(converted(&path, "jpeg").unwrap().starts_with(&[0xff, 0xd8]));
+        assert!(jxl(&PHOTO[..20]).is_none() && jxl(b"\xff\xd8 a jpeg").is_none());
+        println!("{width}x{height}");
+    }
 
     #[test]
     fn size_and_small_copy() {

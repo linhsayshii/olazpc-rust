@@ -74,16 +74,6 @@ pub fn fill(model: &mut Model) {
         model.polls.pins.insert(poll.id.clone(), PollPinState { ready: true, can_pin: true, pinned: false, limit: 5 });
         model.polls.details.insert(poll.id.clone(), poll);
     }
-    for group in model.conversations.iter().filter(|c| c.is_group) {
-        model.contacts.groups.push(GroupEntry {
-            id: group.id.clone(),
-            name: group.name.clone(),
-            avatar: None,
-            members: group.members,
-            sort_key: String::new(),
-        });
-    }
-    model.contacts.groups_loaded = true;
     edit(model, TEAM, |d| {
         d["setting"] = json!({"blockName": 0, "joinAppr": 1, "lockSendMsg": 0, "enableMsgHistory": 1})
     });

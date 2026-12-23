@@ -312,7 +312,7 @@ impl Ui {
             |into, group| {
                 let Some(g) = group else {
                     centred(into, "Nhóm và cộng đồng", &["big-name"]);
-                    let hint = "Chọn một nhóm ở danh sách bên cạnh, hoặc nhấn Return để mở trò chuyện.";
+                    let hint = "Chọn một nhóm ở danh sách bên cạnh, hoặc nhấn Enter để mở trò chuyện.";
                     return centred(into, hint, &["dim"]);
                 };
                 into.append(&rows::avatar(g.avatar.as_deref(), &g.name, 96, &self.images));

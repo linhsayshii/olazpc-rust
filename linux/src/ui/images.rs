@@ -81,7 +81,7 @@ impl Images {
             let texture = runtime
                 .spawn(async move {
                     let bytes = media.data(request(seed)?).await.ok()?;
-                    let decode = move || gdk::Texture::from_bytes(&glib::Bytes::from(bytes.as_slice())).ok();
+                    let decode = move || crate::picture::texture(&bytes);
                     tokio::task::spawn_blocking(decode).await.ok()?
                 })
                 .await
@@ -191,7 +191,6 @@ fn forget_oldest(slots: &mut HashMap<String, Slot>, keep: u64) {
 }
 
 /// `None` for a link that cannot be shown, an encrypted one with a damaged key among them.
-// shortcut: an encrypted JPEG XL photo has no `/jpg/` copy and stays blank; it needs a decoder (jxl-oxide) here.
 pub(super) fn request(link: String) -> Option<DataRequest> {
     let parsed = MediaLink::parse(&link)?;
     let secure = match parsed.secure {

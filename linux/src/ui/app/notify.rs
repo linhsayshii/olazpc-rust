@@ -15,6 +15,8 @@ use crate::ui::Ui;
 
 #[derive(Default)]
 pub(super) struct Notes {
+    /// The chat, its newest message and its count when it was last marked as read.
+    read: RefCell<Option<(String, String, i64)>>,
     /// The chats with a notification on the screen, and whether their unread messages were counted yet.
     shown: RefCell<BTreeMap<String, bool>>,
     /// The newest banner of each chat, so a slow picture never puts an older one back.
@@ -64,8 +66,29 @@ impl Ui {
             if let Some(ui) = weak.upgrade().filter(|_| window.is_active()) {
                 let open = ui.selected.borrow().clone();
                 open.iter().for_each(|id| ui.withdraw(id));
+                ui.read_open_chat();
             }
         });
+    }
+
+    /// What stands in front of the user is read (the Mac's `ChatReadTracker`), and once is enough to say so.
+    pub(in crate::ui) fn read_open_chat(self: &Rc<Self>) {
+        let Some(id) = self.selected.borrow().clone().filter(|_| self.window.is_active() && !self.is_locked()) else {
+            return;
+        };
+        let state = {
+            let model = self.model.borrow();
+            let unread = model.conversation(&id).map_or(0, |c| c.unread);
+            let newest = model.windows.get(&id).and_then(|m| m.last()).map(|m| m.id.clone()).unwrap_or_default();
+            (unread > 0).then(|| (id.clone(), newest, unread))
+        };
+        let again = self.app.notes.read.replace(state.clone()) == state;
+        if state.is_some() && !again {
+            let ui = Rc::clone(self);
+            glib::spawn_future_local(async move {
+                ui.run(Command::MarkConversationRead { id, seen_target: None }).await;
+            });
+        }
     }
 
     fn open_from_note(self: &Rc<Self>, id: &str) {

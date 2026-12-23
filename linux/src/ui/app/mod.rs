@@ -65,6 +65,7 @@ impl Ui {
     pub(super) fn refresh_app(self: &Rc<Self>) {
         self.refresh_notes();
         self.refresh_settings();
+        self.read_open_chat();
     }
 
     /// The pages that stand before the window's content: the lock and the first start. True while one is shown.

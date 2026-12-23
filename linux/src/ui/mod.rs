@@ -2,6 +2,7 @@
 
 mod actions;
 mod app;
+mod blank;
 mod bubble;
 mod call;
 mod cards;
@@ -92,6 +93,7 @@ struct Ui {
     reply: RefCell<Option<ChatMessage>>,
     /// Files dropped here join the tray.
     canvas: gtk::Overlay,
+    blank: blank::Blank,
     /// Back to the newest message.
     newest: gtk::Button,
     toast: gtk::Revealer,
@@ -330,6 +332,8 @@ impl Ui {
         newest.set_margin_end(14);
         newest.set_margin_bottom(14);
         newest.set_visible(false);
+        let blank = blank::Blank::new();
+        list_and_toast.add_overlay(&blank.root);
         list_and_toast.add_overlay(&newest);
         let find = Find::new();
         over.append(&find.root);
@@ -340,6 +344,7 @@ impl Ui {
         over.append(&compose_row);
         let canvas = gtk::Overlay::builder().child(&wallpaper).vexpand(true).css_classes(["canvas"]).build();
         canvas.add_overlay(&over);
+        canvas.add_overlay(&blank.drop);
         let open_chat = gtk::Box::new(gtk::Orientation::Vertical, 0);
         open_chat.append(&gtk::WindowHandle::builder().child(&header).build());
         open_chat.append(&canvas);
@@ -420,6 +425,7 @@ impl Ui {
             reply_bar,
             reply: RefCell::default(),
             canvas,
+            blank,
             newest,
             toast,
             toast_text,
@@ -564,8 +570,14 @@ impl Ui {
         drop.set_propagation_phase(gtk::PropagationPhase::Capture);
         drop.connect_drop(on!(or false, |ui, _, value, _, _| {
             let files = value.get::<gdk::FileList>().map(|list| list.files()).unwrap_or_default();
+            ui.blank.drop.set_visible(false);
             ui.attach_files(&files)
         }));
+        drop.connect_enter(on!(or gdk::DragAction::empty(), |ui, _, _, _| {
+            ui.blank.drop.set_visible(true);
+            gdk::DragAction::COPY
+        }));
+        drop.connect_leave(on!(|ui, _| ui.blank.drop.set_visible(false)));
         self.canvas.add_controller(drop);
 
         let bar = self.message_scroll.vadjustment();
@@ -745,6 +757,8 @@ impl Ui {
                 preloaded: Vec::new(),
                 skip_local_read: false,
             });
+        } else {
+            self.read_open_chat();
         }
         self.keep_lifetimes(id.to_owned());
         self.refresh_list();
@@ -782,6 +796,8 @@ impl Ui {
         let mut rows = model.rows(&conversation.id, rows::day_number);
         self.dress(&model, &mut rows);
         let typing = model.typing_text(&conversation);
+        let messages = model.windows.get(&conversation.id).map(Vec::len);
+        self.blank.refresh(&conversation.name, messages.or(self.engine.is_none().then_some(0)));
         drop(model);
         self.chat.set_visible_child_name("chat");
         self.dress_composer(&conversation);
@@ -837,8 +853,13 @@ impl Ui {
         while let Some(child) = self.header.first_child() {
             self.header.remove(&child);
         }
+        let myself = self.model.borrow().self_chat() == Some(c.id.as_str());
         let face = gtk::Button::builder()
-            .child(&rows::avatar(c.avatar.as_deref(), &c.name, 32, &self.images))
+            .child(&if myself {
+                lists::cloud_face(32)
+            } else {
+                rows::avatar(c.avatar.as_deref(), &c.name, 32, &self.images).upcast()
+            })
             .css_classes(["bare"])
             .valign(gtk::Align::Center)
             .tooltip_text("Xem thông tin")

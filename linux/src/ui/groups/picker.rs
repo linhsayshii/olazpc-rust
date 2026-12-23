@@ -72,7 +72,7 @@ impl Picker {
         let view = gtk::ListView::builder()
             .model(&gtk::NoSelection::new(Some(list.clone())))
             .single_click_activate(true)
-            .css_classes(["people"])
+            .css_classes(["pick-people"])
             .build();
         view.update_property(&[gtk::accessible::Property::Label("Bạn bè")]);
         view.set_factory(Some(&ui.factory(|ui, line: &Line| draw(ui, line))));

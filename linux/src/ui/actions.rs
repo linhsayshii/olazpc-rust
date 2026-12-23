@@ -207,7 +207,8 @@ impl Ui {
                 }
             });
         });
-        popover.popup();
+        // Opened in the moment it is built, a menu with several sections is cut short.
+        glib::idle_add_local_once(move || popover.popup());
     }
 
     /// The same entries in the same order as on the Mac.

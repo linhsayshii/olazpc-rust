@@ -28,7 +28,7 @@ use super::places::Place;
 use super::{Ui, rows};
 use crate::demo;
 use crate::model::Mailbox;
-pub(super) use entries::{Entry, MY_CLOUD};
+pub(super) use entries::{Entry, MY_CLOUD, cloud_face};
 use entries::{add_strangers, chat_row, mailbox_entries};
 
 /// What a button or an action does.
