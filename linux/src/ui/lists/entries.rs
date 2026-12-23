@@ -386,6 +386,24 @@ impl Ui {
             child.update_property(&[gtk::accessible::Property::Label(name)]);
             out.append(&child);
         }
+        // The grid knows no current tile when the focus came from outside, and keeps the arrow keys to itself.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let (weak, last_line) = (Rc::downgrade(self), pins.len().saturating_sub(1) / 4);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let Some(ui) = weak.upgrade() else { return glib::Propagation::Proceed };
+            let focus = gtk::prelude::GtkWindowExt::focus(&ui.window);
+            let Some(tile) = focus.and_downcast::<gtk::FlowBoxChild>() else { return glib::Propagation::Proceed };
+            match key {
+                gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => ui.select(&tile.widget_name()),
+                gdk::Key::Down if usize::try_from(tile.index()).is_ok_and(|at| at / 4 >= last_line) => {
+                    ui.lists.view.scroll_to(1, gtk::ListScrollFlags::FOCUS, None);
+                }
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        out.add_controller(keys);
         let weak = Rc::downgrade(self);
         out.connect_child_activated(move |_, child| {
             if let Some(ui) = weak.upgrade() {

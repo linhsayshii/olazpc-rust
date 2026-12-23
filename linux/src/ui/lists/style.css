@@ -1,3 +1,4 @@
+.olaz .conversations > row:selected .typing { color: white; }
 .olaz .conversations button.entry { all: unset; padding: 0; border-radius: 10px; font-weight: 400; }
 .olaz .conversations button.entry:hover .conv { background: alpha(@o_text,0.06); }
 .olaz .conversations button.entry:focus-visible .conv { outline: 2px solid @o_accent; outline-offset: -2px; }
