@@ -8,6 +8,7 @@ mod bubble;
 mod call;
 mod cards;
 mod compose;
+mod devices;
 mod groups;
 mod hug;
 pub(crate) mod images;
@@ -108,6 +109,8 @@ struct Ui {
     call: RefCell<Option<Rc<CallWindow>>>,
     /// Who is in a group call whose window is not open yet.
     call_members: RefCell<(u32, Vec<olaz_call::GroupMember>)>,
+    /// The microphones, loudspeakers and cameras the system last told of.
+    devices_known: RefCell<[Option<Vec<olaz_call_devices::Device>>; 3]>,
     prefs: Prefs,
 
     // One part of the app each; what a part keeps is its own business.
@@ -134,7 +137,11 @@ pub fn open(app: &adw::Application, options: &Options) {
     };
     // The demo starts from the defaults and leaves nothing behind.
     let prefs = Prefs::open((!options.demo).then(|| crate::data_dir().join("settings.json")));
+    if let Some(engine) = &engine {
+        devices::restore(&prefs, &engine.devices);
+    }
     let ui = Ui::build(app, engine, prefs);
+    ui.read_all_devices();
     if options.demo {
         ui.model.replace(demo::model(if options.bench { 5000 } else { 0 }));
         if options.login_preview {
@@ -437,6 +444,7 @@ impl Ui {
             info,
             call: RefCell::default(),
             call_members: RefCell::default(),
+            devices_known: RefCell::default(),
             prefs,
             people: people::People::default(),
             groups: groups::Groups::default(),

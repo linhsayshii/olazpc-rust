@@ -321,8 +321,9 @@ impl Call {
         let host = Arc::clone(&self.shared.host);
         let _ = tokio::task::spawn_blocking(move || {
             talk.media.send_bye();
-            host.stop_audio();
+            // First, or a late frame starts a decoder that nobody stops.
             talk.stop();
+            host.stop_audio();
         })
         .await;
         let reason = match end {

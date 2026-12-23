@@ -4,6 +4,7 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import OlazCore
+import os
 import Testing
 import VideoToolbox
 @testable import Olaz
@@ -69,6 +70,9 @@ import VideoToolbox
     private final class FakeCalls: CoreCallsProtocol, @unchecked Sendable {
         var asked: [String] = []
         var isFree = true
+        /// Written on another thread than the rest.
+        let sound = OSAllocatedUnfairLock(initialState: [String]())
+        func chooseSoundDevice(kind: SoundKindRecord, id: String?) { sound.withLock { $0.append("\(kind) \(id ?? "system")") } }
         func answer(callId: UInt32, camera: Bool) { asked.append("answer \(callId)") }
         func handleEvent(act: String, rawDataJson: String, ageMs: UInt64) { asked.append("event \(act)") }
         func hangUp(callId: UInt32) { asked.append("hang up \(callId)") }
@@ -181,6 +185,25 @@ import VideoToolbox
         }
     }
 
+    @Test @MainActor func chosenDevicesAreKeptAndTheSystemsCanComeBack() async {
+        await withCalls { engine, calls, core in
+            calls.listDevices = { [CallDevice(id: "a", name: "\($0)")] }
+            await calls.findDevices()
+            #expect(calls.devices[.camera] == [CallDevice(id: "a", name: "camera")] && calls.chosen.isEmpty)
+
+            calls.choose(.speaker, "a")
+            calls.choose(.camera, "b")
+            #expect(RustCalls(engine: engine).chosen == [.speaker: "a", .camera: "b"], "after a restart")
+            await calls.handle(act: "request", rawDataJson: "{}", ageMs: 0)
+            #expect(core.sound.withLock { $0 } == ["speaker a"], "a new core hears of the choices made before")
+
+            calls.choose(.microphone, "c")
+            calls.choose(.speaker, nil)
+            await until { core.sound.withLock { $0 } == ["speaker a", "microphone c", "speaker system"] }
+            #expect(engine.userDefaults.string(forKey: OlazPrefs.callSpeaker) == nil)
+        }
+    }
+
     @Test @MainActor func aVoiceCallAfterAVideoCallHasASmallWindow() async throws {
         try await withCalls { _, calls, _ in
             let window = CallWindow(calls: calls)
@@ -205,9 +228,9 @@ import VideoToolbox
         #expect(H264.nalUnits(Data()).isEmpty)
     }
 
-    private func picture(brightness: UInt8) throws -> CVPixelBuffer {
+    private func picture(brightness: UInt8, width: Int = 640, height: Int = 480) throws -> CVPixelBuffer {
         var created: CVPixelBuffer?
-        CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
                             [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &created)
         let buffer = try #require(created)
         CVPixelBufferLockBaseAddress(buffer, [])
@@ -268,6 +291,31 @@ import VideoToolbox
         peer.clear()
         #expect(!peer.show(frames.all[1], key: false), "the next call cannot begin in the middle either")
         #expect(peer.show(frames.all[0], key: true))
+    }
+
+    /// A camera decides its size by itself; what goes out has to fit the bit rate of a call.
+    @Test func aLargePictureIsSentSmaller() throws {
+        func sent(_ width: Int32, _ height: Int32) -> [Int32] {
+            let size = H264Encoder.sentSize(of: CMVideoDimensions(width: width, height: height))
+            return [size.width, size.height]
+        }
+        #expect(sent(1920, 1080) == [848, 480])
+        #expect(sent(1280, 720) == [848, 480])
+        #expect(sent(640, 480) == [640, 480])
+        #expect(sent(1080, 1920) == [480, 848])
+        #expect(sent(320, 240) == [320, 240])
+
+        let sizes = OSAllocatedUnfairLock(initialState: [[Int32]]())
+        let encoder = try #require(H264Encoder(width: 848, height: 480) { frame, _ in
+            let units = H264.nalUnits(frame)
+            guard let sps = units.first(where: { H264.type($0) == 7 }), let pps = units.first(where: { H264.type($0) == 8 }),
+                  let format = H264.format(sps: sps, pps: pps) else { return }
+            let size = CMVideoFormatDescriptionGetDimensions(format)
+            sizes.withLock { $0.append([size.width, size.height]) }
+        })
+        encoder.encode(try picture(brightness: 90, width: 1920, height: 1080), at: .zero, key: true)
+        encoder.finish()
+        #expect(sizes.withLock { $0 } == [[848, 480]])
     }
 
     @Test @MainActor func tones() {

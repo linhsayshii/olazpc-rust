@@ -801,34 +801,8 @@ pub(crate) fn update_conversation_after_send(
     msg: &ChatMessage,
     out: &mut ReduceOutput,
 ) {
-    let my_uid = state
-        .session
-        .profile
-        .as_ref()
-        .map_or("", |p| p.user_id.as_str())
-        .to_owned();
-    let my_avatar = state
-        .session
-        .profile
-        .as_ref()
-        .and_then(|p| p.avatar.as_deref())
-        .map(str::to_owned);
-    let self_conv_id = state.session.self_conversation_id.clone();
-    let preview_input = MessagePreviewInput::from_chat_message(msg);
-    if state.conversations.update_conversation_on_message(
-        &state.contacts,
-        &state.groups,
-        &preview_input,
-        false,
-        &my_uid,
-        my_avatar.as_deref(),
-        self_conv_id.as_deref(),
-    ) {
-        out.dirty.insert(DirtyKey::Conversations);
-        out.dirty.insert(DirtyKey::ConversationFlags);
-        out.dirty.insert(DirtyKey::ConversationExtras);
-        conversations::emit_save_conversations(state, out);
-    }
+    let preview = MessagePreviewInput::from_chat_message(msg);
+    conversations::apply_message_preview_update(state, &preview, false, out);
 }
 
 fn complete_op(op_id: Option<u64>, result: OpResult, after_store: bool, out: &mut ReduceOutput) {
@@ -908,6 +882,87 @@ mod tests {
                 after_store: false
             }
         ));
+    }
+
+    /// Seen on Linux on 2026-12-23: writing first to somebody who is no friend named the chat after ourselves.
+    #[test]
+    fn a_chat_begun_by_our_own_message_is_named_after_the_peer() {
+        let mut state = ready_state();
+        let sent = reduce(
+            &mut state,
+            Input::OpRequest {
+                op_id: 7,
+                cmd: Command::SendText {
+                    conv_id: "3000009".to_owned(),
+                    text: "Hello".to_owned(),
+                    quote_id: None,
+                    mentions: Vec::new(),
+                    styles: Vec::new(),
+                    urgency: 0,
+                    client_id: 5_000_000_000_001,
+                    now_ms: 1_700_000_010_000,
+                    is_e2ee: None,
+                    ttl_ms: None,
+                    link: None,
+                },
+            },
+        );
+        let Effect::SendTextApi { send_id, .. } = &sent.effects[0] else {
+            panic!("unexpected effect {:?}", sent.effects[0]);
+        };
+        let done = reduce(
+            &mut state,
+            Input::SendTextDone {
+                send_id: *send_id,
+                result: Ok(olaz_api::SendMessageResult {
+                    msg_id: "9001001".to_owned(),
+                    cli_msg_id: "5000000000001".to_owned(),
+                    ts_ms: 1_700_000_010_500,
+                }),
+            },
+        );
+        let chat = |state: &CoreState| {
+            let list = &state.conversations.conversations;
+            let chat = list.iter().find(|c| c.id == "3000009");
+            chat.map(|c| (c.name.clone(), c.avatar.clone()))
+        };
+        assert_eq!(chat(&state), Some(("Người dùng Zalo".to_owned(), None)));
+        assert!(done.effects.iter().any(
+            |e| matches!(e, Effect::FetchProfilesChunkApi { chunk, .. } if chunk == &["3000009"])
+        ));
+
+        // What an older version left behind: our own name and picture.
+        for c in &mut state.conversations.conversations {
+            if c.id == "3000009" {
+                c.name = "Alice".to_owned();
+                c.avatar = Some("https://cdn.example.invalid/me.jpg".to_owned());
+            }
+        }
+        let missing = state
+            .conversations
+            .missing_name_uids(Some("9200001"), Some("Alice"));
+        assert!(missing.contains(&"3000009".to_owned()));
+
+        let row = serde_json::json!({
+            "3000009": {"displayName": "Carol", "avatar": "https://cdn.example.invalid/carol.jpg"}
+        });
+        let named = reduce(
+            &mut state,
+            Input::ResolveNamesChunkDone {
+                op_id: None,
+                remaining_chunks: Vec::new(),
+                profiles_map: row.as_object().cloned().unwrap_or_default(),
+                profiles_cache_changed: false,
+            },
+        );
+        let carol = "https://cdn.example.invalid/carol.jpg".to_owned();
+        assert_eq!(chat(&state), Some(("Carol".to_owned(), Some(carol))));
+        assert!(
+            named
+                .effects
+                .iter()
+                .any(|e| matches!(e, Effect::Store(StoreOp::SaveConversations(_))))
+        );
     }
 
     #[test]

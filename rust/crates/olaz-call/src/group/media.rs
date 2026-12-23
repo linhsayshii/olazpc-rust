@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use super::wire;
 use crate::h264::{FrameAssembler, VideoFrame, has_start_code};
 use crate::link::{Link, lock};
-use crate::media::{Kept, VideoOut};
+use crate::media::VideoOut;
+use crate::outbox::{Outbox, Packet};
 use crate::pace::Pace;
 use crate::packet::Stream;
 use crate::rtcp::{self, Feedback, Incoming, Note};
@@ -183,7 +184,7 @@ pub struct GroupMedia {
     wanted: Mutex<(Vec<u32>, Vec<u32>)>,
     key_frame_wanted: AtomicBool,
     pace: Mutex<Pace>,
-    kept: Kept,
+    outbox: Outbox,
     /// Since the last status.
     pictures: AtomicU32,
     audio_packets: AtomicU32,
@@ -194,7 +195,13 @@ pub struct GroupMedia {
 impl VideoOut for GroupMedia {
     fn send_video(&self, annexb: &[u8], capture_us: u64) {
         let packets = lock(&self.sending).video(annexb, capture_us);
-        self.kept.send(packets, |p| self.send(Stream::Video, &p));
+        self.outbox.add(packets);
+    }
+
+    fn send_due_video(&self, passed: Duration) {
+        for packet in self.outbox.due(self.video_bit_rate(), passed) {
+            self.send_numbered(packet);
+        }
     }
 
     fn video_bit_rate(&self) -> u32 {
@@ -238,7 +245,7 @@ impl GroupMedia {
             wanted: Mutex::default(),
             key_frame_wanted: AtomicBool::new(false),
             pace: Mutex::default(),
-            kept: Kept::default(),
+            outbox: Outbox::default(),
             pictures: AtomicU32::new(0),
             audio_packets: AtomicU32::new(0),
             totals: Default::default(),
@@ -253,6 +260,11 @@ impl GroupMedia {
         }
     }
 
+    fn send_numbered(&self, mut packet: Packet) {
+        rtp::set_transport_seq(&mut packet.0, lock(&self.sending).next_transport_seq());
+        self.send(Stream::Video, &packet);
+    }
+
     pub fn send_audio(&self, opus: &[u8]) {
         let packet = lock(&self.sending).audio(opus);
         self.send(Stream::Audio, &packet);
@@ -261,6 +273,10 @@ impl GroupMedia {
     /// Shows the server how much the line can carry. The numbers it uses go through the same
     /// feedback as the video's.
     pub fn send_probe(&self) {
+        // Its number comes after those of the packets that still wait.
+        if !self.outbox.is_empty() {
+            return;
+        }
         let capture_us = u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX);
         let packet = lock(&self.sending).group_probe(capture_us);
         self.link.send_relay(Stream::Video, &packet);
@@ -350,7 +366,7 @@ impl GroupMedia {
         let sent = {
             let sending = lock(&self.sending);
             if video {
-                sending.video_sent
+                sending.video_sent_now()
             } else {
                 sending.audio_sent
             }
@@ -508,10 +524,8 @@ impl GroupMedia {
                 }
                 Note::Missing(numbers) if video => {
                     for seq in numbers {
-                        if let Some((mut packet, roc)) = self.kept.find(seq) {
-                            let next = lock(&self.sending).next_transport_seq();
-                            rtp::set_transport_seq(&mut packet, next);
-                            self.send(Stream::Video, &(packet, roc));
+                        if let Some(packet) = self.outbox.find(seq) {
+                            self.send_numbered(packet);
                         }
                     }
                 }

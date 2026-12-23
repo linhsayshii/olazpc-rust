@@ -7,6 +7,14 @@ pub fn trim(s: &str) -> &str {
     s.trim()
 }
 
+/// Whether `text` is only the place of a file on a phone. Android's Zalo leaves it as the text of a photo it sent
+/// ("content://media/external/images/media/132"), which reaches us with the phone sync.
+pub fn is_phone_path(text: &str) -> bool {
+    let text = text.trim();
+    let starts = ["content://", "file://", "/storage/", "/data/"];
+    starts.iter().any(|start| text.starts_with(start)) && !text.contains(char::is_whitespace)
+}
+
 /// `firstNonEmpty(...)`: the first value that is non-blank after trimming (returned untrimmed), else "".
 pub fn first_non_empty(values: &[&str]) -> String {
     for v in values {

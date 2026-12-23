@@ -47,6 +47,7 @@ pub struct Engine {
     pub core: Arc<CoreHandle>,
     pub media: Arc<MediaCore>,
     pub calls: CallEngine,
+    pub devices: Arc<CallDevices>,
     /// The peer's camera and our own.
     pub films: [Film; 2],
     pub faces: Faces,
@@ -84,7 +85,7 @@ impl Engine {
         let (tx, rx) = unbounded_channel();
         let (screen, films, faces) = Screen::new(tx.clone());
         let devices = Arc::new(CallDevices::new(Arc::new(screen), V4lCamera));
-        let calls = CallEngine::new(Arc::clone(runner.api()) as _, devices, runtime.handle().clone());
+        let calls = CallEngine::new(Arc::clone(runner.api()) as _, Arc::clone(&devices) as _, runtime.handle().clone());
         host.attach_calls(calls.clone());
         let (changes, changes_tx, sync_tx) = (Arc::clone(&core), tx.clone(), tx.clone());
         runtime.spawn(async move {
@@ -122,7 +123,7 @@ impl Engine {
         core.send(Command::Start);
         let (ws, vault) = (Arc::clone(runner.ws_driver()), Arc::clone(&host.vault));
         let (api, store) = (Arc::clone(runner.api()), runner.shared_store_slot());
-        Ok((Self { core, media, calls, films, faces, api, store, client, host, sync, ws, vault, runtime }, rx))
+        Ok((Self { core, media, calls, devices, films, faces, api, store, client, host, sync, ws, vault, runtime }, rx))
     }
 
     pub fn handle(&self) -> Handle {

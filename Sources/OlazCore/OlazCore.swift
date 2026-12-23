@@ -2139,6 +2139,12 @@ public protocol CoreCallsProtocol: AnyObject, Sendable {
     func answer(callId: UInt32, camera: Bool) 
     
     /**
+     * Uses this microphone or loudspeaker from now on, `None` for the system's choice, which also
+     * stands in while the device is away. A running call changes at once; not for the main thread.
+     */
+    func chooseSoundDevice(kind: SoundKindRecord, id: String?) 
+    
+    /**
      * A `voip` event of the realtime connection, `age_ms` after the server sent it.
      */
     func handleEvent(act: String, rawDataJson: String, ageMs: UInt64) 
@@ -2233,6 +2239,20 @@ open func answer(callId: UInt32, camera: Bool)  {try! rustCall() {
             self.uniffiCloneHandle(),
         FfiConverterUInt32.lower(callId),
         FfiConverterBool.lower(camera),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Uses this microphone or loudspeaker from now on, `None` for the system's choice, which also
+     * stands in while the device is away. A running call changes at once; not for the main thread.
+     */
+open func chooseSoundDevice(kind: SoundKindRecord, id: String?)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecalls_choose_sound_device(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeSoundKindRecord_lower(kind),
+        FfiConverterOptionString.lower(id),uniffiCallStatus
     )
 }
 }
@@ -33171,6 +33191,69 @@ public func FfiConverterTypeSignalSessionRecord_lower(_ value: SignalSessionReco
 }
 
 
+/**
+ * A microphone or loudspeaker the person can choose.
+ */
+public struct SoundDeviceRecord: Equatable, Hashable {
+    /**
+     * The same after a restart.
+     */
+    public var id: String
+    public var name: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The same after a restart.
+         */id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SoundDeviceRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSoundDeviceRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SoundDeviceRecord {
+        return
+            try SoundDeviceRecord(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SoundDeviceRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSoundDeviceRecord_lift(_ buf: RustBuffer) throws -> SoundDeviceRecord {
+    return try FfiConverterTypeSoundDeviceRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSoundDeviceRecord_lower(_ value: SoundDeviceRecord) -> RustBuffer {
+    return FfiConverterTypeSoundDeviceRecord.lower(value)
+}
+
+
 public struct StickerEntryRecord: Equatable, Hashable {
     public var cateId: Int64
     public var stickerId: Int64
@@ -39178,6 +39261,72 @@ public func FfiConverterTypePollPinOutcomeRecord_lower(_ value: PollPinOutcomeRe
 
 
 
+public enum SoundKindRecord: Equatable, Hashable {
+    
+    case microphone
+    case speaker
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SoundKindRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSoundKindRecord: FfiConverterRustBuffer {
+    typealias SwiftType = SoundKindRecord
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SoundKindRecord {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .microphone
+        
+        case 2: return .speaker
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SoundKindRecord, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .microphone:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .speaker:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSoundKindRecord_lift(_ buf: RustBuffer) throws -> SoundKindRecord {
+    return try FfiConverterTypeSoundKindRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSoundKindRecord_lower(_ value: SoundKindRecord) -> RustBuffer {
+    return FfiConverterTypeSoundKindRecord.lower(value)
+}
+
+
+
+
 public enum StarModeRecord: Equatable, Hashable {
     
     case star
@@ -44256,6 +44405,31 @@ fileprivate struct FfiConverterSequenceTypeSignalSessionRecord: FfiConverterRust
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeSoundDeviceRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [SoundDeviceRecord]
+
+    public static func write(_ value: [SoundDeviceRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSoundDeviceRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SoundDeviceRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SoundDeviceRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSoundDeviceRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeStickerEntryRecord: FfiConverterRustBuffer {
     typealias SwiftType = [StickerEntryRecord]
 
@@ -44935,6 +45109,17 @@ public func searchBanks(banks: [BankRecord], query: String) -> [BankRecord]  {
     uniffi_olaz_ffi_fn_func_search_banks(
         FfiConverterSequenceTypeBankRecord.lower(banks),
         FfiConverterString.lower(query),uniffiCallStatus
+    )
+})
+}
+/**
+ * The microphones or loudspeakers there are now. Opens none; not for the main thread.
+ */
+public func soundDevices(kind: SoundKindRecord) -> [SoundDeviceRecord]  {
+    return try!  FfiConverterSequenceTypeSoundDeviceRecord.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_sound_devices(
+        FfiConverterTypeSoundKindRecord_lower(kind),uniffiCallStatus
     )
 })
 }
@@ -45804,6 +45989,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_search_banks() != 51276) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_func_sound_devices() != 362) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_func_start_call_log() != 65389) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46147,6 +46335,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corecalls_answer() != 47006) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecalls_choose_sound_device() != 42222) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corecalls_handle_event() != 34384) {

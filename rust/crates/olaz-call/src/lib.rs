@@ -18,6 +18,7 @@ mod group;
 mod h264;
 mod link;
 mod media;
+mod outbox;
 mod pace;
 mod packet;
 mod rtcp;
