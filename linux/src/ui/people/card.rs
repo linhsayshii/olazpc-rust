@@ -187,7 +187,7 @@ impl Ui {
     }
 
     /// The best name known here: my own for them, else theirs.
-    pub(super) fn person_name(&self, id: &str) -> String {
+    pub(in crate::ui) fn person_name(&self, id: &str) -> String {
         self.known_person(id).0
     }
 

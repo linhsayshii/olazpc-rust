@@ -401,7 +401,7 @@ impl Ui {
     }
 
     fn say_busy(&self) {
-        self.show_toast("Hãy kết thúc cuộc gọi hiện tại trước khi gọi tiếp.");
+        self.show_toast(crate::host::CALL_BUSY);
         if let Some(call) = &*self.call.borrow() {
             call.window.present();
         }

@@ -85,6 +85,13 @@ impl Ui {
             HostEvent::Banner(banner) => self.notify(&banner),
             HostEvent::OfferSync => self.offer_sync(),
             HostEvent::Sync(state) => self.sync_changed(state),
+            HostEvent::Typing { chat, sender } => {
+                let name = self.person_name(&sender);
+                let state = serde_json::json!({ "typing": { "convId": chat, "name": name, "isPC": false } });
+                if let (Some(engine), serde_json::Value::Object(state)) = (&self.engine, state) {
+                    engine.core.send(Command::HandleTyping { state });
+                }
+            }
             HostEvent::KeyringLocked(locked) => self.login.keyring_locked.set(locked),
         }
     }

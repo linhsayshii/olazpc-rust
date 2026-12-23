@@ -5,21 +5,25 @@ use std::collections::HashMap;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use async_trait::async_trait;
 use olaz_api::PollState;
 use olaz_call::CallEngine;
 use olaz_core::StickerSendError;
+use olaz_core::composer::ComposerOutcome;
+use olaz_core::forward::ComposerSendOutcome;
 use olaz_core::input::E2eeQuoteArg;
 use olaz_core::media::{
-    FileFetchOutcome, FileLoadError, OutgoingFileMode, OutgoingFileProbe, UploadFileError, UploadedFileResult,
-    UploadedPhotoResult,
+    FileFetchOutcome, FileLoadError, MediaFetchOutcome, MediaKind, OutgoingFileMode, OutgoingFileProbe,
+    UploadFileError, UploadedFileResult, UploadedPhotoResult,
 };
-use olaz_core::notify::{NotifAuthorization, NotifyBannerPayload};
+use olaz_core::notify::{CardActionOutcomeData, NotifAuthorization, NotifyBannerPayload};
 use olaz_core::phone_sync::{PhoneSyncRunner, TransferState};
 use olaz_core::polls::PollMessageNotice;
 use olaz_core::runner::{BatchHookOutcome, Host, ParsedEventsHookOutcome, SharedStoreSlot};
+use olaz_core::stickers::{CardActionOutcome, StickerEntry, StickerSource};
 use olaz_core::{
     BatchApplyDelta, Command, CoreHandle, LegacyCookie, MobileSyncEvent, PersistedTransportState, TypedChatEnvelope,
 };
@@ -39,6 +43,8 @@ use crate::upload::{self, Uploader};
 const POLL_STATE: &str = "pollState";
 const WS_CURSORS: &str = "wsQueueCursors";
 
+pub const CALL_BUSY: &str = "Hãy kết thúc cuộc gọi hiện tại trước khi gọi tiếp.";
+
 pub enum HostEvent {
     Banner(NotifyBannerPayload),
     /// A one-line message about an action (the Mac's toast).
@@ -46,6 +52,11 @@ pub enum HostEvent {
     /// Ask whether to bring the messages over from the phone.
     OfferSync,
     Sync(TransferState),
+    /// `sender` writes in `chat`.
+    Typing {
+        chat: String,
+        sender: String,
+    },
     /// The saved login waits for the keyring's password.
     KeyringLocked(bool),
 }
@@ -132,7 +143,7 @@ impl LinuxHost {
     /// The chat's "Tin nhắn tự xóa" time, which an encrypted message must carry itself.
     // shortcut: copies the core's whole state for one number; pass it in the host call when the Mac host changes too.
     async fn ttl(&self, conv_id: &str) -> i64 {
-        let Some(core) = self.core.get().and_then(Weak::upgrade) else { return 0 };
+        let Some(core) = self.core() else { return 0 };
         core.full_snapshot().await.and_then(|s| s.send_auto_delete.get(conv_id).copied()).unwrap_or(0)
     }
 
@@ -164,6 +175,20 @@ impl LinuxHost {
         }
     }
 
+    fn core(&self) -> Option<Arc<CoreHandle>> {
+        self.core.get()?.upgrade()
+    }
+
+    async fn compose(&self, command: Command) -> ComposerSendOutcome {
+        let Some(core) = self.core() else { return ComposerSendOutcome::Cancelled };
+        match core.request_composer_outcome(command).await {
+            ComposerOutcome::Done => ComposerSendOutcome::Done,
+            ComposerOutcome::Cancelled => ComposerSendOutcome::Cancelled,
+            ComposerOutcome::Pending(text) => ComposerSendOutcome::Pending(text),
+            ComposerOutcome::Failed(text) => ComposerSendOutcome::Failed(text),
+        }
+    }
+
     fn card(&self, text: String) {
         let _ = self.events.send(HostEvent::Card(text));
     }
@@ -191,6 +216,19 @@ struct Zip(PathBuf);
 impl Drop for Zip {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Gives a file of the cache the name it is sent or shown under, in a folder of its own.
+fn stage(from: &Path, dir: &Path, stem: &str, ext: Option<&str>) -> io::Result<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = make_outgoing_dir(dir)?.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    std::fs::create_dir_all(&dir)?;
+    let ext = ext.or_else(|| from.extension()?.to_str());
+    let to = dir.join(ext.map_or_else(|| stem.to_owned(), |ext| format!("{stem}.{ext}")));
+    match std::fs::hard_link(from, &to) {
+        Ok(()) => Ok(to),
+        Err(_) => std::fs::copy(from, &to).map(|_| to),
     }
 }
 
@@ -291,7 +329,7 @@ impl Host for LinuxHost {
     }
 
     async fn start_bootstrap(&self) {
-        if let Some(core) = self.core.get().and_then(Weak::upgrade) {
+        if let Some(core) = self.core() {
             core.send(Command::LoadAutoDelete);
             core.send(Command::LoadNotificationPreferences);
         }
@@ -544,8 +582,90 @@ impl Host for LinuxHost {
         }
     }
 
+    async fn media_stage_file(&self, source_path: String, stem: String, ext: Option<String>) -> Option<String> {
+        let dir = self.dir.clone();
+        let staged = move || stage(Path::new(&source_path), &dir, &stem, ext.as_deref()).ok();
+        let path = tokio::task::spawn_blocking(staged).await.ok().flatten()?;
+        Some(path.to_string_lossy().into_owned())
+    }
+
+    /// A photo to forward, under a name that says it is one.
+    async fn fetch_media_data(&self, url: String) -> Option<String> {
+        match self.media_loader_fetch_media(url, MediaKind::Photo, String::new(), false).await {
+            MediaFetchOutcome::Cached { path, .. } => {
+                self.media_stage_file(path, "photo".to_owned(), Some("jpg".to_owned())).await
+            }
+            _ => None,
+        }
+    }
+
+    async fn send_media(
+        &self,
+        conv_id: String,
+        paths: Vec<String>,
+        cleanup_after: bool,
+        caption: String,
+    ) -> ComposerSendOutcome {
+        let copies = if cleanup_after { paths.clone() } else { Vec::new() };
+        let sent = self.compose(Command::SendMedia { conv_id, paths, caption, now_ms: crate::now_ms() }).await;
+        for path in copies {
+            let _ = std::fs::remove_file(path);
+        }
+        sent
+    }
+
+    async fn send_files(&self, conv_id: String, paths: Vec<String>) -> ComposerSendOutcome {
+        self.compose(Command::SendFiles { conv_id, paths, now_ms: crate::now_ms() }).await
+    }
+
+    async fn send_category_sticker(&self, conv_id: String, cate_id: i32, sticker_id: i32) -> CardActionOutcomeData {
+        let Some((core, uploader)) = self.core().zip(self.uploader.get()) else {
+            return CardActionOutcomeData::Failed("Không gửi được sticker. Hãy thử lại.".to_owned());
+        };
+        let (cate_id, sticker_id) = (i64::from(cate_id), i64::from(sticker_id));
+        let url = olaz_wire::sticker_cdn_url(cate_id, &sticker_id.to_string());
+        let command = Command::SendSticker {
+            conv_id,
+            sticker: StickerEntry { cate_id, sticker_id, url, animation: None },
+            source: StickerSource::Category,
+            client_id: uploader.api.client().next_client_id(),
+            now_ms: crate::now_ms(),
+            is_e2ee: None,
+        };
+        match core.request_card_action(command).await {
+            CardActionOutcome::Unsupported(text) => CardActionOutcomeData::Unsupported(text),
+            CardActionOutcome::Locked(text) => CardActionOutcomeData::Locked(text),
+            CardActionOutcome::Failed(text) => CardActionOutcomeData::Failed(text),
+            CardActionOutcome::Pending(text) => CardActionOutcomeData::Pending(text),
+            _ => CardActionOutcomeData::Done,
+        }
+    }
+
+    async fn start_call(&self, uid: String, video: bool) {
+        if self.calls.get().is_some_and(|calls| calls.start(&olaz_wire::strip_user_prefix(&uid), video).is_err()) {
+            self.card(CALL_BUSY.to_owned());
+        }
+    }
+
+    async fn refresh_contacts(&self) {
+        if let Some(core) = self.core() {
+            core.request_unit(Command::PerformContactsSync).await;
+        }
+    }
+
+    async fn ensure_message_loaded(&self, conv_id: String, message: ChatMessage) -> bool {
+        match self.core() {
+            Some(core) => core.ensure_message_loaded(conv_id, message).await.0,
+            None => false,
+        }
+    }
+
+    async fn show_batch_typing(&self, chat: String, sender: String) {
+        let _ = self.events.send(HostEvent::Typing { chat, sender });
+    }
+
     async fn mark_read_boundary(&self, conv_id: String, seen_target: Option<olaz_core::SeenTarget>) {
-        if let Some(core) = self.core.get().and_then(Weak::upgrade) {
+        if let Some(core) = self.core() {
             core.send(Command::MarkConversationRead { id: conv_id, seen_target });
         }
     }
@@ -556,7 +676,7 @@ impl Host for LinuxHost {
 
     /// A vote or a change of a poll: the core reads that poll again.
     async fn note_poll_messages(&self, messages: Vec<ChatMessage>) {
-        let Some(core) = self.core.get().and_then(Weak::upgrade) else { return };
+        let Some(core) = self.core() else { return };
         let notice = |m: ChatMessage| match m.kind {
             Kind::Poll(poll) if !poll.poll_id.is_empty() => Some(PollMessageNotice {
                 msg_id: m.id,
@@ -730,6 +850,22 @@ mod tests {
             assert!(matches!(rx.try_recv(), Ok(HostEvent::Card(_))));
         }
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_file_to_forward_keeps_its_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (host, _rx) = host(tmp.path());
+        let cached = tmp.path().join("ab12.pdf");
+        std::fs::write(&cached, "x").unwrap();
+        let staged = async |stem: &str, ext: Option<&str>| {
+            let from = cached.to_string_lossy().into_owned();
+            PathBuf::from(host.media_stage_file(from, stem.into(), ext.map(Into::into)).await.unwrap())
+        };
+        let (one, two) = (staged("Hóa đơn", Some("xlsx")).await, staged("Hóa đơn", None).await);
+        assert_eq!(one.file_name().unwrap(), "Hóa đơn.xlsx");
+        assert_eq!(two.file_name().unwrap(), "Hóa đơn.pdf");
+        assert_eq!(std::fs::read(&two).unwrap(), b"x");
     }
 
     #[tokio::test]
