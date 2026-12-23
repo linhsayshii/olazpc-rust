@@ -313,7 +313,9 @@ impl CallEngine {
                 line.end(call_id);
             }
             // While one call goes on no other rings; its caller hears it ring out.
-            if !event.is_ring() || age > MAX_OFFER_AGE || line.ended.contains(&call_id) {
+            // Only a request comes from a caller. A `ring_ring` says that a phone rings which this
+            // account called, from another device when the call is not known here.
+            if event.act != "request" || age > MAX_OFFER_AGE || line.ended.contains(&call_id) {
                 return;
             }
         }

@@ -375,6 +375,9 @@ async fn other_devices_and_old_requests() {
     let old = json!({"callId": 6, "uidFrom": "1"});
     b.engine
         .handle_event("request", &old, Duration::from_secs(61));
+    // Our own phone calls somebody.
+    server.deliver(1, "ring_ring", &json!(8), &json!({}));
+    server.deliver(1, "answer", &json!(8), &json!({"status": 0}));
     server.deliver(1, "cancel", &json!(7), &json!({}));
     server.deliver(1, "request", &json!(7), &json!({}));
     tokio::time::sleep(Duration::from_millis(50)).await;
