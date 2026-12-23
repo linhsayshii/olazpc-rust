@@ -50,6 +50,8 @@ final class CallWindow: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = .black
+        // Not quite opaque, or its shadow flickers over the glass sidebar behind it, frame by frame, while a picture moves.
+        window.alphaValue = 0.999
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
         window.contentView = NSHostingView(rootView: CallWindowView(calls: calls))
         window.delegate = self
