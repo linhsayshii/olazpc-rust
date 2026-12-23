@@ -211,9 +211,10 @@ async fn ping_cadence_uses_interval_after_auth() {
     let mut srv = Server::start().await;
     let (_h, mut ev) = start(vec![srv.addr.clone()], fast_ping());
     let mut c = srv.accept().await;
+    // Before the client can start its timer: a busy machine may wake this task only after the first ping.
+    let t0 = Instant::now();
     c.auth_ok().await;
     next_event(&mut ev).await;
-    let t0 = Instant::now();
     let mut stamps = Vec::new();
     for _ in 0..3 {
         let f = c.recv_frame().await;
@@ -225,10 +226,7 @@ async fn ping_cadence_uses_interval_after_auth() {
     }
     // ~100 ms apart; the first one not before one interval (Swift sleeps first).
     assert!(stamps[0] >= Duration::from_millis(60), "{stamps:?}");
-    assert!(
-        stamps[2] - stamps[0] >= Duration::from_millis(150),
-        "{stamps:?}"
-    );
+    assert!(stamps[2] >= Duration::from_millis(250), "{stamps:?}");
 }
 
 /// The default cadence is the Swift constant (15 s). A paused-clock socket test is not

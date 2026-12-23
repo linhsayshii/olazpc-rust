@@ -101,6 +101,28 @@ import Testing
         #expect(body.hasSuffix("x\r\n--B--\r\n"))
     }
 
+    /// The store hands out at most 500 messages a page; the backup used to end after the first one.
+    @Test func readsTheWholeHistory() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-pcbackup-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try ZaloSQLiteStore(path: dir.appendingPathComponent("history.sqlite3").path)
+        // Three messages a millisecond, so pages end in the middle of one.
+        let ids = (0..<1201).map { String(700_000 + $0) }
+        let rows = try ids.enumerated().map { index, id in
+            var m = message(id)
+            m.clientId = "9\(id)"
+            m.date = Date(timeIntervalSince1970: (1_760_000_000_000 + Double(index / 3)) / 1000)
+            return try #require(ZaloWireParser.encodeChatMessage(m, clientId: m.clientId))
+        }
+        try await store.saveMessages(rows, skipTwinChecks: true)
+        let history = try await ZaloEngine.loadFullHistory(store: store, convId: "g900")
+        #expect(history.count == ids.count)
+        #expect(Set(history.map(\.id)) == Set(ids))
+        let oldest = try #require(history.first)
+        #expect(ids.prefix(3).contains(oldest.id))
+    }
+
     @Test func sha256OfTheFile() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-pcbackup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: url) }

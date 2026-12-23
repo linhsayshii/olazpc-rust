@@ -18,7 +18,7 @@ Olaz is a SwiftUI app on top of a protocol engine whose core subsystems live in 
 Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao diện SwiftUI, lõi giao thức bằng Rust qua UniFFI, một số module JS chạy trong JavaScriptCore). Dự án nghiên cứu khả năng tương tác, không liên kết với VNG; dùng với tài khoản của bạn và tự chịu rủi ro.
 
 - Yêu cầu macOS 26 (Tahoe) trở lên. Bản phát hành là universal (Apple Silicon và Intel).
-- Cài đặt: tải file DMG mới nhất ở [Releases](https://github.com/linhsayshii/olazpc-rust/releases/latest), kéo Olaz vào Applications. Bản phát hành được ký bằng chứng chỉ cố định của Olaz (giữ quyền Keychain, micro, camera qua các lần cập nhật) nhưng chưa notarize, nên lần mở đầu sẽ bị Gatekeeper chặn. Chạy `xattr -dr com.apple.quarantine /Applications/Olaz.app`, hoặc mở app một lần rồi vào System Settings → Privacy & Security → Open Anyway. Mỗi file DMG/ZIP tải mới cần làm lại bước này.
+- Cài đặt: tải file DMG mới nhất ở [Releases](https://github.com/linhsayshii/olazpc-rust/releases/latest), kéo Olaz vào Applications. Bản phát hành được ký bằng chứng chỉ cố định của Olaz (giữ quyền micro, camera qua các lần cập nhật) nhưng chưa notarize, nên lần mở đầu sẽ bị Gatekeeper chặn. Chạy `xattr -dr com.apple.quarantine /Applications/Olaz.app`, hoặc mở app một lần rồi vào System Settings → Privacy & Security → Open Anyway. Mỗi file DMG/ZIP tải mới cần làm lại bước này.
 - Zalo chỉ cho một phiên PC trên mỗi tài khoản: hãy tắt Zalo PC chính thức khi dùng Olaz.
 - Tính năng chính: chat, nhóm và cộng đồng, mã hóa đầu cuối 1-1, gọi thoại và video, sticker, GIF, bình chọn, nhắc hẹn, thẻ phân loại, trò chuyện ẩn, zCloud, đồng bộ tin nhắn từ điện thoại.
 - Mới từ sau bản 0.1.0-beta.12.1 (có trên `main` cho beta 13, chưa phát hành, phần lớn chưa thử trên tài khoản thật):
@@ -41,6 +41,8 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
     - Gửi trùng tin hoặc GIF khi mạng chậm.
     - Tin mã hóa đang đọc được bị khóa lại sau khi mở app.
     - Cuộn lên không tải tin cũ.
+    - Bản sao lưu tin nhắn cho điện thoại chỉ có 500 tin mới nhất của mỗi cuộc trò chuyện. Bản sao lưu đã tạo trước đó bị thiếu tin, bạn cần tạo lại.
+    - Rời nhóm xong hiện lại một dòng không tên, nhóm mất tên sau khi bạn bị xóa khỏi nhóm, link mời mới của nhóm không hiện trong đoạn chat.
   - Bỏ menu "Nhà phát triển".
 - Giấy phép GPL-3.0. Mã gốc và phần nghiên cứu giao thức do Quan Nguyen ([zalo-swift-re](https://github.com/qnguyen3/zalo-swift-re)); xem mục Credits.
 
@@ -62,7 +64,7 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
 
 1. Download the latest DMG from [GitHub Releases](https://github.com/linhsayshii/olazpc-rust/releases/latest).
 2. Open it and drag **Olaz** to **Applications**.
-3. Releases are signed with Olaz's own fixed certificate ("Olaz Release Signing"), so Keychain access and permissions carry over between updates, but they are not notarized by Apple. macOS blocks the first launch (right-click → Open no longer bypasses Gatekeeper since macOS 15). Either run:
+3. Releases are signed with Olaz's own fixed certificate ("Olaz Release Signing"), so microphone and camera permissions carry over between updates, but they are not notarized by Apple. macOS blocks the first launch (right-click → Open no longer bypasses Gatekeeper since macOS 15). Either run:
 
    ```bash
    xattr -dr com.apple.quarantine /Applications/Olaz.app
@@ -101,7 +103,7 @@ Releases list SHA-256 sums for every artifact.
 
 **Privacy and data**
 - App lock (`⌘L`): a 4-digit code covers the window and is asked for at every launch. It hides the app; it does not encrypt the local database
-- QR login with the session sealed in the Keychain, Zalo's privacy settings, blocked list
+- QR login with the session sealed on disk, Zalo's privacy settings, blocked list
 - History sync from the phone, text backup for the phone to restore, export and import
 
 **Connection**
@@ -131,6 +133,8 @@ On `main` for 0.1.0-beta.13, not in a published release yet. Most of it follows 
   - A message or GIF posted twice on a slow network
   - Readable E2EE messages and link cards replaced by locked ones after a relaunch
   - Older messages not loading while scrolling up
+  - The message backup for the phone keeping only the newest 500 messages of each chat; make a new backup to replace an older one
+  - A nameless group row coming back after leaving a group, a group losing its name after you were removed from it, and a new invite link not shown in the chat
 - Removed: the "Nhà phát triển" menu
 
 The first launch checks every stored message once to repair E2EE rows written by older builds (about 2 seconds on a 500 MB store).
@@ -138,6 +142,7 @@ The first launch checks every stored message once to repair E2EE rows written by
 ### Known limits
 
 - Group chats have no end-to-end encryption in Olaz.
+- After you are removed from a group, or leave it on another device, Olaz keeps the old messages. Zalo PC deletes them.
 - A received folder is saved as its `.zip`, and a forwarded folder goes out as a plain `.zip` file. A folder of 4 GB or more is refused.
 - As in Zalo PC, a link typed in an end-to-end encrypted chat is sent to Zalo's server to read the page for its card.
 - The app lock has no Touch ID and does not lock when idle.

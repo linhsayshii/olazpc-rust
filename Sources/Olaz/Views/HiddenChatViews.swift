@@ -377,8 +377,15 @@ struct PINEntryField: View {
                 .frame(width: 200, height: 58)
                 .onChange(of: text) { _, value in
                     let digits = String(value.filter(\.isASCII).filter(\.isNumber).prefix(4))
-                    if digits != value { text = digits; return }
-                    if digits.count == 4 { onDone(digits); text = "" }
+                    if digits != value { text = digits }
+                }
+                .task(id: text) {
+                    guard text.count == 4, text.allSatisfy({ $0.isASCII && $0.isNumber }) else { return }
+                    // Lets the fourth dot draw first: checking a code can hold the main thread.
+                    try? await Task.sleep(for: .milliseconds(30))
+                    guard !Task.isCancelled else { return }
+                    onDone(text)
+                    text = ""
                 }
         }
         .contentShape(Rectangle())
