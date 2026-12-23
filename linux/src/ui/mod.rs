@@ -8,7 +8,7 @@ mod cards;
 mod compose;
 mod groups;
 mod hug;
-mod images;
+pub(crate) mod images;
 mod info;
 mod lists;
 mod parts;
@@ -857,7 +857,8 @@ impl Ui {
         let Some(conversation) = selected.as_deref().and_then(|id| model.conversation(id)).cloned() else {
             return self.chat.set_visible_child_name("empty");
         };
-        let rows = model.rows(&conversation.id, rows::day_number);
+        let mut rows = model.rows(&conversation.id, rows::day_number);
+        self.dress(&model, &mut rows);
         let typing = model.typing_text(&conversation);
         drop(model);
         self.chat.set_visible_child_name("chat");

@@ -3,6 +3,16 @@
 use olaz_core::Command;
 
 use crate::model::Model;
+use crate::ui::images::Frame;
+
+/// A moving picture: `None` for a name that is a still one.
+pub fn frames(_name: &str) -> Option<Vec<Frame>> {
+    None
+}
+
+pub fn page(_name: &str) -> Option<String> {
+    None
+}
 
 pub fn fill(_model: &mut Model) {}
 

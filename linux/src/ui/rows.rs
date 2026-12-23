@@ -5,14 +5,13 @@
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gdk, glib, pango};
+use gtk::{glib, pango};
 use olaz_core::conversations::{ConversationSummary, message_preview_label};
 use olaz_wire::{ChatMessage, Kind, Status};
 
-use super::bubble::{Bubble, Shape};
+use super::cards;
 use super::hug::Hug;
 use super::images::Images;
-use super::style;
 use crate::download::Received;
 use crate::model::{MessageRow, is_bubble};
 
@@ -64,7 +63,7 @@ pub fn day_number(ms: i64) -> i64 {
     local(ms).map_or(0, |d| i64::from(d.year()) * 400 + i64::from(d.day_of_year()))
 }
 
-fn clock(ms: i64) -> String {
+pub(super) fn clock(ms: i64) -> String {
     local(ms).and_then(|d| d.format("%H:%M").ok()).map(Into::into).unwrap_or_default()
 }
 
@@ -103,7 +102,16 @@ pub fn list_time(ms: i64, now: &glib::DateTime) -> String {
     }
 }
 
-fn day_title(ms: i64, now: &glib::DateTime) -> String {
+/// The line of the conversation list, for a kind that has no look of its own.
+pub fn plain(m: &ChatMessage) -> gtk::Widget {
+    let line = label(&message_preview_label(m), &[]);
+    line.set_wrap(true);
+    line.set_max_width_chars(58);
+    line.set_width_chars(8);
+    line.upcast()
+}
+
+pub(super) fn day_title(ms: i64, now: &glib::DateTime) -> String {
     let Some(d) = local(ms) else { return String::new() };
     match days_ago(&d, now) {
         0 => "Hôm nay".to_owned(),
@@ -222,93 +230,8 @@ pub fn tile(c: &ConversationSummary, paint: &Paint) -> gtk::Widget {
 
 // MARK: Messages
 
-/// Pango markup of a text message: links and @mentions. Mention offsets count UTF-16 units, as on the wire.
-/// shortcut: rich-text styles (bold, colours, lists) are shown as plain text.
-pub fn markup(m: &ChatMessage, link: &str) -> String {
-    let mut out = String::with_capacity(m.text.len() + 32);
-    let mut mentions: Vec<(i64, i64)> =
-        m.mentions.iter().map(|x| (x.pos, x.pos + x.len)).filter(|(a, b)| b > a).collect();
-    mentions.sort_unstable();
-    let (mut at, mut next, mut open_until) = (0_i64, mentions.into_iter().peekable(), None);
-    let mut rest = m.text.as_str();
-    while let Some(ch) = rest.chars().next() {
-        if open_until.is_some_and(|end| at >= end) {
-            out.push_str("</span>");
-            open_until = None;
-        }
-        if open_until.is_none() {
-            while next.peek().is_some_and(|(start, _)| *start < at) {
-                next.next();
-            }
-            if let Some((_, end)) = next.next_if(|(start, _)| *start == at) {
-                out.push_str(&format!("<span foreground=\"{link}\" weight=\"600\">"));
-                open_until = Some(end);
-            } else if rest.starts_with("https://") || rest.starts_with("http://") {
-                let len = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                let url = rest[..len].trim_end_matches(['.', ',', ')', '!', '?', ';', ':']);
-                let safe = glib::markup_escape_text(url);
-                out.push_str(&format!(
-                    "<a href=\"{safe}\"><span foreground=\"{link}\" underline=\"single\">{safe}</span></a>"
-                ));
-                at += i64::try_from(url.encode_utf16().count()).unwrap_or(0);
-                rest = &rest[url.len()..];
-                continue;
-            }
-        }
-        out.push_str(&glib::markup_escape_text(ch.encode_utf8(&mut [0; 4])));
-        at += i64::try_from(ch.len_utf16()).unwrap_or(1);
-        rest = &rest[ch.len_utf8()..];
-    }
-    if open_until.is_some() {
-        out.push_str("</span>");
-    }
-    out
-}
-
-fn text_label(m: &ChatMessage, paint: &Paint) -> gtk::Label {
-    let view = gtk::Label::builder()
-        .use_markup(true)
-        .label(markup(m, style::link(m.is_mine, paint.dark)))
-        .wrap(true)
-        .wrap_mode(pango::WrapMode::WordChar)
-        .natural_wrap_mode(gtk::NaturalWrapMode::None)
-        .max_width_chars(58)
-        .xalign(0.0)
-        .selectable(true)
-        .build();
-    // Without a floor GTK lays the text out one letter per line to find the smallest width, ten times the cost of all
-    // the rest of a row. Half the letters, so a short text gets no wider.
-    view.set_width_chars(i32::try_from(m.text.chars().count() / 2).map_or(16, |n| n.min(16)));
-    // A label that can be selected takes the keyboard focus on click and would steal it from the composer's Tab order.
-    view.set_focusable(false);
-    view
-}
-
 pub fn size_text(bytes: i64) -> String {
     glib::format_size(u64::try_from(bytes).unwrap_or(0)).into()
-}
-
-/// The Mac's largest photo in a chat.
-const PHOTO: (f64, f64) = (280.0, 340.0);
-
-/// `size` in pixels as the message gives it, 0 when unknown; `limit` is the largest frame.
-fn picture(url: &str, size: (i64, i64), limit: (f64, f64), paint: &Paint) -> gtk::Widget {
-    let (w, h) = if size.0 > 0 && size.1 > 0 { (size.0 as f64, size.1 as f64) } else { (240.0, 180.0) };
-    let scale = (limit.0 / w).min(limit.1 / h).min(1.5);
-    let view = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
-    #[expect(clippy::cast_possible_truncation, reason = "bounded by `limit`")]
-    let (w, h) = ((w * scale).max(80.0) as i32, (h * scale).max(60.0) as i32);
-    view.set_size_request(w, h);
-    view.set_overflow(gtk::Overflow::Hidden);
-    view.add_css_class("photo-frame");
-    let weak = view.downgrade();
-    paint.images.load(url, move |texture: &gdk::Texture| {
-        if let Some(view) = weak.upgrade() {
-            view.set_paintable(Some(texture));
-        }
-    });
-    // The size asked for above is only a floor: a loaded picture wants its own size.
-    adw::Clamp::builder().maximum_size(w).tightening_threshold(w).child(&view).build().upcast()
 }
 
 /// A received file, and what a click on it does.
@@ -346,7 +269,7 @@ pub fn card(icon: &str, title: &str, detail: &str) -> gtk::Widget {
 }
 
 /// Makes `content` a button that opens this message.
-fn opens(m: &ChatMessage, content: &gtk::Widget, tip: &str) -> gtk::Widget {
+pub(super) fn opens(m: &ChatMessage, content: &gtk::Widget, tip: &str) -> gtk::Widget {
     let out =
         gtk::Button::builder().child(content).css_classes(["bare"]).tooltip_text(tip).focus_on_click(false).build();
     out.set_action_target_value(Some(&m.id.to_variant()));
@@ -354,21 +277,24 @@ fn opens(m: &ChatMessage, content: &gtk::Widget, tip: &str) -> gtk::Widget {
     out.upcast()
 }
 
-fn duration(seconds: i64) -> String {
+pub(super) fn duration(seconds: i64) -> String {
     format!("{}:{:02}", seconds.max(0) / 60, seconds.max(0) % 60)
 }
 
-fn status_text(m: &ChatMessage) -> &'static str {
-    match m.status {
+fn status_text(r: &MessageRow) -> &'static str {
+    // A receipt says more than a message that was sent.
+    let sent = matches!(r.message.status, Status::Sent | Status::Delivered);
+    match r.extra.read.filter(|_| sent).unwrap_or(r.message.status) {
         Status::Sending => "Đang gửi",
         Status::Sent => "Đã gửi",
         Status::Delivered => "Đã nhận",
         Status::Seen => "Đã xem",
-        Status::Failed => "Gửi lỗi",
+        Status::Failed if r.extra.cancelled => "Đã hủy",
+        Status::Failed => "Gửi thất bại",
     }
 }
 
-fn quote(m: &ChatMessage) -> Option<gtk::Widget> {
+pub(super) fn quote(m: &ChatMessage) -> Option<gtk::Widget> {
     let q = m.quote.as_ref()?;
     let out = column(0);
     out.add_css_class("quote");
@@ -389,80 +315,46 @@ fn quote(m: &ChatMessage) -> Option<gtk::Widget> {
     Some(button.upcast())
 }
 
-/// The line of the conversation list, for a kind that has no look of its own.
-pub fn plain(m: &ChatMessage) -> gtk::Widget {
-    let line = label(&message_preview_label(m), &[]);
-    line.set_wrap(true);
-    line.set_max_width_chars(58);
-    line.set_width_chars(8);
-    line.upcast()
+/// "Tự xóa sau 3 giờ"; drawn again when the row is, at the latest with the next message.
+fn lifetime(m: &ChatMessage) -> Option<String> {
+    let left = (m.date_ms + m.ttl_ms - crate::now_ms()).max(0) / 1000;
+    let left = match left {
+        86_400.. => format!("{} ngày", left / 86_400),
+        3_600.. => format!("{} giờ", left / 3_600),
+        60.. => format!("{} phút", left / 60),
+        _ => format!("{} giây", left.max(1)),
+    };
+    (m.ttl_ms > 0).then(|| format!("Tự xóa sau {left}"))
 }
 
-/// The bubble (or the bare picture / sticker) of one message.
-fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
-    let m = &r.message;
-    let (radius, joined) = style::BUBBLE;
-    let shape = Shape { mine: m.is_mine, first: r.first, last: r.last, tail: true, radius, joined };
-    let fill = Some(style::fill(m.is_mine, paint.dark));
-    let content: gtk::Widget = match &m.kind {
-        Kind::Photo { url: Some(url), width, height } => {
-            let photo = picture(url, (*width, *height), PHOTO, paint);
-            let photo = opens(m, &photo, "Xem ảnh");
-            if m.text.trim().is_empty() {
-                photo.set_margin_start(5);
-                photo.set_margin_end(5);
-                return photo;
-            }
-            photo
-        }
-        Kind::Sticker { url: Some(url) } | Kind::Gif { url: Some(url) } => {
-            return picture(url, (130, 130), (130.0, 130.0), paint);
-        }
-        Kind::File { name, size, .. } => {
-            let (file, tip) = file_card(name, *size, r.received.as_ref());
-            opens(m, &file, tip)
-        }
-        Kind::Voice { duration: d, .. } => {
-            let detail = if r.received.is_some() { "Đang tải…".to_owned() } else { duration(*d) };
-            opens(m, &card("media-playback-start-symbolic", "Tin nhắn thoại", &detail), "Nghe")
-        }
-        Kind::Video { duration: d, .. } => {
-            let detail = if r.received.is_some() { "Đang tải…".to_owned() } else { duration(*d) };
-            opens(m, &card("video-x-generic-symbolic", "Video", &detail), "Xem video")
-        }
-        Kind::Link { title, source, .. } => opens(m, &card("insert-link-symbolic", title, source), "Mở liên kết"),
-        Kind::Call { title, detail, missed, .. } => {
-            card(if *missed { "call-missed-symbolic" } else { "call-start-symbolic" }, title, detail)
-        }
-        Kind::Recalled => {
-            let text = column(0);
-            text.append(&label("Tin nhắn đã được thu hồi", &["dim"]));
-            return Bubble::new(Shape { tail: false, ..shape }, None, &text).upcast();
-        }
-        Kind::Text => text_label(m, paint).upcast(),
-        Kind::Poll(_) => super::groups::poll_card(r, paint),
-        _ => super::cards::card(r, paint),
-    };
-    let inner = column(6);
-    if let Some(q) = quote(m) {
-        inner.append(&q);
-    }
-    let has_caption = !matches!(m.kind, Kind::Text) && matches!(m.kind, Kind::Photo { .. } | Kind::Link { .. });
-    inner.append(&content);
-    if has_caption && !m.text.trim().is_empty() {
-        inner.append(&text_label(m, paint));
-    }
-    let bubble = Bubble::new(shape, fill, &inner);
-    bubble.set_tooltip_text(Some(&clock(m.date_ms)));
-    if m.status == Status::Sending {
-        bubble.set_opacity(0.7);
-    }
-    bubble.upcast()
+/// A small icon and a word, over or under a bubble.
+fn remark(icon: &str, text: &str, classes: &[&str]) -> gtk::Box {
+    let out = row(4);
+    let image = gtk::Image::from_icon_name(icon);
+    image.set_pixel_size(12);
+    out.append(&image);
+    out.append(&label(text, &[]));
+    classes.iter().for_each(|c| out.add_css_class(c));
+    out.set_margin_start(9);
+    out.set_margin_end(9);
+    out
+}
+
+/// Makes a sender's face or name a button that opens the profile.
+fn profile(content: &impl IsA<gtk::Widget>, m: &ChatMessage) -> gtk::Button {
+    let out = gtk::Button::builder().child(content).css_classes(["bare"]).focus_on_click(false).build();
+    out.set_tooltip_text(Some("Xem trang cá nhân"));
+    out.set_action_target_value(Some(&m.sender_id.to_variant()));
+    out.set_action_name(Some("win.person"));
+    out
 }
 
 pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     let m = &r.message;
     let out = column(0);
+    // How a click finds its message while several are chosen.
+    out.add_css_class("message");
+    out.set_widget_name(&m.id);
     if r.highlighted {
         out.add_css_class("highlighted");
     }
@@ -476,13 +368,10 @@ pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
         out.append(&day);
     }
     if !is_bubble(m) {
-        let notice = label(&message_preview_label(m), &["notice"]);
-        notice.set_wrap(true);
-        notice.set_max_width_chars(60);
-        notice.set_justify(gtk::Justification::Center);
-        notice.set_margin_top(6);
-        notice.set_margin_bottom(6);
-        out.append(&Hug::new(&notice, 0.5));
+        let centre = cards::centre(r, paint);
+        centre.set_margin_top(6);
+        centre.set_margin_bottom(6);
+        out.append(&centre);
         return out.upcast();
     }
 
@@ -496,11 +385,8 @@ pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
         line.set_margin_end(100);
         if r.is_group {
             if r.last {
-                let face = avatar(m.sender_avatar.as_deref(), &m.sender_name, 28, &paint.images);
+                let face = profile(&avatar(m.sender_avatar.as_deref(), &m.sender_name, 28, &paint.images), m);
                 face.set_valign(gtk::Align::End);
-                if !m.reactions.is_empty() {
-                    face.set_margin_bottom(20);
-                }
                 line.append(&face);
             } else {
                 let gap = row(0);
@@ -510,83 +396,111 @@ pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
         }
     }
     let stack = column(2);
-    let (side, at) = if m.is_mine { (gtk::Align::End, 1.0) } else { (gtk::Align::Start, 0.0) };
+    let at = if m.is_mine { 1.0 } else { 0.0 };
     if r.is_group && !m.is_mine && r.first {
-        let sender = label(&m.sender_name, &["sender", "dim"]);
+        let sender = profile(&label(&m.sender_name, &["sender", "dim"]), m);
+        sender.set_halign(gtk::Align::Start);
         sender.set_margin_start(17);
         stack.append(&sender);
     }
-    let body = body(r, paint);
-    stack.append(&Hug::new(&body, at));
-    if !m.reactions.is_empty() {
-        let chips = row(4);
-        chips.set_halign(side);
-        chips.set_margin_start(10);
-        chips.set_margin_end(10);
-        for reaction in &m.reactions {
-            let text = format!("{} {}", reaction.icon.emoji, reaction.count);
-            let chip = gtk::Button::builder().label(text).css_classes(["reaction"]).focus_on_click(false).build();
-            chip.set_action_target_value(Some(&(m.id.as_str(), reaction.icon.emoji.as_str()).to_variant()));
-            chip.set_action_name(Some("win.react"));
-            if reaction.includes_me {
-                chip.add_css_class("me");
-            }
-            chip.set_tooltip_text(Some(&reaction.names.join(", ")));
-            chips.append(&chip);
+    if m.urgency > 0 {
+        let (icon, text, class) = if m.urgency == 2 {
+            ("dialog-warning-symbolic", "Khẩn cấp", "urgent")
+        } else {
+            ("mail-mark-important-symbolic", "Quan trọng", "important")
+        };
+        stack.append(&Hug::new(&remark(icon, text, &["small", class]), at));
+    }
+    let body = cards::body(r, paint);
+    body.add_css_class("message-body");
+    let starred = m.menu.starred && m.kind != Kind::Recalled;
+    if m.reactions.is_empty() && !starred {
+        stack.append(&Hug::new(&body, at));
+    } else {
+        // On the upper corners, half over the bubble.
+        let (inside, outside) =
+            if m.is_mine { (gtk::Align::Start, gtk::Align::End) } else { (gtk::Align::End, gtk::Align::Start) };
+        body.set_margin_top(11);
+        let over = gtk::Overlay::builder().child(&body).build();
+        if !m.reactions.is_empty() {
+            let chips = cards::chips(m);
+            chips.set_halign(inside);
+            chips.set_valign(gtk::Align::Start);
+            over.add_overlay(&chips);
+            // A short bubble grows to hold its chips.
+            over.set_measure_overlay(&chips, true);
         }
-        stack.append(&chips);
+        if starred {
+            let star = gtk::Image::from_icon_name("starred-symbolic");
+            star.set_pixel_size(11);
+            star.add_css_class("star");
+            star.set_halign(outside);
+            star.set_valign(gtk::Align::Start);
+            star.set_margin_top(5);
+            star.set_tooltip_text(Some("Đã đánh dấu"));
+            over.add_overlay(&star);
+        }
+        stack.append(&Hug::new(&over, at));
+    }
+    if let Some(left) = lifetime(m) {
+        stack.append(&Hug::new(&remark("alarm-symbolic", &left, &["status", "dim"]), at));
     }
     if r.shows_status {
-        let status = label(status_text(m), &["status", "dim"]);
-        status.set_halign(gtk::Align::End);
-        status.set_margin_end(9);
-        if m.status == Status::Failed {
-            status.add_css_class("error");
+        let status: gtk::Widget = if r.extra.seen.is_empty() {
+            let failed = m.status == Status::Failed && !r.extra.cancelled;
+            let status = label(status_text(r), &["status", if failed { "error" } else { "dim" }]);
+            status.upcast()
+        } else {
+            cards::faces(&r.extra.seen, &m.id, paint)
+        };
+        let foot = row(4);
+        if m.is_e2ee {
+            let lock = gtk::Image::from_icon_name("system-lock-screen-symbolic");
+            lock.set_pixel_size(10);
+            lock.add_css_class("dim");
+            lock.set_tooltip_text(Some("Mã hóa đầu cuối"));
+            foot.append(&lock);
         }
-        stack.append(&status);
+        foot.append(&status);
+        foot.set_margin_end(9);
+        stack.append(&Hug::new(&foot, at));
     }
     line.append(&Hug::new(&stack, at));
-    out.append(&Hug::new(&line, at));
+    let line = Hug::new(&line, at);
+    let Some(chosen) = r.extra.selected else {
+        out.append(&line);
+        return out.upcast();
+    };
+    let whole = row(0);
+    let check = gtk::Image::from_icon_name(if chosen { "object-select-symbolic" } else { "" });
+    check.set_pixel_size(12);
+    check.set_valign(gtk::Align::Center);
+    check.add_css_class("check");
+    if chosen {
+        check.add_css_class("on");
+        out.add_css_class("chosen");
+    }
+    check.set_visible(cards::selectable(m));
+    whole.append(&check);
+    line.set_hexpand(true);
+    whole.append(&line);
+    out.append(&whole);
     out.upcast()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::markup;
-    use crate::demo::message;
-    use olaz_wire::Mention;
-
-    fn mention(pos: i64, len: i64) -> Mention {
-        Mention { uid: "2".into(), pos, len, is_all: false }
-    }
+    use super::*;
 
     #[test]
-    fn text_becomes_safe_markup() {
-        let mut m = message("c", "1", ("2", "An"), 0, "a < b & <b>đậm</b>");
-        assert_eq!(markup(&m, "#00f"), "a &lt; b &amp; &lt;b&gt;đậm&lt;/b&gt;");
-
-        m.text = "xem https://x.example/?a=1&b=\"2\". nhé".into();
-        let out = markup(&m, "#00f");
-        assert!(out.contains("<a href=\"https://x.example/?a=1&amp;b=&quot;2&quot;\">"), "{out}");
-        assert!(
-            gtk::pango::parse_markup(
-                &out.replace("<a ", "<span ").replace("href=", "font_features=").replace("</a>", "</span>"),
-                '\0'
-            )
-            .is_ok()
-        );
-    }
-
-    /// Offsets are UTF-16: the emoji counts two.
-    #[test]
-    fn mentions_use_utf16_offsets() {
-        let mut m = message("c", "1", ("2", "An"), 0, "🎒 @Hà đi & @Lan");
-        m.mentions = vec![mention(3, 3), mention(12, 4)];
-        let out = markup(&m, "L");
-        let open = "<span foreground=\"L\" weight=\"600\">";
-        assert_eq!(out, format!("🎒 {open}@Hà</span> đi &amp; {open}@Lan</span>"));
-        // Ranges the server got wrong must not break the markup.
-        m.mentions = vec![mention(-4, 2), mention(3, 900), mention(4, 1), mention(500, 3)];
-        assert_eq!(markup(&m, "L").matches("<span").count(), markup(&m, "L").matches("</span>").count());
+    fn a_message_says_how_long_it_stays() {
+        let mut m = crate::demo::message("c", "1", ("2", "An"), crate::now_ms(), "x");
+        assert_eq!(lifetime(&m), None);
+        m.ttl_ms = 86_400_000 + 60_000;
+        assert_eq!(lifetime(&m).as_deref(), Some("Tự xóa sau 1 ngày"));
+        m.ttl_ms = 3 * 3_600_000 + 60_000;
+        assert_eq!(lifetime(&m).as_deref(), Some("Tự xóa sau 3 giờ"));
+        m.date_ms = 0;
+        assert_eq!(lifetime(&m).as_deref(), Some("Tự xóa sau 1 giây"));
     }
 }

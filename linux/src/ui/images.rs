@@ -11,7 +11,11 @@ use gtk::{gdk, glib};
 use olaz_media::{DataRequest, MediaCore, MediaLink, SecureChoice};
 use tokio::runtime::Handle;
 
-type Waiter = Box<dyn FnOnce(&gdk::Texture)>;
+/// `None`: the picture could not be fetched.
+type Waiter = Box<dyn FnOnce(Option<&gdk::Texture>)>;
+
+/// One picture of a moving sticker or GIF, and how long it stays.
+pub type Frame = (gdk::Texture, Duration);
 
 enum Slot {
     Loading(Vec<Waiter>),
@@ -22,8 +26,13 @@ enum Slot {
 /// How much decoded picture is kept for the next time; what is on the screen stays there in any case.
 const KEEP: u64 = 256 << 20;
 
+/// A moving picture is cut off here: frames, and pixels of all of them.
+const MOVING: (usize, u64) = (300, 24 << 20);
+
 pub struct Images {
     slots: RefCell<HashMap<String, Slot>>,
+    /// The moving pictures of the last chats.
+    moving: RefCell<Vec<(String, Rc<[Frame]>)>>,
     turn: Cell<u64>,
     live: Option<(Arc<MediaCore>, Handle)>,
 }
@@ -31,17 +40,23 @@ pub struct Images {
 impl Images {
     /// `live: None` (demo) only knows the `demo:` pictures built into the program.
     pub fn new(live: Option<(Arc<MediaCore>, Handle)>) -> Rc<Self> {
-        Rc::new(Self { slots: RefCell::default(), turn: Cell::new(0), live })
+        Rc::new(Self { slots: RefCell::default(), moving: RefCell::default(), turn: Cell::new(0), live })
     }
 
     /// Calls `done` with the picture: at once when it is known, later when it has to be fetched, never when it fails.
     pub fn load(self: &Rc<Self>, url: &str, done: impl FnOnce(&gdk::Texture) + 'static) {
+        self.try_load(url, |texture| {
+            if let Some(texture) = texture {
+                done(texture);
+            }
+        });
+    }
+
+    /// Like [`Self::load`], and tells of a failure with `None`.
+    pub fn try_load(self: &Rc<Self>, url: &str, done: impl FnOnce(Option<&gdk::Texture>) + 'static) {
         // Never for a link a server sent: these name files on this computer.
         if self.live.is_none() {
-            if let Some(texture) = url.strip_prefix("demo:").and_then(crate::demo::picture) {
-                done(&texture);
-            }
-            return;
+            return done(url.strip_prefix("demo:").and_then(crate::demo::picture).as_ref());
         }
         self.turn.set(self.turn.get() + 1);
         {
@@ -51,7 +66,7 @@ impl Images {
                     *used = self.turn.get();
                     let texture = texture.clone();
                     drop(slots);
-                    return done(&texture);
+                    return done(Some(&texture));
                 }
                 Some(Slot::Loading(waiters)) => return waiters.push(Box::new(done)),
                 None => {
@@ -74,13 +89,85 @@ impl Images {
                 .flatten();
             let slot = this.slots.borrow_mut().remove(&key);
             // A failed picture is forgotten, so the next row that shows it tries again.
-            if let (Some(texture), Some(Slot::Loading(waiters))) = (texture, slot) {
+            if let Some(texture) = &texture {
                 this.slots.borrow_mut().insert(key, Slot::Ready(texture.clone(), this.turn.get()));
                 forget_oldest(&mut this.slots.borrow_mut(), KEEP);
-                waiters.into_iter().for_each(|done| done(&texture));
+            }
+            if let Some(Slot::Loading(waiters)) = slot {
+                waiters.into_iter().for_each(|done| done(texture.as_ref()));
             }
         });
     }
+
+    /// The bytes behind a link that is not a picture (the page of a bank card). At most 2 MB.
+    pub async fn bytes(&self, url: &str) -> Option<Vec<u8>> {
+        let (media, runtime) = self.live.clone()?;
+        let request = request(url.to_owned())?;
+        let bytes = runtime.spawn(async move { media.data(request).await }).await.ok()?.ok()?;
+        (bytes.len() <= 2 << 20).then(|| bytes.to_vec())
+    }
+
+    /// Calls `done` with the frames of a picture that moves; never for one that stands still.
+    pub fn moving(self: &Rc<Self>, url: &str, done: impl FnOnce(Rc<[Frame]>) + 'static) {
+        let known = self.moving.borrow().iter().find(|(u, _)| u == url).map(|(_, f)| Rc::clone(f));
+        if let Some(frames) = known {
+            return done(frames);
+        }
+        let Some((media, runtime)) = self.live.clone() else {
+            if let Some(frames) = url.strip_prefix("demo:").and_then(crate::demo::frames) {
+                done(frames.into());
+            }
+            return;
+        };
+        let Some(request) = request(url.to_owned()) else { return };
+        let (this, key) = (Rc::clone(self), url.to_owned());
+        glib::spawn_future_local(async move {
+            let work = async move {
+                let bytes = media.data(request).await.ok()?;
+                tokio::task::spawn_blocking(move || frames(&bytes)).await.ok()?
+            };
+            let Some(frames) = runtime.spawn(work).await.ok().flatten() else { return };
+            let frames: Rc<[Frame]> = frames.into();
+            let mut kept = this.moving.borrow_mut();
+            // shortcut: the newest 24 stay, whatever their size (at most 96 MB each); count bytes if memory grows.
+            if kept.len() >= 24 {
+                kept.remove(0);
+            }
+            kept.push((key, Rc::clone(&frames)));
+            drop(kept);
+            done(frames);
+        });
+    }
+}
+
+/// `None` for a picture that does not move or cannot be read.
+pub fn frames(bytes: &[u8]) -> Option<Vec<Frame>> {
+    use gtk::gdk_pixbuf::prelude::*;
+    let stream = gtk::gio::MemoryInputStream::from_bytes(&glib::Bytes::from(bytes));
+    let film = gtk::gdk_pixbuf::PixbufAnimation::from_stream(&stream, gtk::gio::Cancellable::NONE).ok()?;
+    if film.is_static_image() {
+        return None;
+    }
+    let pixels = u64::from(film.width().unsigned_abs()) * u64::from(film.height().unsigned_abs());
+    let mut now = std::time::SystemTime::now();
+    let (at, mut out) = (film.iter(Some(now)), Vec::<Frame>::new());
+    let first = film.static_image()?.read_pixel_bytes();
+    while out.len() < MOVING.0 && pixels * (out.len() as u64 + 1) <= MOVING.1 {
+        let picture = at.pixbuf();
+        // Players show frames without a time for 0.1 s.
+        let time = at.delay_time().filter(|t| t.as_millis() > 10).unwrap_or(Duration::from_millis(100));
+        // Back at the start.
+        if out.len() > 1 && picture.read_pixel_bytes() == first {
+            break;
+        }
+        out.push((gdk::Texture::for_pixbuf(&picture), time));
+        now += at.delay_time().unwrap_or(time).max(Duration::from_millis(1));
+        at.advance(now);
+        if at.delay_time().is_none() {
+            break;
+        }
+    }
+    (out.len() > 1).then_some(out)
 }
 
 fn forget_oldest(slots: &mut HashMap<String, Slot>, keep: u64) {
