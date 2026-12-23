@@ -82,7 +82,7 @@ impl Ui {
         }
     }
 
-    pub(super) fn refresh_strangers(self: &Rc<Self>) {
+    pub(in crate::ui) fn refresh_strangers(self: &Rc<Self>) {
         let strangers = &self.people.strangers;
         let open = self.selected.borrow().clone();
         let (strip, barred, unknown) = {

@@ -106,10 +106,9 @@ impl Ui {
         }
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
             .child(&content)
             .build();
-        let dialog = Self::sheet("Thông tin tài khoản", 380, -1, &scroll);
+        let dialog = Self::sheet("Thông tin tài khoản", 380, 620, &scroll);
         let card = Rc::new(Card {
             id: id.clone(),
             dialog: dialog.clone(),

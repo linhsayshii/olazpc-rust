@@ -165,7 +165,6 @@ impl Ui {
         }
         self.refresh_friends();
         self.refresh_requests();
-        self.refresh_strangers();
         self.refresh_blocked();
         self.refresh_card();
         self.refresh_finder();

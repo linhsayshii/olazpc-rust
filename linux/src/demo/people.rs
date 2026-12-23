@@ -191,7 +191,7 @@ pub fn suggestions() -> Vec<FriendSuggestion> {
         source_text: suggestion_source_text(source).to_owned(),
         default_message: greeting(),
     };
-    vec![one("46", "Phan Nhật Minh", 1, &["100", "300"]), one("47", "Tô Thuỳ Dương", 2, &[]), one("48", "Lý Gia Huy", 1, &[])]
+    vec![one("46", "Phan Nhật Minh", 90, &["100", "300"]), one("47", "Tô Thuỳ Dương", 41, &[]), one("48", "Lý Gia Huy", 90, &[])]
 }
 
 pub fn my_profile(model: &Model) -> (String, i64, String) {

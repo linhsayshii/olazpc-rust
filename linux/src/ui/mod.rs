@@ -872,6 +872,7 @@ impl Ui {
         }
         self.finish_jump();
         self.refresh_info();
+        self.refresh_strangers();
     }
 
     fn set_at_end(&self, at_end: bool) {
