@@ -61,6 +61,8 @@ pub struct Link {
     pub public: Option<SocketAddr>,
     direct: Mutex<Direct>,
     forward_seq: AtomicU32,
+    /// One bit for each kind of relayed message already logged.
+    forwards_logged: AtomicU32,
     /// Packets that came from the peer, for noticing a dead call.
     heard_from_peer: AtomicU64,
 }
@@ -92,6 +94,7 @@ impl Link {
             public: None,
             direct: Mutex::default(),
             forward_seq: AtomicU32::new(1),
+            forwards_logged: AtomicU32::new(0),
             heard_from_peer: AtomicU64::new(0),
         })
     }
@@ -316,10 +319,19 @@ impl Link {
         self.forward(kind, &packet::FORWARD_CAMERA_BODY, 2);
     }
 
-    pub fn forward_status(&self, audio_packets: u32) {
+    /// Logs the first message of each kind; the numbers only where they are known to be a state.
+    fn log_forward(&self, kind: u8, body: &[u8]) {
+        let bit = 1u32 << kind.min(31);
+        if self.forwards_logged.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+            let numbers = matches!(kind, 7..=10).then(|| &body[..body.len().min(32)]);
+            tracing::info!(kind, len = body.len(), ?numbers, "call relay message");
+        }
+    }
+
+    pub fn forward_status(&self, pictures: u32, audio_packets: u32) {
         self.forward(
             packet::FORWARD_STATUS,
-            &packet::forward_status_body(audio_packets),
+            &packet::forward_status_body(pictures, audio_packets),
             1,
         );
     }
@@ -362,22 +374,20 @@ impl Link {
             FromRelay::VideoRtcp(data) => Incoming::Rtcp { video: true, data },
             FromRelay::CallEnded(id) if id == 0 || id == self.call_id => Incoming::PeerEnded,
             FromRelay::CallEnded(_) => Incoming::Nothing,
-            FromRelay::Forward { kind, seq, body } => match kind {
-                packet::FORWARD_CAMERA_ON => Incoming::PeerCamera(true),
-                packet::FORWARD_CAMERA_OFF => Incoming::PeerCamera(false),
-                packet::FORWARD_PING => {
-                    let pong = packet::forward(
-                        relay.own_id,
-                        relay.stream_id,
-                        seq,
-                        packet::FORWARD_PONG,
-                        body,
-                    );
-                    self.send(&pong, relay.addr);
-                    Incoming::Nothing
+            FromRelay::Forward { kind, seq, body } => {
+                self.log_forward(kind, body);
+                match kind {
+                    packet::FORWARD_CAMERA_ON => return Incoming::PeerCamera(true),
+                    packet::FORWARD_CAMERA_OFF => return Incoming::PeerCamera(false),
+                    _ => {}
                 }
-                _ => Incoming::Nothing,
-            },
+                if packet::FORWARD_PING.contains(&kind) {
+                    let (id, stream) = (relay.own_id, relay.stream_id);
+                    let pong = packet::forward(id, stream, seq, packet::FORWARD_PONG, body);
+                    self.send(&pong, relay.addr);
+                }
+                Incoming::Nothing
+            }
         }
     }
 
@@ -604,13 +614,15 @@ mod tests {
         relay.send_to(&camera, link_addr).unwrap();
         assert_eq!(link.receive(&mut buf), Incoming::PeerCamera(true));
 
-        let ping = packet::forward(2, [1, 2, 3, 4], 40, packet::FORWARD_PING, b"abc");
-        relay.send_to(&ping, link_addr).unwrap();
-        assert_eq!(link.receive(&mut buf), Incoming::Nothing);
         wait_for(&relay, &camera); // the second copy
-        let (pong, _) = wait_for(&relay, &[1, 1]);
-        assert_eq!((pong[6], pong[20]), (40, packet::FORWARD_PONG));
-        assert_eq!(&pong[21..], b"abc");
+        for kind in packet::FORWARD_PING {
+            let ping = packet::forward(2, [1, 2, 3, 4], 40, kind, b"abc");
+            relay.send_to(&ping, link_addr).unwrap();
+            assert_eq!(link.receive(&mut buf), Incoming::Nothing);
+            let (pong, _) = wait_for(&relay, &[1, 1]);
+            assert_eq!((pong[6], pong[20]), (40, packet::FORWARD_PONG));
+            assert_eq!(&pong[21..], b"abc");
+        }
 
         for (id, expected) in [(78, Incoming::Nothing), (77, Incoming::PeerEnded)] {
             let mut end = packet::end_call(2, [1, 2, 3, 4], id);
