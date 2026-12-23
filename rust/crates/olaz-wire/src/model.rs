@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::util::{
-    as_bool_cast, as_dict, as_dict_array, as_str, clamped_int, ns_bool, ns_double, ns_int,
-    round_i64,
+    as_bool_cast, as_dict, as_dict_array, as_str, clamped_int, is_phone_path, ns_bool, ns_double,
+    ns_int, round_i64,
 };
 
 /// Name shown for an unknown sender (`ReactionDetail.unknownName`).
@@ -901,6 +901,12 @@ impl ChatMessage {
             .filter_map(|s| url_untrimmed(Some(&Value::String(s.clone()))))
             .collect();
         let str_or = |k: &str, d: &str| as_str(json.get(k)).unwrap_or(d).to_string();
+        let kind = Kind::from_json(kind_dict);
+        let mut text = str_or("text", "");
+        // Stored by a phone sync before the parser knew better.
+        if matches!(kind, Kind::Photo { .. } | Kind::Video { .. }) && is_phone_path(&text) {
+            text.clear();
+        }
         Some(Self {
             id,
             conversation_id: str_or("conversationId", fallback_conversation),
@@ -908,8 +914,8 @@ impl ChatMessage {
             sender_name: str_or("senderName", ""),
             sender_avatar: url_untrimmed(json.get("senderAvatar")),
             is_mine: as_bool_cast(json.get("isMine")).unwrap_or(false),
-            kind: Kind::from_json(kind_dict),
-            text: str_or("text", ""),
+            kind,
+            text,
             date_ms: round_i64(ns_double(json.get("date")).unwrap_or(0.0)),
             status: Status::from_raw(as_str(json.get("status")).unwrap_or("")).unwrap_or_default(),
             quote,

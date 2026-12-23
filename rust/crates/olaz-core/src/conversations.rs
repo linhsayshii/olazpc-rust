@@ -2955,8 +2955,10 @@ pub fn load_local_account_from_store(
             .collect();
 
         for conv in &mut filtered {
-            // Older builds let a message sent again overwrite the preview of the copy already read.
-            if conv.preview_text == E2EE_LOCKED_PREVIEW
+            // Older builds let a message sent again overwrite the preview of the copy already read, and took a phone's
+            // own path of a photo for its text.
+            if (conv.preview_text == E2EE_LOCKED_PREVIEW
+                || olaz_wire::is_phone_path(&conv.preview_text))
                 && let Ok(msgs) = store.messages(&conv.id, None, 1)
                 && let Some(latest) = msgs.last()
                 && latest.ts_ms == conv.preview_ts_ms

@@ -566,6 +566,30 @@ pub(crate) mod tests {
         let decoded = olaz_wire::decode_stored_message(&stored).unwrap();
         assert_eq!(decoded.fallback_urls, chat.fallback_urls);
 
+        // Android leaves its own path of the photo as the text; a caption beside it stays.
+        let path = "content://media/external/images/media/132";
+        assert_eq!(
+            build(&plain_message(3, path, Some(attach.clone()))).text,
+            ""
+        );
+        let captioned = SyncAttach {
+            description: Some("Hồ Tây".into()),
+            ..attach.clone()
+        };
+        assert_eq!(
+            build(&plain_message(3, path, Some(captioned))).text,
+            "Hồ Tây"
+        );
+        // A message stored before that is read without it.
+        let old = String::from_utf8(stored.raw_json_data.clone()).unwrap();
+        let mut old: serde_json::Value = serde_json::from_str(&old).unwrap();
+        old["text"] = json!(path);
+        let old = olaz_wire::StoredMessage {
+            raw_json_data: serde_json::to_vec(&old).unwrap(),
+            ..stored
+        };
+        assert_eq!(olaz_wire::decode_stored_message(&old).unwrap().text, "");
+
         // Text (0) with a typed attach takes the attach's type.
         let typed = build(&plain_message(0, "", Some(attach)));
         assert!(matches!(typed.kind, Kind::Photo { .. }));
