@@ -1313,8 +1313,6 @@ extension CardActionOutcome {
         case .locked(let text): self = .locked(text)
         case .failed(let text): self = .failed(text)
         case .pending(let text): self = .pending(text)
-        // The core has no action that opens a chat, a profile or a link.
-        default: self = .unsupported(Self.defaultUnsupported)
         }
     }
 }

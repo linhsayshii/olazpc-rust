@@ -658,35 +658,6 @@ LIMIT ?3;"
         self.save_messages(&[msg])
     }
 
-    /// Replaces `$.reactions` in the stored `raw_json` (no-op on missing row / invalid JSON).
-    pub fn update_message_reactions_json(
-        &mut self,
-        conv_id: &str,
-        id: &str,
-        reactions_json: &[u8],
-    ) -> Result<()> {
-        let Some(existing) = self.message(conv_id, id)? else {
-            return Ok(());
-        };
-        let Ok(Value::Object(mut dict)) = serde_json::from_slice::<Value>(&existing.raw_json_data)
-        else {
-            return Ok(());
-        };
-        // `JSONSerialization.jsonObject` without fragments: top level must be array/object.
-        let Ok(reactions @ (Value::Array(_) | Value::Object(_))) =
-            serde_json::from_slice::<Value>(reactions_json)
-        else {
-            return Ok(());
-        };
-        dict.insert("reactions".into(), reactions);
-        let updated = to_swift_json(&Value::Object(dict));
-        let msg = StoredMessage {
-            raw_json_data: updated.into_bytes(),
-            ..existing
-        };
-        self.save_messages(&[msg])
-    }
-
     /// Shared-media JSON blobs for `conv_id` filtered by `kind_tags`, newest first, keyset
     /// paginated with cursor `"<tsMs>|<id>"`.
     pub fn shared_media_raw(

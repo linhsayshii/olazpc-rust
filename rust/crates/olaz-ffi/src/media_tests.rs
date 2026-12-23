@@ -147,7 +147,7 @@ async fn cancel_before_the_call_cancels_immediately() {
 }
 
 #[tokio::test]
-async fn local_file_and_download_to_report_failures_with_official_codes() {
+async fn local_file_downloads_and_evict_removes_it() {
     let s = server(b"file-body", false).await;
     let dir = tempfile::tempdir().unwrap();
     let m = media(dir.path());
@@ -167,19 +167,6 @@ async fn local_file_and_download_to_report_failures_with_official_codes() {
     assert_eq!(std::fs::read(&path).unwrap(), b"file-body");
     m.evict(name);
     assert!(!std::path::Path::new(&path).exists());
-    let outcome = m
-        .download_to(
-            MediaDownloadRequest {
-                source: MediaDownloadSource::Cached { request: req },
-                secure: MediaSecureChoice::Invalid,
-                temp_dir: dir.path().join("t").to_string_lossy().into_owned(),
-            },
-            None,
-            MediaCancel::new(),
-        )
-        .await;
-    assert_eq!(outcome.failure.unwrap().code, 14_998);
-    assert!(outcome.staged_path.is_none());
 }
 
 #[test]
@@ -191,7 +178,4 @@ fn pure_helpers_match_the_swift_definitions() {
     );
     assert!(media_is_zalo_cdn("res-zalo.zadn.vn".to_owned()));
     assert!(!media_is_zalo_cdn("zadn.vn.evil.com".to_owned()));
-    let enc = media_encrypt_e2ee_file(b"abc".to_vec(), vec![1; 32], vec![2; 12]).unwrap();
-    assert_eq!(enc.token.len(), 60);
-    assert!(media_encrypt_e2ee_file(vec![], vec![1; 31], vec![2; 12]).is_err());
 }

@@ -15,29 +15,6 @@ pub const DOH_HOST_SUFFIXES: [&str; 8] = [
     "zing.vn",
 ];
 
-/// Headers that must never travel to a non-Zalo host nor survive a cross-host redirect.
-pub const SENSITIVE_HEADER_NAMES: [&str; 4] = [
-    "cloud-viewer-key",
-    "cookie",
-    "authorization",
-    "proxy-authorization",
-];
-
-/// Connection-level headers a caller must not set.
-pub const FORBIDDEN_HEADER_NAMES: [&str; 11] = [
-    "connection",
-    "keep-alive",
-    "proxy-authenticate",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-    "host",
-    "content-length",
-    "expect",
-    "accept-encoding",
-];
-
 /// Default Zalo CDN test (`MediaLoader.isZaloCDN`).
 #[must_use]
 pub fn is_zalo_cdn(host: &str) -> bool {
@@ -79,64 +56,6 @@ pub fn cached_file_name(seed: &str, ext: &str) -> String {
     }
 }
 
-fn is_token_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
-}
-
-fn value_ok(value: &str) -> bool {
-    value
-        .chars()
-        .all(|c| (c as u32 >= 0x20 && c as u32 != 0x7f) || c as u32 == 0x09)
-}
-
-/// Headers safe to send to `url` (`MediaLoader.sanitizedHeaders`): names are RFC 7230 tokens,
-/// values hold no CR/LF/control characters, hop-by-hop names are dropped, and sensitive ones only
-/// go to https Zalo hosts. A later duplicate (case-insensitive) replaces an earlier one.
-#[must_use]
-pub fn sanitize_headers(
-    headers: &[(String, String)],
-    url: &Url,
-    to_zalo: impl Fn(&str) -> bool,
-) -> Vec<(String, String)> {
-    let allowed = url.scheme() == "https" && to_zalo(url.host_str().unwrap_or(""));
-    let mut out: Vec<(String, String)> = Vec::new();
-    for (name, value) in headers {
-        let lower = name.to_lowercase();
-        if name.is_empty()
-            || !name.chars().all(is_token_char)
-            || FORBIDDEN_HEADER_NAMES.contains(&lower.as_str())
-            || lower == "zpw_sek"
-            || !value_ok(value)
-        {
-            continue;
-        }
-        if SENSITIVE_HEADER_NAMES.contains(&lower.as_str()) && !allowed {
-            continue;
-        }
-        out.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
-        out.push((name.clone(), value.clone()));
-    }
-    out
-}
-
-/// Headers to send on a redirect to `next`: sensitive ones do not leave the host they were meant
-/// for (`MediaLoader.redirectedRequest`).
-#[must_use]
-pub fn redirect_headers(
-    headers: &[(String, String)],
-    origin_host: &str,
-    next: &Url,
-) -> Vec<(String, String)> {
-    let same = next
-        .host_str()
-        .is_some_and(|h| h.to_lowercase() == origin_host);
-    headers
-        .iter()
-        .filter(|(name, _)| same || !SENSITIVE_HEADER_NAMES.contains(&name.to_lowercase().as_str()))
-        .cloned()
-        .collect()
-}
-
 /// `https`/`http` URL with a host; `http` is upgraded to `https` unless `allow_plain_http`
 /// (`MediaLoader.normalized`, ATS: Zalo CDN serves https).
 #[must_use]
@@ -157,10 +76,6 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-
-    fn pair(a: &str, b: &str) -> (String, String) {
-        (a.to_owned(), b.to_owned())
-    }
 
     #[test]
     fn stable_hash_matches_swift_golden() {
@@ -242,58 +157,6 @@ mod tests {
         ] {
             assert!(!is_zalo_cdn(host), "{host}");
         }
-    }
-
-    #[test]
-    fn sensitive_headers_only_reach_https_zalo_hosts() {
-        let headers = vec![
-            pair("cloud-viewer-key", "k"),
-            pair("X-Custom", "v"),
-            pair("Cookie", "c"),
-        ];
-        let zalo = Url::parse("https://res-zalo.zadn.vn/a").unwrap();
-        let other = Url::parse("https://example.org/a").unwrap();
-        let plain = Url::parse("http://res-zalo.zadn.vn/a").unwrap();
-        assert_eq!(sanitize_headers(&headers, &zalo, is_zalo_cdn).len(), 3);
-        assert_eq!(
-            sanitize_headers(&headers, &other, is_zalo_cdn),
-            vec![pair("X-Custom", "v")]
-        );
-        assert_eq!(sanitize_headers(&headers, &plain, is_zalo_cdn).len(), 1);
-    }
-
-    #[test]
-    fn bad_headers_are_dropped() {
-        let url = Url::parse("https://res-zalo.zadn.vn/a").unwrap();
-        let headers = vec![
-            pair("Bad Name", "v"),
-            pair("", "v"),
-            pair("Host", "evil"),
-            pair("Content-Length", "1"),
-            pair("Accept-Encoding", "gzip"),
-            pair("zpw_sek", "removed"),
-            pair("X-Inject", "a\r\nb: c"),
-            pair("X-Tab", "a\tb"),
-            pair("X-Del", "a\u{7f}"),
-            pair("Good", "ok"),
-        ];
-        let out = sanitize_headers(&headers, &url, is_zalo_cdn);
-        assert_eq!(out, vec![pair("X-Tab", "a\tb"), pair("Good", "ok")]);
-    }
-
-    #[test]
-    fn redirect_strips_sensitive_headers_across_hosts_only() {
-        let headers = vec![pair("Cloud-Viewer-Key", "k"), pair("X-A", "1")];
-        let same = Url::parse("https://res-zalo.zadn.vn/b").unwrap();
-        let other = Url::parse("https://cdn.example.org/b").unwrap();
-        assert_eq!(
-            redirect_headers(&headers, "res-zalo.zadn.vn", &same),
-            headers
-        );
-        assert_eq!(
-            redirect_headers(&headers, "res-zalo.zadn.vn", &other),
-            vec![pair("X-A", "1")]
-        );
     }
 
     #[test]

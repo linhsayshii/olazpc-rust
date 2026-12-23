@@ -1029,7 +1029,7 @@ fn cloud_media_aggregation_and_items() {
 }
 
 #[test]
-fn mark_recalled_menu_quote_and_reaction_update() {
+fn mark_recalled_menu_and_quote() {
     let mut store = Store::open_in_memory().unwrap();
     store
         .save_messages(&[with_raw(
@@ -1038,22 +1038,6 @@ fn mark_recalled_menu_quote_and_reaction_update() {
                    "menu": {"recall": true, "forward": "x", "pin": true, "star": "s", "starred": true, "keep": 1}}),
         )])
         .unwrap();
-    store
-        .update_message_reactions_json("c", "cli", br#"[{"type":"5"}]"#)
-        .unwrap();
-    assert_eq!(
-        raw_value(&store.message("c", "srv").unwrap().unwrap())["reactions"],
-        json!([{"type": "5"}])
-    );
-    // fragments are rejected (no-op)
-    store
-        .update_message_reactions_json("c", "cli", b"5")
-        .unwrap();
-    assert_eq!(
-        raw_value(&store.message("c", "srv").unwrap().unwrap())["reactions"],
-        json!([{"type": "5"}])
-    );
-
     store.mark_recalled("c", "missing", "cli").unwrap(); // falls back to cliMsgId
     let r = raw_value(&store.message("c", "srv").unwrap().unwrap());
     assert_eq!(r["type"], json!("recalled"));

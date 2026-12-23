@@ -9,9 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use olaz_net::{
-    Method, NetError, RequestOptions, ReqwestTransport, Transport, download_data, send_raw,
-};
+use olaz_net::{Method, RequestOptions, ReqwestTransport, Transport, send_raw};
 
 use crate::error::CoreError;
 use crate::http::HttpMethod;
@@ -78,10 +76,6 @@ pub(crate) async fn perform_raw<T: Transport>(
     })
 }
 
-fn download_timeout(secs: f64) -> Result<Duration, CoreError> {
-    timeout_of(Some(secs)).ok_or_else(|| CoreError::from(NetError::InvalidUrl(String::new())))
-}
-
 /// Raw HTTP over the shared rustls transport. Cheap to create; every method is async, runs on the
 /// shared runtime and throws `CoreError` (transport failures and non-2xx downloads only: a raw
 /// request returns any status).
@@ -111,22 +105,15 @@ impl CoreRawHttp {
         let transport = self.transport.clone();
         run(async move { perform_raw(&transport, request, now_unix()).await }).await?
     }
-
-    /// Swift `rawDownloadData`: GET with Chromium media-other headers; non-2xx is `CoreError.http`.
-    pub async fn download(&self, url: String, timeout_secs: f64) -> Result<Vec<u8>, CoreError> {
-        let transport = self.transport.clone();
-        let timeout = download_timeout(timeout_secs)?;
-        run(async move { Ok(download_data(&transport, &url, timeout).await?) }).await?
-    }
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use olaz_net::NetworkErrorKind;
     use olaz_net::http::RawResponse;
     use olaz_net::mock::MockTransport;
+    use olaz_net::{NetError, NetworkErrorKind};
 
     use super::*;
 
@@ -230,28 +217,6 @@ mod tests {
         assert_eq!(timeout_of(Some(-1.0)), None);
         assert_eq!(timeout_of(Some(f64::NAN)), None);
         assert_eq!(timeout_of(Some(20.0)), Some(Duration::from_secs(20)));
-        assert!(download_timeout(f64::INFINITY).is_err());
-    }
-
-    #[tokio::test]
-    async fn downloads_send_client_headers_and_map_status() {
-        let t = MockTransport::from_fn(|_| Ok(RawResponse::new(200, b"bytes".to_vec())));
-        let body = download_data(&t, "https://f.zadn.vn/a", Duration::from_secs(20))
-            .await
-            .unwrap();
-        assert_eq!(body, b"bytes");
-        let req = &t.requests()[0];
-        assert_eq!(req.timeout, Some(Duration::from_secs(20)));
-        assert_eq!(req.header("Cookie"), None);
-
-        let t = MockTransport::from_fn(|_| Ok(RawResponse::new(404, Vec::new())));
-        let e = download_data(&t, "https://f.zadn.vn/a", Duration::from_secs(20))
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            CoreError::from(e),
-            CoreError::Http { status: 404 }
-        ));
     }
 
     #[tokio::test]
@@ -278,10 +243,5 @@ mod tests {
         let out = raw.request(r).await.unwrap();
         assert_eq!((out.status, out.body.as_slice()), (202, &b"hi"[..]));
         assert_eq!(out.zpw_sek_cookie.as_deref(), Some("live.1.2"));
-        let e = raw
-            .download(format!("http://{addr}/p"), 5.0)
-            .await
-            .unwrap_err();
-        assert!(matches!(e, CoreError::Http { status: 500 }), "{e:?}");
     }
 }

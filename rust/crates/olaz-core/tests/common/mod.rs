@@ -6479,11 +6479,6 @@ fn encode_suggest_setting(s: Option<StickerSuggestSetting>) -> Value {
 fn encode_card_action_outcome(outcome: &CardActionOutcome) -> Value {
     match outcome {
         CardActionOutcome::Done => json!({"status": "done", "text": Value::Null}),
-        CardActionOutcome::OpenChat(s) => json!({"status": "open_chat", "text": s}),
-        CardActionOutcome::OpenProfile(s) => json!({"status": "open_profile", "text": s}),
-        CardActionOutcome::OpenUrl(s) => json!({"status": "open_url", "text": s}),
-        CardActionOutcome::Copy(s) => json!({"status": "copy", "text": s}),
-        CardActionOutcome::Present => json!({"status": "present", "text": Value::Null}),
         CardActionOutcome::Unsupported(s) => json!({"status": "unsupported", "text": s}),
         CardActionOutcome::Locked(s) => json!({"status": "locked", "text": s}),
         CardActionOutcome::Failed(s) => json!({"status": "failed", "text": s}),

@@ -7,7 +7,6 @@
 //! JSON text, the same shape `ZaloSessionClient.get` returned, so Swift parsing stays unchanged.
 
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use olaz_json::to_swift_json_string;
@@ -17,7 +16,7 @@ use olaz_net::{
 use serde_json::Value;
 
 use crate::error::CoreError;
-use crate::runtime::{blocking, run};
+use crate::runtime::run;
 use crate::session::CoreSession;
 
 /// HTTP method of a [`HttpRequestRecord`].
@@ -106,34 +105,6 @@ pub(crate) async fn perform_multipart<T: Transport + 'static>(
     answer(client.call_multipart(&request.into(), &part).await)
 }
 
-/// Reads `length` bytes (to EOF when `None`) of `path` starting at `offset`.
-pub(crate) fn read_file_slice(
-    path: &str,
-    offset: u64,
-    length: Option<u64>,
-) -> Result<Vec<u8>, CoreError> {
-    let io_err = |what: &str, e: std::io::Error| CoreError::Internal {
-        // Kind only: the path is user data.
-        message: format!("{what}: {:?}", e.kind()),
-    };
-    let mut file = std::fs::File::open(path).map_err(|e| io_err("open upload file", e))?;
-    file.seek(SeekFrom::Start(offset))
-        .map_err(|e| io_err("seek upload file", e))?;
-    let mut data = Vec::new();
-    match length {
-        Some(len) => {
-            file.take(len)
-                .read_to_end(&mut data)
-                .map_err(|e| io_err("read upload file", e))?;
-        }
-        None => {
-            file.read_to_end(&mut data)
-                .map_err(|e| io_err("read upload file", e))?;
-        }
-    }
-    Ok(data)
-}
-
 /// Generic authenticated requests over a shared [`CoreSession`]. Every method is async, runs on the
 /// shared runtime and throws `CoreError` (`.session(isAuth: true)` means re-login).
 #[derive(uniffi::Object)]
@@ -173,26 +144,6 @@ impl CoreHttp {
         let client = Arc::clone(&self.client);
         let part = part.with_data(data);
         run(async move { perform_multipart(&client, request, part).await }).await?
-    }
-
-    /// `postMultipart` with the file part read from `file_path` (`length` bytes from `offset`, to
-    /// EOF when `None`) on the blocking pool: the bytes never cross the FFI boundary. Pass one
-    /// upload chunk at a time, the slice is held in memory while the request (and its failover
-    /// retries) runs.
-    pub async fn post_multipart_file(
-        &self,
-        request: HttpRequestRecord,
-        part: UploadPartRecord,
-        file_path: String,
-        offset: u64,
-        length: Option<u64>,
-    ) -> Result<String, CoreError> {
-        let client = Arc::clone(&self.client);
-        run(async move {
-            let data = blocking(move || read_file_slice(&file_path, offset, length)).await??;
-            perform_multipart(&client, request, part.with_data(data)).await
-        })
-        .await?
     }
 }
 
@@ -302,30 +253,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn multipart_from_file_slice_reads_the_requested_range() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("f.bin");
-        std::fs::write(&path, b"0123456789").unwrap();
-        let slice = read_file_slice(path.to_str().unwrap(), 2, Some(5)).unwrap();
-        assert_eq!(slice, b"23456");
-        assert_eq!(
-            read_file_slice(path.to_str().unwrap(), 8, None).unwrap(),
-            b"89"
-        );
-        assert_eq!(
-            read_file_slice(path.to_str().unwrap(), 20, Some(5)).unwrap(),
-            b""
-        );
-        assert!(matches!(
-            read_file_slice(dir.path().join("missing").to_str().unwrap(), 0, None),
-            Err(CoreError::Internal { .. })
-        ));
-
+    async fn multipart_sends_the_part_and_returns_the_answer() {
         let part = MultipartPart {
             field_name: "chunkContent".into(),
             file_name: "f.bin".into(),
             mime_type: "application/octet-stream".into(),
-            data: slice,
+            data: b"23456".to_vec(),
         };
         let c = client(|_| ok(r#"{"error_code":0,"data":{"ok":1}}"#));
         let text = perform_multipart(&c, record(HttpMethod::Post), part)

@@ -570,7 +570,6 @@ pub(crate) async fn stream_to_file(
     mut response: reqwest::Response,
     path: &Path,
     idle: Duration,
-    first: Option<Duration>,
     limit: u64,
     stall_error: MediaError,
     mut progress: impl FnMut(u64, Option<u64>),
@@ -585,14 +584,7 @@ pub(crate) async fn stream_to_file(
     let mut writer = tokio::io::BufWriter::with_capacity(256 * 1024, file);
     let mut received: u64 = 0;
     loop {
-        // `first` bounds the wait for the very first byte (time to first byte) only.
-        let ttfb = if received == 0 {
-            first.filter(|f| *f <= idle)
-        } else {
-            None
-        };
-        match tokio::time::timeout(ttfb.unwrap_or(idle), response.chunk()).await {
-            Err(_) if ttfb.is_some() => return Err(MediaError::TimedOut),
+        match tokio::time::timeout(idle, response.chunk()).await {
             Err(_) => return Err(stall_error),
             Ok(Err(e)) => return Err(classify(&e)),
             Ok(Ok(None)) if is_cut(received, total) => {
