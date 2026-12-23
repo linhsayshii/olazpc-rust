@@ -77,6 +77,8 @@ JSBridge/ (JavaScriptCore)            ── JSRuntime (WebCrypto shim over Cryp
 - **Calls**: call signalling (`ZaloVoiceCallProtocol.swift`, `/api/voicecall/*`, `/api/znoise`) stays Swift with the call host. `CallBridge`/`CallTransport` launch VNG's signed `ZaloCall` (inside `ZaloHelper.app`) once the session is ready, like the official `launch_native_in_startup` (default on), and keep it running between calls; they talk to it over an AES-128-CBC framed UNIX socket (`UnixSocketServer`) and kill it on quit (`applicationWillTerminate`; ZaloCall does not exit when its sockets close) or account change. Replies to the helper go through `sendToRunningNative`, never a send that starts a helper: a ZaloCall without `init` answers `makeCall` with `killMe`.
 - **Media**: `MediaLoader`/`DownloadManager` load CDN media and files unconditionally through Rust `CoreMedia` (`olaz-media`, which owns DoH fallback for `*.zadn.vn`, pinned TLS, and the disk files cache; Swift keeps `URLCache` image bytes, ImageIO decode, `NSCache`, and quarantine); `DoHResolver` and `PinnedHTTPSClient` are kept solely for `ZaloRuntimeInstaller`.
 
+- **Linux app**: `linux/` is a GTK 4 / libadwaita app in Rust over `olaz-core`, in its own Cargo workspace, with its own CI (`.github/workflows/linux.yml`: tests, `.deb`, Arch package). A change in `rust/crates` must keep it building (`cd linux && cargo test`). Its look, wording and behaviour follow the Mac app; what differs is in `linux/README.md` (ADR-041).
+
 ## Performance
 
 `docs/chat-scroll-perf.md` covers scrolling (the AppKit-backed message and conversation lists, `Olaz --scroll-bench`). `docs/app-performance.md` covers launch, incoming messages, opening a chat and in-chat search, with what is still open. Two rules those pages rest on:

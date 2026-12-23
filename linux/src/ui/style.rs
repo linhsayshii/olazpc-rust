@@ -1,0 +1,132 @@
+//! The look of the macOS Olaz: colours here, sizes and shapes in `style.css`.
+
+use gtk::gdk::RGBA;
+
+use crate::prefs::Prefs;
+
+/// Corner radius of a bubble, and between two bubbles of one run.
+pub const BUBBLE: (f32, f32) = (18.0, 6.0);
+
+/// An accent of the Mac's `OlazAccent`: key in the settings, title, colour by day and by night, links on a dark bubble.
+pub const ACCENTS: [(&str, &str, &str, &str, &str); 7] = [
+    ("blue", "Xanh dương", "#0068FF", "#0A74FF", "#6CA8FF"),
+    ("teal", "Xanh ngọc", "#009EB3", "#009EB3", "#4CC9DA"),
+    ("indigo", "Chàm", "#5C57D6", "#5C57D6", "#A5A1F5"),
+    ("pink", "Hồng", "#ED407A", "#ED407A", "#FF8AB0"),
+    ("orange", "Cam", "#F5801A", "#F5801A", "#FFAE66"),
+    ("green", "Xanh lá", "#29A854", "#29A854", "#6FD592"),
+    ("graphite", "Than chì", "#6E737D", "#6E737D", "#B4B9C2"),
+];
+
+/// Size of the text of messages: key, title, scale.
+pub const TEXT_SIZES: [(&str, &str, f64); 4] =
+    [("small", "Nhỏ", 0.92), ("standard", "Vừa", 1.0), ("large", "Lớn", 1.12), ("extraLarge", "Rất lớn", 1.26)];
+
+/// Key, title, picture.
+pub const WALLPAPERS: [(&str, &str, &str); 5] = [
+    ("none", "Không", ""),
+    ("mist", "Sương", "wallpaper-mist"),
+    ("silk", "Lụa", "wallpaper-silk"),
+    ("lotus", "Sen", "wallpaper-lotus"),
+    ("night", "Đêm", "wallpaper-night"),
+];
+
+/// What the user chose in Cài đặt ▸ Giao diện, as places in the tables above.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub accent: usize,
+    pub text: usize,
+    /// `None`: mist by day, night at night.
+    pub wallpaper: Option<usize>,
+}
+
+thread_local!(static LOOK: std::cell::Cell<Look> = const { std::cell::Cell::new(Look { accent: 0, text: 1, wallpaper: None }) });
+
+pub fn look() -> Look {
+    LOOK.get()
+}
+
+/// Reads the look from the settings; the caller draws the window again.
+pub fn set_look(prefs: &Prefs) {
+    let place = |key: &str, keys: &[&str]| {
+        let chosen = prefs.text(key)?;
+        keys.iter().position(|k| *k == chosen)
+    };
+    LOOK.set(Look {
+        accent: place("olaz.accent", &ACCENTS.map(|a| a.0)).unwrap_or(0),
+        text: place("olaz.textSize", &TEXT_SIZES.map(|t| t.0)).unwrap_or(1),
+        wallpaper: place("olaz.wallpaper", &WALLPAPERS.map(|w| w.0)),
+    });
+}
+
+/// The place in [`WALLPAPERS`] of the picture behind the chat.
+pub fn wallpaper_now(dark: bool) -> usize {
+    look().wallpaper.unwrap_or(if dark { 4 } else { 1 })
+}
+
+pub fn wallpaper(dark: bool) -> &'static str {
+    WALLPAPERS[wallpaper_now(dark)].2
+}
+
+fn accent(dark: bool) -> &'static str {
+    let accent = ACCENTS[look().accent];
+    if dark { accent.3 } else { accent.2 }
+}
+
+pub fn fill(mine: bool, dark: bool) -> RGBA {
+    let hex = match (mine, dark) {
+        (true, _) => accent(false),
+        (false, false) => "#E9E9EB",
+        (false, true) => "#3B3B3B",
+    };
+    RGBA::parse(hex).unwrap_or(RGBA::BLUE)
+}
+
+/// Link colour on a bubble, as Pango markup.
+pub fn link(mine: bool, dark: bool) -> &'static str {
+    match (mine, dark) {
+        (true, _) => "#FFFFFF",
+        (false, false) => accent(false),
+        (false, true) => ACCENTS[look().accent].4,
+    }
+}
+
+const COLORS: &[(&str, &str, &str)] = &[
+    ("o_side", "#EDEFF2", "#26282C"),
+    ("o_list", "#FAFBFC", "#1F2124"),
+    ("o_chat", "#FFFFFF", "#1A1B1E"),
+    ("o_bar", "alpha(#FFFFFF,0.86)", "alpha(#22262B,0.86)"),
+    ("o_field", "#FFFFFF", "#2E3136"),
+    ("o_line", "alpha(#081B3A,0.10)", "alpha(#FFFFFF,0.09)"),
+    ("o_text", "#081B3A", "#F2F3F5"),
+    ("o_dim", "alpha(#081B3A,0.58)", "alpha(#FFFFFF,0.58)"),
+    ("o_theirs", "#E9E9EB", "#3B3B3B"),
+    ("o_mine", "#FFFFFF", "#FFFFFF"),
+];
+
+pub fn css(dark: bool) -> String {
+    // libadwaita's switches, buttons and focus rings follow the accent too.
+    let mut css = ["o_accent", "accent_bg_color", "accent_color"]
+        .map(|name| format!("@define-color {name} {};\n", accent(dark)))
+        .concat();
+    for (name, light, night) in COLORS {
+        css.push_str(&format!("@define-color {name} {};\n", if dark { night } else { light }));
+    }
+    for part in [
+        include_str!("style.css"),
+        include_str!("people/style.css"),
+        include_str!("groups/style.css"),
+        include_str!("cards/style.css"),
+        include_str!("compose/style.css"),
+        include_str!("lists/style.css"),
+        include_str!("app/style.css"),
+    ] {
+        css.push_str(part);
+    }
+    for (key, _, light, ..) in ACCENTS {
+        css.push_str(&format!(".olaz button.swatch.{key} {{ background: {light}; }}\n"));
+    }
+    let scale = TEXT_SIZES[look().text].2;
+    css.push_str(&format!(".olaz .bubble, .olaz .sample {{ font-size: {:.2}pt; }}\n", 10.1 * scale));
+    css
+}

@@ -1,0 +1,86 @@
+name: Linux
+
+on:
+  push:
+    branches: [main]
+    tags-ignore: ["v*"]
+    paths: &paths ["linux/**", "rust/**", "Sources/Olaz/Resources/Olaz/**", ".github/workflows/linux.yml"]
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: Linux app (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: GTK, and sound and video for calls
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libasound2-dev libclang-dev dbus-daemon
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            linux/target
+          key: cargo-${{ matrix.runner }}-${{ hashFiles('linux/Cargo.lock') }}
+          restore-keys: cargo-${{ matrix.runner }}-
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Package
+        run: ./make-deb.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: olaz-${{ matrix.runner }}
+          path: linux/build/*.deb
+          retention-days: 14
+
+  arch:
+    name: Arch Linux package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package
+        run: |
+          docker run --rm -v "$PWD:/src" archlinux:base-devel bash -euc '
+            pacman -Syu --noconfirm
+            useradd -m build
+            echo "build ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/build
+            chown -R build /src
+            cd /src/linux/arch
+            sudo -u build makepkg -s --noconfirm'
+
+      - name: Try it on a fresh Arch
+        run: docker run --rm -v "$PWD/linux/arch:/pkg" archlinux:latest /pkg/try.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: olaz-arch
+          path: |
+            linux/arch/*.pkg.tar.zst
+            linux/arch/*.png
+          retention-days: 14

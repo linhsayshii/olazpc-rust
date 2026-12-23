@@ -49,34 +49,8 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 complete_op(op_id, out);
                 return;
             }
-            if state
-                .messages
-                .windows
-                .get(&conv_id)
-                .is_none_or(Vec::is_empty)
-                && !rows.is_empty()
-            {
-                let snap = state.identity_snapshot();
-                let mut decoded_count = 0usize;
-                for row in &rows {
-                    if let Some(msg) = decode_db_stored(row) {
-                        decoded_count += 1;
-                        let _ = state.messages.merge_message(msg, None, &snap);
-                    }
-                }
-                if decoded_count > 0 {
-                    out.dirty.insert(DirtyKey::Messages);
-                }
-                if decoded_count >= 45
-                    && state
-                        .messages
-                        .has_more_history
-                        .insert(conv_id.clone(), true)
-                        != Some(true)
-                {
-                    out.dirty.insert(DirtyKey::MessageMeta);
-                }
-            }
+            let stored: Vec<ChatMessage> = rows.iter().filter_map(decode_db_stored).collect();
+            merge_stored_page(state, &conv_id, stored, out);
             begin_open_step2(state, open_seq, &conv_id, op_id, out);
         }
 
@@ -534,21 +508,8 @@ fn reduce_message_command(
                 out.dirty.insert(DirtyKey::Messages);
             }
 
-            if !preloaded.is_empty() {
-                let snap = state.identity_snapshot();
-                let count = preloaded.len();
-                let rows: Vec<(ChatMessage, Option<String>)> =
-                    preloaded.into_iter().map(|m| (m, None)).collect();
-                let ops = state.messages.merge_messages_page(&id, rows, &snap);
-                if !ops.is_empty() {
-                    out.dirty.insert(DirtyKey::Messages);
-                }
-                if count >= 45
-                    && state.messages.has_more_history.insert(id.clone(), true) != Some(true)
-                {
-                    out.dirty.insert(DirtyKey::MessageMeta);
-                }
-            }
+            let host_read = !preloaded.is_empty();
+            merge_stored_page(state, &id, preloaded, out);
 
             if changed && state.forward.clear_request() {
                 out.dirty.insert(DirtyKey::ForwardRequest);
@@ -566,8 +527,14 @@ fn reduce_message_command(
                 fetched_count: 0,
             });
 
-            let window_empty = state.messages.windows.get(&id).is_none_or(Vec::is_empty);
-            if window_empty && !skip_local_read {
+            // The messages of the start or of the socket may be in the window already: they are only the newest ones,
+            // the rest of the chat is in the store.
+            let window_len = state.messages.windows.get(&id).map_or(0, Vec::len);
+            let unread_store = window_len == 0
+                || (!host_read
+                    && (window_len < STORED_PAGE_MORE
+                        || !state.messages.has_more_history.contains_key(&id)));
+            if unread_store && !skip_local_read {
                 out.effects
                     .push(Effect::Store(StoreOp::LoadOpenLocalMessages {
                         open_seq,
@@ -806,6 +773,40 @@ fn reduce_message_command(
         _ => {
             complete_op(op_id, out);
         }
+    }
+}
+
+/// A page read from the store with at least this many messages (of 50) has more before it.
+const STORED_PAGE_MORE: usize = 45;
+
+/// Puts the newest stored messages of a chat that opens into its window, which may hold newer ones.
+fn merge_stored_page(
+    state: &mut CoreState,
+    conv_id: &str,
+    page: Vec<ChatMessage>,
+    out: &mut ReduceOutput,
+) {
+    if page.is_empty() {
+        return;
+    }
+    let snap = state.identity_snapshot();
+    let count = page.len();
+    let rows = page.into_iter().map(|m| (m, None)).collect();
+    if !state
+        .messages
+        .merge_messages_page(conv_id, rows, &snap)
+        .is_empty()
+    {
+        out.dirty.insert(DirtyKey::Messages);
+    }
+    if count >= STORED_PAGE_MORE
+        && state
+            .messages
+            .has_more_history
+            .insert(conv_id.to_owned(), true)
+            != Some(true)
+    {
+        out.dirty.insert(DirtyKey::MessageMeta);
     }
 }
 

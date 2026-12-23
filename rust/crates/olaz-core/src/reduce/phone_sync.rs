@@ -3,7 +3,7 @@
 //! Port of the in-memory halves of `ingestParsedPhoneConversations` / `performIngestParsedPhoneMessages`; the
 //! message rows themselves are already in the store when [`SyncWrite::Messages`] arrives.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use olaz_wire::ChatMessage;
@@ -11,7 +11,9 @@ use serde_json::{Map, Value};
 
 use super::{ReduceOutput, conversations, messages};
 use crate::changes::DirtyKey;
-use crate::conversations::{BatchApplyDelta, ConvMessageDelta};
+use crate::conversations::{
+    BatchApplyDelta, ConvMessageDelta, ConversationSummary, sort_conversations,
+};
 use crate::effect::{Effect, OpResult, StoreOp};
 use crate::messages::{WindowChange, serialize_cached_profiles_json};
 use crate::state::CoreState;
@@ -36,6 +38,8 @@ pub enum SyncWrite {
         /// Write the conversation list to the store too (not for every batch).
         persist: bool,
     },
+    /// The conversations of an imported archive ("Nhập dữ liệu"); one the list has already stays as it is.
+    Imported(Vec<ConversationSummary>),
 }
 
 impl fmt::Debug for SyncWrite {
@@ -44,6 +48,7 @@ impl fmt::Debug for SyncWrite {
             Self::Identities { profiles, .. } => ("Identities", profiles.len()),
             Self::Conversations(list) => ("Conversations", list.len()),
             Self::Messages { messages, .. } => ("Messages", messages.len()),
+            Self::Imported(list) => ("Imported", list.len()),
         };
         f.debug_tuple(name).field(&n).finish()
     }
@@ -55,6 +60,8 @@ pub(crate) fn reduce_phone_sync(
     op_id: Option<u64>,
     out: &mut ReduceOutput,
 ) {
+    // The user is told that an import is done: it must be in the store by then.
+    let after_store = matches!(write, SyncWrite::Imported(_));
     match write {
         SyncWrite::Identities {
             profiles,
@@ -62,12 +69,13 @@ pub(crate) fn reduce_phone_sync(
         } => store_identities(state, profiles, global_ids, out),
         SyncWrite::Conversations(list) => add_conversations(state, list, out),
         SyncWrite::Messages { messages, persist } => add_messages(state, messages, persist, out),
+        SyncWrite::Imported(list) => import_conversations(state, list, out),
     }
     if let Some(op_id) = op_id {
         out.effects.push(Effect::CompleteOp {
             op_id,
             result: OpResult::Unit,
-            after_store: false,
+            after_store,
         });
     }
 }
@@ -139,6 +147,24 @@ fn add_conversations(state: &mut CoreState, list: Vec<(String, i64)>, out: &mut 
         ..BatchApplyDelta::default()
     };
     conversations::apply_batch_delta(state, delta, out);
+}
+
+fn import_conversations(
+    state: &mut CoreState,
+    list: Vec<ConversationSummary>,
+    out: &mut ReduceOutput,
+) {
+    let all = &mut state.conversations.conversations;
+    let known: BTreeSet<String> = all.iter().map(|c| c.id.clone()).collect();
+    let before = all.len();
+    all.extend(list.into_iter().filter(|c| !known.contains(&c.id)));
+    if all.len() == before {
+        return;
+    }
+    sort_conversations(all, &state.contacts.activity_ranks);
+    out.dirty.insert(DirtyKey::Conversations);
+    conversations::rebuild_flags_and_extras(state, out);
+    conversations::emit_save_conversations(state, out);
 }
 
 fn add_messages(

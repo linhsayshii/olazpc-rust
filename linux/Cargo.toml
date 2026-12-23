@@ -1,0 +1,58 @@
+# Olaz for Linux. Its own workspace on purpose: `rust/` is built and tested on the macOS CI runners, which have no GTK.
+[workspace]
+
+[package]
+name = "olaz-linux"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "olaz"
+path = "src/main.rs"
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+async-trait = "0.1"
+backtrace = "0.3"
+libc = "0.2"
+olaz-api = { path = "../rust/crates/olaz-api" }
+olaz-call = { path = "../rust/crates/olaz-call" }
+olaz-call-devices = { path = "../rust/crates/olaz-call-devices" }
+olaz-core = { path = "../rust/crates/olaz-core" }
+olaz-e2ee = { path = "../rust/crates/olaz-e2ee" }
+olaz-json = { path = "../rust/crates/olaz-json" }
+olaz-media = { path = "../rust/crates/olaz-media" }
+olaz-net = { path = "../rust/crates/olaz-net" }
+olaz-store = { path = "../rust/crates/olaz-store" }
+olaz-wire = { path = "../rust/crates/olaz-wire" }
+olaz-ws = { path = "../rust/crates/olaz-ws" }
+qrcode = { version = "0.14", default-features = false }
+rand = "0.9"
+ring = "0.17"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+jxl-oxide = "0.12"
+
+[dev-dependencies]
+olaz-call = { path = "../rust/crates/olaz-call", features = ["testing"] }
+olaz-crypto = { path = "../rust/crates/olaz-crypto" }
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+
+[profile.dev]
+# Enough for a backtrace, at a quarter of the size.
+debug = "line-tables-only"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+# Same as rust/Cargo.toml: libsignal with Zalo's labels (rust/vendor/libsignal-protocol/ZALO-PATCH.md).
+[patch."https://github.com/signalapp/libsignal"]
+libsignal-protocol = { path = "../rust/vendor/libsignal-protocol" }

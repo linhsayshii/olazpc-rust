@@ -129,7 +129,10 @@ impl<T: Transport> ZaloApi<T> {
             return Ok(None);
         }
         let backup = olaz_json::string(data.get("bk_full_avatar"));
-        Ok(Some(FullAvatar { url, backup: (!backup.is_empty()).then_some(backup) }))
+        Ok(Some(FullAvatar {
+            url,
+            backup: (!backup.is_empty()).then_some(backup),
+        }))
     }
 }
 

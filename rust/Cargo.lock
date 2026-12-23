@@ -2209,11 +2209,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "olaz-e2ee"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "olaz-api",
+ "olaz-core",
+ "olaz-json",
+ "olaz-net",
+ "olaz-signal",
+ "olaz-store",
+ "olaz-wire",
+ "rand 0.9.5",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "olaz-ffi"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "md-5",
  "olaz-api",
  "olaz-call",
  "olaz-call-devices",
@@ -2252,6 +2270,7 @@ version = "0.1.0"
 dependencies = [
  "aes 0.9.2",
  "aes-gcm",
+ "base64 0.23.1",
  "brotli",
  "bytes",
  "crc32fast",
@@ -2262,8 +2281,10 @@ dependencies = [
  "h2",
  "http",
  "icu_normalizer",
+ "md-5",
  "olaz-client",
  "olaz-net",
+ "percent-encoding",
  "reqwest",
  "rustls",
  "serde",

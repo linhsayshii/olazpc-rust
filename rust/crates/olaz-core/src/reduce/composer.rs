@@ -298,6 +298,33 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 out,
             );
         }
+        Command::SendContactCard {
+            conv_id,
+            contact_uid,
+            name,
+            avatar,
+            client_id,
+            now_ms,
+            is_e2ee,
+        } => {
+            let spec = ContactCardSendSpec {
+                conv_id,
+                contact_uid,
+                title: name,
+                avatar: avatar.filter(|s| !s.is_empty()),
+                phone: None,
+                qr_code_url: String::new(),
+                client_id,
+                now_ms,
+                is_e2ee_override: is_e2ee,
+            };
+            let _ = start_contact_card_send(
+                state,
+                spec,
+                ContactCardContinuation::SendMyCard { op_id },
+                out,
+            );
+        }
         Command::ReminderComposeInfo { conv_id } => {
             let is_group = is_group_id(&conv_id);
             let allowed = state.session.self_conversation_id.as_deref() != Some(conv_id.as_str());
@@ -552,6 +579,32 @@ mod tests {
         });
         state.session.self_conversation_id = Some("9201308".to_owned());
         state
+    }
+
+    #[test]
+    fn a_friends_card_is_encrypted_only_in_an_encrypted_chat() {
+        let mut state = ready_state();
+        state.send.e2ee_threads.insert("7".to_owned());
+        let mut send = |conv_id: &str| {
+            let cmd = Command::SendContactCard {
+                conv_id: conv_id.to_owned(),
+                contact_uid: "12".to_owned(),
+                name: "Friend".to_owned(),
+                avatar: None,
+                client_id: Some(1),
+                now_ms: 1,
+                is_e2ee: None,
+            };
+            reduce(&mut state, Input::OpRequest { op_id: 1, cmd }).effects
+        };
+        assert!(
+            matches!(&send("8")[..], [Effect::SendContactCardApi { params, .. }]
+            if params.card_uid == "12" && params.phone.is_none())
+        );
+        assert!(
+            matches!(&send("7")[..], [Effect::Host(HostCall::SendE2eeContactCard { contact_uid, .. })]
+            if contact_uid == "12")
+        );
     }
 
     #[test]
