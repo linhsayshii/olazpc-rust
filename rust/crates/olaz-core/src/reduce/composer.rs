@@ -16,9 +16,8 @@ use crate::changes::DirtyKey;
 use crate::composer::{
     COMPOSER_GENERIC_FAILURE, CONFIRM_PROMOTE_DELAY_MS, ComposerOutcome, ContactCardContinuation,
     ContactCardSendSpec, MyCardInfo, NOT_LOGGED_IN_FAILURE, PendingContactCard,
-    REMINDER_API_FAILURE, REMINDER_PIN_FAILED_CARD_TEXT, REMINDER_TITLE_MAX_BYTES,
-    REMINDER_TITLE_MAX_CHARS, REMINDER_TOO_LONG_FAILURE, ReminderComposeInfo,
-    reminder_pin_limit_card_text,
+    REMINDER_PIN_FAILED_CARD_TEXT, REMINDER_TITLE_MAX_BYTES, REMINDER_TITLE_MAX_CHARS,
+    REMINDER_TOO_LONG_FAILURE, ReminderComposeInfo, reminder_pin_limit_card_text,
 };
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::input::{Command, Input};
@@ -146,16 +145,14 @@ pub(crate) fn reduce_composer(state: &mut CoreState, input: Input, out: &mut Red
             op_id,
             conv_id,
             pin,
-            ok,
+            failure,
             topic_id,
             create_keys,
         } => {
-            if !ok {
+            if let Some(text) = failure {
                 complete_op(
                     op_id,
-                    OpResult::ComposerOutcome(ComposerOutcome::Failed(
-                        REMINDER_API_FAILURE.to_owned(),
-                    )),
+                    OpResult::ComposerOutcome(ComposerOutcome::Failed(text)),
                     false,
                     out,
                 );
@@ -683,7 +680,7 @@ mod tests {
                 op_id: Some(71),
                 conv_id: "g501308".to_owned(),
                 pin: true,
-                ok: true,
+                failure: None,
                 topic_id: Some("rem_71".to_owned()),
                 create_keys: vec!["id".to_owned(), "type".to_owned()],
             },
@@ -785,7 +782,7 @@ mod tests {
                 op_id: Some(74),
                 conv_id: "g501308".to_owned(),
                 pin: true,
-                ok: true,
+                failure: None,
                 topic_id: Some("rem_74".to_owned()),
                 create_keys: vec!["id".to_owned()],
             },
@@ -861,7 +858,7 @@ mod tests {
                     op_id: Some(op_id),
                     conv_id: conv_id.to_owned(),
                     pin,
-                    ok: true,
+                    failure: None,
                     topic_id: Some("rem_x".to_owned()),
                     create_keys: vec!["id".to_owned()],
                 },
