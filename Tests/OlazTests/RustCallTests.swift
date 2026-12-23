@@ -1,0 +1,142 @@
+import AppKit
+import CoreMedia
+import CoreVideo
+import Foundation
+import OlazCore
+import Testing
+import VideoToolbox
+@testable import Olaz
+
+/// 1-1 calls through the Rust core: what the window shows, which events go where, and the video formats. The calls
+/// themselves are tested in `rust/crates/olaz-call`. Nothing here opens a microphone or a camera.
+@Suite struct RustCallTests {
+    private func update(_ phase: CallPhaseRecord, status: String? = nil, id: UInt32 = 7) -> CallUpdateRecord {
+        CallUpdateRecord(callId: id, peerId: "200", phase: phase, status: status)
+    }
+
+    @Test func aVoiceCallBecomesAVideoCallAndEnds() throws {
+        var call = try #require(RustCall(update(.calling(video: false), status: "Đang gọi…"), name: "Lan", avatar: nil))
+        #expect(call.name == "Lan" && call.stage == .calling && call.status == "Đang gọi…")
+        call.apply(update(.ringing, status: "Đang đổ chuông…"))
+        #expect(call.stage == .ringing && call.status == "Đang đổ chuông…")
+        let answered = Date(timeIntervalSince1970: 1000)
+        call.apply(update(.connecting, status: "Đang kết nối…"))
+        call.apply(update(.connected(video: false)), at: answered)
+        #expect(call.stage == .talking && call.connectedAt == answered && !call.showsPeerPicture)
+        call.apply(update(.video))
+        call.apply(update(.peerCamera(on: true)))
+        #expect(call.video && call.showsPeerPicture && !call.cameraOn)
+        call.apply(update(.ownCamera(on: true)))
+        call.apply(update(.ended, status: "Cuộc gọi đã kết thúc", id: 8))
+        #expect(call.cameraOn, "an update about another call")
+        call.apply(update(.ended, status: "Cuộc gọi đã kết thúc"))
+        #expect(call.stage == .ended && !call.cameraOn && !call.showsPeerPicture)
+        #expect(RustCall(update(.ended), name: "", avatar: nil) == nil)
+    }
+
+    @Test func anIncomingCallIsNamedByTheServerUntilThePersonIsKnown() throws {
+        let ring = update(.incoming(video: true, name: "Minh", avatar: "https://cdn.example.test/m.jpg"), status: "Cuộc gọi video đến")
+        let call = try #require(RustCall(ring, name: "", avatar: nil))
+        #expect(call.name == "Minh" && call.avatar?.lastPathComponent == "m.jpg" && call.video && call.stage == .incoming)
+        let unnamed = try #require(RustCall(update(.incoming(video: false, name: "", avatar: "")), name: "", avatar: nil))
+        #expect(unnamed.name == "Người dùng Zalo" && unnamed.avatar == nil)
+    }
+
+    @Test @MainActor func onlyOneToOneCallsGoToRustAndOnlyWhenSwitchedOn() {
+        let suite = "olaz-rust-calls-\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = ZaloEngine(dataDirectory: root, userDefaultsSuiteName: suite, useKeychain: false)
+        engine.call.helperInstalled = false
+        let chat = ZaloEngine.ConversationSummary(id: "200", isGroup: false, name: "Lan", avatar: nil, pinned: false, members: 0, unread: 0, preview: nil)
+
+        #expect(!engine.rustCalls.takes(act: "request", data: ["uidN": "200"]))
+        #expect(engine.callAvailability(for: chat, video: true) != .available, "without ZaloCall")
+        engine.userDefaults.set(true, forKey: OlazPrefs.rustCalls)
+        #expect(engine.rustCalls.takes(act: "request", data: ["uidN": "200"]))
+        #expect(!engine.rustCalls.takes(act: "group_request", data: ["groupId": "777"]))
+        #expect(!engine.rustCalls.takes(act: "request", data: ["uidN": "200", "groupId": "777"]))
+        #expect(engine.callAvailability(for: chat, video: true) == .available)
+        engine.call.inRustCall = true
+        #expect(engine.call.busy && engine.callAvailability(for: chat, video: false) != .available)
+        engine.call.busy = false
+        #expect(engine.call.busy, "ZaloCall being free does not end a call in Rust")
+    }
+
+    @Test func eventAge() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        #expect(ZaloEngine.callEventAgeMs(["ts": 1_999_999_990], now: now) == 10_000)
+        #expect(ZaloEngine.callEventAgeMs(["timestamp": "1999999990000"], now: now) == 10_000)
+        #expect(ZaloEngine.callEventAgeMs([:], now: now) == 0)
+    }
+
+    @Test func splitsAnnexB() {
+        let frame = Data([0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 0, 0, 3, 1, 9])
+        #expect(H264.nalUnits(frame) == [Data([0x67, 1, 2]), Data([0x68, 3]), Data([0x65, 0, 0, 3, 1, 9])])
+        #expect(H264.nalUnits(Data()).isEmpty)
+    }
+
+    private func picture(brightness: UInt8) throws -> CVPixelBuffer {
+        var created: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &created)
+        let buffer = try #require(created)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        for (plane, value) in [(0, brightness), (1, 128)] {
+            memset(CVPixelBufferGetBaseAddressOfPlane(buffer, plane), Int32(value),
+                   CVPixelBufferGetBytesPerRowOfPlane(buffer, plane) * CVPixelBufferGetHeightOfPlane(buffer, plane))
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        return buffer
+    }
+
+    /// What the encoder makes is what the peer's side reads: parameter sets with every key frame, and a picture that decodes.
+    @Test func videoSurvivesTheTrip() throws {
+        final class Frames: @unchecked Sendable {
+            private let lock = NSLock()
+            private var frames: [Data] = []
+            func add(_ frame: Data) { lock.withLock { frames.append(frame) } }
+            var all: [Data] { lock.withLock { frames } }
+        }
+        let frames = Frames()
+        let encoder = try #require(H264Encoder(width: 640, height: 480) { frame, _ in frames.add(frame) })
+        for i in 0..<20 {
+            encoder.encode(try picture(brightness: UInt8(60 + i * 5)), at: CMTime(value: CMTimeValue(i), timescale: 30), key: i == 10)
+        }
+        encoder.finish()
+        let types = frames.all.map { H264.nalUnits($0).map(H264.type) }
+        #expect(types.count >= 15)
+        #expect(types.filter { $0.contains(7) && $0.contains(8) && $0.contains(5) }.count == 2, "\(types)")
+
+        let first = H264.nalUnits(try #require(frames.all.first))
+        let format = try #require(H264.format(sps: try #require(first.first { H264.type($0) == 7 }), pps: try #require(first.first { H264.type($0) == 8 })))
+        #expect(CMVideoFormatDescriptionGetDimensions(format).width == 640)
+        var session: VTDecompressionSession?
+        VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,
+                                     imageBufferAttributes: [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange] as CFDictionary,
+                                     outputCallback: nil, decompressionSessionOut: &session)
+        let decoder = try #require(session)
+        let sample = try #require(H264.sample(first.filter { ![7, 8].contains(H264.type($0)) }, format: format))
+        final class Shown: @unchecked Sendable { var brightness: UInt8? }
+        let shown = Shown()
+        VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { _, _, image, _, _ in
+            guard let image else { return }
+            CVPixelBufferLockBaseAddress(image, .readOnly)
+            shown.brightness = CVPixelBufferGetBaseAddressOfPlane(image, 0)?.assumingMemoryBound(to: UInt8.self).pointee
+            CVPixelBufferUnlockBaseAddress(image, .readOnly)
+        }
+        VTDecompressionSessionWaitForAsynchronousFrames(decoder)
+        #expect(abs(Int(try #require(shown.brightness)) - 60) < 6)
+        VTDecompressionSessionInvalidate(decoder)
+        #expect(CallPeerVideo().show(try #require(frames.all.first), key: true))
+        #expect(!CallPeerVideo().show(frames.all[1], key: false), "cannot begin in the middle")
+    }
+
+    @Test @MainActor func tones() {
+        for tone in [CallTones.Tone.incoming, .ringback] {
+            #expect(NSSound(data: CallTones.wave(tone)) != nil)
+        }
+        #expect(CallTones.wave(.ringback).count == 44 + 5 * 22_050 * 2)
+    }
+}

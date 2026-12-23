@@ -22,6 +22,10 @@ let package = Package(
                 // Needed by the Rust static library (rustls-native-certs, system roots).
                 .linkedFramework("Security"),
                 .linkedFramework("CoreFoundation"),
+                // Sound of calls (cpal).
+                .linkedFramework("CoreAudio"),
+                .linkedFramework("AudioToolbox"),
+                .linkedFramework("AudioUnit"),
                 .linkedLibrary("resolv")
             ]
         ),

@@ -1,0 +1,268 @@
+import AVFoundation
+import CoreMedia
+import Foundation
+import OlazCore
+import VideoToolbox
+
+// The video half of a call in Rust (`RustCalls`): camera, H.264 and the peer's picture, all from macOS. `olaz-call`
+// wants and gives H.264 in Annex-B (start codes), macOS works with length-prefixed NAL units.
+
+enum H264 {
+    static let startCode = Data([0, 0, 0, 1])
+
+    /// The NAL units of an Annex-B frame, without start codes.
+    static func nalUnits(_ annexB: Data) -> [Data] {
+        let bytes = [UInt8](annexB)
+        var units: [Data] = []
+        var start: Int?
+        var i = 0
+        while i + 2 < bytes.count {
+            guard bytes[i] == 0, bytes[i + 1] == 0, bytes[i + 2] == 1 else { i += 1; continue }
+            if let start {
+                // A four-byte start code begins with one zero more. No NAL unit ends with a zero byte.
+                var end = i
+                while end > start, bytes[end - 1] == 0 { end -= 1 }
+                units.append(Data(bytes[start..<end]))
+            }
+            start = i + 3
+            i += 3
+        }
+        if let start, start < bytes.count { units.append(Data(bytes[start...])) }
+        return units.filter { !$0.isEmpty }
+    }
+
+    static func type(_ unit: Data) -> UInt8 { (unit.first ?? 0) & 0x1f }
+
+    /// The format of a stream from its parameter sets (NAL types 7 and 8).
+    static func format(sps: Data, pps: Data) -> CMVideoFormatDescription? {
+        var format: CMVideoFormatDescription?
+        let status = sps.withUnsafeBytes { (sps: UnsafeRawBufferPointer) in
+            pps.withUnsafeBytes { (pps: UnsafeRawBufferPointer) -> OSStatus in
+                guard let spsBase = sps.bindMemory(to: UInt8.self).baseAddress,
+                      let ppsBase = pps.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+                return CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                    allocator: nil, parameterSetCount: 2, parameterSetPointers: [spsBase, ppsBase],
+                    parameterSetSizes: [sps.count, pps.count], nalUnitHeaderLength: 4, formatDescriptionOut: &format)
+            }
+        }
+        return status == noErr ? format : nil
+    }
+
+    /// One frame for the display layer, shown as soon as it is decoded.
+    static func sample(_ units: [Data], format: CMVideoFormatDescription) -> CMSampleBuffer? {
+        var body = Data()
+        for unit in units {
+            withUnsafeBytes(of: UInt32(unit.count).bigEndian) { body.append(contentsOf: $0) }
+            body.append(unit)
+        }
+        var block: CMBlockBuffer?
+        guard !body.isEmpty,
+              CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: body.count, blockAllocator: nil,
+                                                 customBlockSource: nil, offsetToData: 0, dataLength: body.count,
+                                                 flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr,
+              let block,
+              body.withUnsafeBytes({ bytes in
+                  bytes.baseAddress.map { CMBlockBufferReplaceDataBytes(with: $0, blockBuffer: block, offsetIntoDestination: 0, dataLength: body.count) }
+              }) == noErr else { return nil }
+        var sample: CMSampleBuffer?
+        var size = body.count
+        guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
+                                        sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1,
+                                        sampleSizeArray: &size, sampleBufferOut: &sample) == noErr, let sample else { return nil }
+        if let list = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
+            list.first?[kCMSampleAttachmentKey_DisplayImmediately as String] = true
+        }
+        return sample
+    }
+
+    /// An encoder's frame in Annex-B; a key frame carries its parameter sets, so a decoder can begin there.
+    static func annexB(_ sample: CMSampleBuffer) -> Data? {
+        guard let block = CMSampleBufferGetDataBuffer(sample) else { return nil }
+        var body = Data(count: CMBlockBufferGetDataLength(block))
+        let length = body.count
+        guard length > 0, body.withUnsafeMutableBytes({ bytes in
+            bytes.baseAddress.map { CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0) }
+        }) == noErr else { return nil }
+
+        var out = Data()
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[String: Any]]
+        let isKey = attachments?.first?[kCMSampleAttachmentKey_NotSync as String] as? Bool != true
+        if isKey, let format = CMSampleBufferGetFormatDescription(sample) {
+            for index in 0..<2 {
+                var pointer: UnsafePointer<UInt8>?
+                var size = 0
+                guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: index, parameterSetPointerOut: &pointer,
+                                                                         parameterSetSizeOut: &size, parameterSetCountOut: nil,
+                                                                         nalUnitHeaderLengthOut: nil) == noErr, let pointer else { return nil }
+                out += startCode
+                out.append(pointer, count: size)
+            }
+        }
+        var at = 0
+        while at + 4 <= length {
+            let size = body[at..<at + 4].reduce(0) { $0 << 8 | Int($1) }
+            guard size > 0, at + 4 + size <= length else { return nil }
+            out += startCode
+            out += body[at + 4..<at + 4 + size]
+            at += 4 + size
+        }
+        return out
+    }
+}
+
+/// H.264 as Zalo's phones take it: baseline, no reordering, 700 kbit/s.
+final class H264Encoder {
+    private let session: VTCompressionSession
+    private let output: @Sendable (Data, CMTime) -> Void
+
+    init?(width: Int32, height: Int32, bitRate: Int = 700_000, output: @escaping @Sendable (Data, CMTime) -> Void) {
+        var created: VTCompressionSession?
+        guard VTCompressionSessionCreate(allocator: nil, width: width, height: height, codecType: kCMVideoCodecType_H264,
+                                         encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil,
+                                         outputCallback: nil, refcon: nil, compressionSessionOut: &created) == noErr,
+              let created else { return nil }
+        session = created
+        self.output = output
+        let properties: [CFString: Any] = [
+            kVTCompressionPropertyKey_RealTime: true,
+            kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Baseline_AutoLevel,
+            kVTCompressionPropertyKey_AllowFrameReordering: false,
+            // shortcut: fixed, follow the peer's bandwidth feedback when calls on slow networks stutter.
+            kVTCompressionPropertyKey_AverageBitRate: bitRate,
+            // At most half as much again in any second, so that a key frame does not clog the line.
+            kVTCompressionPropertyKey_DataRateLimits: [bitRate / 8 * 3 / 2, 1],
+            kVTCompressionPropertyKey_ExpectedFrameRate: 30,
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: 120,
+        ]
+        for (key, value) in properties {
+            // An encoder without one of these still works.
+            VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
+        }
+    }
+
+    deinit { VTCompressionSessionInvalidate(session) }
+
+    func encode(_ image: CVPixelBuffer, at time: CMTime, key: Bool) {
+        let options = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        let output = output
+        VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: time, duration: .invalid,
+                                        frameProperties: options, infoFlagsOut: nil) { status, _, sample in
+            guard status == noErr, let sample, let frame = H264.annexB(sample) else { return }
+            output(frame, time)
+        }
+    }
+
+    func finish() { VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid) }
+}
+
+/// The camera of a call: encodes what it films and shows it in `session`'s preview.
+final class CallCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    let session = AVCaptureSession()
+    /// The camera stopped by itself.
+    private let lost: @Sendable () -> Void
+    /// Starting and stopping block, and must not wait for the queue that takes the pictures.
+    private let control = DispatchQueue(label: "app.olaz.call-camera.control")
+    private let pictures = DispatchQueue(label: "app.olaz.call-camera")
+    /// Both only on `pictures`.
+    private var target: CoreCallCamera?
+    private var encoder: H264Encoder?
+
+    init(lost: @escaping @Sendable () -> Void) {
+        self.lost = lost
+        super.init()
+        for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureDevice.wasDisconnectedNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(cameraFailed(_:)), name: name, object: nil)
+        }
+    }
+
+    @objc private func cameraFailed(_ note: Notification) {
+        control.async { [self] in
+            let used = session.inputs.compactMap { ($0 as? AVCaptureDeviceInput)?.device }
+            guard note.object as? AVCaptureSession === session
+                    || (note.object as? AVCaptureDevice).map(used.contains) == true else { return }
+            lost()
+        }
+    }
+
+    /// Blocks until the camera runs. False without one, or without permission.
+    func start(_ target: CoreCallCamera) -> Bool {
+        control.sync {
+            guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
+                  let device = AVCaptureDevice.default(for: .video),
+                  let input = try? AVCaptureDeviceInput(device: device) else { return false }
+            let output = AVCaptureVideoDataOutput()
+            output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+            output.alwaysDiscardsLateVideoFrames = true
+            output.setSampleBufferDelegate(self, queue: pictures)
+            session.beginConfiguration()
+            clear()
+            let fits = session.canAddInput(input) && session.canAddOutput(output)
+            if fits {
+                session.addInput(input)
+                session.addOutput(output)
+                if session.canSetSessionPreset(.vga640x480) { session.sessionPreset = .vga640x480 }
+            }
+            session.commitConfiguration()
+            guard fits else { return false }
+            pictures.sync { self.target = target }
+            session.startRunning()
+            return session.isRunning
+        }
+    }
+
+    func stop() {
+        control.async { [self] in
+            session.stopRunning()
+            session.beginConfiguration()
+            clear()
+            session.commitConfiguration()
+            pictures.sync { (target, encoder) = (nil, nil) }
+        }
+    }
+
+    private func clear() {
+        session.inputs.forEach(session.removeInput)
+        session.outputs.forEach(session.removeOutput)
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let target, let image = CMSampleBufferGetImageBuffer(sample) else { return }
+        if encoder == nil {
+            encoder = H264Encoder(width: Int32(CVPixelBufferGetWidth(image)), height: Int32(CVPixelBufferGetHeight(image))) { frame, time in
+                target.send(annexb: frame, captureUs: UInt64(max(0, time.seconds) * 1_000_000))
+            }
+        }
+        encoder?.encode(image, at: CMSampleBufferGetPresentationTimeStamp(sample), key: target.takeKeyFrameWanted())
+    }
+}
+
+/// Draws the peer's video: the layer decodes H.264 itself.
+final class CallPeerVideo: @unchecked Sendable {
+    let layer = AVSampleBufferDisplayLayer()
+    private let renderer: AVSampleBufferVideoRenderer
+    /// Only on the call's receiving thread.
+    private var format: CMVideoFormatDescription?
+
+    init() {
+        layer.videoGravity = .resizeAspect
+        renderer = layer.sampleBufferRenderer
+    }
+
+    /// False asks the peer for a key frame.
+    func show(_ annexB: Data, key: Bool) -> Bool {
+        let units = H264.nalUnits(annexB)
+        if let sps = units.first(where: { H264.type($0) == 7 }), let pps = units.first(where: { H264.type($0) == 8 }) {
+            format = H264.format(sps: sps, pps: pps) ?? format
+        }
+        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
+            renderer.flush()
+            if !key { return false }
+        }
+        guard let format, let sample = H264.sample(units.filter { ![7, 8, 9].contains(H264.type($0)) }, format: format) else { return false }
+        renderer.enqueue(sample)
+        return true
+    }
+
+    /// Takes the last picture off the screen.
+    func clear() { renderer.flush(removingDisplayedImage: true) }
+}

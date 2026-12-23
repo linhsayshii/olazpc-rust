@@ -216,6 +216,8 @@ final class ZaloEngine {
         }
     }
     @ObservationIgnored internal var callBridge: CallBridge?
+    /// 1-1 calls in Rust, used while `OlazPrefs.rustCalls` is on.
+    @ObservationIgnored private(set) lazy var rustCalls = RustCalls(engine: self)
 
     @ObservationIgnored private var started = false
     internal var isEngineStarted: Bool { started }
@@ -610,6 +612,7 @@ final class ZaloEngine {
 
         callBridge?.shutdown()
         callBridge = nil
+        rustCalls.reset()
         let oldStore = sqliteStore
         sqliteStore = nil
         resetSessionState()
