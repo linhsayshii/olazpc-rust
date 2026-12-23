@@ -492,10 +492,16 @@ impl Room {
                 let Some(from) = from else {
                     return Change::Nothing;
                 };
-                if from != self.own {
-                    self.member(from).shown.state = MemberState::Joined;
+                if from == self.own {
+                    return Change::Answered(from);
                 }
-                return Change::Answered(from);
+                // 1: busy, 3: refused.
+                if matches!(find(data, &["status"], &number), Some(1 | 3)) {
+                    self.member(from).shown.state = MemberState::Absent;
+                } else {
+                    self.member(from).shown.state = MemberState::Joined;
+                    return Change::Answered(from);
+                }
             }
             "group_add_user" | "group_adduser" | "group_add_member" => {
                 self.read(data);
@@ -762,7 +768,9 @@ mod tests {
             (change, states(&room))
         };
         use MemberState::{Absent, Invited, Joined, Left};
-        let (change, now) = apply("group_answer", json!({"id": 77, "fromId": 33}));
+        let (change, now) = apply("group_answer", json!({"id": 77, "fromId": 33, "status": 3}));
+        assert_eq!((change, now[1]), (Change::Members, (33, Absent)));
+        let (change, now) = apply("group_answer", json!({"id": 77, "fromId": 33, "status": 0}));
         assert_eq!(change, Change::Answered(33));
         assert_eq!(now, [(11, Joined), (33, Joined), (22, Invited)]);
         let camera = json!({"id": 77, "userId": 33, "videoState": 0, "callState": 3});
