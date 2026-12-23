@@ -697,6 +697,10 @@ pub fn parse_wire_message(
         cd: content_dict.as_ref(),
         cp: content_params.as_ref(),
     };
+    if msg_type == "chat.recommended" && dd.ds("action") == "recommened.groupcall" {
+        // The card of a group call. Zalo PC does not know it and leaves it out; the line of the call's end stays.
+        return ParsedWireEvent::Ignore;
+    }
 
     // Control message types
     match msg_type.as_str() {
