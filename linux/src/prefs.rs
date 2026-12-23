@@ -1,5 +1,6 @@
 //! The settings of this computer, in `settings.json`. Keys as in the Mac's `OlazPrefs` ("olaz.sendTyping").
-//! What belongs to an account is in the store or on the server, not here.
+//! What belongs to an account is in the store or on the server, not here. Only this user can read the file: it holds the
+//! app lock.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -40,10 +41,7 @@ impl Prefs {
             values.insert(key.to_owned(), value);
         }
         let Some(file) = &self.file else { return true };
-        // Written beside it and renamed: a crash never leaves half a file.
-        let new = file.with_extension("json.new");
-        let text = Value::Object(values.clone()).to_string();
-        std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, file)).is_ok()
+        crate::secret::write_private(file, Value::Object(values.clone()).to_string().as_bytes()).is_ok()
     }
 }
 

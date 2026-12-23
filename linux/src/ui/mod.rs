@@ -201,6 +201,9 @@ pub fn open(app: &adw::Application, options: &Options) {
                         }
                         Event::Host(HostEvent::Card(text)) => ui.show_toast(&text),
                         Event::Host(HostEvent::Banner(b)) => ui.notify(&b),
+                        Event::Host(HostEvent::OfferSync) => {}
+                        Event::Host(HostEvent::Sync(_)) => {}
+                        Event::Host(HostEvent::KeyringLocked(_)) => {}
                         Event::Call(news) => ui.on_call(news),
                     }
                     next = events.try_recv().ok();

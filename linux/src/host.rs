@@ -2,8 +2,8 @@
 //! No GTK here, so it is tested without a display.
 
 use std::collections::HashMap;
-use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::io;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
@@ -17,6 +17,7 @@ use olaz_core::media::{
     UploadedPhotoResult,
 };
 use olaz_core::notify::{NotifAuthorization, NotifyBannerPayload};
+use olaz_core::phone_sync::{PhoneSyncRunner, TransferState};
 use olaz_core::runner::{BatchHookOutcome, Host, ParsedEventsHookOutcome, SharedStoreSlot};
 use olaz_core::{
     BatchApplyDelta, Command, CoreHandle, LegacyCookie, MobileSyncEvent, PersistedTransportState, TypedChatEnvelope,
@@ -29,6 +30,7 @@ use olaz_ws::transport::CursorMap;
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::secret::{Loaded, Vault};
 use crate::upload::{self, Uploader};
 
 /// Preference keys shared with the Mac store, so one `history.sqlite3` reads the same on both.
@@ -39,10 +41,19 @@ pub enum HostEvent {
     Banner(NotifyBannerPayload),
     /// A one-line message about an action (the Mac's toast).
     Card(String),
+    /// Ask whether to bring the messages over from the phone.
+    OfferSync,
+    Sync(TransferState),
+    /// The saved login waits for the keyring's password.
+    KeyringLocked(bool),
 }
+
+pub type PhoneSync = PhoneSyncRunner<ReqwestTransport>;
 
 pub struct LinuxHost {
     dir: PathBuf,
+    pub vault: Arc<Vault>,
+    sync: OnceLock<Weak<PhoneSync>>,
     events: UnboundedSender<HostEvent>,
     slot: OnceLock<SharedStoreSlot>,
     core: OnceLock<Weak<CoreHandle>>,
@@ -63,6 +74,8 @@ impl LinuxHost {
         let _ = std::fs::remove_dir_all(outgoing_dir(&dir));
         make_outgoing_dir(&dir)?;
         Ok(Self {
+            vault: Arc::new(Vault::new(&dir)),
+            sync: OnceLock::new(),
             dir,
             events,
             slot: OnceLock::new(),
@@ -127,14 +140,25 @@ impl LinuxHost {
         self.uploader.get().zip(path).ok_or_else(|| UploadFileError::Other("no outgoing file".to_owned()))
     }
 
-    fn session_file(&self) -> PathBuf {
-        self.dir.join("session.json")
+    async fn save_session(&self, json: String) {
+        let vault = Arc::clone(&self.vault);
+        if let Ok(Err(e)) = tokio::task::spawn_blocking(move || vault.save(&json)).await {
+            self.card(format!("Không lưu được phiên đăng nhập: {}", e.kind()));
+        }
     }
 
-    fn save_session(&self, json: &str) {
-        // shortcut: the session is a 0600 file, not sealed as on the Mac; move the key to the Secret Service before a release.
-        if let Err(e) = write_private(&self.session_file(), json.as_bytes()) {
-            self.card(format!("Không lưu được phiên đăng nhập: {}", e.kind()));
+    pub fn attach_sync(&self, sync: Weak<PhoneSync>) {
+        let _ = self.sync.set(sync);
+    }
+
+    fn sync(&self) -> Option<Arc<PhoneSync>> {
+        self.sync.get()?.upgrade()
+    }
+
+    /// A sync belongs to the account it started with.
+    async fn stop_sync(&self) {
+        if let Some(sync) = self.sync().filter(|s| s.is_running()) {
+            sync.cancel().await;
         }
     }
 
@@ -197,20 +221,23 @@ fn probe(path: &Path, mode: OutgoingFileMode) -> OutgoingFileProbe {
     out
 }
 
-/// Writes through a temporary file so a crash never leaves half a session.
-fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
-    file.write_all(data)?;
-    file.sync_all()?;
-    std::fs::rename(&tmp, path)
-}
-
 #[async_trait]
 impl Host for LinuxHost {
     async fn load_saved_session(&self) -> Option<String> {
-        std::fs::read_to_string(self.session_file()).ok()
+        loop {
+            let vault = Arc::clone(&self.vault);
+            match tokio::task::spawn_blocking(move || vault.load()).await.ok()? {
+                Loaded::Session(json) => return Some(json),
+                Loaded::Nothing => return None,
+                Loaded::Locked => {}
+            }
+            let _ = self.events.send(HostEvent::KeyringLocked(true));
+            let unlocked = self.vault.wait_for_unlock().await;
+            let _ = self.events.send(HostEvent::KeyringLocked(false));
+            if !unlocked {
+                return None;
+            }
+        }
     }
 
     async fn load_legacy_cookie(&self) -> Option<LegacyCookie> {
@@ -264,25 +291,38 @@ impl Host for LinuxHost {
     async fn start_bootstrap(&self) {
         if let Some(core) = self.core.get().and_then(Weak::upgrade) {
             core.send(Command::LoadAutoDelete);
+            core.send(Command::LoadNotificationPreferences);
         }
     }
-    async fn offer_first_login_transfer(&self, _force: bool) {}
+    async fn offer_first_login_transfer(&self, force: bool) {
+        if let Some(sync) = self.sync()
+            && sync.take_offer(force).await
+        {
+            let _ = self.events.send(HostEvent::OfferSync);
+        }
+    }
     async fn reset_domains(&self) {
+        self.stop_sync().await;
         if let Some(e2ee) = self.e2ee.get() {
             e2ee.reset();
         }
     }
 
     async fn persist_session(&self, snapshot_json: String) {
-        self.save_session(&snapshot_json);
+        self.save_session(snapshot_json).await;
     }
 
     async fn clear_session(&self) {
-        let _ = std::fs::remove_file(self.session_file());
+        self.stop_sync().await;
+        let vault = Arc::clone(&self.vault);
+        if let Ok(Err(e)) = tokio::task::spawn_blocking(move || vault.clear()).await {
+            self.card(format!("Không xóa được phiên đăng nhập trên máy này: {}", e.kind()));
+        }
     }
 
     async fn mark_expired(&self, snapshot_json: String) {
-        self.save_session(&snapshot_json);
+        self.stop_sync().await;
+        self.save_session(snapshot_json).await;
     }
 
     async fn persist_poll_state(&self, state: PollState) {
@@ -522,7 +562,14 @@ impl Host for LinuxHost {
     }
 
     // Phone sync is being moved into the core; nothing to do here until then.
-    async fn mobile_sync(&self, _events: Vec<MobileSyncEvent>) {}
+    async fn mobile_sync(&self, events: Vec<MobileSyncEvent>) {
+        let Some(sync) = self.sync() else { return };
+        let fresh = events.iter().any(|e| matches!(e, MobileSyncEvent::TransferAfterLogin { .. }));
+        sync.on_events(events);
+        if fresh {
+            self.offer_first_login_transfer(false).await;
+        }
+    }
     async fn voip_control(&self, act: String, raw_data: Value, data: Map<String, Value>) {
         if let Some(calls) = self.calls.get() {
             calls.handle_event(&act, &raw_data, crate::call::age(&data, crate::now_ms()));
@@ -546,7 +593,8 @@ mod tests {
 
     fn host(dir: &Path) -> (LinuxHost, tokio::sync::mpsc::UnboundedReceiver<HostEvent>) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let host = LinuxHost::new(dir.join("olaz"), tx).unwrap();
+        let mut host = LinuxHost::new(dir.join("olaz"), tx).unwrap();
+        host.vault = Arc::new(crate::secret::tests::plain(&host.dir));
         host.attach(Arc::default(), Weak::new(), Arc::new(Offline));
         (host, rx)
     }
@@ -625,7 +673,7 @@ mod tests {
         host.persist_session("one".into()).await;
         host.mark_expired("two".into()).await;
         assert_eq!(host.load_saved_session().await.as_deref(), Some("two"));
-        assert_eq!((mode(&host.session_file()), mode(&host.dir)), (0o600, 0o700));
+        assert_eq!((mode(&host.dir.join("session.json")), mode(&host.dir)), (0o600, 0o700));
         host.clear_session().await;
         assert_eq!(host.load_saved_session().await, None);
     }

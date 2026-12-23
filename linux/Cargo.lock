@@ -2454,6 +2454,7 @@ dependencies = [
  "olaz-ws",
  "qrcode",
  "rand 0.9.5",
+ "ring",
  "serde_json",
  "tempfile",
  "tokio",

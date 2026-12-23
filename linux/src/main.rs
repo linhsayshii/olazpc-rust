@@ -8,6 +8,7 @@ mod host;
 mod model;
 mod picture;
 mod prefs;
+mod secret;
 mod ui;
 mod upload;
 mod watchdog;
