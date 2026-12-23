@@ -97,3 +97,24 @@ window.olaz { border-radius: 14px; font-family: "SF Pro Text", "Inter", "Cantare
 .olaz .find entry, .olaz .find entry:focus-within { background: transparent; box-shadow: none; outline: none; border: none; }
 .olaz .find button { min-width: 26px; min-height: 26px; padding: 0; border-radius: 99px; }
 .olaz .highlighted { background: alpha(@o_accent,0.14); box-shadow: inset 0 0 0 1px alpha(@o_accent,0.35); border-radius: 12px; }
+.olaz .info { background: @o_list; border-left: 1px solid @o_line; }
+.olaz .info .chat-header { background: transparent; border-bottom-color: transparent; }
+.olaz .small { font-size: 8.6pt; }
+.olaz .big-name { font-size: 12.8pt; font-weight: 700; }
+.olaz .info .section { padding: 0 4px; font-size: 9pt; font-weight: 600; }
+.olaz button.link-button { all: unset; color: @o_accent; font-weight: 400; }
+.olaz button.link-button:hover { text-decoration: underline; }
+.olaz .group-list { background: alpha(@o_text,0.05); border-radius: 12px; }
+.olaz .group-list.tiles { background: transparent; }
+.olaz .group-list > * + * { border-top: 1px solid @o_line; }
+.olaz .info button.row, .olaz .info menubutton.row > button { background: transparent; box-shadow: none; border: none; border-radius: 12px; padding: 6px 12px; min-height: 28px; font-weight: 400; }
+.olaz .info .row:not(button):not(menubutton) { padding: 6px 12px; min-height: 28px; }
+.olaz .info button.row:hover, .olaz .info menubutton.row > button:hover { background: alpha(@o_text,0.06); }
+.olaz .info .row image { color: @o_accent; }
+.olaz .info .file-icon { color: white; }
+.olaz .info .danger, .olaz .info .danger image { color: #E5342B; }
+.olaz .info menubutton.dots > button { background: transparent; border: none; box-shadow: none; padding: 0; min-width: 28px; min-height: 28px; border-radius: 99px; margin-right: 6px; }
+.olaz .info .slots menubutton.round { padding: 0; border: none; background: transparent; box-shadow: none; }
+.olaz .info .slots menubutton.round > button { background: @o_field; border-radius: 99px; min-width: 36px; min-height: 36px; padding: 0; border: 1px solid @o_line; box-shadow: 0 1px 2px rgba(8,27,58,0.06); }
+.olaz .photo-tile { border-radius: 8px; background: @o_field; }
+.olaz .play { background: rgba(0,0,0,0.5); color: white; border-radius: 99px; min-width: 30px; min-height: 30px; }

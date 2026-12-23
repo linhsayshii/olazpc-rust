@@ -3,11 +3,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use olaz_core::conversations::{ConversationActionsState, ConversationExtras, ConversationSummary};
-use olaz_core::messages::WindowDelta;
+use olaz_core::groups::{GroupRoles, GroupsState};
+use olaz_core::media::SharedMediaKind;
+use olaz_core::messages::{ContactsState, WindowDelta};
 use olaz_core::notify::NotificationSettingsSnapshot;
 use olaz_core::typing::TypingStatus;
 use olaz_core::{CoreChanges, SessionSnapshot};
-use olaz_wire::ChatMessage;
+use olaz_wire::{ChatMessage, Status, sanitize_profile_uid, strip_user_prefix};
 
 use crate::download::Received;
 
@@ -44,6 +46,12 @@ pub struct Model {
     pub has_more: BTreeMap<String, bool>,
     pub typing: BTreeMap<String, TypingStatus>,
     pub notifications: NotificationSettingsSnapshot,
+    pub contacts: ContactsState,
+    pub groups: GroupsState,
+    /// Lifetime of new messages by chat, in ms; `None` until the server was asked.
+    pub auto_delete: Option<BTreeMap<String, i64>>,
+    /// Someone whose chat was opened from a member list before they ever wrote.
+    pub newcomer: Option<ConversationSummary>,
     /// Files downloaded since the program started, by message id.
     pub received: HashMap<String, Received>,
     /// The message a search or a quote led to.
@@ -69,6 +77,15 @@ impl Model {
         }
         if let Some(v) = changes.notification_settings {
             self.notifications = v;
+        }
+        if let Some(v) = changes.contacts {
+            self.contacts = v;
+        }
+        if let Some(v) = changes.groups {
+            self.groups = v;
+        }
+        if let Some(v) = changes.auto_delete {
+            self.auto_delete = v;
         }
         if changes.messages_reset_all {
             self.windows.clear();
@@ -120,7 +137,21 @@ impl Model {
     }
 
     pub fn conversation(&self, id: &str) -> Option<&ConversationSummary> {
-        self.conversations.iter().find(|c| c.id == id)
+        self.conversations.iter().chain(&self.newcomer).find(|c| c.id == id)
+    }
+
+    pub fn my_uid(&self) -> String {
+        self.session.profile.as_ref().map(|p| strip_user_prefix(&p.user_id)).unwrap_or_default()
+    }
+
+    pub fn roles(&self, group: &str) -> GroupRoles {
+        GroupRoles::from_info(&self.groups.detail_object(group).unwrap_or_default())
+    }
+
+    /// `None` while the blocked list is not known.
+    pub fn is_blocked(&self, id: &str) -> Option<bool> {
+        let clean = |id: &str| sanitize_profile_uid(id).unwrap_or_else(|| strip_user_prefix(id));
+        self.contacts.blocked_users.as_ref().map(|all| all.iter().any(|u| clean(&u.id) == clean(id)))
     }
 
     fn in_mailbox(&self, c: &ConversationSummary, mailbox: Mailbox, strangers: &HashSet<&str>) -> bool {
@@ -211,6 +242,24 @@ pub fn is_bubble(m: &ChatMessage) -> bool {
     !matches!(m.kind, olaz_wire::Kind::System | olaz_wire::Kind::Notice { .. })
 }
 
+/// What a chat shared of one kind, newest first: what the store gave and what the chat has loaded, whose copy counts
+/// (a photo recalled a moment ago is still in the store's answer). While the store has `more`, loaded messages older
+/// than its answer wait, or a month would look complete.
+pub fn shared<'a>(
+    kind: SharedMediaKind,
+    stored: &'a [ChatMessage],
+    more: bool,
+    loaded: &'a [ChatMessage],
+) -> Vec<&'a ChatMessage> {
+    let known: HashSet<&str> = loaded.iter().map(|m| m.id.as_str()).collect();
+    let since = stored.last().filter(|_| more).map_or(i64::MIN, |m| m.date_ms);
+    let loaded = loaded.iter().filter(|m| m.status != Status::Failed && m.date_ms >= since);
+    let mut out: Vec<&ChatMessage> = stored.iter().filter(|m| !known.contains(m.id.as_str())).chain(loaded).collect();
+    out.retain(|m| kind.accepts(&m.kind));
+    out.sort_by(|a, b| (b.date_ms, b.id.len(), &b.id).cmp(&(a.date_ms, a.id.len(), &a.id)));
+    out
+}
+
 /// Lower case without Vietnamese marks: "Đặng Hạnh" matches "dang hanh".
 pub fn fold(s: &str) -> String {
     olaz_core::messages::contact_fold(s.trim())
@@ -285,6 +334,27 @@ mod tests {
                 (true, true, true, true),
             ]
         );
+    }
+
+    #[test]
+    fn shared_photos_join_the_store_and_the_chat() {
+        let photo = |id: &str, at: i64| {
+            let mut m = message("c", id, ("2", "An"), at, "");
+            m.kind = olaz_wire::Kind::Photo { url: None, width: 1, height: 1 };
+            m
+        };
+        let ids = |more: bool, loaded: &[ChatMessage]| -> Vec<String> {
+            let stored = [photo("9", 90), photo("7", 70), photo("5", 50)];
+            shared(SharedMediaKind::Images, &stored, more, loaded).iter().map(|m| m.id.clone()).collect()
+        };
+        let mut failed = photo("95", 95);
+        failed.status = Status::Failed;
+        // "7" was recalled, "99" was just sent, "1" is older than what the store gave so far.
+        let mut recalled = photo("7", 70);
+        recalled.kind = olaz_wire::Kind::Recalled;
+        let loaded = [photo("1", 10), recalled, message("c", "8", ("2", "An"), 80, "chữ"), failed, photo("99", 99)];
+        assert_eq!(ids(true, &loaded), ["99", "9", "5"]);
+        assert_eq!(ids(false, &loaded), ["99", "9", "5", "1"]);
     }
 
     #[test]

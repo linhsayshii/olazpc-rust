@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Olaz
+Comment=Nhắn tin Zalo
+Exec=olaz
+Icon=app.olaz.linux
+Categories=Network;InstantMessaging;
+StartupNotify=true

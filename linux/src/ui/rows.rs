@@ -309,8 +309,20 @@ fn picture(url: &str, size: (i64, i64), limit: (f64, f64), paint: &Paint) -> gtk
     adw::Clamp::builder().maximum_size(w).tightening_threshold(w).child(&view).build().upcast()
 }
 
+/// A received file, and what a click on it does.
+pub fn file_card(name: &str, size: i64, received: Option<&Received>) -> (gtk::Widget, &'static str) {
+    let (icon, state, tip) = match received {
+        None => ("folder-download-symbolic", None, "Tải về"),
+        Some(Received::Loading) => ("folder-download-symbolic", Some("Đang tải…"), "Đang tải…"),
+        Some(Received::Saved(_)) => ("text-x-generic-symbolic", Some("Đã tải về"), "Mở thư mục chứa tệp"),
+    };
+    let size = size_text(size);
+    let detail = state.map_or_else(|| size.clone(), |s| format!("{size} · {s}"));
+    (card(icon, name, &detail), tip)
+}
+
 /// Icon tile, title and a line under it: files, calls, links.
-fn card(icon: &str, title: &str, detail: &str) -> gtk::Widget {
+pub fn card(icon: &str, title: &str, detail: &str) -> gtk::Widget {
     let out = row(10);
     let tile = gtk::Image::from_icon_name(icon);
     tile.add_css_class("file-icon");
@@ -396,14 +408,8 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
             return picture(url, (130, 130), (130.0, 130.0), paint);
         }
         Kind::File { name, size, .. } => {
-            let (icon, state, tip) = match &r.received {
-                None => ("folder-download-symbolic", None, "Tải về"),
-                Some(Received::Loading) => ("folder-download-symbolic", Some("Đang tải…"), "Đang tải…"),
-                Some(Received::Saved(_)) => ("text-x-generic-symbolic", Some("Đã tải về"), "Mở thư mục chứa tệp"),
-            };
-            let size = size_text(*size);
-            let detail = state.map_or_else(|| size.clone(), |s| format!("{size} · {s}"));
-            opens(m, &card(icon, name, &detail), tip)
+            let (file, tip) = file_card(name, *size, r.received.as_ref());
+            opens(m, &file, tip)
         }
         Kind::Voice { duration: d, .. } => {
             let detail = if r.received.is_some() { "Đang tải…".to_owned() } else { duration(*d) };
@@ -413,7 +419,7 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
             let detail = if r.received.is_some() { "Đang tải…".to_owned() } else { duration(*d) };
             opens(m, &card("video-x-generic-symbolic", "Video", &detail), "Xem video")
         }
-        Kind::Link { title, source, .. } => card("insert-link-symbolic", title, source),
+        Kind::Link { title, source, .. } => opens(m, &card("insert-link-symbolic", title, source), "Mở liên kết"),
         Kind::Call { title, detail, missed, .. } => {
             card(if *missed { "call-missed-symbolic" } else { "call-start-symbolic" }, title, detail)
         }

@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 
 use gtk::{gdk, glib};
 use olaz_core::conversations::{ConversationPreview, ConversationSummary, message_preview_label};
+use olaz_core::messages::{BlockedUserState, FriendEntry};
+use olaz_core::notify::MuteInfo;
 use olaz_core::typing::TypingStatus;
-use olaz_core::{Command, Phase, Profile, STICKER_TAB_RECENT_ID, StickerEntry, StickerTab};
+use olaz_core::{Command, MentionCandidate, Phase, Profile, STICKER_TAB_RECENT_ID, StickerEntry, StickerTab};
 use olaz_wire::{ChatMessage, DeleteMode, Kind, Mention, MessageMenu, Quote, Reaction, ReactionIcon, Status};
 
 use crate::model::Model;
@@ -133,6 +135,58 @@ pub fn react(m: &mut ChatMessage, emoji: &str) {
         }
         None => m.reactions.push(reaction("", emoji, emoji, 1, true)),
     }
+}
+
+/// What the core would do for the panel beside the chat.
+pub fn act(model: &mut Model, command: Command) {
+    let people = |model: &mut Model, group: &str, change: &dyn Fn(&mut Vec<MentionCandidate>)| {
+        let list = model.groups.member_cache.entry(group.to_owned()).or_default();
+        change(list);
+        let count = i64::try_from(list.len()).unwrap_or(0);
+        model.conversations.iter_mut().filter(|c| c.id == group).for_each(|c| c.members = count);
+    };
+    match command {
+        Command::MuteConversation { conv_id, duration_secs, now_ms } => {
+            let mute = MuteInfo { start_time: now_ms as f64 / 1000.0, duration: duration_secs as f64 };
+            model.notifications.mutes.insert(conv_id, mute);
+        }
+        Command::UnmuteConversation { conv_id, .. } => {
+            model.notifications.mutes.remove(&conv_id);
+        }
+        Command::PinConversation { id } => {
+            model.conversations.iter_mut().filter(|c| c.id == id).for_each(|c| c.pinned = true);
+        }
+        Command::UnpinConversation { id } => {
+            model.conversations.iter_mut().filter(|c| c.id == id).for_each(|c| c.pinned = false);
+        }
+        Command::SetAutoDelete { conv_id, ttl, .. } => {
+            model.auto_delete.get_or_insert_default().insert(conv_id, ttl);
+        }
+        Command::SetBlocked { uid, blocked, name } => {
+            let list = model.contacts.blocked_users.get_or_insert_default();
+            list.retain(|u| u.id != uid);
+            if blocked {
+                list.push(BlockedUserState { id: uid, name, avatar: None });
+            }
+        }
+        Command::RenameGroup { group_id, name, .. } => {
+            model.conversations.iter_mut().filter(|c| c.id == group_id).for_each(|c| c.name.clone_from(&name));
+        }
+        Command::KickGroupMember { group_id, member_id: uid, .. } | Command::BlockGroupMember { group_id, uid, .. } => {
+            people(model, &group_id, &|list| list.retain(|m| m.id != uid));
+        }
+        Command::InviteGroupMembers { group_id, member_ids, .. } => {
+            let new: Vec<_> = model.contacts.friends.iter().filter(|f| member_ids.contains(&f.id)).collect();
+            let new: Vec<_> = new.into_iter().map(|f| person(&f.id, &f.name)).collect();
+            people(model, &group_id, &|list| list.extend(new.iter().cloned()));
+        }
+        Command::LeaveGroup { group_id, .. } => model.conversations.retain(|c| c.id != group_id),
+        _ => {}
+    }
+}
+
+fn person(id: &str, name: &str) -> MentionCandidate {
+    MentionCandidate { id: id.to_owned(), name: name.to_owned(), avatar: None, is_all: false }
 }
 
 fn reaction(r_type: &str, code: &str, emoji: &str, count: i64, me: bool) -> Reaction {
@@ -333,6 +387,25 @@ pub fn model(bulk: usize) -> Model {
             preview,
         });
         model.windows.insert(id.to_owned(), messages);
+    }
+    let known = [ME_NAME, LAN, HUY, MAI, ("22", "Lê Hoàng Nam"), ("23", "Bùi Thảo Nguyên")];
+    model.groups.member_cache.insert(TEAM.to_owned(), known.map(|(id, name)| person(id, name)).into());
+    model.groups.details_json.insert("100".to_owned(), r#"{"creatorId":"1","adminIds":["11"]}"#.to_owned());
+    model.auto_delete = Some(BTreeMap::new());
+    model.contacts.blocked_users = Some(Vec::new());
+    model.contacts.friends_loaded = true;
+    for (id, name) in [LAN, HUY, MAI, ("24", "Hoàng Gia Bảo"), ("25", "Ngô Phương Linh"), ("26", "Đặng Tuấn Kiệt")]
+    {
+        model.contacts.friends.push(FriendEntry {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            zalo_name: String::new(),
+            avatar: None,
+            last_active_ms: None,
+            online: false,
+            section: String::new(),
+            sort_key: String::new(),
+        });
     }
     model.typing.insert("12".to_owned(), TypingStatus { name: HUY.1.to_owned(), on_pc: false });
     model

@@ -4,6 +4,7 @@ mod actions;
 mod bubble;
 mod hug;
 mod images;
+mod info;
 mod received;
 mod rows;
 mod search;
@@ -18,7 +19,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use olaz_core::composer::ComposerOutcome;
-use olaz_core::conversations::ConversationSummary;
+use olaz_core::conversations::{ConversationPrompt, ConversationSummary, PIN_LIMIT};
 use olaz_core::state::{LoginState, LoginStep};
 use olaz_core::{Command, Phase};
 use olaz_wire::ChatMessage;
@@ -29,6 +30,7 @@ use crate::model::{Mailbox, MessageRow, Model, diff};
 use crate::{Options, demo};
 use actions::Reply;
 use images::Images;
+use info::Info;
 use rows::Paint;
 use search::Find;
 use tray::{Tray, Waiting};
@@ -59,6 +61,7 @@ struct Ui {
 
     pages: gtk::Stack,
     login: Login,
+    sidebar: gtk::Box,
     nav: gtk::ListBox,
     counts: Vec<(Mailbox, gtk::Label)>,
     account: gtk::Box,
@@ -93,6 +96,9 @@ struct Ui {
     newest: gtk::Button,
     toast: gtk::Revealer,
     toast_text: gtk::Label,
+    /// The core's last toast that was shown.
+    toast_seen: Cell<i64>,
+    info: Info,
 }
 
 struct Login {
@@ -150,7 +156,10 @@ pub fn open(app: &adw::Application, options: &Options) {
                 let mut next = Some(event);
                 while let Some(event) = next {
                     match event {
-                        Event::Changes(changes) => ui.model.borrow_mut().apply(*changes),
+                        Event::Changes(changes) => {
+                            ui.announce(&changes);
+                            ui.model.borrow_mut().apply(*changes);
+                        }
                         Event::Host(HostEvent::Card(text)) => ui.show_toast(&text),
                         Event::Host(HostEvent::Banner(b)) => ui.notify(&b),
                     }
@@ -362,6 +371,8 @@ impl Ui {
         shell.append(&sidebar);
         shell.append(&list);
         shell.append(&chat);
+        let info = Info::new();
+        shell.append(&info.root);
         let login = Login::new();
         let pages = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
         pages.add_named(&login.page, Some("login"));
@@ -382,6 +393,7 @@ impl Ui {
             syncing: Cell::new(false),
             pages,
             login,
+            sidebar,
             nav,
             counts,
             account,
@@ -412,6 +424,8 @@ impl Ui {
             newest,
             toast,
             toast_text,
+            toast_seen: Cell::new(0),
+            info,
         });
         ui.connect(&conversation_view);
         ui.restyle();
@@ -483,6 +497,7 @@ impl Ui {
         self.window.add_action(&soon);
         self.add_message_actions();
         self.add_find_actions();
+        self.add_info_actions();
         self.nav.select_row(self.nav.row_at_index(0).as_ref());
         self.search.connect_search_changed(on!(|ui, _| ui.refresh_list()));
 
@@ -671,8 +686,8 @@ impl Ui {
             self.refresh_chat();
         } else {
             // Another account may sign in next: do not come back to a chat of this one.
-            self.selected.replace(None);
-            self.chat.set_visible_child_name("empty");
+            self.leave_chat();
+            self.model.borrow_mut().newcomer = None;
             let notice = self.model.borrow().session.sign_out_notice.clone();
             self.login.show(&phase, notice.as_deref());
             self.pages.set_visible_child_name("login");
@@ -767,9 +782,35 @@ impl Ui {
                 skip_local_read: false,
             });
         }
+        self.keep_lifetimes(id.to_owned());
         self.refresh_list();
         self.refresh_chat();
+        self.ask_about_chat();
         self.composer.grab_focus();
+    }
+
+    fn leave_chat(&self) {
+        self.selected.replace(None);
+        self.chat.set_visible_child_name("empty");
+        self.info.root.set_visible(false);
+    }
+
+    /// What the core wants said about the last action.
+    fn announce(&self, changes: &olaz_core::CoreChanges) {
+        if let Some(toast) = changes.conversation_ui.as_ref().and_then(|ui| ui.toast.as_ref())
+            && self.toast_seen.replace(toast.seq) != toast.seq
+        {
+            self.show_toast(&toast.text);
+        }
+        // shortcut: only says so; the Mac's `PinBoardSheet` also lets the user choose what to unpin.
+        if let Some(Some(ConversationPrompt::PinBoard(_))) = &changes.conversation_prompt {
+            self.show_toast(&format!(
+                "Bạn chỉ được ghim tối đa {PIN_LIMIT} trò chuyện. Hãy bỏ ghim một trò chuyện trước."
+            ));
+            if let Some(engine) = &self.engine {
+                engine.core.send(Command::DismissConversationPrompt);
+            }
+        }
     }
 
     fn refresh_chat(self: &Rc<Self>) {
@@ -794,6 +835,7 @@ impl Ui {
             self.scroll_to_end();
         }
         self.finish_jump();
+        self.refresh_info();
     }
 
     fn set_at_end(&self, at_end: bool) {
@@ -853,10 +895,17 @@ impl Ui {
             ("sidebar-show-right-symbolic", "Thông tin"),
         ] {
             let button = icon_button(icon, tip);
-            button.set_action_name(Some(if icon == "edit-find-symbolic" { "win.toggle-find" } else { "win.soon" }));
+            button.set_action_name(Some(match icon {
+                "edit-find-symbolic" => "win.toggle-find",
+                "sidebar-show-right-symbolic" => "win.info",
+                _ => "win.soon",
+            }));
             self.header.append(&button);
         }
-        self.header.append(&gtk::WindowControls::new(gtk::PackType::End));
+        // They belong to the corner of the window, which the panel takes while it is open.
+        let controls = gtk::WindowControls::new(gtk::PackType::End);
+        self.info.root.bind_property("visible", &controls, "visible").invert_boolean().sync_create().build();
+        self.header.append(&controls);
     }
 
     fn load_older(&self) {

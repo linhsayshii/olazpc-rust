@@ -121,18 +121,23 @@ impl Ui {
         }
     }
 
-    // shortcut: asks first every time; show the core's `delete_undo` as the Mac's undo bar and ask only for `ForMe`.
-    fn delete(self: &Rc<Self>, m: ChatMessage) {
-        let dialog = adw::AlertDialog::new(Some("Xóa tin nhắn"), Some("Tin nhắn sẽ chỉ bị xóa ở phía bạn."));
-        dialog.add_responses(&[("cancel", "Hủy"), ("delete", "Xóa")]);
-        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    /// Asks before something that cannot be taken back. `yes` is the button that does it.
+    pub(super) async fn confirm(&self, title: &str, text: &str, yes: &str) -> bool {
+        let dialog = adw::AlertDialog::new(Some(title), Some(text));
+        dialog.add_responses(&[("cancel", "Hủy"), ("yes", yes)]);
+        dialog.set_response_appearance("yes", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
+        let answer = dialog.choose_future(Some(&self.window)).await;
+        self.composer.grab_focus();
+        answer == "yes"
+    }
+
+    // shortcut: asks first every time; show the core's `delete_undo` as the Mac's undo bar and ask only for `ForMe`.
+    fn delete(self: &Rc<Self>, m: ChatMessage) {
         let ui = Rc::clone(self);
         glib::spawn_future_local(async move {
-            let answer = dialog.choose_future(Some(&ui.window)).await;
-            ui.composer.grab_focus();
-            if answer != "delete" {
+            if !ui.confirm("Xóa tin nhắn", "Tin nhắn sẽ chỉ bị xóa ở phía bạn.", "Xóa").await {
                 return;
             }
             match &ui.engine {

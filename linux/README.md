@@ -17,6 +17,9 @@ cargo run --release                             # the real app: sign in with a Q
 cargo test
 ```
 
+`./make-deb.sh` builds `build/olaz_<arch>.deb` for the Ubuntu or Debian it runs on; CI builds it for x86-64 and ARM
+(`sudo apt install ./olaz_amd64.deb`).
+
 Zalo allows one PC session per account: signing in here signs out Olaz on the Mac and Zalo PC.
 
 Data is in `~/.local/share/olaz`: `session.json` (only you can read it, not encrypted yet) and
@@ -32,19 +35,23 @@ file to Downloads, the next click shows it in the file manager; a photo opens la
 messages open in the desktop's player.
 
 A right click on a message (long press on a touch screen) opens its menu: six reactions, reply, copy, recall, delete for
-me. Ctrl+F searches the open chat; a click on a quote goes to the message it answers. The smile button opens the stickers, with search. Stickers and photos in WebP need the system's WebP loader
-(`webp-pixbuf-loader`), which most desktops install.
+me. Ctrl+F searches the open chat; a click on a quote goes to the message it answers. The smile button opens the
+stickers, with search. Stickers and photos in WebP need the system's WebP loader (`webp-pixbuf-loader`), which most
+desktops install.
+
+The panel beside the chat (Ctrl+Alt+I) has mute, pin, self-deleting messages, block, the members of a group with what
+the owner and deputies may do, rename, add members, leave or disband, and every photo, file and link ever shared.
 
 ## What does not yet
 
 | Missing | Where it will come from |
 |---|---|
 | Videos sent as videos (they go as files), upload progress and cancel | `src/upload.rs` |
-| Polls, profile, groups, settings, search over all chats | the core has them; the window does not show the controls |
+| Polls, notes, group links and settings, creating a group, contacts, profile, settings, search over all chats | the core has them; the window does not show the controls |
 | Moving stickers, sticker suggestions while typing, undo after deleting, formatted text | `src/ui/` |
 | Phone sync | being moved into the core |
 | Calls | `olaz-call` and `olaz-call-devices` (PR 99); the window has to draw the call screen |
-| Session key in the Secret Service, packages (Flatpak) | not started |
+| Session key in the Secret Service, Flatpak | not started |
 
 Buttons for missing parts say so when pressed.
 

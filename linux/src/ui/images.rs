@@ -1,11 +1,12 @@
 //! Pictures by URL: downloaded through `olaz-media`, decoded off the main thread, kept in memory while the app runs.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gtk::prelude::*;
 use gtk::{gdk, glib};
 use olaz_media::{DataRequest, MediaCore, MediaLink, SecureChoice};
 use tokio::runtime::Handle;
@@ -14,19 +15,23 @@ type Waiter = Box<dyn FnOnce(&gdk::Texture)>;
 
 enum Slot {
     Loading(Vec<Waiter>),
-    Ready(gdk::Texture),
+    /// With the turn it was last asked for.
+    Ready(gdk::Texture, u64),
 }
 
-/// shortcut: textures are never evicted; bound this by bytes before daily use with thousands of photos.
+/// How much decoded picture is kept for the next time; what is on the screen stays there in any case.
+const KEEP: u64 = 256 << 20;
+
 pub struct Images {
     slots: RefCell<HashMap<String, Slot>>,
+    turn: Cell<u64>,
     live: Option<(Arc<MediaCore>, Handle)>,
 }
 
 impl Images {
     /// `live: None` (demo) only knows the `demo:` pictures built into the program.
     pub fn new(live: Option<(Arc<MediaCore>, Handle)>) -> Rc<Self> {
-        Rc::new(Self { slots: RefCell::default(), live })
+        Rc::new(Self { slots: RefCell::default(), turn: Cell::new(0), live })
     }
 
     /// Calls `done` with the picture: at once when it is known, later when it has to be fetched, never when it fails.
@@ -38,10 +43,12 @@ impl Images {
             }
             return;
         }
+        self.turn.set(self.turn.get() + 1);
         {
             let mut slots = self.slots.borrow_mut();
             match slots.get_mut(url) {
-                Some(Slot::Ready(texture)) => {
+                Some(Slot::Ready(texture, used)) => {
+                    *used = self.turn.get();
                     let texture = texture.clone();
                     drop(slots);
                     return done(&texture);
@@ -68,10 +75,31 @@ impl Images {
             let slot = this.slots.borrow_mut().remove(&key);
             // A failed picture is forgotten, so the next row that shows it tries again.
             if let (Some(texture), Some(Slot::Loading(waiters))) = (texture, slot) {
-                this.slots.borrow_mut().insert(key, Slot::Ready(texture.clone()));
+                this.slots.borrow_mut().insert(key, Slot::Ready(texture.clone(), this.turn.get()));
+                forget_oldest(&mut this.slots.borrow_mut(), KEEP);
                 waiters.into_iter().for_each(|done| done(&texture));
             }
         });
+    }
+}
+
+fn forget_oldest(slots: &mut HashMap<String, Slot>, keep: u64) {
+    let mut ready: Vec<(u64, u64, String)> = slots
+        .iter()
+        .filter_map(|(url, slot)| match slot {
+            Slot::Ready(t, used) => Some((*used, u64::from(t.width().unsigned_abs()), t.height(), url)),
+            Slot::Loading(_) => None,
+        })
+        .map(|(used, width, height, url)| (used, width * u64::from(height.unsigned_abs()) * 4, url.clone()))
+        .collect();
+    let mut total: u64 = ready.iter().map(|r| r.1).sum();
+    ready.sort_unstable();
+    for (_, size, url) in ready {
+        if total <= keep {
+            break;
+        }
+        slots.remove(&url);
+        total -= size;
     }
 }
 
@@ -95,7 +123,22 @@ fn request(link: String) -> Option<DataRequest> {
 
 #[cfg(test)]
 mod tests {
-    use super::request;
+    use super::*;
+
+    #[test]
+    fn the_pictures_unused_for_longest_are_forgotten() {
+        let texture = || {
+            let pixels = glib::Bytes::from_owned(vec![0_u8; 400]);
+            gdk::MemoryTexture::new(10, 10, gdk::MemoryFormat::R8g8b8a8, &pixels, 40).upcast::<gdk::Texture>()
+        };
+        let mut slots: HashMap<String, Slot> =
+            [("a", 3), ("b", 1), ("c", 2)].map(|(n, used)| (n.to_owned(), Slot::Ready(texture(), used))).into();
+        slots.insert("d".to_owned(), Slot::Loading(Vec::new()));
+        forget_oldest(&mut slots, 900);
+        let mut left: Vec<&str> = slots.keys().map(String::as_str).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["a", "c", "d"]);
+    }
 
     #[test]
     fn an_encrypted_photo_is_opened_and_its_key_stays_here() {

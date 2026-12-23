@@ -33,6 +33,9 @@ impl Ui {
             }
             // shortcut: the desktop's own player plays these; play in the chat once GStreamer is a dependency.
             Kind::Video { url: Some(url), .. } | Kind::Voice { url: Some(url), .. } => self.play(m, url.clone()),
+            Kind::Link { url: Some(url), .. } if url.starts_with("https://") || url.starts_with("http://") => {
+                gtk::UriLauncher::new(url).launch(Some(&self.window), gio::Cancellable::NONE, |_| {});
+            }
             _ => {}
         }
     }
