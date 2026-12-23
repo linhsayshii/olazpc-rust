@@ -51,6 +51,7 @@ impl PartialEq for Shot {
 pub(super) struct Viewer {
     ui: Weak<Ui>,
     dialog: adw::Dialog,
+    toasts: adw::ToastOverlay,
     title: adw::WindowTitle,
     count: gtk::Label,
     /// "photo", "video", "wait" or "lost".
@@ -269,7 +270,10 @@ impl Viewer {
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.append(&over);
         content.append(&strip_scroll);
-        let page = adw::ToolbarView::builder().content(&content).css_classes(["olaz", "viewer"]).build();
+        // Over the picture: a toast of the window would be behind this dialog.
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&content));
+        let page = adw::ToolbarView::builder().content(&toasts).css_classes(["olaz", "viewer"]).build();
         page.add_top_bar(&bar);
         let dialog = adw::Dialog::builder()
             .title("Ảnh")
@@ -282,6 +286,7 @@ impl Viewer {
         let viewer = Rc::new(Self {
             ui: Rc::downgrade(ui),
             dialog,
+            toasts,
             title,
             count,
             stage,
@@ -324,7 +329,7 @@ impl Viewer {
         on(&viewer.copy, |v| {
             if let (Some(ui), Some(picture)) = (v.ui.upgrade(), v.photo.picture()) {
                 ui.window.clipboard().set_texture(&picture);
-                ui.show_toast("Đã sao chép");
+                v.say("Đã sao chép");
             }
         });
         on(&viewer.share, |v| {
@@ -366,6 +371,10 @@ impl Viewer {
             ui.composer.grab_focus();
         });
         viewer
+    }
+
+    fn say(&self, text: &str) {
+        self.toasts.add_toast(adw::Toast::builder().title(text).use_markup(false).build());
     }
 
     fn thumbnails(self: &Rc<Self>) -> gtk::SignalListItemFactory {
@@ -567,6 +576,7 @@ impl Viewer {
 
     fn save(self: &Rc<Self>) {
         let (Some(ui), Some(shot)) = (self.ui.upgrade(), self.current()) else { return };
+        let viewer = Rc::clone(self);
         let Some(m) = shot.message else {
             // A profile picture belongs to no message: what is on the screen is saved.
             let Some(picture) = self.photo.picture() else { return };
@@ -577,7 +587,7 @@ impl Viewer {
                     download::save_from(&mut &bytes[..], Some("png"), &name, &download::folder())
                 });
                 let done = done.await.is_ok_and(|saved| saved.is_ok());
-                ui.show_toast(if done {
+                viewer.say(if done {
                     "Đã tải ảnh về thư mục Downloads"
                 } else {
                     "Không lưu được vào Downloads"
@@ -592,7 +602,7 @@ impl Viewer {
         };
         glib::spawn_future_local(async move {
             if let Some(text) = ui.save(&m, Some(link), file_name(m.date_ms)).await {
-                ui.show_toast(&text);
+                viewer.say(&text);
             }
         });
     }
