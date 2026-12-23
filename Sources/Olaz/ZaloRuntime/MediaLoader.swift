@@ -262,10 +262,22 @@ actor MediaLoader {
         failures[key] = Date().addingTimeInterval(Self.failureBackoff)
     }
 
-    /// Drops the short failure backoff for `url` (an explicit retry must really try again).
+    /// Drops the short failure backoff and the cached body of `url`: an explicit retry must really download again, as the
+    /// cached body may be what cannot be decoded.
     func forgetFailures(for url: URL) {
         let prefix = url.absoluteString + "#"
         for key in failures.keys where key.hasPrefix(prefix) { failures[key] = nil }
+        guard let media = ZaloMediaURL.parse(url, allowPlainHTTP: allowPlainHTTP) else { return }
+        for source in [media, media.jxlTranscodedURL.flatMap { ZaloMediaURL.parse($0, allowPlainHTTP: allowPlainHTTP) }] {
+            if let source { urlCache.removeCachedResponse(for: URLRequest(url: Self.cacheURL(for: source))) }
+        }
+    }
+
+    /// The `urlCache` key of a body: decrypted ones are kept apart from what the CDN serves.
+    private nonisolated static func cacheURL(for media: ZaloMediaURL) -> URL {
+        guard case .stream = media.encryption else { return media.networkURL }
+        let sep = media.networkURL.query == nil ? "?" : "&"
+        return URL(string: media.networkURL.absoluteString + sep + "_olaz_dec=" + stableHash(media.originalURL.absoluteString)) ?? media.networkURL
     }
 
     nonisolated static func decodeAnimated(_ data: Data) -> NSImage? {
@@ -371,8 +383,7 @@ actor MediaLoader {
         case .invalid:
             throw LoadError.undecodable
         case .stream:
-            let sep = media.networkURL.query == nil ? "?" : "&"
-            let cacheURL = URL(string: media.networkURL.absoluteString + sep + "_olaz_dec=" + Self.stableHash(media.originalURL.absoluteString)) ?? media.networkURL
+            let cacheURL = Self.cacheURL(for: media)
             if let cached = urlCache.cachedResponse(for: URLRequest(url: cacheURL)) { return cached.data }
             return try await join(key: "d:dec:" + media.originalURL.absoluteString) { [self] in
                 let plain = try await Self.rustData(self.rustMedia, media: media, deadline: deadline)
@@ -432,9 +443,9 @@ actor MediaLoader {
         return roots.contains { path.hasPrefix($0 + "/") }
     }
 
-    /// Only ever called with complete (framed) bodies.
+    /// Only ever called with complete (framed) bodies. An empty one is no photo and would hide it until the next launch.
     private func store(_ data: Data, for url: URL, contentType: String?) {
-        guard let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
+        guard !data.isEmpty, let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
             "Content-Type": contentType ?? "application/octet-stream",
             "Content-Length": String(data.count),
         ]) else { return }

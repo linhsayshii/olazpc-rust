@@ -136,6 +136,37 @@ private final class LocalServer: @unchecked Sendable {
         #expect(server.hits == 2)
     }
 
+    /// Seen on 2026-12-23: "Thử lại" kept reading the same broken body from the cache.
+    @Test func aRetryDownloadsAgainInsteadOfReadingTheCachedBody() async throws {
+        let server = try LocalServer(body: Data("not an image".utf8))
+        try await server.start()
+        defer { server.stop() }
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let loader = MediaLoader(cacheDirectory: dir, allowPlainHTTP: true)
+        let url = URL(string: "http://127.0.0.1:\(server.port)/a.jpg")!
+        #expect(await loader.image(for: url, maxPixelSize: 64) == nil)
+        #expect(server.hits == 1)
+        await loader.forgetFailures(for: url)
+        #expect(await loader.image(for: url, maxPixelSize: 64) == nil)
+        #expect(server.hits == 2)
+    }
+
+    /// An empty answer must not stay in the cache as the photo.
+    @Test func anEmptyBodyIsNotCached() async throws {
+        let server = try LocalServer(body: Data())
+        try await server.start()
+        defer { server.stop() }
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let loader = MediaLoader(cacheDirectory: dir, allowPlainHTTP: true)
+        let url = URL(string: "http://127.0.0.1:\(server.port)/a.jpg")!
+        for hits in 1...2 {
+            #expect(try await loader.data(for: url).isEmpty)
+            #expect(server.hits == hits)
+        }
+    }
+
     /// UniFFI does not cancel a Rust future when the Swift task is cancelled; the `MediaCancel` bridge must.
     @Test func cancellingTheSwiftTaskAbortsTheTransfer() async throws {
         let server = try LocalServer(hang: true)

@@ -18,6 +18,7 @@ final class OlazAppDelegate: NSObject, NSApplicationDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.setActivationPolicy(.regular)
         MediaLoader.trackDisplayColorSpace()
+        MediaDiagnostics.setSink { line in Task { @MainActor in EngineLog.shared.write(line) } }
         onLaunch?()
         DispatchQueue.main.async { [weak self] in
             if NSApp.windows.filter({ $0.canBecomeMain && $0.isVisible }).isEmpty {
