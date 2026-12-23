@@ -41,8 +41,9 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 - The official client repeats a send only for `ERR_NO_NETWORK` and `ERR_CONNECTION_TIMED_OUT` (request not sent), never for `ERR_CONNECTION_TIMED_OUT_SENT` or an HTTP error (`_shouldRetry`); after an HTTP error the next request uses another host (`switchNextDomain`).
 
 ### 3.5 Native Call Helper (`CallBridge.swift`, `ZaloEngine+CallHook.swift`)
+- Used only when "Gọi điện bằng Olaz" is off; Olaz's own calls are in 3.14.
 - VNG's signed `ZaloCall` (`ZaloHelper.app`) communicates over encrypted UNIX domain sockets (`AES-128-CBC` `$`-framed chunks).
-- Olaz starts `ZaloCall` once the session is ready, like the official `launch_native_in_startup` (default 1), keeps it running between calls, and kills it on quit or account change: it does not exit when its sockets close.
+- With the switch off, Olaz starts `ZaloCall` once the session is ready, like the official `launch_native_in_startup` (default 1), keeps it running between calls, and kills it on quit or account change: it does not exit when its sockets close.
 
 ### 3.6 Folder messages (`olaz-media/src/folder_zip.rs`, `reduce/media.rs`)
 - The client zips the folder itself: no compression, the folder at the top, hidden files included, named `<folder>.zip`.
@@ -81,6 +82,25 @@ Static analysis of `/Applications/Zalolite.app/Contents/Helpers/ctdozlite-core` 
 ### 3.13 App lock (`AppLock.swift`)
 - Local only, no server call. Official: `⌘L`, a 4-character code, PBKDF2-SHA256 with 210,000 rounds, locked at every start, no idle lock; six wrong tries block for 3 minutes, then 6, 9…
 - Olaz: 4 digits, kept in the preferences as salted PBKDF2; the block survives a restart (the official one does not). "Đăng xuất" on the lock screen is the way out of a forgotten code.
+
+### 3.14 Calls (`olaz-call`, `olaz-api/src/calls.rs`)
+Ported from zalux-r and compared with ZaloCall 26.12.10. Design, group video and what is not done: ADR-039 in `rust/DECISIONS.md`.
+- Signals go to `voice_call /api/voicecall/*` (`requestcall` 401, `request` 416, `ringring` 407, `answer` 402, `answerack` 408, `cancel` 405, `endcall` 409, `conf` 12006; groups under `group/`, 12433 to 12447) and come back as `voip` events on the WebSocket.
+- Only `request` (`group_request` for a group) is an incoming call. `ring_ring` means that the other phone rings, and it goes to every device of the caller.
+- Media goes over UDP through Zalo's relay, or straight between the two sides when a direct path answers. 1-1 calls use SRTP (AES-128 counter mode, HMAC-SHA1), Opus and H.264. Group media goes through Zalo's server and has no authentication tag.
+- `conf`: `isOnMic` 1 means muted; camera and microphone are reported one at a time, -1 is unchanged.
+- A group call answered or refused on another device arrives as `group_end_call` with our own id in `fromId`. Refusing one sends 12436 with status 3 inside `data`.
+- Voice to video: Zalo PC only declares 12056 `requestaudio2video` and locks the camera button ("Camera chỉ dành cho cuộc gọi video"). A phone that tries it with a computer is told that the version does not support it, with ZaloCall too.
+
+### 3.15 History sync from the phone (`olaz-sync`, `olaz-core/src/phone_sync.rs`)
+- `transfer-sync-v2` over `zpw_ws` cmd 590 / 591. A request names at most 30 conversations (`oneone/<global id>`, `group/<global id>`); the phone uploads encrypted batches that the computer downloads.
+- The phone seals one metadata record to our identity and one-time keys (Curve25519, HKDF, ChaCha20-Poly1305) and signs it; opening it gives the session that opens the message records. The content is protobuf, compressed with zstd. No VNG file is needed (ADR-040).
+- Android leaves `content://…` as the text of a photo it sent, and a group call comes as a `chat.recommended` card with the action `recommened.groupcall`. Olaz drops the path and, like Zalo PC, the card.
+
+### 3.16 Reminders (`olaz-api/src/reminders.rs`)
+- 1-1: `POST group_board /api/board/oneone/create {objectData, imei}`. `objectData` is a JSON string with `toUid`, `creatorUid` (my uid), `type` 0, `color`, `emoji`, `startTime`, `duration` -1, `params` `{title}` as an object, `needPin`, `repeat`, `src` 100. Creating one failed while `creatorUid` and `src` were missing.
+- Group: `/api/board/topic/createv2` with `params` as a string, then `pinv2` to pin.
+- Refusals: 166 no permission, -20017 not friends, -20018 blocked.
 
 ## 4. Sao lưu tin nhắn từ máy tính (PC → mobile backup)
 

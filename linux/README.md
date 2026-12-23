@@ -5,7 +5,8 @@ A GTK 4 app over the same Rust core as the macOS app (`rust/crates/olaz-core`). 
 
 ## Build and run
 
-Needs GTK 4.14 and libadwaita 1.5 or newer and Rust 1.92 or newer. Built and tried on Ubuntu 24.04 only.
+Needs GTK 4.14 and libadwaita 1.5 or newer and Rust 1.92 or newer. CI builds and tests it on Ubuntu 24.04 (x86-64 and
+ARM) and builds a package on Arch Linux. No package is published.
 
 ```bash
 # Ubuntu, Debian
