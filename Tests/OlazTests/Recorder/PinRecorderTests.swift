@@ -1891,6 +1891,19 @@ private enum PinRecorderHarness {
         }
     }
 
+    /// Conversations whose pinned board a control event changed (`pin_topic_event_conversations` in the core).
+    static func pinTopicEventConversations(actType: String, act: String, data: [String: Any]) -> [String] {
+        if actType == "fr" {
+            guard ["pin_create", "pin_unpin", "pin_reorder", "pin_force_sync"].contains(act) else { return [] }
+            let ids = (data["conversationIds"] as? [Any])?.map { JSONLossless.string($0) } ?? [JSONLossless.string(data["conversationId"])]
+            return ids.map(ZaloWireParser.stripUserPrefix).filter { !$0.isEmpty && $0 != "0" }
+        }
+        guard actType.isEmpty || actType == "group",
+              ["new_pin_topic", "update_pin_topic", "unpin_topic", "reorder_pin_topic"].contains(act) else { return [] }
+        let gid = JSONLossless.string(data["groupId"] ?? data["grid"] ?? data["gid"])
+        return gid.isEmpty || gid == "0" ? [] : [ZaloWireParser.groupConvId(gid)]
+    }
+
     static func httpScript(
         path: String,
         method: String = "GET",
@@ -2448,7 +2461,7 @@ private enum PinRecorderHarness {
                     let actType = args?["act_type"]?.stringValue ?? ""
                     let act = args?["act"]?.stringValue ?? ""
                     let dataDict = toFoundationDict(args?["data"] ?? .object([:])) ?? [:]
-                    let convs = ZaloWireParser.pinTopicEventConversations(actType: actType, act: act, data: dataDict)
+                    let convs = Self.pinTopicEventConversations(actType: actType, act: act, data: dataDict)
                     results["\(stepIndex)"] = .array(convs.map(CaseJSON.string))
                     for cid in convs {
                         engine.handlePinTopicEvent(conversationId: cid)

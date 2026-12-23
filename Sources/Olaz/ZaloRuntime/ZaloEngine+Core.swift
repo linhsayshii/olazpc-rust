@@ -1309,16 +1309,12 @@ extension CardActionOutcome {
     init(coreRecord record: CardActionOutcomeRecord) {
         switch record {
         case .done: self = .done
-        case .openChat(let id): self = .openChat(id)
-        case .openProfile(let uid): self = .openProfile(uid)
-        case .openUrl(let url):
-            self = URL(string: url).map(Self.openURL) ?? .failed("Không thực hiện được thao tác.")
-        case .copy(let text): self = .copy(text)
-        case .present: self = .unsupported(Self.defaultUnsupported)
         case .unsupported(let text): self = .unsupported(text)
         case .locked(let text): self = .locked(text)
         case .failed(let text): self = .failed(text)
         case .pending(let text): self = .pending(text)
+        // The core has no action that opens a chat, a profile or a link.
+        default: self = .unsupported(Self.defaultUnsupported)
         }
     }
 }

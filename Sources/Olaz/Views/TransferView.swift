@@ -95,11 +95,11 @@ private struct TransferCard: View {
                 .font(.system(size: 20, weight: .bold))
                 .multilineTextAlignment(.center)
             VStack(spacing: 8) {
-                Text(state.officialDescription ?? state.message
+                Text(state.message
                      ?? "Để đảm bảo tính bảo mật, Zalo chỉ hiển thị tin nhắn từ sau lần đăng nhập đầu tiên trên thiết bị này.")
                     .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
-                Text(state.officialSuggestion ?? "Đồng bộ từ điện thoại để xem đầy đủ nội dung các cuộc trò chuyện.")
+                Text("Đồng bộ từ điện thoại để xem đầy đủ nội dung các cuộc trò chuyện.")
                     .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
             }

@@ -113,9 +113,6 @@ extension ZaloEngine {
         openConversationTask?.cancel()
         loadOlderTask?.cancel()
         persistConversationsTask?.cancel()
-        notifyTypingTask?.cancel()
-        markReadTasks.values.forEach { $0.cancel() }
-        markReadTasks.removeAll()
         activeSendTask?.cancel()
         deleteUndoTimerTask?.cancel()
         deleteUndoTimerTask = nil
@@ -132,8 +129,6 @@ extension ZaloEngine {
         optimisticOverlayFenceTasks.values.forEach { $0.cancel() }
         optimisticOverlayFenceTasks.removeAll()
         composerConfirmSleep = nil
-        composerConfirmTask?.cancel()
-        composerConfirmTask = nil
         notifyBannerHook = nil
         requestNotifAuthHostHandler = nil
         notificationCalendar = .current
@@ -177,79 +172,49 @@ extension ZaloEngine {
         }
     }
 
+    /// Awaits the tasks of one kind, and those started meanwhile.
+    private func drain(_ kind: ReferenceWritableKeyPath<ZaloEngine, [UUID: Task<Void, Never>]>) async {
+        while !self[keyPath: kind].isEmpty {
+            let tasks = Array(self[keyPath: kind].values)
+            self[keyPath: kind].removeAll()
+            for task in tasks { await task.value }
+        }
+    }
+
+    private func waitForCoreIdle() async {
+        guard let core = coreLifecycle.core else { return }
+        if phase == .ready, activeSendTask == nil {
+            if let v = try? await core.waitIdle() { await waitForMirrorVersion(v) }
+        } else if let v = try? await core.settle() {
+            await waitForMirrorVersion(v)
+        }
+    }
+
     internal func awaitMarkReadTasksForRecording() async {
         await settleForRecording()
-        while !markReadTasks.isEmpty {
-            let tasks = Array(markReadTasks.values)
-            markReadTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
-        if let core = coreLifecycle.core {
-            if phase == .ready, activeSendTask == nil {
-                if let v = try? await core.waitIdle() {
-                    await waitForMirrorVersion(v)
-                }
-            } else if let v = try? await core.settle() {
-                await waitForMirrorVersion(v)
-            }
-        }
+        await waitForCoreIdle()
         _ = await persistConversationsTask?.value
     }
 
     internal func awaitNotifyTypingTaskForRecording() async {
-        let task = notifyTypingTask
-        notifyTypingTask = nil
-        _ = await task?.value
-        if let core = coreLifecycle.core {
-            if phase == .ready, activeSendTask == nil {
-                if let v = try? await core.waitIdle() {
-                    await waitForMirrorVersion(v)
-                }
-            } else if let v = try? await core.settle() {
-                await waitForMirrorVersion(v)
-            }
-        }
+        await waitForCoreIdle()
     }
 
     internal func awaitMessageActionTasksForRecording() async {
         await settleForRecording()
-        while !messageActionTasks.isEmpty {
-            let tasks = Array(messageActionTasks.values)
-            messageActionTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
-        while !optimisticOverlayFenceTasks.isEmpty {
-            let tasks = Array(optimisticOverlayFenceTasks.values)
-            optimisticOverlayFenceTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
-        if let core = coreLifecycle.core {
-            if phase == .ready, activeSendTask == nil {
-                if let v = try? await core.waitIdle() {
-                    await waitForMirrorVersion(v)
-                }
-            } else if let v = try? await core.settle() {
-                await waitForMirrorVersion(v)
-            }
-        }
+        await drain(\.messageActionTasks)
+        await drain(\.optimisticOverlayFenceTasks)
+        await waitForCoreIdle()
         _ = await persistConversationsTask?.value
     }
 
     internal func awaitContactsTasksForRecording() async {
-        while !contactsTasks.isEmpty {
-            let tasks = Array(contactsTasks.values)
-            contactsTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
+        await drain(\.contactsTasks)
         await awaitMessageActionTasksForRecording()
     }
 
     internal func awaitPollTasksForRecording() async {
-        while !pollRefreshTasks.isEmpty {
-            let tasks = Array(pollRefreshTasks.values)
-            pollRefreshTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
+        await drain(\.pollRefreshTasks)
         if let core = coreLifecycle.core {
             await drainCorePollWork(core)
         }
@@ -265,11 +230,7 @@ extension ZaloEngine {
     }
 
     internal func awaitNotificationTasksForRecording() async {
-        while !notificationTasks.isEmpty {
-            let tasks = Array(notificationTasks.values)
-            notificationTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
+        await drain(\.notificationTasks)
         _ = await persistConversationsTask?.value
     }
 
@@ -297,39 +258,12 @@ extension ZaloEngine {
         loadOlderTask = nil
         _ = await activeSendTask?.value
         activeSendTask = nil
-        _ = await notifyTypingTask?.value
-        notifyTypingTask = nil
-        while !markReadTasks.isEmpty {
-            let tasks = Array(markReadTasks.values)
-            markReadTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
-        while !contactsTasks.isEmpty {
-            let tasks = Array(contactsTasks.values)
-            contactsTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
-        while !messageActionTasks.isEmpty {
-            let tasks = Array(messageActionTasks.values)
-            messageActionTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
-        while !optimisticOverlayFenceTasks.isEmpty {
-            let tasks = Array(optimisticOverlayFenceTasks.values)
-            optimisticOverlayFenceTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
-        while !pollRefreshTasks.isEmpty {
-            let tasks = Array(pollRefreshTasks.values)
-            pollRefreshTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
+        await drain(\.contactsTasks)
+        await drain(\.messageActionTasks)
+        await drain(\.optimisticOverlayFenceTasks)
+        await drain(\.pollRefreshTasks)
         _ = await cloudRefreshTask?.value
-        while !notificationTasks.isEmpty {
-            let tasks = Array(notificationTasks.values)
-            notificationTasks.removeAll()
-            for task in tasks { _ = await task.value }
-        }
+        await drain(\.notificationTasks)
         _ = await persistConversationsTask?.value
         persistConversationsTask = nil
         _ = await pendingCleanupTask?.value

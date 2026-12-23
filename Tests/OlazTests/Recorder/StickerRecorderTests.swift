@@ -1557,13 +1557,12 @@ enum StickerRecorderHarness {
                         }
                         await engine.settleForRecording()
                     case "drop_confirms":
-                        engine.dropComposerConfirms()
+                        engine.coreLifecycle.core?.dropComposerConfirms()
                         await engine.settleForRecording()
                     case "composer_report":
                         let convId = args?["conv_id"]?.stringValue ?? ""
-                        let outcomeObj = args?["outcome"]?.toFoundation() as? [String: Any]
-                        let outcome = ComposerOutcome(json: outcomeObj)
-                        engine.report(outcome, in: convId)
+                        // Every recorded report is a failure.
+                        engine.report(.failed(args?["outcome"]?["text"]?.stringValue ?? ""), in: convId)
                     default:
                         throw RecorderError.invalidStep(scenario: scenario.name, detail: "Unknown cmd '\(cmd)'")
                     }

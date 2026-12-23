@@ -87,15 +87,6 @@ struct MainShellView: View {
         }
         // Other views (contacts, notifications…) ask to show a conversation.
         .onChange(of: engine.navigationRequest) { _, id in consumeNavigationRequest(id) }
-        // Side-bar actions of message cards (`action.open.tab.chat` / `.tab.contact` / `.grouplist`).
-        .onReceive(NotificationCenter.default.publisher(for: SectionRouter.notification)) { note in
-            switch (note.object as? String).flatMap(SidebarTarget.init(rawValue:)) {
-            case .chats: shell.destination = .inbox
-            case .groups: shell.destination = .groups
-            case .contacts, nil: shell.destination = .friends
-            }
-            SectionRouter.wantsGroupList = false
-        }
         .task {
             consumeNavigationRequest(engine.navigationRequest)
             applyOfficialFilter(shell.destination)

@@ -36,13 +36,4 @@ import Testing
         #expect(status?.label(isGroup: true) == "Ai đó đang soạn tin trên máy tính")
         #expect(engine.typingStatus(in: "200") == nil)
     }
-
-    @Test func outgoingThrottleMatchesOfficialTenSeconds() {
-        let throttle = OutgoingTypingThrottle()
-        let t0 = Date(timeIntervalSince1970: 1_000)
-        #expect(throttle.shouldSend(in: "200", now: t0))
-        #expect(!throttle.shouldSend(in: "200", now: t0.addingTimeInterval(9.9)))
-        #expect(throttle.shouldSend(in: "200", now: t0.addingTimeInterval(10)))
-    }
-
 }

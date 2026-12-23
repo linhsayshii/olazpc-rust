@@ -308,8 +308,6 @@ final class ZaloEngine {
     @ObservationIgnored internal var openConversationTask: Task<Void, Never>?
     @ObservationIgnored internal var loadOlderTask: Task<Void, Never>?
     @ObservationIgnored internal var persistConversationsTask: Task<Void, Never>?
-    @ObservationIgnored internal var notifyTypingTask: Task<Void, Never>?
-    @ObservationIgnored internal var markReadTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored internal var deleteUndoTimerTask: Task<Void, Never>?
     @ObservationIgnored internal var messageActionTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored internal var contactsTasks: [UUID: Task<Void, Never>] = [:]
@@ -323,7 +321,6 @@ final class ZaloEngine {
     @ObservationIgnored internal var notificationCalendar: Calendar = .current
     @ObservationIgnored internal var reminderWatchSleep: (@MainActor (Double) async -> Bool)?
     @ObservationIgnored internal var reminderWatchTimerTasks: [UInt64: Task<Void, Never>] = [:]
-    @ObservationIgnored internal var composerConfirmTask: Task<Void, Never>?
     @ObservationIgnored internal var composerConfirmSleep: (@MainActor (Int) async -> Bool)?
     @ObservationIgnored internal var activeSendTask: Task<Bool, Never>?
     @ObservationIgnored internal let e2eeManager: ZaloE2EEManager

@@ -343,7 +343,7 @@ final class CallBridge {
         for template in templates where template.utf8.count + "/recv".utf8.count <= UnixSocketServer.maxPathLength {
             var bytes = Array(template.utf8CString)
             guard mkdtemp(&bytes) != nil else { continue }
-            return URL(fileURLWithPath: String(cString: bytes), isDirectory: true)
+            return URL(fileURLWithPath: String(decoding: bytes.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self), isDirectory: true)
         }
         throw UnixSocketServer.SocketError(message: "socket path too long")
     }
@@ -518,7 +518,6 @@ final class SystemCallProcess: CallProcess {
         let errorBytes = ByteCount()
         // Only ever called on the main actor (see below).
         nonisolated(unsafe) let log = log
-        nonisolated(unsafe) let onExit = onExit
         // Drain both pipes (a full pipe would block the helper); an empty read means EOF.
         out.fileHandleForReading.readabilityHandler = { handle in
             if handle.availableData.isEmpty { handle.readabilityHandler = nil }

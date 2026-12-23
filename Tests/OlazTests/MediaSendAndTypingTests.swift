@@ -661,29 +661,7 @@ private func makeTinyVideoClip(
     }
 
     @MainActor
-    @Test func outgoingTypingThrottleBehaviorAndEditGuards() {
-        let throttle = OutgoingTypingThrottle(interval: 3.5)
-        let t0 = Date(timeIntervalSince1970: 10_000)
-
-        // Empty / whitespace conversation IDs never send
-        #expect(!throttle.shouldSend(in: "", now: t0))
-        #expect(!throttle.shouldSend(in: "   ", now: t0))
-
-        // First edit sends; edits within 3.5s are throttled; >= 3.5s sends again
-        #expect(throttle.shouldSend(in: "convA", now: t0))
-        #expect(!throttle.shouldSend(in: "convA", now: t0.addingTimeInterval(0.5)))
-        #expect(!throttle.shouldSend(in: "convA", now: t0.addingTimeInterval(3.49)))
-        #expect(throttle.shouldSend(in: "convA", now: t0.addingTimeInterval(3.5)))
-        #expect(!throttle.shouldSend(in: "convA", now: t0.addingTimeInterval(4.0)))
-
-        // Other conversations remain independent
-        #expect(throttle.shouldSend(in: "convB", now: t0.addingTimeInterval(0.5)))
-
-        // Reset (e.g. when draft becomes empty or message is sent) lets the next edit send immediately
-        throttle.reset(in: "convA")
-        #expect(throttle.lastSentDate(for: "convA") == nil)
-        #expect(throttle.shouldSend(in: "convA", now: t0.addingTimeInterval(4.1)))
-
+    @Test func typingGatingAndEditGuards() {
         // Engine gating: unauthenticated / non-ready or empty convId skips cleanly
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-typing-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }

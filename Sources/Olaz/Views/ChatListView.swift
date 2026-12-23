@@ -219,7 +219,7 @@ final class ChatListController: NSObject {
         override var isFlipped: Bool { true }
     }
 
-    private final class Host {
+    @MainActor private final class Host {
         let controller: NSHostingController<ChatRowContent>
         var id: String = ""
         var model: ChatRowModel
@@ -866,7 +866,6 @@ final class ChatListController: NSObject {
         } else {
             host = Host(controller: makeController(model, id: id, observesSize: true), model: model)
             host.sizeObservation = host.controller.observe(\.preferredContentSize, options: [.new]) { [weak self] controller, _ in
-                nonisolated(unsafe) let controller = controller
                 MainActor.assumeIsolated { self?.contentSizeChanged(of: controller) }
             }
         }
@@ -1006,9 +1005,11 @@ final class ChatListController: NSObject {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             clip.animator().setBoundsOrigin(NSPoint(x: 0, y: target))
         } completionHandler: { [weak self] in
-            guard let self else { return }
-            self.scrollView.reflectScrolledClipView(self.clip)
-            self.tile()
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.scrollView.reflectScrolledClipView(self.clip)
+                self.tile()
+            }
         }
     }
 

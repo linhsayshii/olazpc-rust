@@ -5,7 +5,6 @@ import SwiftUI
 // rebuilt message row — the busy buttons, the profile / reminder sheets, the failure toast — lives in `CardActionCenter`
 // and is presented once by `ChatView` (`.cardActionPresenter()`).
 // Disabled buttons are those whose official action needs UI this app does not have; `help` says why.
-// Actions that open a dialog officially (alias, group invite, sticker category, poll) open a native sheet (`CardSheets.swift`).
 // Everything fires only on a click.
 
 enum CardActionText {
@@ -44,12 +43,6 @@ struct GroupInviteRequest: Identifiable, Equatable {
     var url: URL
     var conversationId: String
     var id: String { url.absoluteString }
-}
-
-struct StickerCategoryRequest: Identifiable, Equatable {
-    var conversationId: String
-    var cateId: Int
-    var id: String { "\(conversationId)|\(cateId)" }
 }
 
 struct PollRequest: Identifiable, Equatable {
@@ -99,9 +92,7 @@ final class CardActionCenter {
     }
 
     var reminder: ReminderRequest?
-    var alias: AliasRequest?
     var groupInvite: GroupInviteRequest?
-    var stickers: StickerCategoryRequest?
     var poll: PollRequest?
     var quoteJump: QuoteJumpRequest?
     private(set) var notice: Notice?
@@ -111,9 +102,7 @@ final class CardActionCenter {
     func reset() {
         profile = nil
         reminder = nil
-        alias = nil
         groupInvite = nil
-        stickers = nil
         poll = nil
         quoteJump = nil
         notice = nil
@@ -133,22 +122,8 @@ final class CardActionCenter {
         exclusive(conversation: conversation, message: message, ref: ref) { [self] in
             let outcome = await engine.performCardAction(in: conversation, message: message, ref: ref)
             switch outcome {
-            case .openProfile(let uid):
-                // The sheet belongs to the conversation on screen; a late answer for another one is dropped.
-                if engine.openConversationId == conversation { profile = ProfileRequest(uid: uid, conversationId: conversation) }
-            case .copy: show("Đã sao chép", in: conversation)
             case .unsupported(let text), .locked(let text), .failed(let text), .pending(let text): show(text, in: conversation)
-            case .present(let sheet):
-                // Like the profile sheet: it belongs to the conversation on screen, a late answer for another one is dropped.
-                guard engine.openConversationId == conversation else { break }
-                switch sheet {
-                case .alias(let draft): alias = AliasRequest(conversationId: conversation, draft: draft)
-                case .groupInvite(let url): groupInvite = GroupInviteRequest(url: url, conversationId: conversation)
-                case .stickers(let id): stickers = StickerCategoryRequest(conversationId: conversation, cateId: id)
-                case .poll(let id): poll = PollRequest(conversationId: conversation, pollId: id)
-                case .tab: break   // applied by the engine
-                }
-            case .done, .openChat, .openURL: break
+            case .done: break
             }
         }
     }
@@ -253,9 +228,7 @@ private struct CardActionPresenter: ViewModifier {
         content
             .sheet(item: $center.profile) { ContactProfileSheet(request: $0).cardNoticeOverlay() }
             .sheet(item: $center.reminder) { ReminderDetailSheet(request: $0).cardNoticeOverlay() }
-            .sheet(item: $center.alias) { AliasSheet(request: $0).cardNoticeOverlay() }
             .sheet(item: $center.groupInvite) { GroupInviteSheet(request: $0).cardNoticeOverlay() }
-            .sheet(item: $center.stickers) { StickerCategorySheet(request: $0).cardNoticeOverlay() }
             .sheet(item: $center.poll) { PollDetailSheet(pollId: $0.pollId, conversationId: $0.conversationId, question: "").cardNoticeOverlay() }
             .cardNoticeOverlay()
             // Nothing opened from one conversation may show up in another.

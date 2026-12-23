@@ -1,11 +1,10 @@
 import OlazCore
 import AppKit
 
-// Message context-menu actions — Chia sẻ, Copy, Thu hồi, Xóa chỉ ở phía tôi, Ghim tin nhắn, Đánh dấu tin nhắn — bridged to
-// `HostScripts/message-actions-adapter.js` (`window.__zaloMsgActions`), which runs the official services and says which items each message
-// gets (`ChatMessage.menu`). Copy is native (pasteboard). The pinned list of the open conversation arrives as `pins` states.
+// Message context-menu actions — Chia sẻ, Copy, Thu hồi, Xóa chỉ ở phía tôi, Ghim tin nhắn, Đánh dấu tin nhắn — run by `olaz-core`,
+// which also says which items each message gets (`ChatMessage.menu`). Copy is native (pasteboard).
 
-/// Result of a message action (message-actions-adapter.js `{status, text, …}`).
+/// Result of a message action.
 enum MessageActionOutcome: Equatable, Sendable {
     /// `text`: the official confirmation to show, if the official client shows one.
     case done(text: String?)
@@ -14,34 +13,6 @@ enum MessageActionOutcome: Equatable, Sendable {
     case failed(String)
     /// Started but not answered in time: it may still happen, so the wording never invites a retry.
     case pending(String)
-
-    init(json: Any?, failure: String) {
-        guard let root = json as? [String: Any], let status = root["status"] as? String else {
-            self = .failed(failure)
-            return
-        }
-        let text = (root["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        switch status {
-        case "done": self = .done(text: text)
-        case "confirm":
-            self = .confirm(title: root["title"] as? String ?? "", message: root["message"] as? String ?? "",
-                            ok: root["ok"] as? String ?? "OK", cancel: root["cancel"] as? String ?? "Hủy",
-                            ref: (root["ref"] as? String).flatMap { $0.isEmpty ? nil : $0 })
-        case "pending": self = .pending(text ?? CardActionOutcome.defaultPending)
-        case "not-ready": self = .failed(text ?? "Zalo chưa sẵn sàng, hãy thử lại sau giây lát.")
-        case "not-open": self = .failed(text ?? "Cuộc trò chuyện chưa sẵn sàng, hãy thử lại sau giây lát.")
-        default: self = .failed(text ?? failure)
-        }
-    }
-
-    var logName: String {
-        switch self {
-        case .done: "done"
-        case .confirm: "confirm"
-        case .failed: "failed"
-        case .pending: "pending"
-        }
-    }
 }
 
 /// A confirmation a message action asks for, answered natively.
@@ -577,13 +548,6 @@ extension ZaloEngine {
         if let v = try? await core.refreshBoardPins(convId: convId) {
             await waitForMirrorVersion(v)
         }
-    }
-
-    /// Log shape of a board request error: the server code and the API path, never ids or text.
-    nonisolated static func pinErrorShape(_ error: Error) -> String {
-        guard let err = error as? ZaloSessionError else { return "error=\(type(of: error))" }
-        let path = URL(string: err.url)?.path ?? ""
-        return "code=\(err.code) path=\(path)"
     }
 
     func handlePins(state: [String: Any]) {

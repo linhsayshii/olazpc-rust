@@ -160,8 +160,8 @@ import VideoToolbox
         }
     }
 
-    @Test @MainActor func aGroupIsCalledAndMorePeopleAreAdded() async throws {
-        try await withCalls { engine, calls, core in
+    @Test @MainActor func aGroupIsCalledAndMorePeopleAreAdded() async {
+        await withCalls { engine, calls, core in
             engine.cachedGroups["g777"] = ZaloWebKitMigrator.CachedGroup(name: "Nhà", avatar: "", members: 3)
             func picker(adding: Bool, existing: Set<String> = []) -> GroupCallPicker {
                 GroupCallPicker(id: "p", groupId: "g777", adding: adding, video: true, groupName: "Nhà", maxSelectable: 10, existing: existing,

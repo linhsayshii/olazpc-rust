@@ -2,22 +2,12 @@ import Testing
 import Foundation
 @testable import Olaz
 
-/// Composer outcome decoding and the reminder sheet's time chips.
+/// The reminder sheet: title limits and time chips.
 @MainActor
 struct ComposerTests {
-    @Test func outcomes() {
-        #expect(ComposerOutcome(json: ["status": "done"]) == .done)
-        #expect(ComposerOutcome(json: ["status": "cancelled"]) == .cancelled)
-        // The official toast already said why (too many files).
-        #expect(ComposerOutcome(json: ["status": "invalid"]) == .cancelled)
-        #expect(ComposerOutcome(json: ["status": "invalid", "text": "Vui lòng nhập nội dung nhắc hẹn"]) == .failed("Vui lòng nhập nội dung nhắc hẹn"))
-        #expect(ComposerOutcome(json: ["status": "locked", "text": "x"]) == .failed("x"))
-        if case .pending = ComposerOutcome(json: ["status": "pending"]) {} else { Issue.record("pending") }
-        #expect(ComposerOutcome(json: nil) == .failed(ComposerOutcome.genericFailure))
-    }
-
-    @Test func reminderTitleLimits() throws {
-        let info = try #require(ReminderComposeInfo(json: ["allowed": true, "titleMaxChars": 10, "titleMaxBytes": 12]))
+    @Test func reminderTitleLimits() {
+        let info = ReminderComposeInfo(allowed: true, hidden: false, text: "", isGroup: false, canPin: false, pinToggle: false,
+                                       titleMaxChars: 10, titleMaxBytes: 12)
         #expect(!info.titleTooLong("abc"))
         #expect(info.titleTooLong(String(repeating: "a", count: 10)))
         // 5 characters, 15 UTF-8 bytes.

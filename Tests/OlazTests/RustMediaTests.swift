@@ -83,7 +83,7 @@ extension SecureStream {
         let urls = ["https://res-zalo.zadn.vn/upload/x.json", "https://a.zdn.vn/p/pic.jpeg?x=1", "https://a.zdn.vn/noext",
                     "https://a.zdn.vn/a.verylongextension99", "https://a.zdn.vn/x.jxl?jxlstatus=1"]
         for text in urls {
-            let media = try? #require(ZaloMediaURL.parse(URL(string: text)!))
+            let media = ZaloMediaURL.parse(URL(string: text)!)
             let swiftName = MediaLoader.cachedFileName(for: media!)
             let ext = media!.networkURL.pathExtension.filter { $0.isLetter || $0.isNumber }.prefix(8)
             #expect(mediaCachedFileName(seed: media!.networkURL.absoluteString, ext: String(ext)) == swiftName, "\(text)")

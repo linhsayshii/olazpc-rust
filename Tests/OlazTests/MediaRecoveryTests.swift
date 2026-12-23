@@ -49,14 +49,6 @@ import Foundation
         }
     }
 
-    @Test func parsesEngineJSON() {
-        #expect(MediaResolution(json: ["state": "ok", "path": "/a/b.jpg"]) == .file(URL(fileURLWithPath: "/a/b.jpg")))
-        #expect(MediaResolution(json: ["state": "ok"]) == .unavailable)
-        #expect(MediaResolution(json: ["state": "expired"]) == .expired)
-        #expect(MediaResolution(json: ["state": "unavailable", "reason": "x"]) == .unavailable)
-        #expect(MediaResolution(json: nil) == .unavailable)
-    }
-
     @MainActor @Test func resolverDedupesCachesAndForcesRetry() async {
         let resolver = MediaResolver(maxConcurrent: 2)
         var calls = 0

@@ -2,8 +2,7 @@ import SwiftUI
 import AppKit
 import MapKit
 
-// Native renderings of the PC app's rich message types (card layouts follow the official components, see the
-// contract comment in HostScripts/chat-adapter.js for the bundle offsets). Everything shown comes from the
+// Native renderings of the PC app's rich message types (card layouts follow the official components). Everything shown comes from the
 // official message object; buttons that would act on the user's behalf (vote, accept, call back, send a sticker)
 // are not offered. Images go through `RemoteImage` (MediaLoader: URL cache + DNS-over-HTTPS fallback).
 

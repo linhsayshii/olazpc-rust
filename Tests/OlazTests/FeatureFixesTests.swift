@@ -528,26 +528,6 @@ import Testing
         #expect(events[0].fileId == "f1" && events[0].url == "https://cdn.example.test/f1.pdf")
         #expect(events[1].fileId == "v2" && events[1].url == "https://cdn.example.test/v2.mp4")
     }
-
-    @Test func validateOutgoingFileRejectsDirectoryEmptyOversizeAndAcceptsValidFile() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-file-val-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        #expect(ZaloEngine.validateOutgoingFile(root, maxBytes: 1024) != nil)
-
-        let emptyFile = root.appendingPathComponent("empty.txt")
-        try Data().write(to: emptyFile)
-        #expect(ZaloEngine.validateOutgoingFile(emptyFile, maxBytes: 1024) != nil)
-
-        let bigFile = root.appendingPathComponent("big.bin")
-        try Data(repeating: 0x41, count: 2048).write(to: bigFile)
-        #expect(ZaloEngine.validateOutgoingFile(bigFile, maxBytes: 1024) != nil)
-
-        let okFile = root.appendingPathComponent("ok.txt")
-        try Data("hello".utf8).write(to: okFile)
-        #expect(ZaloEngine.validateOutgoingFile(okFile, maxBytes: 1024) == nil)
-    }
 }
 
 @Suite(.serialized) struct ReactionFixTests {

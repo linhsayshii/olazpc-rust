@@ -105,13 +105,7 @@ extension ZaloEngine {
             mentions: mentions,
             cardButtons: [],
             suggestsStickers: false,
-            menu: MessageMenu(json: [
-                "forward": "ok",
-                "recall": id != selfConversationId,
-                "delete": id == selfConversationId ? "plain" : "forMe",
-                "pin": ZaloWireParser.isGroupId(id) && id != selfConversationId,
-                "star": "star"
-            ]),
+            menu: .ownMessage(isSelfChat: id == selfConversationId, isGroup: ZaloWireParser.isGroupId(id)),
             clientId: cliId
         )
         if !isE2EE { optimistic.textStyles = styles }
@@ -360,10 +354,6 @@ extension ZaloEngine {
         return ReactionDetail(json: ["tabs": tabsJSON, "users": usersJSON])
     }
 
-    func reactionImage(_ path: String) -> NSImage? {
-        nil
-    }
-
     func markRead(_ id: String) {
         guard !id.isEmpty else { return }
         markReadObserver?(id)
@@ -462,60 +452,6 @@ extension ZaloEngine {
     func resetOutgoingTyping(in convId: String) {
         guard let core = coreLifecycle.core else { return }
         core.resetOutgoingTyping(convId: convId)
-    }
-}
-
-/// Per-conversation outgoing typing throttle (10 s) stored outside `ZaloEngine` so engine state stays decoupled.
-@MainActor
-final class OutgoingTypingThrottle {
-    /// The official client sends at most one typing ping per 10 s (`functionTyping`).
-    static let defaultInterval: TimeInterval = 10
-
-    let interval: TimeInterval
-    private var lastSentByConv: [String: Date] = [:]
-
-    init(interval: TimeInterval = OutgoingTypingThrottle.defaultInterval) {
-        self.interval = interval
-    }
-
-    func shouldSend(in convId: String, now: Date = Date()) -> Bool {
-        let key = convId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return false }
-        if let last = lastSentByConv[key], now.timeIntervalSince(last) < interval {
-            return false
-        }
-        lastSentByConv[key] = now
-        return true
-    }
-
-    func reset(in convId: String) {
-        let key = convId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return }
-        lastSentByConv.removeValue(forKey: key)
-    }
-
-    func resetAll() {
-        lastSentByConv.removeAll()
-    }
-
-    func lastSentDate(for convId: String) -> Date? {
-        let key = convId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return nil }
-        return lastSentByConv[key]
-    }
-}
-
-@MainActor
-private enum OutgoingTypingStore {
-    private static let byEngine = NSMapTable<ZaloEngine, OutgoingTypingThrottle>.weakToStrongObjects()
-
-    static func throttle(for engine: ZaloEngine) -> OutgoingTypingThrottle {
-        if let existing = byEngine.object(forKey: engine) {
-            return existing
-        }
-        let created = OutgoingTypingThrottle()
-        byEngine.setObject(created, forKey: engine)
-        return created
     }
 }
 
