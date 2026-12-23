@@ -115,6 +115,7 @@ import VideoToolbox
         calls.makeCore = { core }
         calls.mayUse = { _ in true }
         calls.present = { _ in }
+        calls.listDevices = { _ in [] }
         try await body(engine, calls, core)
     }
 
@@ -276,6 +277,10 @@ import VideoToolbox
             calls.choose(.speaker, nil)
             await until { core.sound.withLock { $0 } == ["speaker a", "microphone c", "speaker system"] }
             #expect(engine.userDefaults.string(forKey: OlazPrefs.callSpeaker) == nil)
+
+            calls.listDevices = { [CallDevice(id: "b", name: "\($0)")] }
+            calls.apply(update(.calling(video: false)))
+            await until { calls.devices[.microphone]?.first?.id == "b" }
         }
     }
 

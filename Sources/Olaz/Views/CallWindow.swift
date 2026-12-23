@@ -347,7 +347,6 @@ private struct CallDeviceMenu: View {
         .fixedSize()
         .help(title)
         .accessibilityLabel(title)
-        .task { await calls.findDevices() }
         // Something may have been plugged in since.
         .onHover { if $0 { Task { await calls.findDevices() } } }
     }

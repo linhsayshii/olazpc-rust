@@ -172,7 +172,8 @@ private final class CallScreenBridge: CallScreenHost, CallLogSink {
 final class RustCalls {
     /// The call on screen; stays a moment after its end.
     private(set) var current: RustCall?
-    /// What the window's menus offer, as of the last `findDevices`.
+    /// What the window's menus offer, as of the last `findDevices`: at launch, with each call and when the pointer
+    /// comes near a menu. The first time takes about a second, so a menu never waits for it.
     private(set) var devices: [CallDevice.Kind: [CallDevice]] = [:]
     /// The ids chosen; a kind without one follows the system.
     private(set) var chosen: [CallDevice.Kind: String]
@@ -434,6 +435,7 @@ final class RustCalls {
             bridge.peerVideo.clear()
             bridge.keepFaces(of: [])
             current = call
+            Task { await findDevices() }
             if let early, early.callId == call.id { show(early.members, in: call.id) }
             early = nil
             if call.stage == .incoming { ring(call) } else { placing = nil }

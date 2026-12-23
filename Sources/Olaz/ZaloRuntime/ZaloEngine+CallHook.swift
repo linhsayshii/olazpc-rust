@@ -253,9 +253,14 @@ extension ZaloEngine {
 
     /// Official renderer: `sendInitData(…, { shouldStartNative: call.launch_native_in_startup })` (default 1) starts
     /// ZaloCall with the init data as soon as the account is known, so pressing call only sends `makeCall` to a
-    /// helper that is already up. Olaz does the same once the session is ready.
+    /// helper that is already up. Olaz does the same once the session is ready, or finds the devices for its own calls.
     internal func prewarmCallHelperIfNeeded() {
-        guard Self.prewarmsCallHelper, !rustCalls.isOn, call.helperInstalled, call.helperProblem == nil,
+        guard Self.prewarmsCallHelper else { return }
+        if rustCalls.isOn {
+            Task { await rustCalls.findDevices() }
+            return
+        }
+        guard call.helperInstalled, call.helperProblem == nil,
               !(profile?.userId ?? "").isEmpty else { return }
         if callBridge?.started == true { return }
         ensureCallBridgeStartedIfNeeded()
