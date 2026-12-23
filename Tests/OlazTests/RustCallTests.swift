@@ -9,11 +9,15 @@ import Testing
 import VideoToolbox
 @testable import Olaz
 
-/// 1-1 calls through the Rust core: what the window shows, which events go where, and the video formats. The calls
+/// Calls through the Rust core: what the window shows, which events go where, and the video formats. The calls
 /// themselves are tested in `rust/crates/olaz-call`. Nothing here opens a microphone or a camera.
 @Suite struct RustCallTests {
-    private func update(_ phase: CallPhaseRecord, status: String? = nil, id: UInt32 = 7) -> CallUpdateRecord {
-        CallUpdateRecord(callId: id, peerId: "200", phase: phase, status: status)
+    private func update(_ phase: CallPhaseRecord, status: String? = nil, id: UInt32 = 7, of peer: String = "200") -> CallUpdateRecord {
+        CallUpdateRecord(callId: id, peerId: peer, phase: phase, status: status)
+    }
+
+    private func member(_ id: UInt32, _ userId: String, _ name: String = "", ringing: Bool = false, camera: Bool = false, own: Bool = false) -> CallMemberRecord {
+        CallMemberRecord(id: id, userId: userId, name: name, avatar: "", ringing: ringing, muted: false, camera: camera, own: own)
     }
 
     @Test func aVoiceCallBecomesAVideoCallAndEnds() throws {
@@ -44,7 +48,7 @@ import VideoToolbox
         #expect(unnamed.name == "Người dùng Zalo" && unnamed.avatar == nil)
     }
 
-    @Test @MainActor func onlyOneToOneCallsGoToRustUnlessSwitchedOff() {
+    @Test @MainActor func callsGoToRustUnlessSwitchedOff() {
         let suite = "olaz-rust-calls-\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
@@ -53,16 +57,22 @@ import VideoToolbox
         engine.call.helperInstalled = false
         let chat = ZaloEngine.ConversationSummary(id: "200", isGroup: false, name: "Lan", avatar: nil, pinned: false, members: 0, unread: 0, preview: nil)
 
+        let group = ZaloEngine.ConversationSummary(id: "g777", isGroup: true, name: "Nhà", avatar: nil, pinned: false, members: 5, unread: 0, preview: nil)
+        engine.call.conversationId = "g777"
+        engine.call.conversationGroup = GroupGate(disabled: false, feature: true)
+
         engine.userDefaults.set(false, forKey: OlazPrefs.rustCalls)
-        #expect(!engine.rustCalls.takes(act: "request", data: ["uidN": "200"]))
+        #expect(!engine.rustCalls.takesEvents)
+        #expect(engine.callAvailability(for: group, video: true) != .available, "without ZaloCall")
         #expect(engine.callAvailability(for: chat, video: true) != .available, "without ZaloCall")
-        #expect(!engine.canCall("200"))
+        #expect(!engine.canCall)
         engine.userDefaults.removeObject(forKey: OlazPrefs.rustCalls)
-        #expect(engine.canCall("200") && !engine.canCall("g777"))
-        #expect(engine.rustCalls.takes(act: "request", data: ["uidN": "200"]))
-        #expect(!engine.rustCalls.takes(act: "group_request", data: ["groupId": "777"]))
-        #expect(!engine.rustCalls.takes(act: "request", data: ["uidN": "200", "groupId": "777"]))
+        #expect(engine.canCall && engine.rustCalls.takesEvents)
         #expect(engine.callAvailability(for: chat, video: true) == .available)
+        #expect(engine.callAvailability(for: group, video: true) == .available)
+        #expect(engine.callAvailability(for: group, video: false) == .hidden)
+        engine.call.conversationGroup?.disabled = true
+        #expect(engine.callAvailability(for: group, video: true) != .available)
         engine.call.inRustCall = true
         #expect(engine.call.busy && engine.callAvailability(for: chat, video: false) != .available)
         engine.call.busy = false
@@ -82,6 +92,11 @@ import VideoToolbox
         func setCamera(callId: UInt32, on: Bool) {}
         func setMuted(callId: UInt32, muted: Bool) {}
         func start(peerId: String, video: Bool) -> Bool { asked.append("start \(peerId)"); return isFree }
+        func startGroup(groupId: String, name: String, avatar: String, people: [CallPersonRecord], video: Bool) -> Bool {
+            asked.append("start group \(groupId) \(people.map(\.userId))")
+            return isFree
+        }
+        func addPeople(callId: UInt32, people: [CallPersonRecord]) { asked.append("add \(people.map(\.userId))") }
     }
 
     /// Runs `body` with an engine whose calls go to a fake core: no window, no sound, no question from macOS.
@@ -100,6 +115,7 @@ import VideoToolbox
         calls.makeCore = { core }
         calls.mayUse = { _ in true }
         calls.present = { _ in }
+        calls.listDevices = { _ in [] }
         try await body(engine, calls, core)
     }
 
@@ -134,14 +150,73 @@ import VideoToolbox
 
     @Test @MainActor func aCallOfZaloCallStaysThereWhenTheSwitchIsTurnedOn() async {
         await withCalls { engine, calls, _ in
-            #expect(calls.takes(act: "end_call", data: ["uidN": "200"]))
+            #expect(calls.takesEvents)
             engine.call.helperBusy = true
-            #expect(!calls.takes(act: "end_call", data: ["uidN": "200"]))
+            #expect(!calls.takesEvents)
             engine.call.helperBusy = false
             calls.apply(update(.calling(video: false)))
             engine.userDefaults.set(false, forKey: OlazPrefs.rustCalls)
-            #expect(calls.takes(act: "end_call", data: ["uidN": "200"]), "and the other way round")
+            #expect(calls.takesEvents, "and the other way round")
         }
+    }
+
+    @Test @MainActor func aGroupIsCalledAndMorePeopleAreAdded() async throws {
+        try await withCalls { engine, calls, core in
+            engine.cachedGroups["g777"] = ZaloWebKitMigrator.CachedGroup(name: "Nhà", avatar: "", members: 3)
+            func picker(adding: Bool, existing: Set<String> = []) -> GroupCallPicker {
+                GroupCallPicker(id: "p", groupId: "g777", adding: adding, video: true, groupName: "Nhà", maxSelectable: 10, existing: existing,
+                                members: ["200", "300"].map { .init(id: $0, name: "Bạn \($0)", avatar: nil) })
+            }
+            engine.call.picker = picker(adding: false)
+            engine.confirmGroupPicker(picker(adding: false), selected: ["200"])
+            await until { core.asked == ["start group 777 [\"200\"]"] }
+
+            // The members come before the call itself.
+            calls.show([member(0, "200", "L", ringing: true)], in: 7)
+            #expect(calls.current == nil)
+            calls.apply(update(.calling(video: true), of: "g777"))
+            #expect(calls.current?.name == "Nhà" && calls.current?.showsMembers == true && !calls.canAddPeople)
+            await until { calls.current?.members.first?.name == "Lan" }
+            calls.apply(update(.connected(video: true), of: "g777"))
+            #expect(calls.current?.showsPeerPicture == false && calls.canAddPeople)
+
+            calls.show([member(5, "200", "L", camera: true), member(6, "", own: true)], in: 7)
+            #expect(calls.current?.members.first?.name == "Lan", "also when the server calls them something else")
+            #expect(calls.layer(of: 5) != nil && calls.layer(of: 6) == nil, "our own picture comes from the camera")
+            let kept = calls.layer(of: 5)
+            calls.show([member(5, "200")], in: 7)
+            #expect(calls.layer(of: 5) === kept)
+
+            engine.call.picker = picker(adding: true, existing: ["200"])
+            #expect(calls.picker != nil)
+            engine.confirmGroupPicker(picker(adding: true, existing: ["200"]), selected: ["300"])
+            #expect(core.asked.last == "add [\"300\"]")
+            engine.call.picker = picker(adding: true)
+            calls.apply(update(.ended, of: "g777"))
+            #expect(engine.call.picker == nil && calls.current?.showsMembers == false)
+        }
+    }
+
+    @Test @MainActor func anIncomingGroupCallHasTheNameOfTheGroupHere() async {
+        await withCalls { engine, calls, _ in
+            engine.cachedGroups["g777"] = ZaloWebKitMigrator.CachedGroup(name: "Nhà", avatar: "", members: 3)
+            calls.apply(update(.incoming(video: true, name: "Tên cũ", avatar: ""), of: "g777"))
+            #expect(calls.current?.isGroup == true && calls.current?.showsMembers == false)
+            await until { calls.current?.name == "Nhà" }
+        }
+    }
+
+    @Test func tilesFillTheWindow() {
+        let bounds = CGRect(x: 10, y: 20, width: 308, height: 208)
+        #expect(TileLayout.frames(0, in: bounds).isEmpty)
+        #expect(TileLayout.frames(1, in: bounds) == [bounds])
+        let three = TileLayout.frames(3, in: bounds)
+        #expect(three[1] == CGRect(x: 168, y: 20, width: 150, height: 100))
+        #expect(three[2] == CGRect(x: 89, y: 128, width: 150, height: 100), "alone in the middle")
+        let narrow = TileLayout.frames(2, in: CGRect(x: 0, y: 0, width: 336, height: 314))
+        #expect(narrow == [CGRect(x: 0, y: 0, width: 336, height: 153), CGRect(x: 0, y: 161, width: 336, height: 153)])
+        let most = TileLayout.frames(11, in: bounds)
+        #expect(most.allSatisfy { bounds.insetBy(dx: -0.01, dy: -0.01).contains($0) } && most[4].minY > most[3].minY)
     }
 
     @Test @MainActor func aCallThatCannotStartSaysSo() async {
@@ -204,6 +279,10 @@ import VideoToolbox
             calls.choose(.speaker, nil)
             await until { core.sound.withLock { $0 } == ["speaker a", "microphone c", "speaker system"] }
             #expect(engine.userDefaults.string(forKey: OlazPrefs.callSpeaker) == nil)
+
+            calls.listDevices = { [CallDevice(id: "b", name: "\($0)")] }
+            calls.apply(update(.calling(video: false)))
+            await until { calls.devices[.microphone]?.first?.id == "b" }
         }
     }
 

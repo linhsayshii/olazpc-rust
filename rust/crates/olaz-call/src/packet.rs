@@ -5,7 +5,7 @@
 //! - direct, both ways: `7f 00 side(1) call_id(4) kind(1) 00` then SRTP or RTCP
 //!
 //! Numbers are little-endian. Ported from zalux-r `zalo-core/src/call/zrtc.rs`
-//! (GPL-3.0-only, see NOTICE.md); the group-call packets are left out.
+//! (GPL-3.0-only, see NOTICE.md). The packets only a group call has are in `group/wire.rs`.
 
 use std::net::SocketAddr;
 
@@ -46,11 +46,11 @@ fn le16(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
 }
 
-fn le32(b: &[u8], at: usize) -> Option<u32> {
+pub fn le32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-fn put_text(out: &mut Vec<u8>, text: &str) {
+pub fn put_text(out: &mut Vec<u8>, text: &str) {
     // The session is 152 characters; the length field has 16 bits.
     let len = u16::try_from(text.len()).unwrap_or(u16::MAX);
     out.extend_from_slice(&len.to_le_bytes());
@@ -153,7 +153,8 @@ pub fn keepalive(elapsed_ms: u32) -> Vec<u8> {
     echo(0x4e1f, &elapsed_ms.to_string())
 }
 
-fn command(magic: u8, seq: u32, own_id: u32, stream_id: StreamId, cmd: [u8; 3]) -> Vec<u8> {
+/// Head of a packet for the open stream.
+pub fn command(magic: u8, seq: u32, own_id: u32, stream_id: StreamId, cmd: [u8; 3]) -> Vec<u8> {
     let mut out = vec![0x01, magic, 0, 0, 0, 0];
     out.extend_from_slice(&seq.to_le_bytes());
     out.extend_from_slice(&own_id.to_le_bytes());
@@ -232,7 +233,8 @@ fn is_rtcp(data: &[u8]) -> bool {
 }
 
 fn is_media(data: &[u8]) -> bool {
-    rtp::parse_header(data).is_some_and(|h| h.payload_type >= 96)
+    rtp::parse_header(data)
+        .is_some_and(|h| h.payload_type >= 96 || h.payload_type == rtp::PT_OPUS_GROUP)
         && data[0] & 0x2f == 0
         && (data[0] & 0x10 == 0 || data[12..14] == [0xbe, 0xde])
 }

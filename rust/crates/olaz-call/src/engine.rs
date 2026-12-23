@@ -6,7 +6,9 @@
 //! The order of the steps is ported from zalux-r `zalo-app/src/call_engine.rs` (GPL-3.0-only,
 //! see NOTICE.md).
 //!
-//! Left out: group calls, sharing this screen, and refusing a second caller (it rings out).
+//! Left out: joining a group call that already runs, sharing this screen, and refusing a second caller (it rings out).
+
+mod group;
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -22,10 +24,11 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::audio::CallAudio;
-use crate::event::{CallEvent, CallGrant, Offer, PeerMedia, describe_self, shape};
+use crate::event::{CallEvent, CallGrant, Offer, PeerMedia, describe_self, find, shape, text};
+use crate::group::room::{GroupMember, Person};
 use crate::h264::VideoFrame;
 use crate::link::{Link, RelayError, lock};
-use crate::media::Media;
+use crate::media::{Media, VideoOut};
 use crate::packet::Hello;
 use crate::talk::{Flags, PeerNews, Talk};
 
@@ -94,11 +97,26 @@ pub trait CallHost: Send + Sync + 'static {
     fn video_frame(&self, _frame: VideoFrame) -> bool {
         true
     }
+
+    /// Whether the app shows group calls. Without it they are left to another program: nothing
+    /// rings here.
+    fn group_calls(&self) -> bool {
+        false
+    }
+    /// Everybody in a group call, whenever something about one of them changes. Comes before the
+    /// call's first [`CallUpdate`].
+    fn members(&self, _call_id: u32, _members: Vec<GroupMember>) {}
+    /// A member of a group call starts or stops speaking.
+    fn speaking(&self, _call_id: u32, _member: u32, _on: bool) {}
+    /// [`Self::video_frame`] of a member of a group call.
+    fn member_frame(&self, _member: u32, _frame: VideoFrame) -> bool {
+        true
+    }
 }
 
 /// Where the platform's camera and encoder deliver.
 pub struct CallCamera {
-    media: Arc<Media>,
+    out: Arc<dyn VideoOut>,
     on: AtomicBool,
 }
 
@@ -107,25 +125,25 @@ impl CallCamera {
     /// is off.
     pub fn send(&self, annexb: &[u8], capture_us: u64) {
         if self.on.load(Ordering::Relaxed) {
-            self.media.send_video(annexb, capture_us);
+            self.out.send_video(annexb, capture_us);
         }
     }
 
     /// The peer lost video: make the next frame a key frame. True once per request.
     pub fn take_key_frame_wanted(&self) -> bool {
-        self.media.take_key_frame_wanted()
+        self.out.take_key_frame_wanted()
     }
 
     /// Bits a second the encoder should aim for. Follows the line, so ask before every frame.
     pub fn bit_rate(&self) -> u32 {
-        self.media.video_bit_rate()
+        self.out.video_bit_rate()
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallUpdate {
     pub call_id: u32,
-    /// Account id of the other side.
+    /// Account id of the other side; `g` and the conversation's id in a group call.
     pub peer_id: String,
     pub phase: CallPhase,
 }
@@ -218,6 +236,7 @@ enum Input {
     Camera(bool),
     Event(CallEvent),
     Peer(PeerNews),
+    Add(Vec<Person>),
 }
 
 struct Current {
@@ -229,13 +248,17 @@ struct Current {
 struct Line {
     current: Option<Current>,
     /// The last calls that ended; a late event about one must not ring again.
-    ended: VecDeque<u32>,
+    ended: VecDeque<(u32, Instant)>,
 }
 
 impl Line {
     fn end(&mut self, call_id: u32) {
         self.ended.truncate(15);
-        self.ended.push_front(call_id);
+        self.ended.push_front((call_id, Instant::now()));
+    }
+
+    fn has_ended(&self, call_id: u32) -> bool {
+        self.ended.iter().any(|(id, _)| *id == call_id)
     }
 }
 
@@ -266,10 +289,7 @@ impl CallEngine {
 
     /// Calls `peer_id`. Returns the new call's id.
     pub fn start(&self, peer_id: &str, video: bool) -> Result<u32, CallError> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let call_id = 1_000_000_000 + (now.as_millis() % 1_000_000_000) as u32;
+        let call_id = new_call_id();
         let peer_id = peer_id.to_owned();
         self.run(call_id, peer_id, move |call, inbox| async move {
             call.place(inbox, video).await
@@ -303,8 +323,15 @@ impl CallEngine {
             return;
         };
         let call_id = event.call_id;
+        if event.is_group() && !self.shared.host.group_calls() {
+            return;
+        }
         if self.is_current(call_id) {
             self.send(call_id, Input::Event(event));
+            return;
+        }
+        if event.is_group() {
+            self.handle_group_event(event, age);
             return;
         }
         {
@@ -315,7 +342,7 @@ impl CallEngine {
             // While one call goes on no other rings; its caller hears it ring out.
             // Only a request comes from a caller. A `ring_ring` says that a phone rings which this
             // account called, from another device when the call is not known here.
-            if event.act != "request" || age > MAX_OFFER_AGE || line.ended.contains(&call_id) {
+            if event.act != "request" || age > MAX_OFFER_AGE || line.has_ended(call_id) {
                 return;
             }
         }
@@ -372,8 +399,15 @@ impl CallEngine {
         // Signals nobody waits for, in order. Goes on after the call until the last one is out.
         self.runtime.spawn(async move {
             while let Some((command, params)) = queued.recv().await {
-                if let Err(error) = signals.signal(command, params).await {
-                    tracing::warn!(command, error, "call signal failed");
+                match signals.signal(command, params).await {
+                    Ok(reply) if command == command::TO_VIDEO => {
+                        let reply = Value::Object(reply);
+                        // An empty text means "this version cannot" on a phone.
+                        let says_why = find(&reply, &["msg"], &text).is_some_and(|t| !t.is_empty());
+                        tracing::info!(says_why, fields = shape(&reply), "answer to video");
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::warn!(command, error, "call signal failed"),
                 }
             }
         });
@@ -455,6 +489,16 @@ fn end_reason(event: &CallEvent) -> EndReason {
         "busy" => EndReason::Busy,
         _ => EndReason::PeerHungUp,
     }
+}
+
+fn unix_time() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+fn new_call_id() -> u32 {
+    1_000_000_000 + (unix_time().as_millis() % 1_000_000_000) as u32
 }
 
 fn object(value: Value) -> JsonObject {
@@ -933,9 +977,11 @@ impl Call {
         let opened = tokio::task::spawn_blocking(move || host.start_audio(audio)).await;
         let mut talking = Talking {
             call: Arc::clone(&self),
+            camera: OwnCamera::new(&self, Arc::clone(&talk.media) as Arc<dyn VideoOut>),
             talk,
-            camera: None,
-            opening: None,
+            voice: !video,
+            asks: 0,
+            agreed: false,
         };
         let end = match opened {
             Ok(Ok(())) => {
@@ -947,8 +993,8 @@ impl Call {
                 End::Ours(EndReason::Failed)
             }
         };
-        talking.stop_camera();
-        let (talk, opening) = (talking.talk, talking.opening);
+        talking.camera.stop();
+        let Talking { talk, camera, .. } = talking;
         talk.media.log_totals(self.id);
         let host = Arc::clone(&self.shared.host);
         let _ = tokio::task::spawn_blocking(move || {
@@ -965,12 +1011,7 @@ impl Call {
                 reason
             }
         };
-        // The next call must find the camera free.
-        if let Some(opening) = opening
-            && matches!(opening.done.await, Ok(Ok(())))
-        {
-            self.shared.host.stop_camera();
-        }
+        camera.close().await;
         reason
     }
 }
@@ -990,8 +1031,12 @@ enum End {
 struct Talking {
     call: Arc<Call>,
     talk: Talk,
-    camera: Option<Arc<CallCamera>>,
-    opening: Option<Opening>,
+    camera: OwnCamera,
+    /// Began as a voice call.
+    voice: bool,
+    /// How often we asked for video.
+    asks: u32,
+    agreed: bool,
 }
 
 /// A camera on its way. Its `on` says whether it is still wanted.
@@ -1000,16 +1045,92 @@ struct Opening {
     done: JoinHandle<Result<(), String>>,
 }
 
-/// Whether the camera opened, once that is known.
-async fn opened(opening: &mut Option<Opening>) -> bool {
-    let Some(opening) = opening else {
-        return std::future::pending().await;
-    };
-    match (&mut opening.done).await {
-        Ok(Ok(())) => true,
-        failure => {
-            tracing::warn!(?failure, "no camera for the call");
-            false
+/// Our camera in one call.
+struct OwnCamera {
+    call: Arc<Call>,
+    out: Arc<dyn VideoOut>,
+    running: Option<Arc<CallCamera>>,
+    opening: Option<Opening>,
+}
+
+impl OwnCamera {
+    fn new(call: &Arc<Call>, out: Arc<dyn VideoOut>) -> Self {
+        Self {
+            call: Arc::clone(call),
+            out,
+            running: None,
+            opening: None,
+        }
+    }
+
+    fn is_on(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Opens the camera beside the call: it can take seconds.
+    fn open(&mut self) {
+        let camera = Arc::new(CallCamera {
+            out: Arc::clone(&self.out),
+            on: AtomicBool::new(true),
+        });
+        let (host, handed) = (Arc::clone(&self.call.shared.host), Arc::clone(&camera));
+        let done = tokio::task::spawn_blocking(move || host.start_camera(handed));
+        self.opening = Some(Opening { camera, done });
+    }
+
+    /// Whether the camera opened, once that is known. Then call [`Self::opened`].
+    async fn opening(&mut self) -> bool {
+        let Some(opening) = &mut self.opening else {
+            return std::future::pending().await;
+        };
+        match (&mut opening.done).await {
+            Ok(Ok(())) => true,
+            failure => {
+                tracing::warn!(?failure, "no camera for the call");
+                false
+            }
+        }
+    }
+
+    fn opened(&mut self, ok: bool) {
+        let Some(Opening { camera, .. }) = self.opening.take() else {
+            return;
+        };
+        if ok && camera.on.load(Ordering::Relaxed) {
+            self.running = Some(camera);
+        } else if ok {
+            self.call.shared.host.stop_camera();
+        }
+        self.call.update(CallPhase::OwnCamera(self.is_on()));
+    }
+
+    fn stop(&mut self) {
+        if let Some(camera) = self.running.take() {
+            camera.on.store(false, Ordering::Relaxed);
+            self.call.shared.host.stop_camera();
+            self.call.update(CallPhase::OwnCamera(false));
+        }
+    }
+
+    /// True when this switched a running camera off.
+    fn set(&mut self, on: bool) -> bool {
+        if let Some(opening) = &self.opening {
+            opening.camera.on.store(on, Ordering::Relaxed);
+        } else if on && !self.is_on() {
+            self.open();
+        } else if !on && self.is_on() {
+            self.stop();
+            return true;
+        }
+        false
+    }
+
+    /// Once the call is over: the next call must find the camera free.
+    async fn close(self) {
+        if let Some(opening) = self.opening
+            && matches!(opening.done.await, Ok(Ok(())))
+        {
+            self.call.shared.host.stop_camera();
         }
     }
 }
@@ -1018,7 +1139,7 @@ impl Talking {
     async fn run(&mut self, mut inbox: Inbox, video: bool, camera: bool) -> End {
         if video {
             if camera {
-                self.open_camera();
+                self.camera.open();
             }
             // Off until the camera runs: a phone that waits for pictures that do not come takes
             // it for a bad network.
@@ -1052,11 +1173,11 @@ impl Talking {
                         self.send_state(-1, i8::from(muted));
                     }
                     Input::Camera(on) => self.set_camera(on),
-                    Input::Answer { .. } => {}
+                    Input::Answer { .. } | Input::Add(_) => {}
                     Input::Event(event) if event.is_end() => return End::Theirs,
                     Input::Event(event) => self.handle(&event),
                 },
-                ok = opened(&mut self.opening) => self.camera_opened(ok),
+                ok = self.camera.opening() => self.camera_opened(ok),
             }
         }
     }
@@ -1073,70 +1194,42 @@ impl Talking {
     }
 
     fn send_camera_state(&self) {
-        self.send_state(i8::from(self.camera.is_some()), -1);
+        self.send_state(i8::from(self.camera.is_on()), -1);
     }
 
     /// Tells the peer on both ways whether our camera runs.
     fn tell_camera(&self) {
-        self.talk.media.link.forward_camera(self.camera.is_some());
+        self.talk.media.link.forward_camera(self.camera.is_on());
         self.send_camera_state();
     }
 
-    /// Opens the camera beside the call: it can take seconds.
-    fn open_camera(&mut self) {
-        let camera = Arc::new(CallCamera {
-            media: Arc::clone(&self.talk.media),
-            on: AtomicBool::new(true),
-        });
-        let (host, handed) = (Arc::clone(&self.call.shared.host), Arc::clone(&camera));
-        let done = tokio::task::spawn_blocking(move || host.start_camera(handed));
-        self.opening = Some(Opening { camera, done });
-    }
-
     fn camera_opened(&mut self, ok: bool) {
-        let Some(Opening { camera, .. }) = self.opening.take() else {
-            return;
-        };
-        if ok && camera.on.load(Ordering::Relaxed) {
-            self.camera = Some(camera);
-        } else if ok {
-            self.call.shared.host.stop_camera();
-        }
-        let on = self.camera.is_some();
+        self.camera.opened(ok);
+        let on = self.camera.is_on();
         self.talk.flags.own_camera.store(on, Ordering::Relaxed);
-        self.call.update(CallPhase::OwnCamera(on));
-        if on && !self.talk.flags.video.load(Ordering::Relaxed) {
-            self.request_video();
+        if on && self.voice && !self.talk.flags.peer_camera.load(Ordering::Relaxed) {
+            self.asks += 1;
+            self.request_video(self.asks.is_multiple_of(2));
             self.show_video();
         }
         self.tell_camera();
     }
 
-    fn stop_camera(&mut self) {
-        if let Some(camera) = self.camera.take() {
-            camera.on.store(false, Ordering::Relaxed);
-            self.call.shared.host.stop_camera();
-            self.talk.flags.own_camera.store(false, Ordering::Relaxed);
-            self.call.update(CallPhase::OwnCamera(false));
-        }
-    }
-
     fn set_camera(&mut self, on: bool) {
-        if let Some(opening) = &self.opening {
-            opening.camera.on.store(on, Ordering::Relaxed);
-        } else if on && self.camera.is_none() {
-            self.open_camera();
-        } else if !on && self.camera.is_some() {
-            self.stop_camera();
+        if self.camera.set(on) {
+            self.talk.flags.own_camera.store(false, Ordering::Relaxed);
             self.tell_camera();
         }
     }
 
-    /// Turns the call into a video call, or agrees when the peer asked.
-    fn request_video(&self) {
+    /// Asks for a video call, or agrees when the peer asked. Trial: phones ask with 0, we always
+    /// sent 1, so switching the camera on again asks the other way.
+    fn request_video(&self, agree: bool) {
+        let status = u8::from(agree);
+        tracing::info!(status, "to video");
         self.call.queue(
             command::TO_VIDEO,
-            json!({"calleeId": self.call.peer_id, "callId": self.call.id, "status": 1}),
+            json!({"calleeId": self.call.peer_id, "callId": self.call.id, "status": status}),
         );
     }
 
@@ -1155,7 +1248,7 @@ impl Talking {
         self.call.update(CallPhase::PeerCamera(on));
     }
 
-    fn handle(&self, event: &CallEvent) {
+    fn handle(&mut self, event: &CallEvent) {
         // The key can come after the answer.
         if let Some(key) = event.key() {
             self.talk.media.add_key(&key);
@@ -1184,7 +1277,10 @@ impl Talking {
             // From zalux-r. Phones were not seen to ask: they refuse by themselves (ADR-039).
             "requestaudio2video" | "req_audio2video" | "audio2video" | "switch_video"
             | "change_call_type" => {
-                self.request_video();
+                // Once: what we send may come back to us from a peer that does the same.
+                if !std::mem::replace(&mut self.agreed, true) {
+                    self.request_video(true);
+                }
                 self.set_peer_camera(true);
             }
             "accept_audio2video" | "resp_audio2video" => self.set_peer_camera(true),

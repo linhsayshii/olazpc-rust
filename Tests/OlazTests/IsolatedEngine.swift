@@ -25,7 +25,7 @@ extension ZaloEngine {
         return ZaloEngine(dataDirectory: root, useKeychain: false, userDefaultsSuiteName: userDefaultsSuiteName)
     }
 
-    /// `isolated()` with 1-1 calls through `ZaloCall`, as after switching `OlazPrefs.rustCalls` off.
+    /// `isolated()` with calls through `ZaloCall`, as after switching `OlazPrefs.rustCalls` off.
     @MainActor static func isolatedWithZaloCall() -> ZaloEngine {
         // One name for all: nobody writes another value there, and no preference file is left behind per run.
         let engine = isolated(userDefaultsSuiteName: "olaz-tests-zalocall")

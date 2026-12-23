@@ -43,6 +43,10 @@ impl Incoming {
         }
     }
 
+    pub fn has_any(&self) -> bool {
+        self.highest.is_some()
+    }
+
     /// The index closest to the newest packet. Changes nothing: the packet is not verified yet.
     pub fn index(&self, seq: u16) -> u64 {
         let seq = u64::from(seq);
@@ -268,7 +272,7 @@ fn description(ssrc: u32) -> Vec<u8> {
 }
 
 /// Seconds and their fraction, as in a sender report.
-fn ntp_now() -> (u32, u32) {
+pub fn ntp_now() -> (u32, u32) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -320,6 +324,29 @@ pub fn key_frame_request(own_ssrc: u32, peer_ssrc: u32) -> Vec<u8> {
     packet(1, 206, own_ssrc, &peer_ssrc.to_be_bytes())
 }
 
+/// Tells a member of a group call which packets of its video quality `layer` did not arrive.
+/// `numbers` go up; `layer` is below 6, see [`rtp::Layer`](crate::rtp::Layer).
+pub fn missing_in_layer(own_ssrc: u32, peer_ssrc: u32, layer: u8, numbers: &[u16]) -> Vec<u8> {
+    let mut entries: Vec<(u16, u16)> = Vec::new();
+    for number in numbers {
+        if let Some((first, more)) = entries.last_mut()
+            && let after @ 1..=16 = number.wrapping_sub(*first)
+        {
+            *more |= 1 << (after - 1);
+        } else {
+            entries.push((*number, 0));
+        }
+    }
+    let mut body = peer_ssrc.to_be_bytes().to_vec();
+    for (first, more) in entries {
+        body.extend_from_slice(&first.to_be_bytes());
+        body.extend_from_slice(&more.to_be_bytes());
+        body.push(layer * 3);
+    }
+    body.resize(body.len().next_multiple_of(4), 0x63);
+    packet(14, 205, own_ssrc, &body)
+}
+
 pub fn bye(ssrc: u32) -> Vec<u8> {
     packet(1, 203, ssrc, &[])
 }
@@ -330,10 +357,26 @@ pub enum Note {
     /// Middle 32 bits of the NTP time in its sender report.
     SenderReport(u32),
     KeyFrameWanted,
-    /// How our stream arrives: loss since the report before in 1/256, and the round trip.
-    Arrival(u8, Option<Duration>),
+    /// How a stream arrives: its SSRC, loss since the report before in 1/256, and the round trip.
+    Arrival(u32, u8, Option<Duration>),
     /// Numbers of our packets that did not arrive.
     Missing(Vec<u16>),
+    /// The same in a group call, where the video's numbers are those of [`rtp::layer`].
+    ///
+    /// [`rtp::layer`]: crate::rtp::layer
+    MissingInLayer(Vec<u16>),
+}
+
+/// Reads entries of `N` bytes that name packets: a number, and a bit for each of the 16 after it.
+fn missing<const N: usize>(entries: &[u8]) -> Vec<u16> {
+    let entries = entries.as_chunks::<N>().0.iter();
+    let numbers = entries.flat_map(|e| {
+        let first = u16::from_be_bytes([e[0], e[1]]);
+        let more = u16::from_be_bytes([e[2], e[3]]);
+        let more = (0..16).filter(move |i| more >> i & 1 == 1);
+        std::iter::once(first).chain(more.map(move |i| first.wrapping_add(i + 1)))
+    });
+    numbers.take(MAX_MISSING).collect()
 }
 
 fn be32(b: &[u8], at: usize) -> u32 {
@@ -356,18 +399,13 @@ pub fn parse(mut data: &[u8]) -> Vec<Note> {
                 let at = if kind == 200 { 28 } else { 8 };
                 if len >= at + 24 {
                     let time = round_trip(be32(one, at + 16), be32(one, at + 20));
-                    notes.push(Note::Arrival(one[at + 4], time));
+                    notes.push(Note::Arrival(be32(one, at), one[at + 4], time));
                 }
             }
-            (205, 1) if len > 12 => {
-                // A number, and a bit for each of the 16 after it.
-                let missing = one[12..].chunks_exact(4).flat_map(|c| {
-                    let first = u16::from_be_bytes([c[0], c[1]]);
-                    let more = u16::from_be_bytes([c[2], c[3]]);
-                    let more = (0..16).filter(move |i| more >> i & 1 == 1);
-                    std::iter::once(first).chain(more.map(move |i| first.wrapping_add(i + 1)))
-                });
-                notes.push(Note::Missing(missing.take(MAX_MISSING).collect()));
+            (205, 1) if len > 12 => notes.push(Note::Missing(missing::<4>(&one[12..]))),
+            // Zalo's own: the layer follows, and `63` up to a whole word.
+            (205, 14) if len > 12 => {
+                notes.push(Note::MissingInLayer(missing::<5>(&one[12..])));
             }
             // Picture loss, or a full intra request.
             (206, 1 | 4) if len >= 12 => notes.push(Note::KeyFrameWanted),
@@ -469,18 +507,18 @@ mod tests {
         let ntp = u32::from_be_bytes(sr[10..14].try_into().unwrap());
         assert_eq!(
             parse(&sr),
-            [Note::SenderReport(ntp), Note::Arrival(0, None)],
+            [Note::SenderReport(ntp), Note::Arrival(2, 0, None)],
             "a report of ours that never was"
         );
-        assert_eq!(parse(&rr), [Note::Arrival(64, None)]);
+        assert_eq!(parse(&rr), [Note::Arrival(2, 64, None)]);
 
         // The peer got our report and answers half a second later.
         let half = Duration::from_millis(500);
         let back = report(2, 1, SentStats::default(), &mut s, Some((ntp, half))).unwrap();
-        assert_eq!(parse(&back), [Note::Arrival(0, None)], "from the future");
+        assert_eq!(parse(&back), [Note::Arrival(1, 0, None)], "from the future");
         let earlier = ntp.wrapping_sub(3 << 15);
         let back = report(2, 1, SentStats::default(), &mut s, Some((earlier, half))).unwrap();
-        let [Note::Arrival(0, Some(time))] = parse(&back)[..] else {
+        let [Note::Arrival(1, 0, Some(time))] = parse(&back)[..] else {
             panic!()
         };
         assert!((1.0..1.5).contains(&time.as_secs_f64()), "{time:?}");
@@ -495,6 +533,15 @@ mod tests {
         assert_eq!(parse(&bye(5)), []);
         let nack = packet(1, 205, 1, &[0, 0, 0, 2, 0xff, 0xff, 0x80, 0x01]);
         assert_eq!(parse(&nack), [Note::Missing(vec![65_535, 0, 15])]);
+        // In a group call: 7 and 9 of quality 0, 300 of quality 3, filled up with two bytes.
+        let body = [0, 7, 0, 2, 0, 1, 44, 0, 0, 3, 0x63, 0x63];
+        let nack = [&[0x8e, 205, 0, 5, 0, 0, 0, 1, 0, 0, 0, 2][..], &body].concat();
+        assert_eq!(parse(&nack), [Note::MissingInLayer(vec![7, 9, 300])]);
+        let numbers = [65_534, 65_535, 14, 15, 400];
+        let nack = missing_in_layer(1, 2, 2, &numbers);
+        assert_eq!(nack[12..17], [0xff, 0xfe, 0x80, 0x01, 6]);
+        assert_eq!((nack.len(), nack[27]), (28, 0x63));
+        assert_eq!(parse(&nack), [Note::MissingInLayer(numbers.to_vec())]);
         assert_eq!(parse(&[0x81, 206, 0xff, 0xff, 0, 0]), []);
     }
 

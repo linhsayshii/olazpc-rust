@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OlazCore
 
 // Group calls: the participant picker. The official renderer opens its GROUP_CALL modal (invisible here) for two
 // things — the chat header's video button on a group, and the native call helper's "add participant" request.
@@ -186,9 +187,23 @@ extension ZaloEngine {
         let ids = selected.filter { id in picker.members.contains { $0.id == id } && !picker.existing.contains(id) }
         guard !ids.isEmpty, ids.count <= picker.maxSelectable else { return }
 
-        ensureCallBridgeStartedIfNeeded()
         let memberById = Dictionary(uniqueKeysWithValues: picker.members.map { ($0.id, $0) })
         let cleanGroupId = ZaloWireParser.cleanGroupId(picker.groupId)
+        if picker.adding ? rustCalls.current != nil : rustCalls.isOn {
+            let people = ids.map { uid in
+                CallPersonRecord(userId: ZaloWireParser.stripUserPrefix(uid), name: memberById[uid]?.name ?? "",
+                                 avatar: memberById[uid]?.avatar?.absoluteString ?? "")
+            }
+            if picker.adding {
+                rustCalls.add(people)
+            } else {
+                EngineLog.shared.write("call: start group people=\(people.count) rust=true")
+                rustCalls.start(group: cleanGroupId, name: picker.groupName, avatar: picker.groupAvatar, people: people, video: picker.video ?? true)
+            }
+            return
+        }
+
+        ensureCallBridgeStartedIfNeeded()
 
         if picker.adding {
             let callees: [[String: Any]] = ids.map { uid in
@@ -236,7 +251,7 @@ extension ZaloEngine {
     func cancelGroupPicker(_ picker: GroupCallPicker) {
         guard call.picker?.id == picker.id else { return }
         call.picker = nil
-        if picker.adding {
+        if picker.adding, rustCalls.current == nil {
             let resp: [String: Any] = [
                 "type": "response",
                 "command": "addUser",

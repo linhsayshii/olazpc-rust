@@ -1,5 +1,7 @@
 //! Whole calls between two engines on this machine, over [`crate::testing`].
 
+mod group;
+
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,7 +15,8 @@ use crate::link::lock;
 use crate::rtp::FRAME_SAMPLES;
 use crate::testing::{ACCOUNT, FakeRelay, FakeServer};
 use crate::{
-    CallAudio, CallCamera, CallEngine, CallHost, CallPhase, CallUpdate, EndReason, VideoFrame,
+    CallAudio, CallCamera, CallEngine, CallHost, CallPhase, CallUpdate, EndReason, GroupMember,
+    Signals, VideoFrame,
 };
 
 // ---------------------------------------------------------------- app
@@ -28,6 +31,7 @@ struct FakeApp {
     frames: Mutex<Vec<VideoFrame>>,
     no_devices: AtomicBool,
     no_camera: AtomicBool,
+    group: group::Seen,
 }
 
 impl CallHost for FakeApp {
@@ -87,6 +91,23 @@ impl CallHost for FakeApp {
         lock(&self.frames).push(frame);
         true
     }
+
+    fn group_calls(&self) -> bool {
+        !self.group.off.load(Ordering::Relaxed)
+    }
+
+    fn members(&self, _call_id: u32, members: Vec<GroupMember>) {
+        *lock(&self.group.members) = members;
+    }
+
+    fn speaking(&self, _call_id: u32, member: u32, on: bool) {
+        lock(&self.group.speaking).insert(member, on);
+    }
+
+    fn member_frame(&self, member: u32, frame: VideoFrame) -> bool {
+        lock(&self.group.frames).push((member, frame));
+        true
+    }
 }
 
 struct Phone {
@@ -138,32 +159,33 @@ fn eventually(mut check: impl FnMut() -> bool) -> impl Future<Output = ()> {
 
 fn phones(relay: SocketAddr, key: Option<&str>) -> (Arc<FakeServer>, Phone, Phone) {
     let server = FakeServer::new(relay, key);
-    let phone = |side: usize| {
-        let (updates, receiver) = unbounded_channel();
-        let app = Arc::new(FakeApp {
-            updates,
-            call_id: Mutex::default(),
-            audio_on: Arc::default(),
-            heard: Arc::default(),
-            camera: Mutex::default(),
-            frames: Mutex::default(),
-            no_devices: AtomicBool::new(false),
-            no_camera: AtomicBool::new(false),
-        });
-        let engine = CallEngine::new(
-            server.signals(side),
-            Arc::clone(&app) as Arc<dyn CallHost>,
-            Handle::current(),
-        );
-        server.connect(side, &engine);
-        Phone {
-            engine,
-            app,
-            updates: receiver,
-        }
-    };
-    let (a, b) = (phone(0), phone(1));
+    let [a, b] = [0, 1].map(|side| {
+        let phone = phone(server.signals(side));
+        server.connect(side, &phone.engine);
+        phone
+    });
     (server, a, b)
+}
+
+fn phone(signals: Arc<dyn Signals>) -> Phone {
+    let (updates, receiver) = unbounded_channel();
+    let app = Arc::new(FakeApp {
+        updates,
+        call_id: Mutex::default(),
+        audio_on: Arc::default(),
+        heard: Arc::default(),
+        camera: Mutex::default(),
+        frames: Mutex::default(),
+        no_devices: AtomicBool::new(false),
+        no_camera: AtomicBool::new(false),
+        group: group::Seen::default(),
+    });
+    let host = Arc::clone(&app) as Arc<dyn CallHost>;
+    Phone {
+        engine: CallEngine::new(signals, host, Handle::current()),
+        app,
+        updates: receiver,
+    }
 }
 
 /// A port nobody listens on.
@@ -283,6 +305,7 @@ async fn a_voice_call_becomes_a_video_call() {
     b.until(CallPhase::PeerCamera(true)).await;
     // B agrees.
     eventually(|| server.sent(1).contains(&12056)).await;
+    assert_eq!(server.params(1, 12056)["status"], 1);
     assert!(lock(&b.app.camera).is_none(), "but its camera stays off");
 }
 

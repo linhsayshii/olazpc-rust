@@ -666,10 +666,10 @@ struct MessageRow: View {
                         Button(callBack.label) { engine.startCall(to: message.conversationId, video: video) }
                             .buttonStyle(.plain)
                             .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(engine.canCall(message.conversationId) ? brandStyle(onMine: mine) : AnyShapeStyle(Color.secondary))
+                            .foregroundStyle(engine.canCall ? brandStyle(onMine: mine) : AnyShapeStyle(Color.secondary))
                             .padding(.leading, 6)
-                            .disabled(!engine.canCall(message.conversationId))
-                            .help(engine.canCall(message.conversationId) ? (video ? "Gọi lại video" : "Gọi lại") : CardActionText.callUnsupported)
+                            .disabled(!engine.canCall)
+                            .help(engine.canCall ? (video ? "Gọi lại video" : "Gọi lại") : CardActionText.callUnsupported)
                     }
                 }
             }

@@ -1,12 +1,16 @@
 //! The devices as one [`CallHost`], with the camera and H.264 in software.
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use olaz_call::{CallAudio, CallCamera, CallHost, CallUpdate, VideoFrame};
+use olaz_call::{
+    CallAudio, CallCamera, CallHost, CallUpdate, GroupMember, MemberState, VideoFrame,
+};
 
 use crate::{
     Camera, Device, Picture, Pictures, Sound, SoundKind, VideoDecoder, VideoEncoder, lock,
@@ -24,7 +28,19 @@ pub trait CallScreen: Send + Sync + 'static {
     fn own_picture(&self, picture: Picture);
     /// The camera stopped by itself. The app switches it off with `CallEngine::set_camera`.
     fn camera_lost(&self);
+
+    /// The rest is for group calls. See the methods of the same names in [`CallHost`].
+    fn group_calls(&self) -> bool {
+        false
+    }
+    fn members(&self, _call_id: u32, _members: Vec<GroupMember>) {}
+    fn speaking(&self, _call_id: u32, _member: u32, _on: bool) {}
+    /// [`Self::peer_picture`] of one member.
+    fn member_picture(&self, _member: u32, _picture: Picture) {}
 }
+
+/// Stands for the peer of a 1-1 call among the ids of members, which are never 0.
+const PEER: u32 = 0;
 
 /// Frames that may wait for the decoder; more means that it cannot keep up.
 const WAITING_FRAMES: usize = 8;
@@ -58,7 +74,8 @@ pub struct CallDevices {
     chosen_camera: Mutex<Option<String>>,
     sound: Sound,
     filming: Mutex<Option<Filming>>,
-    decoding: Mutex<Option<Decoding>>,
+    /// One decoder per sender: each stream builds on its own pictures.
+    decoding: Mutex<BTreeMap<u32, Decoding>>,
 }
 
 impl CallDevices {
@@ -71,6 +88,27 @@ impl CallDevices {
             filming: Mutex::default(),
             decoding: Mutex::default(),
         }
+    }
+
+    fn decode(&self, from: u32, frame: VideoFrame) -> bool {
+        let mut all = lock(&self.decoding);
+        let decoding = match all.entry(from) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => match start_decoder(Arc::clone(&self.screen), from) {
+                Ok(decoding) => new.insert(decoding),
+                Err(error) => {
+                    tracing::error!(error, "no video decoder");
+                    return true;
+                }
+            },
+        };
+        let failed = decoding.failed.swap(false, Ordering::Relaxed);
+        if decoding.skipping && !frame.key {
+            return false;
+        }
+        let sent = decoding.frames.try_send(frame);
+        decoding.skipping = matches!(sent, Err(TrySendError::Full(_)));
+        !decoding.skipping && !failed
     }
 
     /// The devices there are now, without switching one on. Can be slow.
@@ -165,7 +203,7 @@ impl CallHost for CallDevices {
     fn stop_audio(&self) {
         self.sound.stop();
         // The call is over: without a sender the decoder's thread ends.
-        *lock(&self.decoding) = None;
+        lock(&self.decoding).clear();
     }
 
     fn start_camera(&self, camera: Arc<CallCamera>) -> Result<(), String> {
@@ -179,23 +217,27 @@ impl CallHost for CallDevices {
     }
 
     fn video_frame(&self, frame: VideoFrame) -> bool {
-        let mut decoding = lock(&self.decoding);
-        if decoding.is_none() {
-            match start_decoder(Arc::clone(&self.screen)) {
-                Ok(new) => *decoding = Some(new),
-                Err(error) => tracing::error!(error, "no video decoder"),
-            }
-        }
-        let Some(decoding) = &mut *decoding else {
-            return true;
-        };
-        let failed = decoding.failed.swap(false, Ordering::Relaxed);
-        if decoding.skipping && !frame.key {
-            return false;
-        }
-        let sent = decoding.frames.try_send(frame);
-        decoding.skipping = matches!(sent, Err(TrySendError::Full(_)));
-        !decoding.skipping && !failed
+        self.decode(PEER, frame)
+    }
+
+    fn group_calls(&self) -> bool {
+        self.screen.group_calls()
+    }
+
+    fn members(&self, call_id: u32, members: Vec<GroupMember>) {
+        lock(&self.decoding).retain(|id, _| {
+            let here = |m: &GroupMember| m.id == *id && m.state == MemberState::Joined;
+            members.iter().any(here)
+        });
+        self.screen.members(call_id, members);
+    }
+
+    fn speaking(&self, call_id: u32, member: u32, on: bool) {
+        self.screen.speaking(call_id, member, on);
+    }
+
+    fn member_frame(&self, member: u32, frame: VideoFrame) -> bool {
+        self.decode(member, frame)
     }
 }
 
@@ -227,7 +269,7 @@ fn film(
     Ok(())
 }
 
-fn start_decoder(screen: Arc<dyn CallScreen>) -> Result<Decoding, String> {
+fn start_decoder(screen: Arc<dyn CallScreen>, from: u32) -> Result<Decoding, String> {
     let mut decoder = VideoDecoder::new()?;
     let (frames, waiting) = sync_channel::<VideoFrame>(WAITING_FRAMES);
     let failed = Arc::new(AtomicBool::new(false));
@@ -237,7 +279,8 @@ fn start_decoder(screen: Arc<dyn CallScreen>) -> Result<Decoding, String> {
         .spawn(move || {
             for frame in waiting {
                 match decoder.decode(&frame) {
-                    Ok(Some(picture)) => screen.peer_picture(picture),
+                    Ok(Some(picture)) if from == PEER => screen.peer_picture(picture),
+                    Ok(Some(picture)) => screen.member_picture(from, picture),
                     Ok(None) => {}
                     Err(error) => {
                         tracing::debug!(error, key = frame.key, "video frame not decoded");

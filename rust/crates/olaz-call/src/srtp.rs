@@ -85,8 +85,9 @@ impl SrtpKey {
             .find_map(|bytes| Self::new(&bytes))
     }
 
-    /// Encrypts or decrypts the payload in place (counter mode is its own inverse).
-    fn apply(&self, packet: &mut [u8], header_len: usize, roc: u32) {
+    /// Encrypts or decrypts the payload in place (counter mode is its own inverse). `seq` are the
+    /// two bytes that stand for the packet's number.
+    fn apply(&self, packet: &mut [u8], header_len: usize, roc: u32, seq: [u8; 2]) {
         let mut iv = [0u8; 16];
         iv[..14].copy_from_slice(&self.salt);
         // RFC 3711 4.1.1: (salt << 16) ^ (ssrc << 64) ^ (index << 16), index = roc || seq.
@@ -96,8 +97,8 @@ impl SrtpKey {
         for (i, b) in roc.to_be_bytes().iter().enumerate() {
             iv[8 + i] ^= b;
         }
-        iv[12] ^= packet[2];
-        iv[13] ^= packet[3];
+        iv[12] ^= seq[0];
+        iv[13] ^= seq[1];
         Aes128Ctr::new((&self.enc).into(), (&iv).into()).apply_keystream(&mut packet[header_len..]);
     }
 
@@ -112,7 +113,7 @@ impl SrtpKey {
     pub fn protect(&self, packet: &[u8], roc: u32, tag: TagLen) -> Option<Vec<u8>> {
         let header_len = rtp::header_len(packet)?;
         let mut out = packet.to_vec();
-        self.apply(&mut out, header_len, roc);
+        self.apply(&mut out, header_len, roc, [packet[2], packet[3]]);
         let mac = self.mac(&out, roc)?.finalize().into_bytes();
         out.extend_from_slice(&mac[..tag.bytes()]);
         Some(out)
@@ -124,7 +125,16 @@ impl SrtpKey {
         let header_len = rtp::header_len(body)?;
         self.mac(body, roc)?.verify_truncated_left(sent_tag).ok()?;
         let mut out = body.to_vec();
-        self.apply(&mut out, header_len, roc);
+        self.apply(&mut out, header_len, roc, [body[2], body[3]]);
+        Some(out)
+    }
+
+    /// Encrypts or decrypts a packet of a group call, where Zalo leaves out both the packet's
+    /// number and the tag (`srtpNoSeq`): nothing tells a wrong key but what comes out.
+    pub fn apply_group(&self, packet: &[u8], roc: u32) -> Option<Vec<u8>> {
+        let header_len = rtp::header_len(packet)?;
+        let mut out = packet.to_vec();
+        self.apply(&mut out, header_len, roc, [0; 2]);
         Some(out)
     }
 }

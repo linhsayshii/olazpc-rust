@@ -368,8 +368,8 @@ final class CallPeerVideo: @unchecked Sendable {
     private var format: CMVideoFormatDescription?
     private let lock = NSLock()
 
-    @MainActor init() {
-        layer.videoGravity = .resizeAspect
+    @MainActor init(gravity: AVLayerVideoGravity = .resizeAspect) {
+        layer.videoGravity = gravity
         renderer = layer.sampleBufferRenderer
     }
 

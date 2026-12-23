@@ -85,6 +85,18 @@ pub enum Received {
     Probe(u64),
 }
 
+/// Where our own video goes.
+pub trait VideoOut: Send + Sync {
+    /// One encoded H.264 frame, in Annex-B. [`Self::send_due_video`] sends it.
+    fn send_video(&self, annexb: &[u8], capture_us: u64);
+    /// Sends the part of our video that is due, `passed` after the call before.
+    fn send_due_video(&self, passed: Duration);
+    /// Bits a second for our video, as the line allows now.
+    fn video_bit_rate(&self) -> u32;
+    /// True once after a key frame was asked for.
+    fn take_key_frame_wanted(&self) -> bool;
+}
+
 pub struct Media {
     pub link: Link,
     own_id: u32,
@@ -106,6 +118,27 @@ pub struct Media {
     outbox: Outbox,
     /// For the log: video packets sent again, and key frames asked for.
     repaired: [AtomicU32; 2],
+}
+
+impl VideoOut for Media {
+    fn send_video(&self, annexb: &[u8], capture_us: u64) {
+        let packets = lock(&self.sending).video(annexb, capture_us);
+        self.outbox.add(packets);
+    }
+
+    fn send_due_video(&self, passed: Duration) {
+        for packet in self.outbox.due(self.video_bit_rate(), passed) {
+            self.send_numbered(packet);
+        }
+    }
+
+    fn video_bit_rate(&self) -> u32 {
+        lock(&self.pace).rate
+    }
+
+    fn take_key_frame_wanted(&self) -> bool {
+        self.key_frame_wanted.swap(false, Ordering::Relaxed)
+    }
 }
 
 impl Media {
@@ -194,21 +227,8 @@ impl Media {
         self.send(Stream::Audio, packet);
     }
 
-    /// One encoded H.264 frame, in Annex-B. [`Self::send_due_video`] sends it.
-    pub fn send_video(&self, annexb: &[u8], capture_us: u64) {
-        let packets = lock(&self.sending).video(annexb, capture_us);
-        self.outbox.add(packets);
-    }
-
-    /// Sends the part of our video that is due, `passed` after the call before.
-    pub fn send_due_video(&self, passed: Duration) {
-        for packet in self.outbox.due(self.video_bit_rate(), passed) {
-            self.send_numbered(packet);
-        }
-    }
-
     fn send_numbered(&self, (mut packet, roc): (Vec<u8>, u32)) {
-        rtp::set_transport_seq(&mut packet, lock(&self.sending).next_transport_seq());
+        rtp::stamp(&mut packet, lock(&self.sending).next_transport_seq());
         self.send(Stream::Video, (packet, roc));
     }
 
@@ -216,16 +236,11 @@ impl Media {
     /// still until the next key frame.
     fn send_again(&self, missing: &[u16]) {
         for seq in missing {
-            if let Some(packet) = self.outbox.find(*seq) {
+            if let Some(packet) = self.outbox.find(|p| p[2..4] == seq.to_be_bytes()) {
                 self.repaired[0].fetch_add(1, Ordering::Relaxed);
                 self.send_numbered(packet);
             }
         }
-    }
-
-    /// Bits a second for our video, as the line allows now.
-    pub fn video_bit_rate(&self) -> u32 {
-        lock(&self.pace).rate
     }
 
     fn send_rtcp(&self, stream: Stream, packet: &[u8]) {
@@ -394,18 +409,16 @@ impl Media {
                     self.repaired[1].fetch_add(1, Ordering::Relaxed);
                     self.key_frame_wanted.store(true, Ordering::Relaxed);
                 }
-                Note::Arrival(loss, round_trip) if video => {
+                Note::Arrival(_, loss, round_trip) if video => {
                     lock(&self.pace).report(loss, round_trip, self.started.elapsed());
                 }
                 Note::Missing(numbers) if video => self.send_again(&numbers),
-                Note::SenderReport(_) | Note::Arrival(..) | Note::Missing(_) => {}
+                Note::SenderReport(_)
+                | Note::Arrival(..)
+                | Note::Missing(_)
+                | Note::MissingInLayer(_) => {}
             }
         }
-    }
-
-    /// True once after the peer asked for a key frame.
-    pub fn take_key_frame_wanted(&self) -> bool {
-        self.key_frame_wanted.swap(false, Ordering::Relaxed)
     }
 
     /// Audio packets since the last call.
@@ -522,7 +535,7 @@ mod tests {
         let b = media(2, 1, &[]);
         let nal = [0, 0, 0, 1, 0x65, 7];
         let (mut video, roc) = lock(&b.sending).video(&nal, 0).remove(0);
-        rtp::set_transport_seq(&mut video, 1);
+        rtp::stamp(&mut video, 1);
         let srtp = lock(&b.keys).list[0]
             .protect(&video, roc, TagLen::Bits80)
             .unwrap();

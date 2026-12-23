@@ -62,13 +62,13 @@ impl Outbox {
         out
     }
 
-    /// A packet that went out, by its number.
-    pub fn find(&self, seq: u16) -> Option<Packet> {
-        lock(&self.0)
-            .kept
-            .iter()
-            .rfind(|(p, _)| p[2..4] == seq.to_be_bytes())
-            .cloned()
+    pub fn is_empty(&self) -> bool {
+        lock(&self.0).waiting.is_empty()
+    }
+
+    /// The last packet that went out and is the one meant.
+    pub fn find(&self, is_it: impl Fn(&[u8]) -> bool) -> Option<Packet> {
+        lock(&self.0).kept.iter().rfind(|(p, _)| is_it(p)).cloned()
     }
 }
 
@@ -91,7 +91,7 @@ mod tests {
         let out = Outbox::default();
         assert!(out.due(1_000_000, STEP).is_empty());
         out.add(frame(30));
-        assert!(out.find(0).is_none(), "not sent yet");
+        assert!(out.find(|_| true).is_none(), "not sent yet");
         let steps: Vec<usize> = (0..40).map(|_| out.due(1_000_000, STEP).len()).collect();
         assert!(steps[0] > 0, "begins at once");
         assert_eq!(steps.iter().sum::<usize>(), 30);
@@ -99,7 +99,7 @@ mod tests {
         let last = steps.iter().rposition(|n| *n > 0).unwrap();
         // 36 kB at 2.5 Mbit/s.
         assert!((20..=25).contains(&last), "{last}");
-        assert_eq!(out.find(29).unwrap().0[2..4], [0, 29]);
+        assert_eq!(out.find(|p| p[3] <= 29).unwrap().0[2..4], [0, 29]);
     }
 
     #[test]
