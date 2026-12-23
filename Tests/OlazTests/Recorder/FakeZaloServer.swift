@@ -1136,7 +1136,7 @@ final class FakeZaloServer: @unchecked Sendable {
     private static func compressZlib(_ input: Data) throws -> Data {
         var stream = z_stream()
         guard deflateInit_(&stream, Z_DEFAULT_COMPRESSION, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
-            throw ZaloCryptoError.inflateFailed
+            throw CocoaError(.coderInvalidValue)
         }
         defer { deflateEnd(&stream) }
         var output = Data(count: max(64, input.count + 64))
@@ -1158,7 +1158,7 @@ final class FakeZaloServer: @unchecked Sendable {
             } while status == Z_OK
         }
         guard status == Z_STREAM_END else {
-            throw ZaloCryptoError.inflateFailed
+            throw CocoaError(.coderInvalidValue)
         }
         output.count = Int(stream.total_out)
         return output

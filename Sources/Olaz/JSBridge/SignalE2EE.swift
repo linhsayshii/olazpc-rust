@@ -7,7 +7,6 @@ struct E2EEEnvelope: Codable, Hashable, Sendable {
     /// Base64 ciphertext.
     var body: String
     var registrationId: Int
-
 }
 
 /// Real end-to-end encryption via the original client's libsignal-protocol build,

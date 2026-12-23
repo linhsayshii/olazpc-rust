@@ -65,7 +65,6 @@ enum PerfProbe {
         link.add(to: .main, forMode: .common)
         defer { link.invalidate() }
 
-        active = true
         // OLAZ_PERF_APP=active|inactive: run with Olaz frontmost, or behind another app (Finder).
         switch ProcessInfo.processInfo.environment["OLAZ_PERF_APP"] {
         case "active": NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil)
@@ -256,14 +255,11 @@ enum PerfProbe {
     }
 
     /// Counts observable mutations per engine property (re-arming `withObservationTracking` after each one).
-    static var mutationCounts: [String: Int] = [:]
+    private static var mutationCounts: [String: Int] = [:]
     /// OLAZ_PERF_EXPERIMENT: A/B switches for measurements only.
-    nonisolated static let experiment = ProcessInfo.processInfo.environment["OLAZ_PERF_EXPERIMENT"] ?? ""
+    private static let experiment = ProcessInfo.processInfo.environment["OLAZ_PERF_EXPERIMENT"] ?? ""
 
-    /// View callbacks (geometry, hover) that may feed a layout loop; counted only while the probe runs.
-    static var active = false
-    static func bump(_ name: String) { if active { mutationCounts[name, default: 0] += 1 } }
-    static func watch(_ engine: ZaloEngine, _ shell: ShellModel) {
+    private static func watch(_ engine: ZaloEngine, _ shell: ShellModel) {
         let probes: [(String, @MainActor @Sendable () -> Void)] = [
             ("conversations", { _ = engine.conversations }), ("messages", { _ = engine.messages }),
             ("hasMoreHistory", { _ = engine.hasMoreHistory }), ("historyTicks", { _ = engine.historyTicks }),
@@ -283,7 +279,7 @@ enum PerfProbe {
             Task { @MainActor in mutationCounts[name, default: 0] += 1; arm(name, read) }
         }
     }
-    static func takeCounts() -> String {
+    private static func takeCounts() -> String {
         defer { mutationCounts = [:] }
         return mutationCounts.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
     }
