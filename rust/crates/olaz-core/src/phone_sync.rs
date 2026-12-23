@@ -4,9 +4,9 @@
 //! 2. Ask for the messages, a few dozen conversations per request.
 //! 3. Fetch what the servers still have: pending messages, "Cloud của tôi" and the groups.
 //!
-//! Port of `ZaloEngine+Transfer.swift`; the formats and waiting rules are in `olaz-sync`. It runs off the actor
+//! Ported from the Swift `ZaloEngine+Transfer.swift` it replaced; the formats and waiting rules are in `olaz-sync`. It runs off the actor
 //! (ADR-033, ADR-040): nothing in [`crate::CoreState`] reads the transfer, which only sends
-//! [`Command::PhoneSync`]. Olaz macOS still runs the Swift version.
+//! [`Command::PhoneSync`].
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -141,6 +141,7 @@ struct Transfer {
     /// The store had no message before.
     store_was_empty: bool,
     looked_up: HashSet<String>,
+    utc_offset_secs: i32,
     /// Messages that arrived but were lost: the transfer ends as failed.
     lost: Option<Stop>,
     list_saved_at: Option<Instant>,
@@ -157,8 +158,6 @@ pub struct PhoneSyncRunner<T: Transport + 'static> {
     runtime: Handle,
     /// Writes a line to `engine.log`: counts and shapes only (ADR-008).
     log: Box<dyn Fn(String) + Send + Sync>,
-    /// Local time zone, for the dates inside info lines.
-    utc_offset_secs: i32,
     state: watch::Sender<TransferState>,
     transfer: Mutex<Transfer>,
     task: Mutex<Option<AbortHandle>>,
@@ -173,7 +172,6 @@ impl<T: Transport + 'static> PhoneSyncRunner<T> {
         store: SharedStoreSlot,
         core: Arc<CoreHandle>,
         runtime: Handle,
-        utc_offset_secs: i32,
         log: impl Fn(String) + Send + Sync + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -183,7 +181,6 @@ impl<T: Transport + 'static> PhoneSyncRunner<T> {
             core,
             runtime,
             log: Box::new(log),
-            utc_offset_secs,
             state: watch::Sender::default(),
             transfer: Mutex::default(),
             task: Mutex::default(),
@@ -223,8 +220,9 @@ impl<T: Transport + 'static> PhoneSyncRunner<T> {
         offered != Some(true) && loaded < ENOUGH_MESSAGES
     }
 
-    /// Starts a transfer, replacing one that runs.
-    pub fn start(self: &Arc<Self>) {
+    /// Starts a transfer, replacing one that runs. `utc_offset_secs`: the local time zone, for the dates inside
+    /// info lines.
+    pub fn start(self: &Arc<Self>, utc_offset_secs: i32) {
         let mut task = lock(&self.task);
         if let Some(old) = task.take() {
             old.abort();
@@ -236,6 +234,7 @@ impl<T: Transport + 'static> PhoneSyncRunner<T> {
             sync.finish_all();
             *transfer = Transfer {
                 sync,
+                utc_offset_secs,
                 ..Transfer::default()
             };
         }
@@ -892,7 +891,7 @@ impl<T: Transport + 'static> PhoneSyncRunner<T> {
         let account = self.api.client().account();
         let clock = Clock {
             now_ms: self.api.client().now_ms(),
-            utc_offset_secs: self.utc_offset_secs,
+            utc_offset_secs: self.transfer().utc_offset_secs,
         };
         let mut stats = ShapeStats::default();
         let (mut messages, mut rows) = (Vec::new(), Vec::new());

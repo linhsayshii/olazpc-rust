@@ -118,11 +118,6 @@ struct SetupSyncStep: View {
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
                 .disabled(!canStart)
-                if !canStart, let reason = engine.transferStartBlockedReason {
-                    Text(ZaloEngine.transferBlockedText(reason))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                }
                 Button("Để sau, chỉ nhận tin nhắn mới", action: later)
                     .buttonStyle(.link)
                     .font(.system(size: 12.5))

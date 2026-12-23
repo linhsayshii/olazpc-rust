@@ -645,15 +645,18 @@ final class ZaloEngineCoreHost: CoreHost, @unchecked Sendable {
 
     func mobileSync(events: [MobileSyncEventRecord]) async {
         guard let engine, !events.isEmpty else { return }
-        let mapped = events.map(ZaloMobileSyncEvent.init(coreRecord:))
         let allowSync = await MainActor.run {
             engine.traceHost("mobile_sync", args: [
-                "events": ZaloEngine.serializeMobileSyncEvents(mapped),
+                "events": ZaloEngine.serializeMobileSyncEvents(events),
             ])
         }
         if allowSync {
-            await engine.processMobileSyncEvents(mapped)
+            await engine.processMobileSyncEvents(events)
         }
+    }
+
+    func phoneSyncChanged(state: PhoneSyncStateRecord) async {
+        await engine?.applyPhoneSyncState(state)
     }
 
     func e2eeSignal(cmd: UInt16, payloadJson: String) async {
@@ -1401,25 +1404,6 @@ extension ZaloPollState {
                 PollQueueRecord(key: key, lastId: queues[key]?.lastId ?? "1", ids: queues[key]?.ids ?? [])
             }
         )
-    }
-}
-
-extension ZaloMobileSyncEvent {
-    init(coreRecord record: MobileSyncEventRecord) {
-        switch record {
-        case .transferAfterLogin(let tempKey):
-            self = .transferAfterLogin(tempKey: tempKey)
-        case .waitingConfirmOnPhone(let syncId):
-            self = .waitingConfirmOnPhone(syncId: syncId)
-        case .userConfirmed:
-            self = .userConfirmed
-        case .userRejected:
-            self = .userRejected
-        case .mobileBusy:
-            self = .mobileBusy
-        case .uploadBatch(let syncId, let url, let batchType, let idx, let isLast):
-            self = .uploadBatch(syncId: syncId, url: url, batchType: Int(batchType), idx: Int(idx), isLast: isLast)
-        }
     }
 }
 

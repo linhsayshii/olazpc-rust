@@ -13,7 +13,42 @@ import Testing
                     reactions: [], isE2EE: e2ee, clientId: "55")
     }
 
-    @Test func messagesRoundTripThroughTheSync2Parser() throws {
+    /// The fields of a protobuf message: varints as numbers, the rest as bytes.
+    private struct Fields {
+        private(set) var numbers: [Int: UInt64] = [:]
+        private(set) var parts: [Int: [Data]] = [:]
+
+        init(_ data: Data) throws {
+            var bytes = [UInt8](data)[...]
+            func varint() throws -> UInt64 {
+                var value: UInt64 = 0
+                for shift in stride(from: UInt64(0), to: 64, by: 7) {
+                    let byte = try #require(bytes.popFirst())
+                    value |= UInt64(byte & 0x7F) << shift
+                    if byte < 0x80 { break }
+                }
+                return value
+            }
+            while !bytes.isEmpty {
+                let tag = try varint()
+                if tag & 7 == 0 {
+                    numbers[Int(tag >> 3)] = try varint()
+                } else {
+                    try #require(tag & 7 == 2)
+                    let length = Int(try varint())
+                    try #require(length <= bytes.count)
+                    parts[Int(tag >> 3), default: []].append(Data(bytes.prefix(length)))
+                    bytes.removeFirst(length)
+                }
+            }
+        }
+
+        func text(_ field: Int) -> String? { parts[field]?.first.map { String(decoding: $0, as: UTF8.self) } }
+        func messages(_ field: Int) throws -> [Fields] { try (parts[field] ?? []).map(Fields.init) }
+    }
+
+    /// `proto.Sync2.Message.SyncChunk`, as the phone reads it.
+    @Test func messagesAreWrittenAsSync2() throws {
         var text = message("7001")
         text.mentions = [Mention(uid: "300", pos: 0, len: 3), Mention(uid: "", pos: 4, len: 4, isAll: true)]
         text.quote = .init(senderName: "Bạn", text: "trước đó", msgId: "6999", cliMsgId: "44")
@@ -23,30 +58,33 @@ import Testing
         let items = [text, photo].compactMap { ZaloPCBackup.crossMessage($0, ids: ids, quotedSender: { senders[$0.msgId] }) }
         #expect(items.count == 2)
 
-        let chunk = ZaloPCBackup.syncChunk(partitionId: "group/G_GROUP", messages: items)
-        let parts = ZaloSyncProtobufParser.parseSyncChunk(chunk)
-        let part = try #require(parts.first)
-        #expect(part.id == "group/G_GROUP")
-        #expect(part.messages.count == 2)
+        let chunk = try Fields(ZaloPCBackup.syncChunk(partitionId: "group/G_GROUP", messages: items))
+        let part = try #require(try chunk.messages(2).first)
+        #expect(part.text(1) == "group/G_GROUP")
+        let written = try part.messages(2)
+        #expect(written.count == 2)
 
-        let first = part.messages[0]
-        #expect(first.senderId == "G_PEER")
-        #expect(first.globalId == "7001")
-        #expect(first.clientId == 55)
-        #expect(first.msgType == 0)
-        #expect(first.timestamp == 1_760_000_000_000)
-        #expect(first.content == "Xin chào")
-        #expect(first.metaData?.mentions.map(\.uid) == ["G_OTHER", "-1"])
-        #expect(first.metaData?.mentions.last?.type == 1)
-        #expect(first.metaData?.quote?.ownerId == "G_ME")
-        #expect(first.metaData?.quote?.globalMsgId == "6999")
+        let first = written[0]
+        #expect(first.text(1) == "G_PEER")
+        #expect(first.numbers[6] == 7001)
+        #expect(first.numbers[2] == 55)
+        #expect(first.numbers[4] == nil)   // text is type 0
+        #expect(first.numbers[5] == 1_760_000_000_000)
+        #expect(first.text(7) == "Xin chào")
+        let meta = try #require(try first.messages(8).first)
+        let mentions = try meta.messages(2)
+        #expect(mentions.map { $0.text(1) } == ["G_OTHER", "-1"])
+        #expect(mentions.last?.numbers[4] == 1)
+        let quote = try #require(try meta.messages(4).first)
+        #expect(quote.text(2) == "G_ME")
+        #expect(quote.numbers[6] == 6999)
 
-        let second = part.messages[1]
-        #expect(second.senderId == "G_ME")
-        #expect(second.msgType == 3)
-        let attach = try #require(second.metaData?.attaches.first)
-        #expect(attach.href == "https://photo.zdn.vn/a.jpg")
-        #expect(attach.params.contains("\"width\":1200"))
+        let second = written[1]
+        #expect(second.text(1) == "G_ME")
+        #expect(second.numbers[4] == 3)
+        let attach = try #require(try second.messages(8).first?.messages(1).first)
+        #expect(attach.text(6) == "https://photo.zdn.vn/a.jpg")
+        #expect(attach.text(4)?.contains("\"width\":1200") == true)
     }
 
     @Test func leavesOutWhatTheBackupCannotCarry() {
@@ -75,9 +113,6 @@ import Testing
         let big = Data(repeating: 7, count: 300_000)
         let frame = ZaloPCBackup.zstdFrame(big)
         #expect(frame.count == 13 + 3 * 3 + big.count)   // three blocks: 128 KiB, 128 KiB, the rest
-        if ZstdDecompressor.availableBackend() != nil {
-            #expect(ZstdDecompressor.decompressZstd(frame) == big)
-        }
     }
 
     @Test func recordsKeysAndUploadParams() throws {

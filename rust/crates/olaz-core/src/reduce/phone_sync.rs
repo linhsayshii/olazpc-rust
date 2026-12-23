@@ -91,6 +91,8 @@ fn store_identities(
             "cachedProfiles",
             serialize_cached_profiles_json(&state.contacts.cached_profiles),
         );
+        // Swift pushes its own copy back to the core: it must know these.
+        out.dirty.insert(DirtyKey::CachedProfiles);
     }
     let known = &mut state.contacts.friend_global_ids;
     let mut changed = false;

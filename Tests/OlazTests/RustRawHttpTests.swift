@@ -147,26 +147,4 @@ private func response(_ status: String, headers: [String] = [], body: String = "
             #expect(status == 404)
         }
     }
-
-    @Test func downloadSyncBatchRetriesWithTheSessionCookieOn401() async throws {
-        let server = try RawServer { req in
-            req.lowercased().contains("cookie: zpw_sek=sek.1.2; zpw_uin=100") ? response("200 OK", body: "batch") : response("401 Unauthorized")
-        }
-        try await server.start()
-        defer { server.stop() }
-        let dir = Self.tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let client = await Self.loggedIn(dir)
-        let data = try await client.downloadSyncBatch(url: server.url("/b"), timeout: 5)
-        #expect(String(decoding: data, as: UTF8.self) == "batch")
-        #expect(server.requests.count == 2)
-
-        let anon = ZaloSessionClient(dataDirectory: dir, useKeychain: false)
-        do {
-            _ = try await anon.downloadSyncBatch(url: server.url("/b"), timeout: 5)
-            Issue.record("expected an http error")
-        } catch ZaloTransportError.httpError(let status, _) {
-            #expect(status == 401)
-        }
-    }
 }

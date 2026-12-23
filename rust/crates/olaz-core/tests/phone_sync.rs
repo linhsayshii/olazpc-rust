@@ -243,7 +243,12 @@ fn server(req: &RequestSpec, files: &Files, broken_downloads: usize) -> RawRespo
                                            "totalMember": 3}}})
         }
         "/api/social/group/members" => {
-            json!({"profiles": {"333": {"displayName": "Lan"}, "444": {"displayName": "Hoa"}}})
+            // Nobody asks for Hoa before a message of theirs arrives.
+            let first = files.lock().unwrap().insert(req.path(), Vec::new());
+            match first {
+                None => json!({"profiles": {"333": {"displayName": "Lan"}}}),
+                Some(_) => json!({"profiles": {"444": {"displayName": "Hoa"}}}),
+            }
         }
         _ => json!({}),
     };
@@ -394,7 +399,6 @@ fn world(mood: Mood, broken_downloads: usize) -> World {
         runner.shared_store_slot(),
         Arc::clone(&core),
         Handle::current(),
-        7 * 3600,
         move |line| lines.lock().unwrap().push(line),
     );
     phone.sync.set(Arc::downgrade(&sync)).unwrap();
@@ -445,7 +449,7 @@ async fn brings_the_phones_messages_into_the_store_and_the_list() {
         temp_key: "one-time".to_owned(),
     }]);
     assert!(w.sync.take_offer(false).await && !w.sync.take_offer(false).await);
-    w.sync.start();
+    w.sync.start(7 * 3600);
     let end = w.finish().await;
     let log = w.log.lock().unwrap().clone();
     assert_eq!(end.phase, TransferPhase::Finished, "{end:?} {log:#?}");
@@ -483,6 +487,16 @@ async fn brings_the_phones_messages_into_the_store_and_the_list() {
         ("444", "Hoa")
     );
     assert_eq!(state.contacts.friend_global_ids["444"], "G_HOA");
+    let mirrored = async {
+        loop {
+            let changes = w.core.next_changes().await.unwrap();
+            if let Some(profiles) = changes.cached_profiles {
+                return profiles;
+            }
+        }
+    };
+    let mirrored = tokio::time::timeout(Duration::from_secs(5), mirrored).await;
+    assert_eq!(mirrored.unwrap()["444"].name, "Hoa");
 
     // The one-time key goes with the first request only, and every request is deleted on the server.
     let requests = w.phone.requests.lock().unwrap();
@@ -507,7 +521,7 @@ async fn brings_the_phones_messages_into_the_store_and_the_list() {
 #[tokio::test(start_paused = true)]
 async fn says_why_it_stopped() {
     let w = world(Mood::Rejects, 0);
-    w.sync.start();
+    w.sync.start(7 * 3600);
     let end = w.finish().await;
     assert_eq!(end.error, Some("USER_REJECT_BACKUP"));
     assert_eq!(
@@ -516,19 +530,19 @@ async fn says_why_it_stopped() {
     );
 
     let w = world(Mood::Silent, 0);
-    w.sync.start();
+    w.sync.start(7 * 3600);
     assert_eq!(w.finish().await.error, Some("USER_DONT_CONFIRM"));
 
     // Batches that never download: the rest is kept, but the transfer is not called complete.
     let w = world(Mood::Confirms, 3);
-    w.sync.start();
+    w.sync.start(7 * 3600);
     assert_eq!(w.finish().await.error, Some("DOWNLOAD_TIMEOUT"));
 }
 
 #[tokio::test(start_paused = true)]
 async fn cancel_tells_the_phone() {
     let w = world(Mood::Silent, 0);
-    w.sync.start();
+    w.sync.start(7 * 3600);
     let mut state = w.sync.watch();
     let asked = |s: &TransferState| s.phase == TransferPhase::WaitingForPhone;
     state.wait_for(asked).await.unwrap();
