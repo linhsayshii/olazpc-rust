@@ -9,7 +9,7 @@ use gtk::glib;
 use olaz_api::LinkCard;
 use olaz_core::links::{LinkCheck, check_draft, load_link_card};
 
-use super::super::parts::column;
+use super::super::parts::{clear, column};
 use super::super::{Ui, icon_button, rows};
 
 /// The longest time a message waits for its card (official `MAX_DELAY`), in steps of `STEP`.
@@ -145,9 +145,7 @@ impl Ui {
 
     fn draw_link_strip(self: &Rc<Self>) {
         let preview = &self.compose.preview;
-        while let Some(child) = preview.root.first_child() {
-            preview.root.remove(&child);
-        }
+        clear(&preview.root);
         let link = preview.link.borrow().clone();
         preview.root.set_visible(link.is_some());
         self.refresh_send();

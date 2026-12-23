@@ -54,7 +54,7 @@ pub(super) struct Card {
     request: gtk::Box,
     asking: Cell<bool>,
     groups: Part<Option<Vec<GroupEntry>>>,
-    safety: Part<(Option<bool>, bool)>,
+    safety: Part<(Option<bool>, bool, String)>,
     profile: RefCell<Option<ContactProfileResult>>,
     details: RefCell<Details>,
     shared: RefCell<Option<Vec<GroupEntry>>>,
@@ -258,18 +258,17 @@ impl Ui {
             };
             (face, blocked)
         };
-        let (myself, can_name) = (face.myself, face.can_name);
+        let (myself, can_name, name) = (face.myself, face.can_name, face.name.clone());
         let groups = (!myself && !face.official).then(|| card.shared.borrow().clone());
         card.top.show(Some(face), |into, face| self.draw_face(into, &card, face));
         card.groups.show(groups, |into, groups| self.draw_shared(into, groups.as_deref()));
-        card.safety.show((!myself).then_some((blocked, can_name)), |into, (blocked, friend)| {
+        card.safety.show((!myself).then_some((blocked, can_name, name)), |into, (blocked, friend, name)| {
             let list = list(into);
-            let name = self.person_name(&card.id);
-            list.append(&self.report_row(&card.id, &name));
+            list.append(&self.report_row(&card.id, name));
             let title = if *blocked == Some(true) { "Bỏ chặn" } else { "Chặn tin nhắn" };
             let button = row(&line("action-unavailable-symbolic", title, ""));
             button.set_sensitive(blocked.is_some());
-            let (id, to) = (card.id.clone(), *blocked != Some(true));
+            let (id, name, to) = (card.id.clone(), name.clone(), *blocked != Some(true));
             if to {
                 button.add_css_class("danger");
             }
@@ -549,10 +548,12 @@ impl Ui {
         dialog.add_responses(&[("cancel", "Hủy"), ("yes", "Báo xấu")]);
         dialog.set_response_appearance("yes", adw::ResponseAppearance::Suggested);
         dialog.set_close_response("cancel");
-        let other = choices[3].clone();
+        let other = choices[3].downgrade();
         let (weak, field) = (dialog.downgrade(), why.downgrade());
         let check = Rc::new(move || {
-            let (Some(dialog), Some(field)) = (weak.upgrade(), field.upgrade()) else { return };
+            let (Some(dialog), Some(field), Some(other)) = (weak.upgrade(), field.upgrade(), other.upgrade()) else {
+                return;
+            };
             field.set_visible(other.is_active());
             dialog.set_response_enabled("yes", !other.is_active() || !field.text().trim().is_empty());
         });
@@ -686,10 +687,11 @@ impl Ui {
         };
         check(&field.buffer());
         field.buffer().connect_changed(check);
-        let (send, whole) = (Rc::new(send), out.downgrade());
-        self.on_click(&button.clone(), move |ui| {
+        let (send, whole, pressed) = (Rc::new(send), out.downgrade(), button.downgrade());
+        self.on_click(&button, move |ui| {
+            let Some(button) = pressed.upgrade() else { return };
             let (ui, send, whole) = (Rc::clone(ui), Rc::clone(&send), whole.clone());
-            let (field, button, problem) = (field.clone(), button.clone(), problem.clone());
+            let (field, problem) = (field.clone(), problem.clone());
             field.set_sensitive(false);
             button.set_sensitive(false);
             glib::spawn_future_local(async move {

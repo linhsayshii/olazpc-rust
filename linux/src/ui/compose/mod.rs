@@ -7,7 +7,7 @@ pub(super) mod emoticon;
 mod gif;
 mod link;
 mod mentions;
-mod moving;
+pub(super) mod moving;
 mod quick;
 mod rich;
 mod send;
@@ -24,6 +24,7 @@ use olaz_core::Command;
 use olaz_core::conversations::ConversationSummary;
 use olaz_wire::is_group_id;
 
+use super::app::TYPING;
 use super::{Ui, parts};
 use send::{Draft, Pick};
 
@@ -108,10 +109,7 @@ impl Ui {
         });
         self.set_urgency(0);
         self.refresh_send();
-        if let Some(engine) = &self.engine {
-            let enabled = self.prefs.bool(SEND_TYPING, true);
-            engine.core.send(Command::SetSendTypingEnabled { enabled });
-        } else {
+        if self.engine.is_none() {
             c.demo_cards.replace(crate::demo::bank_cards());
         }
     }
@@ -207,7 +205,7 @@ impl Ui {
         let (Some(engine), Some(conv_id)) = (&self.engine, self.selected.borrow().clone()) else { return };
         if text.trim().is_empty() {
             engine.core.send(Command::ResetOutgoingTyping { conv_id });
-        } else if self.prefs.bool(SEND_TYPING, true) && self.composer.has_focus() {
+        } else if self.prefs.bool(TYPING, true) && self.composer.has_focus() {
             engine.core.send(Command::NotifyTyping { conv_id, now_ms: crate::now_ms() });
         }
     }
@@ -300,8 +298,6 @@ impl Ui {
         });
     }
 }
-
-const SEND_TYPING: &str = "olaz.sendTyping";
 
 fn plus_menu(is_group: bool) -> gio::Menu {
     let menu = gio::Menu::new();

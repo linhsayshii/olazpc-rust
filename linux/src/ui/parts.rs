@@ -12,8 +12,26 @@ use super::{Ui, rows};
 use crate::demo;
 use crate::model::fold;
 
+/// Esc in a search box closes the popover or dialog around it: the box keeps the key for itself.
+pub(super) fn escape_closes(search: &gtk::SearchEntry) {
+    search.connect_stop_search(|search| {
+        let around = |kind| search.ancestor(kind);
+        if let Some(popover) = around(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+            popover.popdown();
+        } else if let Some(dialog) = around(adw::Dialog::static_type()).and_downcast::<adw::Dialog>() {
+            dialog.close();
+        }
+    });
+}
+
 pub(super) fn column(spacing: i32) -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Vertical, spacing)
+}
+
+pub(super) fn clear(into: &gtk::Box) {
+    while let Some(child) = into.first_child() {
+        into.remove(&child);
+    }
 }
 
 pub(super) fn scrolled(content: &gtk::Box) -> gtk::ScrolledWindow {
@@ -196,6 +214,7 @@ impl Ui {
         choices.sort_by(|a, b| a.0.cmp(&b.0));
         let picked: Rc<RefCell<BTreeSet<String>>> = Rc::default();
         let search = gtk::SearchEntry::builder().placeholder_text(ask.search).build();
+        escape_closes(&search);
         let list = column(0);
         let count = rows::label(ask.hint, &["small", "dim"]);
         count.set_hexpand(true);
@@ -220,9 +239,7 @@ impl Ui {
         let (images, chosen, button) = (Rc::clone(&self.images), Rc::clone(&picked), add.clone());
         let (hint, empty, limit) = (ask.hint.to_owned(), ask.empty.to_owned(), ask.limit);
         let fill = move |query: &str| {
-            while let Some(child) = list.first_child() {
-                list.remove(&child);
-            }
+            clear(&list);
             let query = fold(query);
             let mut found = choices.iter().filter(|c| c.0.contains(&query)).peekable();
             if found.peek().is_none() {

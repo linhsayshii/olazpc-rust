@@ -1,8 +1,8 @@
 //! Demo of `ui/app`.
 
+use olaz_core::Command;
 use olaz_core::messages::BlockedUserState;
 use olaz_core::notify::{MuteInfo, NotifyBannerPayload, policy};
-use olaz_core::{Command, StickerSuggestSetting};
 
 use crate::model::Model;
 
@@ -12,10 +12,6 @@ pub fn fill(model: &mut Model) {
     model.notifications.sound = true;
     model.notifications.shows_preview = true;
     model.notifications.mutes.insert("24".to_owned(), MuteInfo { start_time: 0.0, duration: -1.0 });
-    model.flags.loaded = true;
-    model.flags.hidden_known = true;
-    model.flags.hidden_enabled = true;
-    model.sticker_suggest = Some(StickerSuggestSetting { enabled: true, debounce: 0 });
     let blocked = BlockedUserState { id: "90".to_owned(), name: "Người bán hàng rong".to_owned(), avatar: None };
     model.contacts.blocked_users.get_or_insert_default().push(blocked);
 }
@@ -28,9 +24,6 @@ pub fn act(model: &mut Model, command: Command) -> Option<Command> {
         Command::SetMessagePreview { shown } => model.notifications.shows_preview = shown,
         Command::MarkConversationRead { id, .. } => {
             model.conversations.iter_mut().filter(|c| c.id == id).for_each(|c| c.unread = 0);
-        }
-        Command::SetStickerSuggest { enabled } => {
-            model.sticker_suggest = Some(StickerSuggestSetting { enabled, debounce: 0 });
         }
         command => return Some(command),
     }

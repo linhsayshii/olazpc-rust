@@ -10,7 +10,7 @@ use olaz_api::{BankCardRow, BankRow};
 use olaz_core::bank_card::{self, CardChange};
 use olaz_wire::Kind;
 
-use super::super::parts::{column, waiting};
+use super::super::parts::{clear, column, escape_closes, waiting};
 use super::super::{Ui, icon_button, rows};
 use super::cards::wrapped;
 
@@ -31,12 +31,6 @@ struct Bank {
 
 fn failed() -> CardChange {
     CardChange { ok: false, text: bank_card::ERROR_TEXT.to_owned() }
-}
-
-fn clear(into: &gtk::Box) {
-    while let Some(child) = into.first_child() {
-        into.remove(&child);
-    }
 }
 
 fn page(title: &str, content: &gtk::Box) -> adw::NavigationPage {
@@ -345,6 +339,7 @@ impl Ui {
         content.set_size_request(320, 340);
         content.append(&rows::label("Danh sách ngân hàng", &["name"]));
         let search = gtk::SearchEntry::builder().placeholder_text("Tìm kiếm").build();
+        escape_closes(&search);
         content.append(&search);
         let list = column(2);
         let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&list);

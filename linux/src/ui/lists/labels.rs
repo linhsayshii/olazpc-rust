@@ -8,7 +8,7 @@ use gtk::{gdk, glib};
 use olaz_core::Command;
 use olaz_core::conversations::ConversationLabel;
 
-use super::super::parts::column;
+use super::super::parts::{clear, column};
 use super::super::places::Place;
 use super::super::{Ui, icon_button, rows};
 use super::entries::{dot, label_title};
@@ -123,9 +123,7 @@ impl Ui {
         lists.chip.set_visible(shown.is_some());
         if lists.chip.widget_name() != key {
             lists.chip.set_widget_name(&key);
-            while let Some(child) = lists.chip.first_child() {
-                lists.chip.remove(&child);
-            }
+            clear(&lists.chip);
             if let Some(label) = shown {
                 lists.chip.append(&label_title(&label, 0));
                 let clear = icon_button("window-close-symbolic", "Bỏ lọc");

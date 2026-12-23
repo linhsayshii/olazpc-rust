@@ -23,7 +23,7 @@ use gtk::{gio, glib};
 use olaz_core::broadcast::Quota;
 use olaz_core::{Command, GroupRoles};
 
-use super::parts::{Choice, column};
+use super::parts::{Choice, clear, column};
 use super::{Ui, rows};
 
 pub(super) use admin::board_polls;
@@ -334,12 +334,6 @@ fn closes(button: &gtk::Button, dialog: &adw::Dialog) {
 fn close(dialog: &glib::WeakRef<adw::Dialog>) {
     if let Some(dialog) = dialog.upgrade() {
         dialog.force_close();
-    }
-}
-
-fn clear(into: &gtk::Box) {
-    while let Some(child) = into.first_child() {
-        into.remove(&child);
     }
 }
 

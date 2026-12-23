@@ -271,7 +271,7 @@ pub(super) fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
             parts.push(bubble(r, paint, &line("", text), true));
         }
         Kind::BankCard { url } => parts.push(bare(r, kinds::bank(url, paint))),
-        Kind::Poll(_) => parts.push(bubble(r, paint, &super::groups::poll_card(r, paint), true)),
+        Kind::Poll(_) => parts.push(bubble(r, paint, &super::groups::poll_card(r), true)),
         Kind::Placeholder { text, .. } => {
             parts.push(bubble(r, paint, &line("system-lock-screen-symbolic", text), true))
         }

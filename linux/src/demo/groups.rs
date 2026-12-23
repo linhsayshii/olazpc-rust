@@ -77,14 +77,6 @@ pub fn fill(model: &mut Model) {
     edit(model, TEAM, |d| {
         d["setting"] = json!({"blockName": 0, "joinAppr": 1, "lockSendMsg": 0, "enableMsgHistory": 1})
     });
-    for friend in &mut model.contacts.friends {
-        friend.sort_key.clone_from(&friend.name);
-        // The first letter without its marks, as the core does.
-        friend.section = crate::model::fold(&friend.name)
-            .chars()
-            .next()
-            .map_or_else(|| "#".into(), |c| c.to_uppercase().to_string());
-    }
 }
 
 fn poll_kind(id: &str, question: &str, header: &str) -> Kind {

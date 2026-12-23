@@ -13,7 +13,7 @@ use olaz_core::conversations::{
     PinBoard,
 };
 
-use super::super::parts::column;
+use super::super::parts::{clear, column};
 use super::super::{Ui, rows};
 use super::entries::muted_text;
 use super::hidden::Kind;
@@ -406,9 +406,7 @@ impl Ui {
             move || {
                 draw();
                 let (Some(ui), Some(list)) = (weak.upgrade(), list.upgrade()) else { return };
-                while let Some(child) = list.first_child() {
-                    list.remove(&child);
-                }
+                clear(&list);
                 let items = board.borrow().0.as_ref().map(|b| b.items.clone()).unwrap_or_default();
                 for item in items {
                     let line = ui.board_line(&item);

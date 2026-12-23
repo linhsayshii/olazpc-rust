@@ -4,11 +4,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gtk::glib;
 use gtk::prelude::*;
-use gtk::{gdk, glib};
 use olaz_core::{Command, STICKER_TAB_RECENT_ID, StickerEntry, StickerSource, StickerTab};
 
-use super::{Ui, rows};
+use super::compose::moving::load;
+use super::{Ui, parts, rows};
 use crate::demo;
 
 /// The pause before the server is asked again (it may not be known yet right after the start).
@@ -40,6 +41,7 @@ impl Picker {
             .margin_start(8)
             .margin_end(8)
             .build();
+        parts::escape_closes(&search);
         search.update_property(&[gtk::accessible::Property::Label("Tìm kiếm sticker")]);
         let text = rows::label("", &["dim"]);
         text.set_wrap(true);
@@ -134,15 +136,6 @@ impl Picker {
         self.shown.replace((entries, source));
         self.pages.set_visible_child_name("grid");
     }
-}
-
-fn load(ui: &Ui, view: &gtk::Image, url: &str) {
-    let weak = view.downgrade();
-    ui.images.load(url, move |texture: &gdk::Texture| {
-        if let Some(view) = weak.upgrade() {
-            view.set_paintable(Some(texture));
-        }
-    });
 }
 
 impl Ui {

@@ -92,9 +92,7 @@ impl Login {
     pub(super) fn show_steps(&self, now: Option<Step>, skipped: bool) {
         self.side.set_visible(now.is_some());
         let Some(now) = now else { return };
-        while let Some(child) = self.side.first_child() {
-            self.side.remove(&child);
-        }
+        parts::clear(&self.side);
         let icon = image("icon", 64);
         icon.set_halign(gtk::Align::Start);
         self.side.append(&icon);

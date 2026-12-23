@@ -23,7 +23,7 @@ enum Film {
     Gif(gdk_pixbuf::PixbufAnimation),
 }
 
-fn load(ui: &Ui, view: &gtk::Image, url: &str) {
+pub(in crate::ui) fn load(ui: &Ui, view: &gtk::Image, url: &str) {
     let weak = view.downgrade();
     ui.images.load(url, move |texture: &gdk::Texture| {
         if let Some(view) = weak.upgrade() {

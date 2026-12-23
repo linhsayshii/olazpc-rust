@@ -8,7 +8,7 @@ use olaz_core::Command;
 use olaz_core::composer::{ComposerOutcome, MyCardInfo};
 use olaz_wire::{ContactCard, Kind};
 
-use super::super::parts::{self, Choice, column, waiting};
+use super::super::parts::{self, Choice, clear, column, waiting};
 use super::super::{Ui, rows};
 
 impl Ui {
@@ -25,9 +25,7 @@ impl Ui {
                 Some(engine) => engine.core.request_my_card().await,
                 None => Some(crate::demo::my_card()),
             };
-            while let Some(child) = content.first_child() {
-                content.remove(&child);
-            }
+            clear(&content);
             let Some(card) = card else {
                 let text = "Chưa đọc được hồ sơ của bạn từ Zalo. Hãy thử lại sau giây lát.";
                 return content.append(&wrapped(text, &["dim"]));

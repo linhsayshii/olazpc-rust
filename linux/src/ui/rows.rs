@@ -72,7 +72,8 @@ const WEEKDAYS: [(&str, &str); 7] = [
     ("CN", "Chủ Nhật"),
 ];
 
-fn weekday(d: &glib::DateTime) -> (&'static str, &'static str) {
+/// "T2" and "Thứ Hai".
+pub fn weekday(d: &glib::DateTime) -> (&'static str, &'static str) {
     WEEKDAYS.get(usize::try_from(d.day_of_week() - 1).unwrap_or(0)).copied().unwrap_or(WEEKDAYS[0])
 }
 

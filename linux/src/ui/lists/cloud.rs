@@ -8,7 +8,7 @@ use gtk::{gio, glib, pango};
 use olaz_core::cloud::{CloudBreakdown, CloudConversation, CloudItemKind, CloudPlan, CloudPlanKind};
 use olaz_core::{CloudSnapshotState, Command};
 
-use super::super::parts::{column, scrolled, waiting};
+use super::super::parts::{clear, column, scrolled, waiting};
 use super::super::places::Place;
 use super::super::{Ui, icon_button, rows};
 use super::cloud_media::{Browser, Scope};
@@ -201,12 +201,6 @@ fn wrapped(text: &str, classes: &[&str]) -> gtk::Label {
     label
 }
 
-pub(super) fn clear(into: &gtk::Box) {
-    while let Some(child) = into.first_child() {
-        into.remove(&child);
-    }
-}
-
 /// An icon with one or two lines under it, in the middle of the page.
 pub(super) fn notice(into: &gtk::Box, icon: &str, title: &str, text: &str) {
     clear(into);
@@ -384,7 +378,18 @@ impl Ui {
             Some(Route::Media | Route::Chats | Route::Chat(..)) if !media => {
                 page.routes.select_row(page.routes.row_at_index(2).as_ref());
             }
-            Some(route @ (Route::Plan | Route::Settings)) => self.show_cloud(route),
+            // Only for what the page shows: drawn anew it is back at its top.
+            Some(Route::Plan) => {
+                let shown = |c: &CloudSnapshotState| (c.plan.clone(), c.media, c.my_cloud_types);
+                if shown(&new) != shown(&old) {
+                    self.show_cloud(Route::Plan);
+                }
+            }
+            Some(Route::Settings) => {
+                if (&new.settings, &new.plan) != (&old.settings, &old.plan) {
+                    self.show_cloud(Route::Settings);
+                }
+            }
             Some(Route::Chats) => self.fill_cloud_chats(),
             Some(Route::MyCloud) if new.self_id != old.self_id => self.show_cloud(Route::MyCloud),
             Some(_) => {

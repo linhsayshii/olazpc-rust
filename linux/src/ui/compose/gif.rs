@@ -11,7 +11,7 @@ use olaz_core::features;
 use olaz_wire::Kind;
 
 use super::super::Ui;
-use super::super::parts::column;
+use super::super::parts::{column, escape_closes};
 
 const FAILED: &str = "Không gửi được GIF";
 
@@ -26,6 +26,7 @@ struct Picker {
 impl Ui {
     pub(super) fn pick_gif(self: &Rc<Self>) {
         let search = gtk::SearchEntry::builder().placeholder_text("Tìm kiếm GIF").search_delay(400).build();
+        escape_closes(&search);
         let grid = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .homogeneous(true)

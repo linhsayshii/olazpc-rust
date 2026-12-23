@@ -9,7 +9,7 @@ use gtk::glib;
 use olaz_api::QuickMessageRow;
 use olaz_core::features;
 
-use super::super::parts::{column, link_button, list, nothing, waiting};
+use super::super::parts::{clear, column, link_button, list, nothing, waiting};
 use super::super::{Ui, rows};
 use super::rich::Content;
 
@@ -42,9 +42,7 @@ impl Ui {
 
     pub(super) fn refresh_quick(self: &Rc<Self>, draft: &str) {
         let quick = &self.compose.quick;
-        while let Some(child) = quick.root.first_child() {
-            quick.root.remove(&child);
-        }
+        clear(&quick.root);
         if draft.starts_with('/') && quick.saved.borrow().is_none() {
             let ui = Rc::clone(self);
             glib::spawn_future_local(async move {
@@ -194,9 +192,7 @@ impl Ui {
     }
 
     fn draw_quick_messages(self: &Rc<Self>, form: &Rc<Form>) {
-        while let Some(child) = form.all.first_child() {
-            form.all.remove(&child);
-        }
+        clear(&form.all);
         let into = list(&form.all);
         let saved = self.compose.quick.saved.borrow().clone().unwrap_or_default();
         if saved.is_empty() {

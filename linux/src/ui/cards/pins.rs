@@ -11,7 +11,7 @@ use olaz_core::pins::PinnedItem;
 use super::icon_button;
 use super::media::cover;
 use crate::ui::Ui;
-use crate::ui::parts::{column, link_button};
+use crate::ui::parts::{clear, column, link_button};
 use crate::ui::rows::label;
 
 const NOT_LOADED: &str = "Tin nhắn đã ghim chưa được tải. Kéo lên để xem tin nhắn cũ hơn.";
@@ -74,9 +74,7 @@ impl Ui {
 
     fn draw_pins(self: &Rc<Self>) {
         let bar = &self.cards.pins;
-        while let Some(child) = bar.root.first_child() {
-            bar.root.remove(&child);
-        }
+        clear(&bar.root);
         let (chat, can_change, pins) = bar.shown.borrow().clone();
         let (at, count) = (bar.at.get(), pins.len());
         bar.root.set_visible(count > 0);
@@ -276,14 +274,9 @@ impl Ui {
     fn go_to(self: &Rc<Self>, id: String) {
         self.set_at_end(false);
         self.highlight(Some(id.clone()));
-        self.jump.replace(Some(id));
+        self.jump.replace(Some(id.clone()));
         self.finish_jump();
-        let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(std::time::Duration::from_millis(1600), move || {
-            if let Some(ui) = weak.upgrade().filter(|ui| !ui.find.root.reveals_child()) {
-                ui.highlight(None);
-            }
-        });
+        self.end_flash(id, 1600);
     }
 }
 

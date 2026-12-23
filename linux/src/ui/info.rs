@@ -14,7 +14,7 @@ use olaz_core::{Command, GroupRoles, MentionCandidate};
 use olaz_wire::{ChatMessage, Kind};
 
 use super::parts::{
-    Choice, Item, Pick, column, item, line, link_button, list, nothing, row, scrolled, section, waiting,
+    Choice, Item, Pick, clear, column, item, line, link_button, list, nothing, row, scrolled, section, waiting,
 };
 use super::{Ui, icon_button, rows};
 use crate::download::Received;
@@ -117,9 +117,7 @@ impl<T: PartialEq> Part<T> {
         if *self.drawn.borrow() == new {
             return;
         }
-        while let Some(child) = self.root.first_child() {
-            self.root.remove(&child);
-        }
+        clear(&self.root);
         self.root.set_visible(new.is_some());
         if let Some(new) = &new {
             draw(&self.root, new);
@@ -143,6 +141,8 @@ pub struct Info {
     everything: Part<List>,
     scroll: gtk::ScrolledWindow,
     about: RefCell<About>,
+    /// The loop of [`Ui::keep_lifetimes`].
+    lifetimes: RefCell<Option<glib::JoinHandle<()>>>,
 }
 
 impl Info {
@@ -187,8 +187,8 @@ impl Info {
         root.set_visible(false);
         root.append(&gtk::WindowHandle::builder().child(&bar).build());
         root.append(&pages);
-        let (kind, about) = (Cell::new(0), RefCell::default());
-        Self { root, title, back, pages, top, group, lists, safety, tabs, kind, everything, scroll, about }
+        let (kind, about, lifetimes) = (Cell::new(0), RefCell::default(), RefCell::default());
+        Self { root, title, back, pages, top, group, lists, safety, tabs, kind, everything, scroll, about, lifetimes }
     }
 
     /// The storage page of one kind, or the first page.
@@ -417,7 +417,7 @@ impl Ui {
     /// the core, which has to be asked for it first.
     pub(super) fn keep_lifetimes(self: &Rc<Self>, chat: String) {
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        let keeping = glib::spawn_future_local(async move {
             loop {
                 let Some(ui) = weak.upgrade() else { return };
                 let Some(engine) = ui.engine.as_ref().filter(|_| *ui.selected.borrow() == Some(chat.clone())) else {
@@ -433,6 +433,10 @@ impl Ui {
                 glib::timeout_future(Duration::from_millis(wait.unsigned_abs())).await;
             }
         });
+        // One loop: a chat opened again would else have the one from before too.
+        if let Some(before) = self.info.lifetimes.replace(Some(keeping)) {
+            before.abort();
+        }
     }
 
     // MARK: Drawing

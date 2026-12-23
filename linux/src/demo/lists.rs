@@ -10,7 +10,6 @@ use olaz_core::conversations::{
     ConversationActionResult, ConversationLabel, ConversationPreview, ConversationPrompt, ConversationSummary,
     FLAG_ARCHIVED, FLAG_CANNOT_ARCHIVE, FLAG_CANNOT_DELETE, FLAG_CANNOT_HIDE, FLAG_UNREAD_MARK, PIN_LIMIT, ToastKind,
 };
-use olaz_core::messages::{ContactSearchState, ContactSearchStatus, FoundUserEntry};
 use olaz_core::{Command, message_preview_label};
 use olaz_wire::{ChatMessage, Mention};
 
@@ -245,24 +244,6 @@ pub fn act(model: &mut Model, command: Command) -> Option<Command> {
                 None => model.extras.label_by_conversation.remove(&conversation_id),
             };
         }
-        Command::FindFriendByPhone { phone } => {
-            let user = phone.ends_with('8').then(|| FoundUserEntry {
-                id: "72".to_owned(),
-                name: "Phan Nhật Minh".to_owned(),
-                zalo_name: String::new(),
-                avatar: None,
-                bio: String::new(),
-                is_friend: false,
-                is_self: false,
-                requested: false,
-                requesting: false,
-                default_message: String::new(),
-                max_message: 150,
-            });
-            let status = if user.is_some() { ContactSearchStatus::Found } else { ContactSearchStatus::Error };
-            model.contacts.search = ContactSearchState { status, error: None, user };
-        }
-        Command::ResetFriendSearch => model.contacts.search = ContactSearchState::default(),
         Command::RefreshCloud | Command::StartCloudBackfill => {}
         other => return Some(other),
     }

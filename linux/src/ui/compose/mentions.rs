@@ -48,7 +48,6 @@ impl Ui {
         members.root.set_hscrollbar_policy(gtk::PolicyType::Never);
         members.root.set_propagate_natural_height(true);
         members.root.set_max_content_height(ROW * 13 / 2);
-        members.root.add_css_class("above");
         members.list.add_css_class("members");
         members.list.update_property(&[gtk::accessible::Property::Label("Gợi ý nhắc thành viên")]);
         let weak = Rc::downgrade(self);

@@ -23,7 +23,7 @@ use olaz_core::conversations::{ConversationActionResult, ConversationLabel, Conv
 use olaz_store::Store;
 use olaz_wire::ChatMessage;
 
-use super::parts::column;
+use super::parts::{clear, column};
 use super::places::Place;
 use super::{Ui, rows};
 use crate::demo;
@@ -353,9 +353,7 @@ impl Ui {
         if *lists.instead_drawn.borrow() == new {
             return;
         }
-        while let Some(child) = lists.instead.first_child() {
-            lists.instead.remove(&child);
-        }
+        clear(&lists.instead);
         let middle = column(10);
         middle.set_valign(gtk::Align::Center);
         middle.set_vexpand(true);
@@ -479,15 +477,7 @@ impl Ui {
             return;
         }
         self.jump_to(m);
-        let ui = Rc::downgrade(self);
-        glib::timeout_add_local_once(std::time::Duration::from_millis(3000), move || {
-            if let Some(ui) = ui.upgrade()
-                && !ui.find.root.reveals_child()
-                && ui.model.borrow().highlighted.as_ref() == Some(&id)
-            {
-                ui.highlight(None);
-            }
-        });
+        self.end_flash(id, 3000);
     }
 
     fn open_pinned_chat(self: &Rc<Self>, at: usize) {

@@ -218,7 +218,15 @@ impl Ui {
             ui.set_at_end(false);
             ui.highlight(Some(id.clone()));
             ui.scroll_to_message(id.clone());
-            glib::timeout_future(std::time::Duration::from_millis(1600)).await;
+            ui.end_flash(id, 1600);
+        });
+    }
+
+    /// Takes the mark off a message after a while, unless another one has it by then or the search shows it.
+    pub(super) fn end_flash(self: &Rc<Self>, id: String, after_ms: u64) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(after_ms), move || {
+            let Some(ui) = weak.upgrade() else { return };
             if !ui.find.root.reveals_child() && ui.model.borrow().highlighted.as_ref() == Some(&id) {
                 ui.highlight(None);
             }

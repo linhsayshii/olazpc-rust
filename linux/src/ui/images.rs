@@ -132,6 +132,8 @@ impl Images {
             let Some(frames) = runtime.spawn(work).await.ok().flatten() else { return };
             let frames: Rc<[Frame]> = frames.into();
             let mut kept = this.moving.borrow_mut();
+            // Two rows may have asked for it at the same time.
+            kept.retain(|(url, _)| *url != key);
             // shortcut: the newest 24 stay, whatever their size (at most 96 MB each); count bytes if memory grows.
             if kept.len() >= 24 {
                 kept.remove(0);

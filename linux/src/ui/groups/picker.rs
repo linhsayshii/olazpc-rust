@@ -8,7 +8,7 @@ use adw::prelude::*;
 use gtk::{gio, glib, pango};
 
 use crate::model::fold;
-use crate::ui::parts::{Choice, column};
+use crate::ui::parts::{Choice, clear, column, escape_closes};
 use crate::ui::{Ui, icon_button, rows};
 
 #[derive(Clone, PartialEq)]
@@ -62,6 +62,7 @@ impl Picker {
         blocked: HashSet<String>,
     ) -> Rc<Self> {
         let search = gtk::SearchEntry::builder().placeholder_text(hint).css_classes(["search"]).build();
+        escape_closes(&search);
         let chips = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let chips_scroll = gtk::ScrolledWindow::builder()
             .vscrollbar_policy(gtk::PolicyType::Never)
@@ -205,9 +206,7 @@ impl Picker {
     }
 
     fn draw_chips(self: &Rc<Self>, sections: &[(String, Vec<Choice>)], chosen: &[String]) {
-        while let Some(child) = self.chips.first_child() {
-            self.chips.remove(&child);
-        }
+        clear(&self.chips);
         self.chips_scroll.set_visible(!chosen.is_empty());
         for id in chosen {
             let Some(person) = sections.iter().flat_map(|s| &s.1).find(|p| p.id == *id) else { continue };

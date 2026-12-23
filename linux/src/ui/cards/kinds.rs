@@ -15,7 +15,8 @@ use super::{icon, link_target, text};
 use crate::model::MessageRow;
 use crate::ui::Ui;
 use crate::ui::kept::{self, column};
-use crate::ui::rows::{self, Paint, label, local};
+use crate::ui::parts::clear;
+use crate::ui::rows::{self, Paint, label, local, weekday};
 
 /// Fixed width, the grey of a received bubble, round corners.
 fn chrome(content: &impl IsA<gtk::Widget>, width: i32) -> gtk::Widget {
@@ -156,9 +157,7 @@ fn contact_foot(
     state: Option<ContactCardStateResult>,
     ui: &Rc<Ui>,
 ) {
-    while let Some(child) = foot.first_child() {
-        foot.remove(&child);
-    }
+    clear(foot);
     let known = !uid.is_empty();
     open.set_action_target_value(Some(&uid.to_variant()));
     open.set_action_name(known.then_some("win.person"));
@@ -515,16 +514,10 @@ fn capital(text: &str) -> String {
         .join(" ")
 }
 
-const DAYS: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"];
-
-fn weekday(d: &glib::DateTime) -> &'static str {
-    usize::try_from(d.day_of_week() - 1).ok().and_then(|i| DAYS.get(i)).copied().unwrap_or_default()
-}
-
 /// "Thứ Bảy 26/12/2026 08:30"
 fn moment(ms: Option<i64>) -> String {
     let Some(d) = ms.and_then(local) else { return String::new() };
-    format!("{} {}", weekday(&d), d.format("%d/%m/%Y %H:%M").unwrap_or_default())
+    format!("{} {}", weekday(&d).1, d.format("%d/%m/%Y %H:%M").unwrap_or_default())
 }
 
 fn calendar(start: Option<i64>) -> gtk::Widget {
@@ -535,7 +528,7 @@ fn calendar(start: Option<i64>) -> gtk::Widget {
     out.set_valign(gtk::Align::Center);
     out.set_overflow(gtk::Overflow::Hidden);
     for (text, class) in [
-        (day.as_ref().map(|d| weekday(d).to_owned()).unwrap_or_default(), "weekday"),
+        (day.as_ref().map(|d| weekday(d).1.to_owned()).unwrap_or_default(), "weekday"),
         (day.as_ref().map_or_else(|| "--".to_owned(), |d| format!("{:02}", d.day_of_month())), "number"),
         (day.as_ref().map(|d| format!("Tháng {}", d.month())).unwrap_or_default(), "month"),
     ] {
@@ -849,12 +842,10 @@ impl Ui {
                     ui.cards.reminders.borrow_mut().insert(msg_id.clone(), Some(snapshot));
                     ui.refresh_chat();
                 } else {
+                    // Without a network for a while: not given up, only asked for less often.
                     misses += 1;
-                    if misses >= 3 {
-                        return;
-                    }
                     drop(ui);
-                    glib::timeout_future_seconds(4).await;
+                    glib::timeout_future_seconds(if misses < 3 { 4 } else { 60 }).await;
                 }
             }
         });

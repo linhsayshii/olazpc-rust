@@ -8,6 +8,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use olaz_core::{Command, StickerEntry, StickerSource, StickerSuggestSetting};
 
+use super::super::parts::clear;
 use super::super::{Ui, icon_button};
 use super::Draft;
 
@@ -135,9 +136,7 @@ impl Ui {
 
     fn draw_suggestions(self: &Rc<Self>) {
         let s = &self.compose.suggestions;
-        while let Some(child) = s.root.first_child() {
-            s.root.remove(&child);
-        }
+        clear(&s.root);
         let line = gtk::Box::builder().spacing(6).build();
         for sticker in &s.found.borrow().0 {
             let button = gtk::Button::builder()

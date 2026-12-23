@@ -108,12 +108,7 @@ fn mark(m: &mut ChatMessage, part: &str, st: &str) {
     }
 }
 
-/// For `--bench-scroll`.
 pub fn every_kind() -> Vec<ChatMessage> {
-    kinds()
-}
-
-fn kinds() -> Vec<ChatMessage> {
     let mut c = Chat { id: KINDS, first: 500_001, out: Vec::new() };
     let joined = c.add(("0", ""), "Phạm Thanh Mai vừa tham gia nhóm từ liên kết mời", Kind::System);
     joined.card_buttons = vec![button("user:13", "Xem")];
@@ -288,7 +283,8 @@ fn pin(m: &ChatMessage) -> PinnedItem {
 }
 
 pub fn fill(model: &mut Model) {
-    for (id, name, messages) in [(KINDS, "Đủ loại tin nhắn", kinds()), (MEDIA, "Ảnh và video", media())] {
+    for (id, name, messages) in [(KINDS, "Đủ loại tin nhắn", every_kind()), (MEDIA, "Ảnh và video", media())]
+    {
         let last = messages.last();
         model.conversations.push(ConversationSummary {
             id: id.to_owned(),
