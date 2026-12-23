@@ -362,7 +362,14 @@ mod tests {
     struct Nothing;
 
     impl olaz_core::EffectRunner for Nothing {
-        fn dispatch(&self, _: Vec<olaz_core::Effect>, _: olaz_core::ActorSink) {}
+        fn dispatch(&self, effects: Vec<olaz_core::Effect>, sink: olaz_core::ActorSink) {
+            for effect in effects {
+                // The real runner answers this once the store has written.
+                if let olaz_core::Effect::CompleteOp { op_id, result, .. } = effect {
+                    sink.send(olaz_core::Input::OpStoreFlushed { op_id, result });
+                }
+            }
+        }
         fn shutdown(&self) {}
     }
 
