@@ -40,13 +40,21 @@ impl fmt::Debug for CreateReminderParams {
 ///
 /// Approved fix (user-decisions item 13.1): 1-1 reminders send `needPin: params.pin` instead of
 /// hardcoding `false`.
+///
+/// A 1-1 reminder names its creator (`creatorUid`: my own id) and where it was made (`src` 100, the chat bar),
+/// as Zalo PC does.
 #[must_use]
-pub fn build_create_reminder_request(params: &CreateReminderParams, imei: &str) -> CallSpec {
+pub fn build_create_reminder_request(
+    params: &CreateReminderParams,
+    creator_uid: &str,
+    imei: &str,
+) -> CallSpec {
     let is_group = is_group_id(&params.conv_id);
     if !is_group {
         let clean_id = strip_user_prefix(&params.conv_id);
         let obj = json!({
             "toUid": clean_id,
+            "creatorUid": creator_uid,
             "type": 0,
             "color": -16_777_216_i64,
             "emoji": "⏰",
@@ -54,10 +62,10 @@ pub fn build_create_reminder_request(params: &CreateReminderParams, imei: &str) 
             "duration": -1,
             "params": {
                 "title": params.title,
-                "setTitle": true,
             },
             "needPin": params.pin,
             "repeat": params.repeat_mode,
+            "src": 100,
         });
         return CallSpec {
             service: "group_board".to_owned(),
@@ -98,8 +106,12 @@ impl<T: Transport> ZaloApi<T> {
         &self,
         params: &CreateReminderParams,
     ) -> Result<JsonObject, ApiError> {
-        let imei = self.imei();
-        let spec = build_create_reminder_request(params, &imei);
+        let creator_uid = self.client().account().map(|a| a.user_id);
+        let spec = build_create_reminder_request(
+            params,
+            creator_uid.as_deref().unwrap_or_default(),
+            &self.imei(),
+        );
         self.post(ApiRequest::new(spec.service, spec.path).payload(spec.payload))
             .await
     }
@@ -132,6 +144,7 @@ mod tests {
                     repeat_mode: 2,
                     pin,
                 },
+                "2001308",
                 "imei-1",
             );
             assert_eq!(spec.service, "group_board");
@@ -149,6 +162,7 @@ mod tests {
                 repeat_mode: 0,
                 pin: true,
             },
+            "2001308",
             "imei-1",
         );
         assert_eq!(oneone.path, "/api/board/oneone/create");
@@ -158,7 +172,22 @@ mod tests {
             .and_then(Value::as_str)
             .unwrap();
         let obj: Value = serde_json::from_str(obj_str).unwrap();
-        assert_eq!(obj.get("needPin"), Some(&json!(true)));
+        assert_eq!(
+            obj,
+            json!({
+                "toUid": "3001308",
+                "creatorUid": "2001308",
+                "type": 0,
+                "color": -16_777_216_i64,
+                "emoji": "⏰",
+                "startTime": 1_700_001_000_000_i64,
+                "duration": -1,
+                "params": {"title": "Call"},
+                "needPin": true,
+                "repeat": 0,
+                "src": 100,
+            })
+        );
     }
 
     #[test]

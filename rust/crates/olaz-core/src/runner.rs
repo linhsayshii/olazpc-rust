@@ -3227,17 +3227,17 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                                     op_id,
                                     conv_id,
                                     pin,
-                                    ok: true,
+                                    failure: None,
                                     topic_id,
                                     create_keys,
                                 });
                             }
-                            Err(_) => {
+                            Err(e) => {
                                 sink.send(Input::CreateReminderDone {
                                     op_id,
                                     conv_id,
                                     pin,
-                                    ok: false,
+                                    failure: Some(crate::composer::reminder_error_text(&e)),
                                     topic_id: None,
                                     create_keys: Vec::new(),
                                 });
