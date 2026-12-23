@@ -205,9 +205,9 @@ import VideoToolbox
         #expect(H264.nalUnits(Data()).isEmpty)
     }
 
-    private func picture(brightness: UInt8) throws -> CVPixelBuffer {
+    private func picture(brightness: UInt8, width: Int = 640, height: Int = 480) throws -> CVPixelBuffer {
         var created: CVPixelBuffer?
-        CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
                             [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &created)
         let buffer = try #require(created)
         CVPixelBufferLockBaseAddress(buffer, [])
@@ -268,6 +268,31 @@ import VideoToolbox
         peer.clear()
         #expect(!peer.show(frames.all[1], key: false), "the next call cannot begin in the middle either")
         #expect(peer.show(frames.all[0], key: true))
+    }
+
+    /// A camera decides its size by itself; what goes out has to fit the bit rate of a call.
+    @Test func aLargePictureIsSentSmaller() throws {
+        func sent(_ width: Int32, _ height: Int32) -> [Int32] {
+            let size = H264Encoder.sentSize(of: CMVideoDimensions(width: width, height: height))
+            return [size.width, size.height]
+        }
+        #expect(sent(1920, 1080) == [848, 480])
+        #expect(sent(1280, 720) == [848, 480])
+        #expect(sent(640, 480) == [640, 480])
+        #expect(sent(1080, 1920) == [480, 848])
+        #expect(sent(320, 240) == [320, 240])
+
+        let sizes = OSAllocatedUnfairLock(initialState: [[Int32]]())
+        let encoder = try #require(H264Encoder(width: 848, height: 480) { frame, _ in
+            let units = H264.nalUnits(frame)
+            guard let sps = units.first(where: { H264.type($0) == 7 }), let pps = units.first(where: { H264.type($0) == 8 }),
+                  let format = H264.format(sps: sps, pps: pps) else { return }
+            let size = CMVideoFormatDescriptionGetDimensions(format)
+            sizes.withLock { $0.append([size.width, size.height]) }
+        })
+        encoder.encode(try picture(brightness: 90, width: 1920, height: 1080), at: .zero, key: true)
+        encoder.finish()
+        #expect(sizes.withLock { $0 } == [[848, 480]])
     }
 
     @Test @MainActor func tones() {

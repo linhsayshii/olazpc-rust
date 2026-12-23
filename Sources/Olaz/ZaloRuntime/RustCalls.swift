@@ -74,7 +74,11 @@ private final class CallScreenBridge: CallScreenHost, CallLogSink {
     @MainActor init(changed: @escaping @MainActor @Sendable (CallUpdateRecord) -> Void, cameraLost: @escaping @MainActor @Sendable () -> Void) {
         self.changed = changed
         peerVideo = CallPeerVideo()
-        camera = CallCameraCapture { DispatchQueue.main.async { MainActor.assumeIsolated { cameraLost() } } }
+        camera = CallCameraCapture(lost: { DispatchQueue.main.async { MainActor.assumeIsolated { cameraLost() } } }, log: Self.log)
+    }
+
+    private static let log: @Sendable (String) -> Void = { line in
+        DispatchQueue.main.async { MainActor.assumeIsolated { EngineLog.shared.write("call: \(line)") } }
     }
 
     func callChanged(update: CallUpdateRecord) {
@@ -90,9 +94,7 @@ private final class CallScreenBridge: CallScreenHost, CallLogSink {
         hevc || peerVideo.show(annexb, key: key)
     }
 
-    func line(line: String) {
-        DispatchQueue.main.async { MainActor.assumeIsolated { EngineLog.shared.write("call: \(line)") } }
-    }
+    func line(line: String) { Self.log(line) }
 }
 
 @MainActor @Observable
