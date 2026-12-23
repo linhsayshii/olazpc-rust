@@ -1085,7 +1085,7 @@ Decision:
 Evidence: sealed records checked both ways against the official modules (fixtures in `olaz-sync/tests`); `olaz-core/tests/phone_sync.rs` runs whole transfers against a fake phone that encrypts like the real one. With a real phone (Olaz macOS test build, 2026-12-23): 694 conversations and 405,673 messages in about 2 minutes, every batch opened, all but 3,271 delete / undo markers imported. That Mac already held nearly all of them; a first sync into an empty store and the backup to the phone have not been tried for real.
 
 ## ADR-041: Olaz for Linux is a GTK 4 app over `olaz-core`; 1-1 E2EE gets a Rust crate
-Status: proposed (2026-12-23), on branch `claude/project-thread-nars8a`, not in main. The macOS app does not change.
+Status: accepted 2026-12-23, in main with PR #100. Not released. The macOS app does not change.
 
 Context: `olaz-core` builds and passes its tests on Linux. Missing there were a host, a window, and what still lives only in Swift.
 

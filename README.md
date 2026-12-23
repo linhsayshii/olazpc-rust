@@ -2,10 +2,10 @@
 
 **An unofficial, reverse-engineered native macOS client for [Zalo](https://zalo.me).**
 
-Olaz is a SwiftUI app on top of a protocol engine whose core subsystems live in Rust. There is no `WKWebView`, no Electron and no Node.js sidecar. The only helper process is VNG's signed `ZaloCall`, started once you are signed in so calls connect quickly, and stopped when Olaz quits.
+Olaz is a SwiftUI app on top of a protocol engine whose core subsystems live in Rust. There is no `WKWebView`, no Electron and no Node.js sidecar. Calls run inside Olaz too; VNG's signed `ZaloCall` is started as a helper process only when Olaz's own calls are switched off in Settings. A version for Linux over the same Rust core is in [`linux/`](linux/README.md).
 
 - **UI and app logic**: Swift 6 / SwiftUI (`Sources/Olaz/App`, `Shell`, `Views`, `ZaloRuntime`).
-- **Protocol core**: a Rust workspace (`rust/`, crates `olaz-api`, `olaz-call`, `olaz-call-devices`, `olaz-client`, `olaz-core`, `olaz-crypto`, `olaz-ffi`, `olaz-json`, `olaz-media`, `olaz-net`, `olaz-signal`, `olaz-store`, `olaz-sync`, `olaz-wire`, `olaz-ws`) exported to Swift through UniFFI (`Sources/OlazCore`, `rust/build/OlazCoreFFI.xcframework`). It owns the app's state and decisions (`olaz-core`), signing and `ParamCipher`, the `zpw_ws` WebSocket, HTTP with service-map failover, the SQLite store, wire batch parsing, and media download and cache, plus `olaz-signal` for 1-1 E2EE. The Swift protocol layer retains only features not yet ported (E2EE JS runtime/shadow comparison, calls, runtime installer; see `rust/MAP.md`).
+- **Protocol core**: a Rust workspace (`rust/`, crates `olaz-api`, `olaz-call`, `olaz-call-devices`, `olaz-client`, `olaz-core`, `olaz-crypto`, `olaz-e2ee`, `olaz-ffi`, `olaz-json`, `olaz-media`, `olaz-net`, `olaz-signal`, `olaz-store`, `olaz-sync`, `olaz-wire`, `olaz-ws`) exported to Swift through UniFFI (`Sources/OlazCore`, `rust/build/OlazCoreFFI.xcframework`). It owns the app's state and decisions (`olaz-core`), signing and `ParamCipher`, the `zpw_ws` WebSocket, HTTP with service-map failover, the SQLite store, wire batch parsing, media download and cache, the history sync from the phone (`olaz-sync`), and voice and video calls (`olaz-call`, `olaz-call-devices`), plus `olaz-signal` for 1-1 E2EE. The Swift protocol layer retains only features not yet ported (E2EE JS runtime/shadow comparison, the backup to the phone, the host of `ZaloCall`, runtime installer; see `rust/MAP.md`).
 - **JavaScriptCore**: still used in-process for two Zalo JS modules in `Sources/Olaz/JSModules/`: the Signal E2EE library (`zalo-e2ee.js`, being replaced by the Rust `olaz-signal`) and the backup to the phone (`zalo-zproto-backup.js`, which runs Zalo's backup WASM). The phone-to-Mac history sync is Rust (`olaz-sync`).
 
 > [!IMPORTANT]
@@ -15,13 +15,17 @@ Olaz is a SwiftUI app on top of a protocol engine whose core subsystems live in 
 
 ## Tiếng Việt
 
-Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao diện SwiftUI, lõi giao thức bằng Rust qua UniFFI, một số module JS chạy trong JavaScriptCore). Dự án nghiên cứu khả năng tương tác, không liên kết với VNG; dùng với tài khoản của bạn và tự chịu rủi ro.
+Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao diện SwiftUI, lõi giao thức bằng Rust qua UniFFI, một số module JS chạy trong JavaScriptCore). Bản cho Linux dùng chung lõi Rust, chưa phát hành. Dự án nghiên cứu khả năng tương tác, không liên kết với VNG; dùng với tài khoản của bạn và tự chịu rủi ro.
 
 - Yêu cầu macOS 26 (Tahoe) trở lên. Bản phát hành là universal (Apple Silicon và Intel).
 - Cài đặt: tải file DMG mới nhất ở [Releases](https://github.com/linhsayshii/olazpc-rust/releases/latest), kéo Olaz vào Applications. Bản phát hành được ký bằng chứng chỉ cố định của Olaz (giữ quyền micro, camera qua các lần cập nhật) nhưng chưa notarize, nên lần mở đầu sẽ bị Gatekeeper chặn. Chạy `xattr -dr com.apple.quarantine /Applications/Olaz.app`, hoặc mở app một lần rồi vào System Settings → Privacy & Security → Open Anyway. Mỗi file DMG/ZIP tải mới cần làm lại bước này.
 - Zalo chỉ cho một phiên PC trên mỗi tài khoản: hãy tắt Zalo PC chính thức khi dùng Olaz.
 - Tính năng chính: chat, nhóm và cộng đồng, mã hóa đầu cuối 1-1, gọi thoại và video, sticker, GIF, bình chọn, nhắc hẹn, thẻ phân loại, trò chuyện ẩn, zCloud, đồng bộ tin nhắn từ điện thoại.
-- Mới từ sau bản 0.1.0-beta.12.1 (có trên `main` cho beta 13, chưa phát hành, phần lớn chưa thử trên tài khoản thật):
+- Mới từ sau bản 0.1.0-beta.12.1 (có trên `main` cho beta 13, chưa phát hành). Gọi điện, đồng bộ từ điện thoại và nhắc hẹn 1-1 đã thử trên tài khoản thật, phần lớn các mục khác thì chưa:
+  - Gọi thoại và video, cả 1-1 và nhóm, chạy ngay trong Olaz, không cần trình gọi của Zalo. Chọn được micro, loa và camera trong lúc gọi. Nếu cuộc gọi gặp lỗi, tắt "Gọi điện bằng Olaz" ở Cài đặt ▸ Chung để quay về trình gọi của Zalo.
+  - Chuông cuộc gọi đến và tiếng báo khi cuộc gọi kết thúc.
+  - Đồng bộ tin nhắn từ điện thoại không cần cài thêm gì (trước đây cần zstd của Homebrew). Nếu mất một phần dữ liệu, Olaz báo lỗi thay vì lặng lẽ bỏ qua.
+  - Bản Linux (GTK 4) với các tính năng của bản Mac. Chưa có bản tải về, bạn tự build theo [linux/README.md](linux/README.md) (Ubuntu, Debian, Arch, Fedora).
   - Tìm tin nhắn trên mọi cuộc trò chuyện, gõ không dấu cũng được. Tìm trong một đoạn chat cũng vậy. Cả hai dùng chung một chỉ mục cho cả tài khoản, không lập riêng cho từng đoạn chat nên không tốn thêm dung lượng.
   - Bấm link nhóm thì hiện bảng tham gia nhóm ngay trong Olaz, không mở trình duyệt.
   - Gửi thư mục không cần tự nén.
@@ -43,6 +47,10 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
     - Cuộn lên không tải tin cũ.
     - Bản sao lưu tin nhắn cho điện thoại chỉ có 500 tin mới nhất của mỗi cuộc trò chuyện. Bản sao lưu đã tạo trước đó bị thiếu tin, bạn cần tạo lại.
     - Rời nhóm xong hiện lại một dòng không tên, nhóm mất tên sau khi bạn bị xóa khỏi nhóm, link mời mới của nhóm không hiện trong đoạn chat.
+    - Không tạo được nhắc hẹn trong chat 1-1. Khi máy chủ từ chối, Olaz nay hiện lý do.
+    - Ảnh kẹt ở "Không tải được ảnh" dù bấm "Thử lại".
+    - Nhắn trước cho người chưa kết bạn thì đoạn chat mang tên và ảnh của chính mình.
+    - Ảnh đồng bộ từ điện thoại Android hiện đường dẫn `content://…`, thẻ cuộc gọi nhóm hiện thành chữ "sendGroupCallMessage".
   - Bỏ menu "Nhà phát triển".
 - Giấy phép GPL-3.0. Mã gốc và phần nghiên cứu giao thức do Quan Nguyen ([zalo-swift-re](https://github.com/qnguyen3/zalo-swift-re)); xem mục Credits.
 
@@ -54,11 +62,11 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
 | Architectures | Release builds are universal: Apple Silicon (arm64) and Intel (x86_64). |
 | Apple Silicon Macs | M1 or later: MacBook Air, MacBook Pro, Mac mini, iMac, Mac Studio, Mac Pro (2023). |
 | Intel Macs | Only those that can run macOS 26: MacBook Pro 16-inch (2019), MacBook Pro 13-inch (2020, four Thunderbolt 3 ports), iMac (2020), Mac Pro (2019). Best-effort, less tested than Apple Silicon. |
-| Linux | A GTK 4 app over the same Rust core, in [`linux/`](linux/README.md). Not released yet: build it from source. |
+| Linux | A GTK 4 app over the same Rust core, in [`linux/`](linux/README.md). Not released, so there is nothing to download: build it from source (see [Linux](#linux)). |
 | Not supported | iOS, iPadOS, Windows. |
 | Zalo protocol reference | Official Zalo PC for macOS 26.11.x (`zpw_ver=695`). |
 | Sessions | Zalo allows one PC session per account. Quit the official Zalo PC while using Olaz. |
-| Calls | Need VNG's official Zalo runtime (downloaded automatically on first launch) and microphone/camera permissions. |
+| Calls | Need microphone/camera permissions. Only the fallback, VNG's `ZaloCall`, needs the official Zalo runtime, which Olaz downloads in the background. |
 | Account | A Zalo account and the Zalo mobile app for QR login. |
 
 ## Install
@@ -96,7 +104,7 @@ Releases list SHA-256 sums for every artifact.
 - Group invite links open in the app
 - Friends, friend requests and suggestions, phone number search, nicknames, remove friend ("Xóa bạn"), block, report
 - Groups and communities: create, members, permissions, join approval, invite links, notes, pinned board
-- Voice and video calls, 1-1 and group: they run on Olaz's own Rust engine (Settings ▸ Chung switches back to VNG's `ZaloCall`)
+- Voice and video calls, 1-1 and group (up to 10 other people), on Olaz's own Rust engine. The microphone, loudspeaker and camera can be changed during a call. "Gọi điện bằng Olaz" in Settings ▸ Chung, on by default, switches back to VNG's `ZaloCall`
 
 **Organising**
 - Labels, pinned chats, "Khác", unread, strangers, hidden chats (PIN), shared media browser, Cloud của tôi and zCloud
@@ -113,8 +121,11 @@ Releases list SHA-256 sums for every artifact.
 
 ### New since 0.1.0-beta.12.1
 
-On `main` for 0.1.0-beta.13, not in a published release yet. Most of it follows the official client's code and is covered by tests, but has not been tried on a real account:
+On `main` for 0.1.0-beta.13, not in a published release yet. Calls, the phone sync and 1-1 reminders have been tried on real accounts. Most of the rest follows the official client's code and is covered by tests, but has not been tried on one:
 
+- Voice and video calls, 1-1 and group, run in Olaz itself instead of VNG's `ZaloCall`, with a choice of microphone, loudspeaker and camera during the call
+- A ring for incoming calls and a beep when a call ends
+- A version for Linux, in source only
 - Search messages across every conversation; the search inside a chat now also works without accents
 - A group invite link opens the group sheet with "Tham gia" in Olaz, not the browser
 - Send a folder without zipping it first
@@ -137,6 +148,10 @@ On `main` for 0.1.0-beta.13, not in a published release yet. Most of it follows 
   - Older messages not loading while scrolling up
   - The message backup for the phone keeping only the newest 500 messages of each chat; make a new backup to replace an older one
   - A nameless group row coming back after leaving a group, a group losing its name after you were removed from it, and a new invite link not shown in the chat
+  - Reminders that could not be created in a 1-1 chat; a refusal now says why
+  - Photos stuck on "Không tải được ảnh" after a cut download, also with "Thử lại"
+  - A chat named after yourself when you write first to someone who is not a friend
+  - Photos synced from an Android phone showing their `content://…` path, and the card of a group call shown as "sendGroupCallMessage"
 - Removed: the "Nhà phát triển" menu
 
 The first launch checks every stored message once to repair E2EE rows written by older builds (about 2 seconds on a 500 MB store).
@@ -144,6 +159,8 @@ The first launch checks every stored message once to repair E2EE rows written by
 ### Known limits
 
 - Group chats have no end-to-end encryption in Olaz.
+- A voice call cannot be turned into a video call (Zalo PC cannot either), so the camera button is locked in one.
+- In Olaz's own calls you cannot join a group call that is already running or share the screen, and a second caller is not told that you are busy.
 - After you are removed from a group, or leave it on another device, Olaz keeps the old messages. Zalo PC deletes them.
 - A received folder is saved as its `.zip`, and a forwarded folder goes out as a plain `.zip` file. A folder of 4 GB or more is refused.
 - As in Zalo PC, a link typed in an end-to-end encrypted chat is sent to Zalo's server to read the page for its card.
@@ -166,7 +183,22 @@ open build/Olaz.app            # QR login, scan with Zalo on your phone
 
 Run the bundled app, not the bare binary: the JIT entitlement is required for JavaScriptCore and the resource bundle is copied into the `.app`. Re-run `build-rust.sh` after pulling Rust changes. `./scripts/release.sh` produces a Developer ID signed and notarized build (needs a keychain profile).
 
-Developer harness:
+### Linux
+
+The Linux app has its own Cargo workspace and needs GTK 4.14, libadwaita 1.5 and Rust 1.92 or newer. No package is published; these commands build and install one:
+
+```bash
+# Ubuntu 24.04 or newer, Debian
+sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libasound2-dev libclang-dev
+cd linux && ./make-deb.sh && sudo apt install ./build/olaz_*.deb
+
+# Arch Linux
+cd linux/arch && makepkg -si
+```
+
+Fedora, running without a package, the demo without an account, and what has not been tried yet: [linux/README.md](linux/README.md). Signing in there signs out Olaz on the Mac.
+
+### Developer harness
 
 ```bash
 .build/debug/Olaz --engine-probe login 5    # live QR ticket + PNG
@@ -177,7 +209,8 @@ Engine diagnostics: `~/Library/Application Support/Olaz/logs/engine.log` (event 
 
 ## CI/CD
 
-- `.github/workflows/ci.yml` runs on every push and pull request on a `macos-26` runner: Rust build and `cargo test`, `swift build`, `swift test`.
+- `.github/workflows/ci.yml` runs on every push and pull request on a `macos-26` runner: Rust build and `cargo test`, `swift build`, `swift test`. A change to `linux/` alone does not start it.
+- `.github/workflows/linux.yml` runs when `linux/` or `rust/` change: tests and a `.deb` on Ubuntu 24.04 (x86-64 and ARM), and an Arch package that is installed and opened on a fresh Arch.
 - `.github/workflows/release.yml` runs when a tag `v*` is pushed, or manually. It builds a universal `Olaz.app`, makes a DMG and a ZIP, and publishes a GitHub Release with SHA-256 sums.
 
   ```bash
@@ -197,7 +230,7 @@ SwiftUI (Liquid Glass)                  Sources/Olaz/App, Shell, Views
 Protocol layer (Swift)                  Sources/Olaz/ZaloRuntime/Protocol/
         |  UniFFI                       Sources/OlazCore (generated) + rust/build/OlazCoreFFI.xcframework
         v
-Rust core                               rust/crates/olaz-*  (core, crypto, wire, ws, net, store, api, media, signal)
+Rust core                               rust/crates/olaz-*  (core, crypto, wire, ws, net, store, api, media, signal, sync, call)
 JavaScriptCore                          Sources/Olaz/JSBridge + JSModules (1-1 E2EE, backup to the phone)
 ```
 
@@ -221,6 +254,7 @@ This repository is an independent continuation, no longer a GitHub fork, at <htt
 - **Original project**: the Olaz app (name and original Swift codebase) and the original Zalo reverse-engineering work (wire protocol, QR login, `zpw_ws` framing, `ParamCipher`, signing, service-map failover; see [REVERSE-ENGINEERING-NOTES.md](REVERSE-ENGINEERING-NOTES.md)) come from [zalo-swift-re](https://github.com/qnguyen3/zalo-swift-re) by **Quan Nguyen** (GPL-3.0). The first commit of this history is his (`76eb26d`, 2026-11-07).
 - **This repository**: the Rust core and later features are by linhsayshii and contributors.
 - **Design inspiration**: [lebad280324/zalolite](https://github.com/lebad280324/zalolite), a lightweight native client design.
+- **Calls and phone sync**: the call protocol and the encryption of the phone sync follow [zalux-r](https://github.com/todo-laterx/zalux-r) (GPL-3.0-only).
 - **Signal protocol**: `rust/vendor/libsignal-protocol` is a vendored, patched copy of Signal's `libsignal` (tag v0.73.0, AGPL-3.0-only; the patch is described in its `ZALO-PATCH.md`).
 - **VNG / Zalo**: no VNG files are redistributed, apart from two call sounds (see [NOTICE.md](NOTICE.md)). The official runtime (`app.asar`, `ZaloHelper.app`) is downloaded from VNG at first launch and its signature is verified. "Zalo" is a VNG trademark; Olaz is not affiliated with VNG.
 
