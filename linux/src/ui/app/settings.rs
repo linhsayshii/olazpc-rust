@@ -446,6 +446,16 @@ impl Ui {
             swatches.append(&swatch);
         }
         setting(&list, "Màu nhấn", "Dùng cho tin nhắn của bạn, nút và lựa chọn.", Some(swatches.upcast_ref()));
+        self.switch(
+            &list,
+            "Nền trong suốt",
+            "Chữ và ảnh vẫn rõ. Màn hình phía sau có mờ đi không là do trình quản lý cửa sổ, như Hyprland.",
+            Some(look.see_through),
+            |ui, on| {
+                ui.keep(style::SEE_THROUGH, on);
+                ui.apply_look();
+            },
+        );
 
         let list = parts::section(page, "Cỡ chữ tin nhắn", None);
         let sizes = gtk::Box::builder().css_classes(["linked", "sizes"]).homogeneous(true).build();

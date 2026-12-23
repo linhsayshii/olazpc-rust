@@ -38,9 +38,14 @@ pub struct Look {
     pub text: usize,
     /// `None`: mist by day, night at night.
     pub wallpaper: Option<usize>,
+    /// "Nền trong suốt": the desktop shows through the grounds, never through text, pictures and bubbles.
+    pub see_through: bool,
 }
 
-thread_local!(static LOOK: std::cell::Cell<Look> = const { std::cell::Cell::new(Look { accent: 0, text: 1, wallpaper: None }) });
+/// The setting of [`Look::see_through`].
+pub const SEE_THROUGH: &str = "olaz.seeThrough";
+
+thread_local!(static LOOK: std::cell::Cell<Look> = const { std::cell::Cell::new(Look { accent: 0, text: 1, wallpaper: None, see_through: false }) });
 
 pub fn look() -> Look {
     LOOK.get()
@@ -56,6 +61,7 @@ pub fn set_look(prefs: &Prefs) {
         accent: place("olaz.accent", &ACCENTS.map(|a| a.0)).unwrap_or(0),
         text: place("olaz.textSize", &TEXT_SIZES.map(|t| t.0)).unwrap_or(1),
         wallpaper: place("olaz.wallpaper", &WALLPAPERS.map(|w| w.0)),
+        see_through: prefs.bool(SEE_THROUGH, false),
     });
 }
 
@@ -120,6 +126,7 @@ pub fn css(dark: bool) -> String {
         include_str!("compose/style.css"),
         include_str!("lists/style.css"),
         include_str!("app/style.css"),
+        if look().see_through { include_str!("see_through.css") } else { "" },
     ] {
         css.push_str(part);
     }
