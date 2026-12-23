@@ -1,0 +1,37 @@
+# Builds olaz-*.pkg.tar.zst for Arch Linux from this checkout: cd linux/arch && makepkg -si
+pkgname=olaz
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Unofficial Zalo client'
+arch=(x86_64)
+url='https://github.com/linhsayshii/olazpc-rust'
+license=(GPL-3.0-only)
+depends=(gtk4 libadwaita sqlite alsa-lib gcc-libs glibc hicolor-icon-theme webp-pixbuf-loader noto-fonts-emoji)
+makedepends=(rust clang git)
+optdepends=('pipewire-audio: sounds'
+            'pipewire-alsa: sound of calls through PipeWire'
+            'sound-theme-freedesktop: sounds'
+            'gst-plugins-base: videos and voice messages in the window'
+            'gst-plugins-good: videos and voice messages in the window'
+            'gst-libav: videos and voice messages in the window'
+            'ffmpeg: the picture of a sent video'
+            'xdg-desktop-portal-gtk: choosing files outside GNOME'
+            'gnome-keyring: seals the saved login')
+# lto: the C parts of ring do not link with it.
+options=(!lto !debug)
+
+pkgver() {
+  cd "$startdir/.."
+  echo "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)+$(git log -1 --format=%cd --date=format:%Y%m%d%H%M)"
+}
+
+build() {
+  cd "$startdir/.."
+  cargo build --release --locked
+}
+
+package() {
+  cd "$startdir/.."
+  ./install.sh "$pkgdir"
+  install -Dm644 ../LICENSE "$pkgdir/usr/share/licenses/olaz/LICENSE"
+}

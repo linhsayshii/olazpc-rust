@@ -1,0 +1,90 @@
+//! Olaz for Linux: a GTK4 window over `olaz-core`. See `README.md` for what works and how to run it.
+
+mod call;
+mod data;
+mod demo;
+mod download;
+mod engine;
+mod host;
+mod model;
+mod picture;
+mod prefs;
+mod secret;
+mod ui;
+mod upload;
+mod video;
+mod watchdog;
+
+use std::path::PathBuf;
+
+use adw::prelude::*;
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+const HELP: &str = "\
+olaz [--demo] [--dark|--light]
+
+  --demo          made-up conversations; no account, no network
+  --demo-call     demo with a video call coming in
+  --bench-scroll  demo with 5,000 messages: scrolls both lists and prints frame times
+";
+
+pub struct Options {
+    pub demo: bool,
+    pub bench: bool,
+    pub login_preview: bool,
+    pub call_preview: bool,
+    pub scheme: adw::ColorScheme,
+}
+
+fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let scheme = adw::ColorScheme::Default;
+    let mut out = Options { demo: false, bench: false, login_preview: false, call_preview: false, scheme };
+    for arg in args {
+        match arg.as_str() {
+            "--demo" => out.demo = true,
+            "--demo-login" => (out.demo, out.login_preview) = (true, true),
+            "--demo-call" => (out.demo, out.call_preview) = (true, true),
+            "--bench-scroll" => (out.demo, out.bench) = (true, true),
+            "--dark" => out.scheme = adw::ColorScheme::ForceDark,
+            "--light" => out.scheme = adw::ColorScheme::ForceLight,
+            _ => return Err(HELP.to_owned()),
+        }
+    }
+    Ok(out)
+}
+
+/// `$XDG_DATA_HOME/olaz`, usually `~/.local/share/olaz`.
+fn data_dir() -> PathBuf {
+    gtk::glib::user_data_dir().join("olaz")
+}
+
+fn main() -> gtk::glib::ExitCode {
+    // The call crates report here why a call failed; never what was said or to whom.
+    tracing_subscriber::fmt().with_writer(std::io::stderr).init();
+    let options = match parse(std::env::args().skip(1)) {
+        Ok(options) => std::rc::Rc::new(options),
+        Err(text) => {
+            eprintln!("{text}");
+            return gtk::glib::ExitCode::FAILURE;
+        }
+    };
+    // Two processes on one store and one session would fight, so the real app is a single instance.
+    let flags = if options.demo { gtk::gio::ApplicationFlags::NON_UNIQUE } else { gtk::gio::ApplicationFlags::empty() };
+    let app = adw::Application::builder().application_id("app.olaz.linux").flags(flags).build();
+    app.connect_activate(move |app| {
+        // Closed windows live on for the notifications; the main one is the only `ApplicationWindow`.
+        if let Some(window) = app.windows().into_iter().find(|w| w.is::<adw::ApplicationWindow>()) {
+            return window.present();
+        }
+        ui::open(app, &options);
+    });
+    watchdog::start();
+    app.run_with_args::<&str>(&[])
+}

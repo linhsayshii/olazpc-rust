@@ -3,19 +3,16 @@
 //! bytes cross FFI; Swift keeps the security-scoped access open, answers `file_done` waits from
 //! its WebSocket (the core's when one runs) and sends the message afterwards.
 
-use std::fs::File;
-use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use md5::{Digest, Md5};
 use olaz_api::{
     NetworkWait, UploadError, UploadIo, UploadPlan, UploadTarget, UrlSource, upload_file_chunked,
 };
 use olaz_core::upload_settings::PART_SIZE;
-use olaz_media::{GcmEncryptStream, e2ee_session_token};
+use olaz_media::OutgoingFile;
 use olaz_net::{ApiRequest, MultipartPart, NetError, ReqwestTransport, SessionClient};
 use rand::RngCore;
 use serde_json::{Map, Value};
@@ -78,21 +75,6 @@ impl From<NetworkWaitRecord> for NetworkWait {
     }
 }
 
-struct E2eeState {
-    key: [u8; 32],
-    iv: [u8; 12],
-    stream: Option<GcmEncryptStream>,
-    tag: Option<[u8; 16]>,
-}
-
-/// What the blocking reader owns between parts.
-struct Reader {
-    file: File,
-    md5: Md5,
-    e2ee: Option<E2eeState>,
-    read: u64,
-}
-
 /// Answers the waits of an upload (implemented in Swift over its WebSocket).
 #[uniffi::export(with_foreign)]
 #[async_trait]
@@ -113,92 +95,29 @@ struct FfiUploadIo {
     path: PathBuf,
     total: u64,
     is_e2ee: bool,
-    reader: Option<Reader>,
-    /// Filled when the last byte has been read.
-    md5_hex: Option<String>,
-    e2ee_done: Option<([u8; 32], [u8; 12], [u8; 16])>,
+    reader: Option<OutgoingFile>,
     progress: Option<Arc<dyn MediaProgress>>,
 }
 
-fn new_e2ee() -> E2eeState {
-    let mut key = [0_u8; 32];
-    let mut iv = [0_u8; 12];
+fn new_key() -> ([u8; 32], [u8; 12]) {
+    let (mut key, mut iv) = ([0_u8; 32], [0_u8; 12]);
     let mut rng = rand::rng();
     rng.fill_bytes(&mut key);
     rng.fill_bytes(&mut iv);
-    let stream = GcmEncryptStream::new(&key, &iv).ok();
-    E2eeState {
-        key,
-        iv,
-        stream,
-        tag: None,
-    }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        let _ = write!(out, "{b:02x}");
-    }
-    out
-}
-
-/// Reads `count` chunks; hashes the plaintext and encrypts for E2EE. Runs on the blocking pool.
-fn read_part(
-    mut reader: Reader,
-    count: u64,
-    chunk_size: u64,
-    total: u64,
-) -> (Reader, Result<Vec<Vec<u8>>, UploadError>) {
-    let mut chunks = Vec::new();
-    for _ in 0..count {
-        let want = chunk_size.min(total.saturating_sub(reader.read));
-        let Ok(want_usize) = usize::try_from(want) else {
-            return (reader, Err(UploadError::Read));
-        };
-        if want_usize == 0 {
-            break;
-        }
-        let mut buf = vec![0_u8; want_usize];
-        if reader.file.read_exact(&mut buf).is_err() {
-            return (reader, Err(UploadError::Read));
-        }
-        reader.md5.update(&buf);
-        if let Some(e2ee) = reader.e2ee.as_mut() {
-            let Some(stream) = e2ee.stream.as_mut() else {
-                return (reader, Err(UploadError::Read));
-            };
-            stream.update(&mut buf);
-        }
-        reader.read += want;
-        chunks.push(buf);
-    }
-    if reader.read == total
-        && let Some(e2ee) = reader.e2ee.as_mut()
-        && let Some(stream) = e2ee.stream.take()
-    {
-        e2ee.tag = Some(stream.finish());
-    }
-    (reader, Ok(chunks))
+    (key, iv)
 }
 
 #[async_trait]
 impl UploadIo for FfiUploadIo {
     async fn begin(&mut self) -> Result<(), UploadError> {
-        let path = self.path.clone();
-        let file = tokio::task::spawn_blocking(move || File::open(path))
+        let (path, total) = (self.path.clone(), self.total);
+        let key = self.is_e2ee.then(new_key);
+        let open = move || OutgoingFile::open(&path, total, key);
+        let reader = tokio::task::spawn_blocking(open)
             .await
             .map_err(|_| UploadError::Read)?
             .map_err(|_| UploadError::Read)?;
-        self.reader = Some(Reader {
-            file,
-            md5: Md5::new(),
-            e2ee: self.is_e2ee.then(new_e2ee),
-            read: 0,
-        });
-        self.md5_hex = None;
-        self.e2ee_done = None;
+        self.reader = Some(reader);
         Ok(())
     }
 
@@ -207,22 +126,15 @@ impl UploadIo for FfiUploadIo {
         count: u64,
         chunk_size: u64,
     ) -> Result<Vec<Vec<u8>>, UploadError> {
-        let reader = self.reader.take().ok_or(UploadError::Read)?;
-        let total = self.total;
-        let (mut reader, chunks) =
-            tokio::task::spawn_blocking(move || read_part(reader, count, chunk_size, total))
-                .await
-                .map_err(|_| UploadError::Read)?;
-        if reader.read == total {
-            self.md5_hex = Some(hex(&std::mem::take(&mut reader.md5).finalize()));
-            if let Some(e2ee) = reader.e2ee.as_ref()
-                && let Some(tag) = e2ee.tag
-            {
-                self.e2ee_done = Some((e2ee.key, e2ee.iv, tag));
-            }
-        }
+        let mut reader = self.reader.take().ok_or(UploadError::Read)?;
+        let (reader, chunks) = tokio::task::spawn_blocking(move || {
+            let chunks = reader.read_chunks(count, chunk_size);
+            (reader, chunks)
+        })
+        .await
+        .map_err(|_| UploadError::Read)?;
         self.reader = Some(reader);
-        chunks
+        chunks.map_err(|_| UploadError::Read)
     }
 
     async fn post(
@@ -366,8 +278,6 @@ impl CoreHttp {
             total,
             is_e2ee,
             reader: None,
-            md5_hex: None,
-            e2ee_done: None,
             progress,
         };
         let rt = runtime()?;
@@ -376,17 +286,10 @@ impl CoreHttp {
                 let up = upload_file_chunked(&mut io, &target, &imei, &plan)
                     .await
                     .map_err(upload_error)?;
-                let md5_hex = io.md5_hex.clone().ok_or_else(|| CoreError::Internal {
+                let done = io.reader.as_ref().and_then(OutgoingFile::finished);
+                let (md5_hex, e2ee_session) = done.ok_or_else(|| CoreError::Internal {
                     message: "upload: checksum".to_owned(),
                 })?;
-                let e2ee_session = if is_e2ee {
-                    let (key, iv, tag) = io.e2ee_done.ok_or_else(|| CoreError::Internal {
-                        message: "upload: e2ee tag".to_owned(),
-                    })?;
-                    Some(e2ee_session_token(&key, &iv, &tag))
-                } else {
-                    None
-                };
                 Ok(ChunkedUploadRecord {
                     file_id: up.file_id,
                     url: up.url,
@@ -436,65 +339,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn reader_hashes_plaintext_and_encrypts_one_gcm_stream_across_parts() {
-        let dir = std::env::temp_dir().join(format!("olaz-ffi-up-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("f.bin");
-        let plain: Vec<u8> = (0..10_000_u32).map(|i| (i * 13 % 256) as u8).collect();
-        std::fs::write(&path, &plain).unwrap();
-        let total = plain.len() as u64;
-
-        let mut reader = Reader {
-            file: File::open(&path).unwrap(),
-            md5: Md5::new(),
-            e2ee: Some(new_e2ee()),
-            read: 0,
-        };
-        let (key, iv) = {
-            let e = reader.e2ee.as_ref().unwrap();
-            (e.key, e.iv)
-        };
-        let mut cipher = Vec::new();
-        // Parts of 3 chunks of 1500 bytes: 4500 + 4500 + 1000.
-        for _ in 0..3 {
-            let (r, chunks) = read_part(reader, 3, 1500, total);
-            reader = r;
-            for c in chunks.unwrap() {
-                cipher.extend_from_slice(&c);
-            }
-        }
-        assert_eq!(reader.read, total);
-        assert_eq!(cipher.len(), plain.len());
-        let tag = reader.e2ee.as_ref().unwrap().tag.unwrap();
-        let (one_shot, token) = olaz_media::encrypt_e2ee_file(&plain, &key, &iv).unwrap();
-        assert_eq!(cipher, one_shot);
-        assert_eq!(e2ee_session_token(&key, &iv, &tag), token);
-        assert_eq!(
-            hex(&reader.md5.finalize()),
-            olaz_crypto::md5_hex(&plain),
-            "checksum is the MD5 of the plaintext"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn reader_fails_when_the_file_is_shorter_than_announced() {
-        let dir = std::env::temp_dir().join(format!("olaz-ffi-up-short-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("f.bin");
-        std::fs::write(&path, [1_u8; 100]).unwrap();
-        let reader = Reader {
-            file: File::open(&path).unwrap(),
-            md5: Md5::new(),
-            e2ee: None,
-            read: 0,
-        };
-        let (_, chunks) = read_part(reader, 2, 64, 200);
-        assert_eq!(chunks.unwrap_err(), UploadError::Read);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     struct EarlyNone;
 
     #[async_trait]
@@ -520,8 +364,6 @@ mod tests {
             total: 1,
             is_e2ee: false,
             reader: None,
-            md5_hex: None,
-            e2ee_done: None,
             progress: None,
         }
     }

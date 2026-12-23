@@ -14,7 +14,9 @@ use olaz_core::conversations::{
 };
 use olaz_core::effect::{Effect, HistoryFetchPurpose, HostCall, StoreOp};
 use olaz_core::input::{Command, Input};
-use olaz_core::messages::{HistoryFreshness, WindowDelta, apply_batch_pass1, parse_batch_events};
+use olaz_core::messages::{
+    HistoryFreshness, WindowDelta, apply_batch_pass1, parse_batch_events, to_db_stored,
+};
 use olaz_core::reduce::reduce;
 use olaz_core::state::{CoreState, Phase, Profile};
 use olaz_wire::{ChatMessage, Kind, MessageMenu, Reaction, ReactionIcon, Status};
@@ -189,6 +191,61 @@ fn m02_open_up_to_date_skips_history_fetch_and_emits_pins_and_mark_read() {
             if conv_id == "friend_1" && t.msg_id == "101"
     )));
     assert_eq!(state.messages.windows["friend_1"][0].sender_name, "Alice");
+}
+
+#[test]
+fn m02b_open_reads_the_store_behind_the_few_messages_of_the_start() {
+    let mut state = ready_state();
+    let id = "friend_1".to_owned();
+    // What the start brings: the newest message, and that nothing is missing.
+    state
+        .messages
+        .history_freshness
+        .insert(id.clone(), HistoryFreshness::UpToDate);
+    reduce(
+        &mut state,
+        Input::Command(Command::WriteThroughReplaceWindow {
+            conv_id: id.clone(),
+            messages: vec![make_msg("150", &id, &id, 150_000, "Mới nhất")],
+        }),
+    );
+    let open = |state: &mut CoreState| {
+        let command = Command::OpenConversation {
+            id: "friend_1".to_owned(),
+            preloaded: Vec::new(),
+            skip_local_read: false,
+        };
+        let out = reduce(state, Input::Command(command));
+        out.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Store(StoreOp::LoadOpenLocalMessages { .. })))
+    };
+    assert!(open(&mut state));
+
+    let rows = (101..=150)
+        .map(|n: i64| {
+            let msg = make_msg(&n.to_string(), &id, &id, n * 1000, "Cũ");
+            to_db_stored(&olaz_wire::encode_chat_message(&msg, "").unwrap())
+        })
+        .collect();
+    let open_seq = state.messages.open_seq;
+    reduce(
+        &mut state,
+        Input::OpenLocalMessagesLoaded {
+            open_seq,
+            conv_id: id.clone(),
+            rows,
+            op_id: None,
+        },
+    );
+    let ids: Vec<_> = state.messages.windows[&id].iter().map(|m| &m.id).collect();
+    assert_eq!(
+        (ids.len(), ids[0].as_str(), ids[49].as_str()),
+        (50, "101", "150")
+    );
+    // Scrolling up goes on from there, and the next opening has nothing to read.
+    assert_eq!(state.messages.has_more_history.get(&id), Some(&true));
+    assert!(!open(&mut state));
 }
 
 #[test]

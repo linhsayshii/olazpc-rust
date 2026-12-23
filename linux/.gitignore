@@ -1,0 +1,6 @@
+target/
+build/
+arch/*.pkg.tar.zst
+arch/*.png
+arch/src/
+arch/pkg/

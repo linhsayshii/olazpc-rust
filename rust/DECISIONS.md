@@ -1083,3 +1083,18 @@ Decision:
 5. **Olaz macOS uses the phone sync** (changed 2026-12-23): `CoreEngine.start_phone_sync` / `cancel_phone_sync` and `CoreHost.phone_sync_changed` are the whole FFI. `FfiHostBridge` feeds the runner the phone's events and cancels it before the domains are reset, so Swift keeps only the card. The Swift/WASM path and `download_sync_batch` in the FFI are gone. The backup to the phone stays in Swift.
 
 Evidence: sealed records checked both ways against the official modules (fixtures in `olaz-sync/tests`); `olaz-core/tests/phone_sync.rs` runs whole transfers against a fake phone that encrypts like the real one. With a real phone (Olaz macOS test build, 2026-12-23): 694 conversations and 405,673 messages in about 2 minutes, every batch opened, all but 3,271 delete / undo markers imported. That Mac already held nearly all of them; a first sync into an empty store and the backup to the phone have not been tried for real.
+
+## ADR-041: Olaz for Linux is a GTK 4 app over `olaz-core`; 1-1 E2EE gets a Rust crate
+Status: proposed (2026-12-23), on branch `claude/project-thread-nars8a`, not in main. The macOS app does not change.
+
+Context: `olaz-core` builds and passes its tests on Linux. Missing there were a host, a window, and what still lives only in Swift.
+
+Decision:
+1. **GTK 4 with libadwaita, through gtk4-rs.** The deciding test was typing Vietnamese. The same Telex text went through fcitx5 and ibus into a small GTK app and a small GPUI app (the toolkit of zalux-r). GTK gave the right text with both. GPUI lost letters with ibus. With fcitx5 it received the raw keys, which may be the test setup.
+2. **`linux/` is its own Cargo workspace.** `rust/` is built on macOS runners, which have no GTK. The lock file carries the same versions as `rust/Cargo.lock`.
+3. **`linux/src/host.rs` implements `Host`**, `model.rs` turns `CoreChanges` into rows with the Mac's window rules, and only `ui/` knows GTK.
+4. **`olaz-e2ee` does what `ZaloE2EEManager.swift` does** around `olaz-signal`, with the same preference keys and JSON, so one store works in both. Two rules differ from Swift. A store that cannot be read or parsed turns encryption off; it never makes a new identity, which would replace the account's key on the server. Building sessions and encrypting run one send at a time.
+5. **It looks like the macOS Olaz.** The user chose this on 2026-12-23 over a Telegram Desktop and a GNOME look; both were removed.
+6. The Mac keeps JavaScript as the authority (ADR-015). It can move to this crate after the shadow evidence is in; `e2ee_signal`, `e2ee_deliver_reports`, `e2ee_connected` and `send_e2ee_*` are the calls to replace.
+
+Checked by the user on 2026-12-23, Ubuntu on ARM: login with a real account, 1-1 calls with a phone. Not checked yet: an encrypted chat with a real phone, a real GPU; `linux/README.md` has the full list.

@@ -1,0 +1,149 @@
+/* Sizes are in pt, so they follow the desktop's text size setting (1 pt = 1.33 px). */
+.olaz { color: @o_text; font-size: 10.1pt; }
+.olaz .dim { color: @o_dim; }
+.olaz .sidebar-pane { background: @o_side; }
+.olaz .list-pane { background: @o_list; border-right: 1px solid @o_line; }
+.olaz .chat-pane { background: @o_chat; }
+.olaz listview, .olaz scrolledwindow, .olaz flowbox, .olaz textview, .olaz textview text { background: transparent; }
+.olaz textview, .olaz textview text { font-size: 10.5pt; color: @o_text; }
+
+.olaz .badge { background: @o_accent; color: white; font-size: 8.3pt; font-weight: 700; border-radius: 9px;
+  padding: 0 5px; min-width: 8px; min-height: 18px; }
+.olaz .badge.muted { background: #8E8E93; }
+
+.olaz .conversations > row { padding: 0; background: transparent; }
+.olaz .conv { padding: 7px 10px; }
+.olaz .conv .name { font-size: 10.1pt; font-weight: 500; }
+.olaz .conv.unread .name { font-weight: 700; }
+.olaz .conv .time { font-size: 8.6pt; }
+.olaz .conv .preview { font-size: 9.4pt; }
+.olaz .conv .two-lines { line-height: 1.35em; min-height: 2.7em; }
+.olaz .conversations > row:selected .conv { background: @o_accent; }
+.olaz .conversations > row:selected .conv, .olaz .conversations > row:selected .dim { color: white; }
+.olaz .conversations > row:selected .badge { background: white; color: @o_accent; }
+
+.olaz .messages > row { padding: 0; background: transparent; outline: none; }
+.olaz .bubble { padding: 8px 12px; font-size: 10.1pt; }
+.olaz .bubble.mine { padding-right: 17px; color: @o_mine; }
+.olaz .bubble.theirs { padding-left: 17px; }
+.olaz .bubble.photo { padding: 0; }
+.olaz .bubble label selection { background: alpha(@o_accent,0.35); }
+.olaz .bubble.mine label selection { background: rgba(255,255,255,0.35); }
+.olaz .photo-frame { border-radius: 16px; }
+.olaz button.bare { all: unset; }
+.olaz button.bare:focus-visible, .olaz button.reaction:focus-visible { outline: 2px solid @o_accent; outline-offset: 2px; border-radius: 16px; }
+.olaz .sender { font-size: 8.6pt; font-weight: 500; }
+.olaz .status { font-size: 7.9pt; }
+.olaz .quote { border-left: 3px solid @o_accent; border-radius: 3px; padding: 1px 8px; }
+.olaz .mine .quote { border-left-color: alpha(currentColor,0.75); }
+.olaz .quote .who { font-weight: 600; font-size: 8.8pt; }
+.olaz .quote .what { font-size: 8.8pt; opacity: 0.8; }
+.olaz .file-icon { background: @o_accent; color: white; border-radius: 9px; min-width: 38px; min-height: 38px; }
+.olaz .mine .file-icon { background: rgba(255,255,255,0.22); }
+.olaz button.reaction { all: unset; background: @o_list; border: 1px solid @o_line; border-radius: 11px; padding: 1px 7px; font-size: 8.6pt; }
+.olaz button.reaction:hover { border-color: @o_accent; }
+.olaz button.reaction.me { border-color: @o_accent; }
+.olaz .day { background: @o_bar; border-radius: 11px; padding: 3px 11px; font-size: 8.3pt; color: @o_dim; }
+.olaz .notice { font-size: 8.8pt; background: @o_bar; border-radius: 11px; padding: 3px 11px; color: @o_dim; }
+
+.olaz .chat-header .title { font-size: 10.5pt; font-weight: 600; }
+.olaz .chat-header .subtitle { font-size: 8.6pt; }
+.olaz .typing { color: @o_accent; }
+.olaz .send { background: @o_accent; color: white; border-radius: 99px; min-width: 36px; min-height: 36px; padding: 0; }
+.olaz .send:disabled { opacity: 0.45; }
+.olaz .toast-line { background: rgba(20,24,30,0.88); color: white; border-radius: 16px; padding: 7px 14px; }
+.olaz .qr { background: white; border-radius: 18px; padding: 16px; }
+.olaz .group-badge { background: @o_accent; color: white; border-radius: 99px; padding: 3px; border: 2px solid @o_list; }
+.olaz .tray { background: @o_bar; border: 1px solid @o_line; border-radius: 16px; padding: 8px 10px; margin: 0 14px; }
+.olaz .tray .name { font-size: 9pt; font-weight: 600; }
+.olaz .emoji { font-size: 14pt; padding: 0 6px; min-height: 34px; border-radius: 17px; }
+.olaz .emoji.me { background: alpha(@o_accent,0.18); }
+.olaz .tray .clear { color: @o_accent; font-size: 9pt; padding: 0 4px; min-height: 22px; }
+.olaz .tile { border-radius: 8px; background: @o_field; }
+.olaz .tile .remove { background: rgba(0,0,0,0.55); color: white; border-radius: 99px; min-width: 20px; min-height: 20px; padding: 0; margin: 3px; -gtk-icon-size: 11px; }
+.olaz .drop-here { background: alpha(@o_list,0.94); border: 2px dashed alpha(@o_accent,0.45); border-radius: 20px; margin: 16px; padding: 24px; }
+.olaz .drop-here image { color: @o_accent; }
+.olaz .sticker-picker > contents { padding: 0; background: @o_list; color: @o_text; }
+.olaz .stickers { padding: 8px; }
+.olaz .stickers > flowboxchild { padding: 6px; border-radius: 10px; }
+.olaz .stickers > flowboxchild:hover { background: alpha(@o_text,0.08); }
+.olaz .sticker-tabs { padding: 6px 8px; border-top: 1px solid @o_line; }
+.olaz .sticker-tabs button { min-width: 34px; min-height: 34px; padding: 0; border-radius: 8px; }
+.olaz .sticker-tabs button:checked { background: alpha(@o_accent,0.16); }
+window.olaz { border-radius: 14px; font-family: "SF Pro Text", "Inter", "Cantarell", sans-serif; }
+.olaz .nav { background: transparent; }
+.olaz .nav > row { border-radius: 8px; margin: 1px 10px; padding: 6px 8px; min-height: 18px; }
+.olaz .nav > row:selected { background: alpha(@o_text,0.10); color: @o_text; }
+.olaz .nav > row:selected image { color: @o_accent; }
+.olaz .nav image { color: @o_accent; -gtk-icon-size: 16px; }
+.olaz .nav .count { color: @o_dim; font-size: 8.6pt; background: transparent; }
+.olaz .nav .section { color: @o_dim; font-size: 8.3pt; font-weight: 600; }
+.olaz .nav > row.header { min-height: 0; padding: 10px 8px 2px 8px; background: transparent; }
+.olaz .account { padding: 8px 12px; border-top: 1px solid @o_line; }
+.olaz .column-title { font-size: 11.5pt; font-weight: 700; }
+.olaz .search { border-radius: 99px; background: alpha(@o_text,0.07); box-shadow: none; border: none; min-height: 32px; }
+.olaz .conv { border-radius: 10px; margin: 0 8px; }
+.olaz .tile { padding: 8px 4px; border-radius: 12px; }
+.olaz .tile label { font-size: 8.3pt; }
+.olaz .tile.selected { background: @o_accent; color: white; }
+.olaz .chat-header { background: @o_bar; padding: 8px 12px; min-height: 36px; border-bottom: 1px solid @o_line; }
+.olaz .chat-header button, .olaz .chat-pane windowcontrols button, .olaz .round { background: @o_field; border-radius: 99px; min-width: 34px; min-height: 34px; padding: 0;
+  border: 1px solid @o_line; box-shadow: 0 1px 2px rgba(8,27,58,0.06); }
+.olaz .composer { padding: 8px 14px 12px 14px; }
+.olaz .field { background: @o_field; border: 1px solid @o_line; border-radius: 19px; padding: 0 6px 0 14px;
+  box-shadow: 0 1px 3px rgba(8,27,58,0.08); }
+.olaz .field button { min-width: 28px; min-height: 28px; padding: 0; margin: 4px 0; border-radius: 99px; color: @o_dim; }
+.olaz .round { min-width: 36px; min-height: 36px; }
+.olaz .list-pane button, .olaz .account button { background: transparent; border-radius: 99px; min-width: 32px; min-height: 32px; padding: 0; }
+.olaz .find { background: @o_bar; border: 1px solid @o_line; border-radius: 14px; padding: 4px 6px; margin: 8px 16px 4px 16px; }
+.olaz .find entry, .olaz .find entry:focus-within { background: transparent; box-shadow: none; outline: none; border: none; }
+.olaz .find button { min-width: 26px; min-height: 26px; padding: 0; border-radius: 99px; }
+.olaz .highlighted { background: alpha(@o_accent,0.14); box-shadow: inset 0 0 0 1px alpha(@o_accent,0.35); border-radius: 12px; }
+.olaz .info { background: @o_list; border-left: 1px solid @o_line; }
+.olaz .info .chat-header { background: transparent; border-bottom-color: transparent; }
+.olaz .small { font-size: 8.6pt; }
+.olaz .big-name { font-size: 12.8pt; font-weight: 700; }
+.olaz .info .section { padding: 0 4px; font-size: 9pt; font-weight: 600; }
+.olaz button.link-button { all: unset; color: @o_accent; font-weight: 400; }
+.olaz button.link-button:hover { text-decoration: underline; }
+.olaz .group-list { background: alpha(@o_text,0.05); border-radius: 12px; }
+.olaz .group-list.tiles { background: transparent; }
+.olaz .group-list > * + * { border-top: 1px solid @o_line; }
+.olaz .info button.row, .olaz .info menubutton.row > button { background: transparent; box-shadow: none; border: none; border-radius: 12px; padding: 6px 12px; min-height: 28px; font-weight: 400; }
+.olaz .info .row:not(button):not(menubutton) { padding: 6px 12px; min-height: 28px; }
+.olaz .info button.row:hover, .olaz .info menubutton.row > button:hover { background: alpha(@o_text,0.06); }
+.olaz .info .row image { color: @o_accent; }
+.olaz .info .file-icon { color: white; }
+.olaz .info .danger, .olaz .info .danger image { color: #E5342B; }
+.olaz .info menubutton.dots > button { background: transparent; border: none; box-shadow: none; padding: 0; min-width: 28px; min-height: 28px; border-radius: 99px; margin-right: 6px; }
+.olaz .info .slots menubutton.round { padding: 0; border: none; background: transparent; box-shadow: none; }
+.olaz .info .slots menubutton.round > button { background: @o_field; border-radius: 99px; min-width: 36px; min-height: 36px; padding: 0; border: 1px solid @o_line; box-shadow: 0 1px 2px rgba(8,27,58,0.06); }
+.olaz .photo-tile { border-radius: 8px; background: @o_field; }
+.olaz .play { background: rgba(0,0,0,0.5); color: white; border-radius: 99px; min-width: 30px; min-height: 30px; }
+window.olaz-call { background: #16181C; color: white; border-radius: 14px; }
+.olaz-call windowcontrols button { color: white; }
+.olaz-call .name { font-size: 17pt; font-weight: 700; }
+.olaz-call .status { font-size: 11pt; color: rgba(255,255,255,0.72); font-feature-settings: "tnum"; }
+.olaz-call .note { font-size: 10pt; background: rgba(0,0,0,0.5); border-radius: 13px; padding: 4px 12px; font-feature-settings: "tnum"; }
+.olaz-call .tile { background: #262A30; border-radius: 12px; border: 2px solid transparent; }
+.olaz-call .tile.speaking { border-color: #22A94F; }
+.olaz-call .who { background: rgba(0,0,0,0.5); border-radius: 10px; padding: 2px 9px; font-size: 9.5pt; }
+.olaz-call .own { border-radius: 12px; background: #000; box-shadow: 0 2px 12px rgba(0,0,0,0.5); }
+.olaz-call .call-button { border-radius: 99px; min-width: 56px; min-height: 56px; padding: 0; -gtk-icon-size: 24px;
+  color: white; background: rgba(70,74,82,0.85); border: none; box-shadow: none; }
+.olaz-call .call-button:hover { background: rgba(98,103,113,0.9); }
+.olaz-call .call-button.off { background: white; color: #16181C; }
+.olaz-call .call-button:disabled { opacity: 0.45; }
+.olaz-call .device-arrow > button { border-radius: 99px; min-width: 26px; min-height: 26px; padding: 0; background: rgba(66,70,78,0.9);
+  color: white; box-shadow: none; -gtk-icon-size: 14px; }
+.olaz-call .device-arrow > button:hover, .olaz-call .device-arrow > button:checked { background: rgba(98,103,113,0.9); }
+.olaz-call .device-arrow:disabled { opacity: 0.45; }
+.olaz-call-devices > contents { background: #262A30; color: white; padding: 8px; border-radius: 14px; }
+.olaz-call-devices > arrow { background: #262A30; }
+.olaz-call-devices .heading { font-size: 9.5pt; color: rgba(255,255,255,0.72); padding: 4px 8px; }
+.olaz-call-devices checkbutton { padding: 6px 8px; border-radius: 8px; }
+.olaz-call-devices radio:not(:checked) { box-shadow: inset 0 0 0 2px rgba(255,255,255,0.5); }
+.olaz-call-devices checkbutton:hover { background: rgba(255,255,255,0.1); }
+.olaz-call .call-button.refuse { background: #E5342B; }
+.olaz-call .call-button.accept { background: #22A94F; }
+.olaz-call .call-button:focus-visible { outline: 2px solid white; outline-offset: 3px; }

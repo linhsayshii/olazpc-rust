@@ -172,6 +172,7 @@ fn is_composer_command(cmd: &Command) -> bool {
         cmd,
         Command::MyCard
             | Command::SendMyCard { .. }
+            | Command::SendContactCard { .. }
             | Command::ReminderComposeInfo { .. }
             | Command::CreateReminder { .. }
             | Command::AnswerComposerConfirm { .. }

@@ -6,7 +6,10 @@ on:
   push:
     branches: [main]
     tags-ignore: ["v*"]
+    # The Linux app has its own workflow, linux.yml.
+    paths-ignore: &linux ["linux/**", ".github/workflows/linux.yml"]
   pull_request:
+    paths-ignore: *linux
   workflow_dispatch:
 
 concurrency:

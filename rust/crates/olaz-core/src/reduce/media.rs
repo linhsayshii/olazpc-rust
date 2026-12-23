@@ -33,6 +33,7 @@ pub const fn is_media_command(cmd: &Command) -> bool {
         Command::SendMedia { .. }
             | Command::SendFiles { .. }
             | Command::ResendCancelledUpload { .. }
+            | Command::RecordSentGif { .. }
             | Command::ResolveMedia { .. }
             | Command::CancelMediaResolve { .. }
             | Command::ResolveFile { .. }
@@ -488,6 +489,21 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                 },
                 out,
             );
+        }
+
+        Command::RecordSentGif {
+            conv_id,
+            msg_id,
+            cli_id,
+            url,
+            now_ms,
+        } => {
+            let kind = Kind::Gif { url: Some(url) };
+            let text = "[GIF]".to_owned();
+            record_uploaded_message(
+                state, &conv_id, msg_id, cli_id, kind, text, true, now_ms, out,
+            );
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Command::SeedMediaCloudFileLimit(limit) => {
@@ -3812,6 +3828,26 @@ mod tests {
 
     /// ADR-035 D4 (official `Cancelled` bubble @2237163): a cancelled upload keeps its row as
     /// failed, shows no failure text, and "Gửi lại" drops that row and sends the file again.
+    #[test]
+    fn a_sent_encrypted_gif_is_shown_and_stored() {
+        let mut state = CoreState::default();
+        let cmd = Command::RecordSentGif {
+            conv_id: "7".into(),
+            msg_id: "55".into(),
+            cli_id: "1".into(),
+            url: "https://g/a.gif".into(),
+            now_ms: 1_700_000_100_000,
+        };
+        let out = reduce(&mut state, Input::OpRequest { op_id: 1, cmd });
+        let row = &state.messages.windows["7"][0];
+        assert!(row.is_mine && row.is_e2ee && matches!(row.kind, Kind::Gif { .. }));
+        assert!(
+            out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::Store(StoreOp::SaveMessages { .. })))
+        );
+    }
+
     #[test]
     fn cancelled_upload_keeps_the_row_and_resend_sends_the_file_again() {
         let conv = "g3001020";
