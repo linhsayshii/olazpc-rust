@@ -213,6 +213,8 @@ import VideoToolbox
         let three = TileLayout.frames(3, in: bounds)
         #expect(three[1] == CGRect(x: 168, y: 20, width: 150, height: 100))
         #expect(three[2] == CGRect(x: 89, y: 128, width: 150, height: 100), "alone in the middle")
+        let tall = TileLayout.frames(2, in: CGRect(x: 0, y: 0, width: 200, height: 408))
+        #expect(tall == [CGRect(x: 0, y: 0, width: 200, height: 200), CGRect(x: 0, y: 208, width: 200, height: 200)])
         let most = TileLayout.frames(11, in: bounds)
         #expect(most.allSatisfy { bounds.insetBy(dx: -0.01, dy: -0.01).contains($0) } && most[4].minY > most[3].minY)
     }

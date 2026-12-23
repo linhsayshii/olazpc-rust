@@ -235,8 +235,9 @@ struct TileLayout: Layout {
 
     static func frames(_ count: Int, in bounds: CGRect) -> [CGRect] {
         guard count > 0 else { return [] }
-        let columns = Int(Double(count).squareRoot().rounded(.up))
-        let rows = (count + columns - 1) / columns
+        let longer = Int(Double(count).squareRoot().rounded(.up)), shorter = (count + longer - 1) / longer
+        // Two in a tall window stand one above the other, not as two strips.
+        let (columns, rows) = bounds.height > bounds.width ? (shorter, longer) : (longer, shorter)
         let width = max(0, (bounds.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
         let height = max(0, (bounds.height - gap * CGFloat(rows - 1)) / CGFloat(rows))
         return (0..<count).map { index in
