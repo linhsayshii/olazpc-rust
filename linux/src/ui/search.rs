@@ -186,7 +186,7 @@ impl Ui {
         }
     }
 
-    fn jump_to(self: &Rc<Self>, m: ChatMessage) {
+    pub(super) fn jump_to(self: &Rc<Self>, m: ChatMessage) {
         let (id, chat) = (m.id.clone(), m.conversation_id.clone());
         self.set_at_end(false);
         self.highlight(Some(id.clone()));

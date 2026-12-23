@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib, pango};
-use olaz_core::conversations::{ConversationSummary, message_preview_label};
+use olaz_core::conversations::message_preview_label;
 use olaz_wire::{ChatMessage, Kind, Status};
 
 use super::bubble::{Bubble, Shape};
@@ -124,103 +124,6 @@ pub fn unread_badge(count: i64, muted: bool) -> gtk::Label {
     badge.set_tooltip_text(Some(&format!("{count} tin chưa đọc")));
     badge
 }
-
-pub struct ConversationExtrasOfRow {
-    pub pinned: bool,
-    pub muted: bool,
-    pub typing: Option<String>,
-}
-
-pub fn conversation(c: &ConversationSummary, extra: &ConversationExtrasOfRow, paint: &Paint) -> gtk::Widget {
-    let out = row(10);
-    out.add_css_class("conv");
-    if c.unread > 0 {
-        out.add_css_class("unread");
-    }
-    let avatar = avatar(c.avatar.as_deref(), &c.name, 44, &paint.images);
-    avatar.set_valign(gtk::Align::Center);
-    let face = gtk::Overlay::builder().child(&avatar).valign(gtk::Align::Center).build();
-    if c.is_group {
-        let badge = gtk::Image::from_icon_name("system-users-symbolic");
-        badge.set_pixel_size(10);
-        badge.add_css_class("group-badge");
-        badge.set_halign(gtk::Align::End);
-        badge.set_valign(gtk::Align::End);
-        badge.set_tooltip_text(Some("Nhóm"));
-        face.add_overlay(&badge);
-    }
-    out.append(&face);
-
-    let text = column(1);
-    text.set_hexpand(true);
-    text.set_valign(gtk::Align::Center);
-    let top = row(4);
-    let name = label(&c.name, &["name"]);
-    name.set_ellipsize(pango::EllipsizeMode::End);
-    top.append(&name);
-    if extra.muted {
-        let icon = gtk::Image::from_icon_name("notifications-disabled-symbolic");
-        icon.set_pixel_size(12);
-        icon.add_css_class("dim");
-        icon.set_tooltip_text(Some("Đã tắt thông báo"));
-        top.append(&icon);
-    }
-    let time = c.preview.as_ref().and_then(|p| p.date_ms).zip(glib::DateTime::now_local().ok());
-    let time = label(&time.map(|(ms, now)| list_time(ms, &now)).unwrap_or_default(), &["time", "dim"]);
-    time.set_hexpand(true);
-    time.set_halign(gtk::Align::End);
-    top.append(&time);
-    text.append(&top);
-
-    let bottom = row(6);
-    let preview = match (&extra.typing, &c.preview) {
-        (Some(who), _) => label(who, &["preview", "typing"]),
-        (None, Some(p)) if p.from_me => label(&format!("Bạn: {}", p.text), &["preview", "dim"]),
-        (None, Some(p)) => label(&p.text, &["preview", "dim"]),
-        (None, None) => label("", &["preview"]),
-    };
-    preview.set_ellipsize(pango::EllipsizeMode::End);
-    preview.set_wrap(true);
-    preview.set_wrap_mode(pango::WrapMode::WordChar);
-    preview.set_lines(2);
-    preview.set_hexpand(true);
-    bottom.append(&preview);
-    if c.unread > 0 {
-        bottom.append(&unread_badge(c.unread, extra.muted));
-    } else if extra.pinned {
-        let pin = gtk::Image::from_icon_name("view-pin-symbolic");
-        pin.set_pixel_size(13);
-        pin.add_css_class("dim");
-        pin.set_tooltip_text(Some("Đã ghim"));
-        bottom.append(&pin);
-    }
-    text.append(&bottom);
-    out.append(&text);
-    out.upcast()
-}
-
-/// A pinned chat above the list: a person's given name (the last word), a group's full name.
-pub fn tile(c: &ConversationSummary, paint: &Paint) -> gtk::Widget {
-    let out = column(4);
-    out.add_css_class("tile");
-    let stack = gtk::Overlay::new();
-    stack.set_halign(gtk::Align::Center);
-    stack.set_child(Some(&avatar(c.avatar.as_deref(), &c.name, 54, &paint.images)));
-    if c.unread > 0 {
-        let badge = unread_badge(c.unread, false);
-        badge.set_halign(gtk::Align::End);
-        badge.set_valign(gtk::Align::Start);
-        stack.add_overlay(&badge);
-    }
-    out.append(&stack);
-    let short = if c.is_group { c.name.as_str() } else { c.name.split_whitespace().last().unwrap_or(&c.name) };
-    let name = gtk::Label::builder().label(short).ellipsize(pango::EllipsizeMode::End).max_width_chars(9).build();
-    out.append(&name);
-    out.set_tooltip_text(Some(&c.name));
-    out.upcast()
-}
-
-// MARK: Messages
 
 /// Pango markup of a text message: links and @mentions. Mention offsets count UTF-16 units, as on the wire.
 /// shortcut: rich-text styles (bold, colours, lists) are shown as plain text.

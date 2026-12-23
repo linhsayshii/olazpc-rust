@@ -1,0 +1,87 @@
+.olaz .conversations button.entry { all: unset; padding: 0; border-radius: 10px; font-weight: 400; }
+.olaz .conversations button.entry:hover .conv { background: alpha(@o_text,0.06); }
+.olaz .conversations button.entry:focus-visible .conv { outline: 2px solid @o_accent; outline-offset: -2px; }
+.olaz .conversations > row:not(:selected):hover .conv { background: alpha(@o_text,0.05); }
+.olaz .conversations .pins { padding: 0 8px 6px 8px; }
+.olaz .conversations .pins > flowboxchild { padding: 0; border-radius: 12px; }
+.olaz .conversations .pins > flowboxchild:focus-visible { outline: 2px solid @o_accent; }
+.olaz .pins .tile { background: transparent; }
+.olaz .pins .tile:hover { background: alpha(@o_text,0.05); }
+.olaz .pins .tile.selected { background: @o_accent; }
+.olaz .list-section { font-size: 8.3pt; font-weight: 600; padding: 8px 18px 4px 18px; }
+.olaz .list-banner { background: alpha(@o_accent,0.10); border-radius: 12px; padding: 9px 12px; margin: 0 12px 6px 12px; }
+.olaz .list-banner image { color: @o_accent; }
+.olaz .list-pane .list-banner button.lock { background: alpha(@o_accent,0.16); color: @o_accent; padding: 0 12px; min-height: 26px; font-size: 9pt; }
+.olaz .cloud-face { background: linear-gradient(to bottom, #41A5F5, #0A6EE8); color: white; border-radius: 99px; }
+.olaz .stranger { background: alpha(@o_text,0.09); color: @o_dim; border-radius: 5px; padding: 0 5px; font-size: 7.6pt; }
+.olaz .conversations > row:selected .stranger { background: rgba(255,255,255,0.22); }
+.olaz .unread-dot { background: @o_accent; border-radius: 99px; min-width: 10px; min-height: 10px; }
+.olaz .conversations > row:selected .unread-dot { background: white; }
+.olaz .conversations .more { padding: 8px 0; }
+.olaz .conversations image.urgent { color: #E5342B; }
+.olaz .conversations image.important { color: #F59100; }
+.olaz .conversations image.me, .olaz .conversations image.group { color: @o_accent; }
+.olaz .chip { background: alpha(@o_text,0.07); border-radius: 99px; padding: 0 2px 0 12px; }
+.olaz .list-pane .chip button { min-width: 26px; min-height: 26px; -gtk-icon-size: 12px; }
+.olaz .offline { background: alpha(#F59100,0.16); border-radius: 10px; padding: 6px 12px; }
+.olaz .list-pane menubutton.active > button { background: @o_accent; color: white; }
+.olaz .instead-title { font-size: 11.5pt; font-weight: 600; }
+.olaz .list-pane button.wide { padding: 0 18px; background: @o_accent; color: white; }
+.olaz .pin { font-size: 17pt; letter-spacing: 8px; min-height: 44px; border-radius: 12px; }
+.olaz .error { color: #E5342B; }
+.olaz .hidden-sheet { padding: 6px 24px 24px 24px; }
+.olaz .pin-board { padding: 6px 20px 20px 20px; }
+.olaz .board-line { padding: 6px 12px; }
+
+.olaz .label-menu { padding: 4px; }
+.olaz .label-menu button { min-height: 32px; padding: 0 10px; border-radius: 8px; font-weight: 400; background: transparent; }
+.olaz .label-menu button:hover { background: alpha(@o_text,0.08); }
+.olaz .label-menu .none { padding: 8px 10px; }
+.olaz .labels { padding: 0 16px 16px 16px; }
+.olaz .labels .foot { padding-top: 12px; }
+.olaz .labels row { padding: 0; }
+.olaz .label-row { padding: 6px 12px; min-height: 40px; }
+.olaz .label-editor { padding: 0 20px 20px 20px; }
+.olaz .label-editor button.color { padding: 0; min-width: 34px; min-height: 34px; border-radius: 99px; }
+
+.switcher .top { padding: 10px 16px; border-bottom: 1px solid @o_line; }
+.switcher .top entry { background: transparent; box-shadow: none; border: none; outline: none; font-size: 12pt; padding: 0; }
+.switcher .top button { min-width: 26px; min-height: 26px; padding: 0; border-radius: 99px; }
+.switcher list { background: transparent; padding: 6px; }
+.switcher row { padding: 6px 10px; border-radius: 9px; min-height: 28px; }
+.switcher row:selected { background: @o_accent; }
+.switcher row:selected, .switcher row:selected .dim, .switcher row:selected .order { color: white; }
+.switcher row:selected .badge { background: white; color: @o_accent; }
+.switcher .heading { padding: 4px 0 0 0; font-weight: 600; }
+.switcher .order { color: @o_accent; min-width: 28px; }
+.switcher .none { padding: 28px 12px; }
+.switcher .foot { padding: 8px 16px; border-top: 1px solid @o_line; }
+
+.olaz .usage { border-radius: 99px; background: alpha(@o_text,0.10); }
+.olaz .nav .usage-text { color: @o_dim; font-size: 8.3pt; }
+.olaz .cloud-card { background: alpha(@o_text,0.045); border-radius: 14px; padding: 14px 16px; }
+.olaz .card-title { font-weight: 600; font-size: 10.5pt; }
+.olaz .pair { padding: 3px 0; }
+.olaz .cloud .list-pane scrolledwindow viewport > box { padding: 0 12px 16px 12px; }
+.olaz .cloud-routes { background: transparent; }
+.olaz .cloud-routes > row { border-radius: 9px; padding: 7px 10px; min-height: 22px; }
+.olaz .cloud-routes > row image { color: @o_accent; }
+.olaz .cloud-routes > row:selected { background: @o_accent; color: white; }
+.olaz .cloud-routes > row:selected image { color: white; }
+.olaz .cloud-routes > row.gap { min-height: 0; padding: 4px 10px; }
+.olaz .cloud .chat-header button.text { padding: 0 14px; }
+.olaz .cloud .chat-header button:checked { background: @o_accent; color: white; }
+.olaz .cloud-tools { padding: 10px 16px; }
+.olaz .cloud-tools .linked button { padding: 0 14px; min-height: 30px; }
+.olaz .cloud-list, .olaz .cloud-grid { background: transparent; padding: 4px 12px 16px 12px; }
+.olaz .cloud-list > row { border-radius: 10px; padding: 0; }
+.olaz .cloud-grid > child { padding: 0; border-radius: 12px; background: transparent; }
+.olaz .cloud-grid > child:hover { background: alpha(@o_text,0.05); }
+.olaz .cloud-grid > child:focus-visible { outline: 2px solid @o_accent; outline-offset: -2px; }
+.olaz .cloud-line { padding: 7px 10px; border-radius: 10px; }
+.olaz .cloud-tile { padding: 8px 6px; border-radius: 12px; }
+.olaz .cloud .chosen { background: alpha(@o_accent,0.14); }
+.olaz .cloud-face-tile { background: alpha(@o_text,0.07); border-radius: 10px; color: @o_dim; }
+.olaz .check { min-width: 20px; min-height: 20px; border-radius: 99px; border: 2px solid white; background: rgba(0,0,0,0.25); color: white; -gtk-icon-size: 12px; margin: 6px; }
+.olaz .check.on { background: @o_accent; }
+.olaz .cloud-foot { background: @o_bar; border-top: 1px solid @o_line; padding: 10px 16px; }

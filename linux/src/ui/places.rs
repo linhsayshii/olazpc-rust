@@ -25,7 +25,7 @@ const NAV: &[(&str, &str, Option<Place>)] = &[
     ("folder-symbolic", "Khác", Some(Place::Mail(Mailbox::Other))),
     ("mail-unread-symbolic", "Chưa đọc", Some(Place::Mail(Mailbox::Unread))),
     ("dialog-question-symbolic", "Người lạ", Some(Place::Mail(Mailbox::Strangers))),
-    ("preferences-system-notifications-symbolic", "Nhắc bạn", Some(Place::Page("mentions"))),
+    ("preferences-system-notifications-symbolic", "Nhắc bạn", Some(Place::Mail(Mailbox::Mentions))),
     ("view-conceal-symbolic", "Trò chuyện ẩn", Some(Place::Mail(Mailbox::Hidden))),
     ("", "Lưu trữ", None),
     ("weather-overcast-symbolic", "Cloud của tôi", Some(Place::MyCloud)),
@@ -100,6 +100,11 @@ impl Places {
         }
     }
 
+    /// The line of a row, to add something to it: icon, title, count.
+    pub(super) fn content(&self, place: Place) -> Option<gtk::Box> {
+        self.rows.iter().find(|r| r.0 == place).and_then(|r| r.1.child()).and_downcast()
+    }
+
     pub(super) fn now(&self) -> Place {
         self.now.get()
     }
@@ -134,12 +139,12 @@ impl Ui {
             Place::Mail(mailbox) => {
                 self.mailbox.set(mailbox);
                 self.places.body.set_visible_child_name("chats");
-                self.refresh_list();
+                self.arrive_in_list();
             }
             Place::MyCloud => {
                 self.mailbox.set(Mailbox::Inbox);
                 self.places.body.set_visible_child_name("chats");
-                self.refresh_list();
+                self.arrive_in_list();
                 self.open_my_cloud();
             }
             Place::Page(name) => {

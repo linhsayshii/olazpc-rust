@@ -163,7 +163,7 @@ impl Ui {
 }
 
 /// By name and by content: only sound and video go straight to another program.
-fn is_media(path: &Path) -> bool {
+pub(super) fn is_media(path: &Path) -> bool {
     let mut head = [0; 512];
     let Ok(read) = std::fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head)) else {
         return false;

@@ -30,6 +30,8 @@ pub enum Mailbox {
     Strangers,
     /// Locked away behind a PIN.
     Hidden,
+    /// "Nhắc bạn": messages, not chats.
+    Mentions,
 }
 
 /// One line of the chat: the message and how it joins its neighbours.
@@ -184,6 +186,11 @@ impl Model {
         self.session.profile.as_ref().map(|p| strip_user_prefix(&p.user_id)).unwrap_or_default()
     }
 
+    /// "Cloud của tôi": the chat with myself.
+    pub fn self_chat(&self) -> Option<&str> {
+        self.session.self_conversation_id.as_deref().or(self.cloud.self_id.as_deref())
+    }
+
     pub fn roles(&self, group: &str) -> GroupRoles {
         GroupRoles::from_info(&self.groups.detail_object(group).unwrap_or_default())
     }
@@ -194,44 +201,54 @@ impl Model {
         self.contacts.blocked_users.as_ref().map(|all| all.iter().any(|u| clean(&u.id) == clean(id)))
     }
 
-    fn in_mailbox(&self, c: &ConversationSummary, mailbox: Mailbox, strangers: &HashSet<&str>) -> bool {
-        const ARCHIVED: i32 = olaz_core::conversations::FLAG_ARCHIVED;
-        let archived = self.flags.flags_for(&c.id) & ARCHIVED != 0;
-        let stranger = strangers.contains(c.id.as_str());
-        if mailbox == Mailbox::Hidden {
-            // shortcut: empty until the PIN screen of `ui/lists` unlocks it.
-            return false;
-        }
-        !self.flags.is_hidden(&c.id)
-            && match mailbox {
-                Mailbox::Hidden => false,
-                Mailbox::Inbox => !archived && !stranger,
-                Mailbox::Other => archived,
-                Mailbox::Unread => c.unread > 0 || self.flags.has_unread_mark(&c.id),
-                Mailbox::Strangers => stranger,
-            }
+    /// The chats that may be on the screen. Which ones are hidden comes a moment after the list: until then, none.
+    pub fn visible(&self) -> impl Iterator<Item = &ConversationSummary> {
+        self.conversations.iter().filter(|c| self.flags.hidden_known && !self.flags.is_hidden(&c.id))
+    }
+
+    /// Hidden, and its PIN was not typed for it.
+    pub fn is_locked(&self, id: &str) -> bool {
+        self.flags.is_hidden(id) && !self.ui.is_unlocked(id)
     }
 
     /// The conversations of a mailbox, or every one whose name matches while searching. The core already sorted them.
+    /// Hidden chats and mentions are not chosen here (`ui/lists`).
     pub fn listing(&self, mailbox: Mailbox, query: &str) -> Vec<ConversationSummary> {
         let strangers: HashSet<&str> = self.extras.stranger_folder_ids.iter().map(String::as_str).collect();
         let query = fold(query);
-        self.conversations
-            .iter()
-            .filter(|c| {
-                if query.is_empty() {
-                    self.in_mailbox(c, mailbox, &strangers)
-                } else {
-                    !self.flags.is_hidden(&c.id) && fold(&c.name).contains(&query)
-                }
-            })
-            .cloned()
-            .collect()
+        let wanted = |c: &&ConversationSummary| {
+            if !query.is_empty() {
+                return fold(&c.name).contains(&query);
+            }
+            match mailbox {
+                Mailbox::Hidden | Mailbox::Mentions => false,
+                Mailbox::Inbox => !self.is_archived(&c.id) && (!strangers.contains(c.id.as_str()) || self.is_pinned(c)),
+                Mailbox::Other => self.is_archived(&c.id),
+                Mailbox::Unread => c.unread > 0 || self.flags.has_unread_mark(&c.id),
+                Mailbox::Strangers => strangers.contains(c.id.as_str()),
+            }
+        };
+        self.visible().filter(wanted).cloned().collect()
     }
 
-    /// Chats (not messages) with something unread, as beside the Mac's sidebar rows.
-    pub fn unread_chats(&self, mailbox: Mailbox) -> usize {
-        self.listing(mailbox, "").iter().filter(|c| c.unread > 0).count()
+    fn is_archived(&self, id: &str) -> bool {
+        self.flags.flags_for(id) & olaz_core::conversations::FLAG_ARCHIVED != 0
+    }
+
+    /// Chats (not messages) with something unread, as beside the Mac's sidebar rows: inbox, "Khác", strangers.
+    pub fn unread_chats(&self) -> [usize; 3] {
+        let strangers: HashSet<&str> = self.extras.stranger_folder_ids.iter().map(String::as_str).collect();
+        let mut out = [0; 3];
+        for c in self.visible().filter(|c| c.unread > 0) {
+            let stranger = strangers.contains(c.id.as_str());
+            out[2] += usize::from(stranger);
+            if self.is_archived(&c.id) {
+                out[1] += 1;
+            } else if !stranger {
+                out[0] += 1;
+            }
+        }
+        out
     }
 
     pub fn is_pinned(&self, c: &ConversationSummary) -> bool {
@@ -424,6 +441,38 @@ mod tests {
                 assert_eq!(out, new);
             }
         }
+    }
+
+    #[test]
+    fn mailboxes() {
+        let chat = |id: &str, unread: i64| ConversationSummary {
+            id: id.into(),
+            is_group: false,
+            name: format!("Bạn {id}"),
+            avatar: None,
+            pinned: id == "pin",
+            members: 0,
+            unread,
+            preview: None,
+        };
+        let mut model = Model::default();
+        model.conversations = ["pin", "a", "old", "lạ", "kín"].map(|id| chat(id, 1)).into();
+        model.extras.stranger_folder_ids = vec!["pin".into(), "lạ".into()];
+        model.flags.flags.insert("old".into(), olaz_core::conversations::FLAG_ARCHIVED);
+        model.flags.hidden_ids.insert("kín".into());
+        // Not known yet which chats are hidden: nothing is shown.
+        assert!(model.listing(Mailbox::Unread, "").is_empty() && model.listing(Mailbox::Inbox, "ban").is_empty());
+        model.flags.hidden_known = true;
+        let ids = |mailbox, query| model.listing(mailbox, query).into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids(Mailbox::Inbox, ""), ["pin", "a"]);
+        assert_eq!(ids(Mailbox::Other, ""), ["old"]);
+        assert_eq!(ids(Mailbox::Strangers, ""), ["pin", "lạ"]);
+        assert_eq!(ids(Mailbox::Unread, ""), ["pin", "a", "old", "lạ"]);
+        assert_eq!(ids(Mailbox::Inbox, "BAN"), ["pin", "a", "old", "lạ"]);
+        assert_eq!(model.unread_chats(), [1, 1, 2]);
+        assert!(model.is_locked("kín"));
+        model.ui.unlocked_id = Some("kín".into());
+        assert!(!model.is_locked("kín") && model.listing(Mailbox::Inbox, "kin").is_empty());
     }
 
     #[test]

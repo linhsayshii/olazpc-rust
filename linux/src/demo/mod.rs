@@ -17,6 +17,8 @@ use olaz_core::typing::TypingStatus;
 use olaz_core::{Command, MentionCandidate, Phase, Profile, STICKER_TAB_RECENT_ID, StickerEntry, StickerTab};
 use olaz_wire::{ChatMessage, DeleteMode, Kind, Mention, MessageMenu, Quote, Reaction, ReactionIcon, Status};
 
+pub use lists::{cloud_action, cloud_file, cloud_page, cloud_picture, hidden_action, hidden_search};
+
 use crate::model::Model;
 
 const ME: &str = "1";
@@ -160,9 +162,7 @@ pub fn act(model: &mut Model, command: Command) {
         Command::UnmuteConversation { conv_id, .. } => {
             model.notifications.mutes.remove(&conv_id);
         }
-        Command::PinConversation { id } => {
-            model.conversations.iter_mut().filter(|c| c.id == id).for_each(|c| c.pinned = true);
-        }
+        Command::PinConversation { id } => lists::pin(model, id),
         Command::UnpinConversation { id } => {
             model.conversations.iter_mut().filter(|c| c.id == id).for_each(|c| c.pinned = false);
         }
