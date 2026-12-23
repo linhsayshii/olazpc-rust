@@ -30,3 +30,7 @@ timeout 90 dbus-run-session sway --unsupported-gpu -c /tmp/sway 2>/tmp/sway.log 
 cat /tmp/olaz.log /tmp/login.log
 if grep 'Theme parser' /tmp/olaz.log; then exit 1; fi
 test -s arch-1.png && test -s arch-2.png
+# The names in the sidebar, "Khác" to "Trò chuyện ẩn", are dark on light.
+darkest=$(ffmpeg -v error -i arch-1.png -vf crop=60:160:40:82,signalstats,metadata=print:file=- -f null - | sed -n 's/.*YMIN=//p')
+echo "sidebar: darkest luma $darkest"
+test "$darkest" -lt 70
