@@ -54,6 +54,7 @@ pub use signal::{
     is_signal_ciphertext, kind_has_undecrypted_signal_cipher, removing_percent_encoding,
     url_has_undecrypted_signal_cipher,
 };
+pub use util::is_phone_path;
 
 #[cfg(test)]
 mod tests;
