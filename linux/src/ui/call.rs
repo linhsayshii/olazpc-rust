@@ -167,11 +167,13 @@ impl CallWindow {
             ["audio-input-microphone-symbolic", "microphone-disabled-symbolic"],
             ["Tắt micro", "Bật micro"],
         );
+        // As in Zalo PC: a phone refuses to turn a voice call with a computer into a video call.
+        let off_tip = if state.video { "Bật camera" } else { "Camera chỉ dành cho cuộc gọi video" };
         paint(
             &self.camera,
             state.camera,
             ["camera-disabled-symbolic", "camera-video-symbolic"],
-            ["Bật camera", "Tắt camera"],
+            [off_tip, "Tắt camera"],
         );
         // White is what the other side does not get, as on phones.
         for (button, off) in [(&self.mute, state.muted), (&self.camera, !state.camera)] {
@@ -183,6 +185,7 @@ impl CallWindow {
             button.set_visible(!state.incoming);
             button.set_sensitive(talking);
         }
+        self.camera.set_sensitive(talking && state.video);
         self.answer.set_visible(state.incoming);
         self.hang_up.set_sensitive(state.ended.is_none());
         let tip = if state.incoming { "Từ chối" } else { "Kết thúc" };
