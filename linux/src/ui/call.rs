@@ -1,8 +1,9 @@
 //! The call window: one at a time, for a call that rings here or that was started from the header of a chat.
 //! Same layout as the macOS Olaz. A group call shows a tile for everybody instead of the one picture.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -49,6 +50,8 @@ pub(super) struct CallWindow {
     answer: gtk::Button,
     hang_up: gtk::Button,
     ring: RefCell<Option<Ring>>,
+    /// The sound of the end has been played.
+    beeped: Cell<bool>,
     images: Rc<Images>,
     /// Only shown in a group call.
     tiles: gtk::Grid,
@@ -182,6 +185,7 @@ impl CallWindow {
             answer,
             hang_up,
             ring: RefCell::default(),
+            beeped: Cell::default(),
             images: Rc::clone(images),
             tiles,
             add,
@@ -329,13 +333,17 @@ impl CallWindow {
         self.hang_up.update_property(&[gtk::accessible::Property::Label(tip)]);
 
         let sound = match (state.incoming, state.ringing) {
-            (true, _) => Some("phone-incoming-call"),
-            (_, true) => Some("phone-outgoing-calling"),
+            (true, _) => Some(INCOMING),
+            (_, true) => Some(RINGBACK),
             _ => None,
         };
         let mut ring = self.ring.borrow_mut();
         if ring.as_ref().map(|r| r.sound) != sound {
             *ring = sound.map(Ring::new);
+        }
+        if state.ended.is_some() && !self.beeped.replace(true) {
+            // On its own: the window closes before it is over.
+            play(&sound_file(ENDED));
         }
     }
 
@@ -369,7 +377,34 @@ fn paint(button: &gtk::ToggleButton, active: bool, icons: [&str; 2], tips: [&str
     button.update_property(&[gtk::accessible::Property::Label(tips[usize::from(active)])]);
 }
 
-/// A sound of the desktop's theme, repeated until dropped. Silent where PipeWire or the theme is missing.
+const INCOMING: &str = "call-incoming.wav";
+const RINGBACK: &str = "/usr/share/sounds/freedesktop/stereo/phone-outgoing-calling.oga";
+const ENDED: &str = "call-ended.wav";
+
+/// Where a sound lies. Olaz's own are written out for the player, which takes no data from us.
+fn sound_file(sound: &str) -> PathBuf {
+    let data = match sound {
+        INCOMING => &include_bytes!("../../../Sources/Olaz/Resources/Olaz/call-incoming.wav")[..],
+        ENDED => &include_bytes!("../../../Sources/Olaz/Resources/Olaz/call-ended.wav")[..],
+        _ => return sound.into(),
+    };
+    let path = glib::user_runtime_dir().join(format!("olaz-{sound}"));
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() == data.len() as u64) {
+        return path;
+    }
+    if let Err(error) = std::fs::write(&path, data) {
+        tracing::warn!("call sound: {error}");
+    }
+    path
+}
+
+/// `None` where PipeWire's player is missing.
+pub(super) fn play(path: &Path) -> Option<gio::Subprocess> {
+    let flags = gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE;
+    gio::Subprocess::newv(&["pw-play".as_ref(), path.as_ref()], flags).ok()
+}
+
+/// A sound repeated until dropped. Silent where the player or the desktop's sound is missing.
 struct Ring {
     sound: &'static str,
     playing: Rc<RefCell<Option<gio::Subprocess>>>,
@@ -381,14 +416,16 @@ impl Ring {
         let playing = Rc::new(RefCell::new(None));
         let current = Rc::clone(&playing);
         let task = glib::spawn_future_local(async move {
-            let path = format!("/usr/share/sounds/freedesktop/stereo/{sound}.oga");
-            let flags = gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE;
-            while let Ok(player) = gio::Subprocess::newv(&["pw-play".as_ref(), path.as_ref()], flags) {
+            let path = sound_file(sound);
+            while let Some(player) = play(&path) {
                 current.replace(Some(player.clone()));
                 if player.wait_check_future().await.is_err() {
                     return;
                 }
-                glib::timeout_future_seconds(1).await;
+                // Our own ring ends with its pause.
+                if sound != INCOMING {
+                    glib::timeout_future_seconds(1).await;
+                }
             }
         });
         Self { sound, playing, task }

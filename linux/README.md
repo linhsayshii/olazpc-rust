@@ -41,8 +41,9 @@ file only you can read), `settings.json` and `accounts/<id>/history.sqlite3`, th
 - **The rest:** zCloud, phone sync, backup to the phone, export and import, storage, settings, notifications, app lock
   (Ctrl+L), first start and tour. F1 lists the keys.
 - **Calls:** 1-1 voice and video, group calls, through `olaz-call` and `olaz-call-devices`, with the system's default
-  microphone, loudspeaker and first camera, or the ones chosen with the arrows beside the call's buttons. In a voice call the camera button is locked, as in Zalo PC. When a call
-  fails, start `olaz` in a terminal: it prints why, without names or contents.
+  microphone, loudspeaker and first camera, or the ones chosen with the arrows beside the call's buttons. In a voice
+  call the camera button is locked, as in Zalo PC. The ring of an incoming call and the beep at its end are the Mac
+  app's (`../NOTICE.md`). When a call fails, start `olaz` in a terminal: it prints why, without names or contents.
 
 Programs and libraries it uses when they are there (the `.deb` recommends them): a WebP loader, GStreamer for GTK
 (videos and voice messages play in the window, otherwise in the desktop's player), `ffmpeg` (the picture of a sent

@@ -95,7 +95,7 @@ Releases list SHA-256 sums for every artifact.
 - Group invite links open in the app
 - Friends, friend requests and suggestions, phone number search, nicknames, remove friend ("Xóa bạn"), block, report
 - Groups and communities: create, members, permissions, join approval, invite links, notes, pinned board
-- Voice and video calls, 1-1 and group, through VNG's own `ZaloCall`; 1-1 calls can also run on Olaz's own Rust engine (experimental, Settings ▸ Chung)
+- Voice and video calls, 1-1 and group: 1-1 calls run on Olaz's own Rust engine (Settings ▸ Chung switches back to VNG's `ZaloCall`), group calls through `ZaloCall`
 
 **Organising**
 - Labels, pinned chats, "Khác", unread, strangers, hidden chats (PIN), shared media browser, Cloud của tôi and zCloud
@@ -221,7 +221,7 @@ This repository is an independent continuation, no longer a GitHub fork, at <htt
 - **This repository**: the Rust core and later features are by linhsayshii and contributors.
 - **Design inspiration**: [lebad280324/zalolite](https://github.com/lebad280324/zalolite), a lightweight native client design.
 - **Signal protocol**: `rust/vendor/libsignal-protocol` is a vendored, patched copy of Signal's `libsignal` (tag v0.73.0, AGPL-3.0-only; the patch is described in its `ZALO-PATCH.md`).
-- **VNG / Zalo**: no VNG files are redistributed. The official runtime (`app.asar`, `ZaloHelper.app`) is downloaded from VNG at first launch and its signature is verified. "Zalo" is a VNG trademark; Olaz is not affiliated with VNG.
+- **VNG / Zalo**: no VNG files are redistributed, apart from two call sounds (see [NOTICE.md](NOTICE.md)). The official runtime (`app.asar`, `ZaloHelper.app`) is downloaded from VNG at first launch and its signature is verified. "Zalo" is a VNG trademark; Olaz is not affiliated with VNG.
 
 See [NOTICE.md](NOTICE.md) for details.
 
