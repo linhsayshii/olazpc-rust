@@ -23,8 +23,6 @@ final class ZoomController {
     func zoomOut() { scrollView?.zoom(by: 1 / 1.25) }
     func fit() { scrollView?.zoomToFit() }
     func actualSize() { scrollView?.zoom(to: 1) }
-    /// Fitted -> 100%, anything else -> fitted.
-    func toggleActualSize() { isFitted ? actualSize() : fit() }
 
     fileprivate func apply(magnification: CGFloat, isFitted: Bool, hasContent: Bool) {
         if abs(self.magnification - magnification) > 0.0005 { self.magnification = magnification }

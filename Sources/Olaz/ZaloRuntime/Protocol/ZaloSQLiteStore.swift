@@ -54,37 +54,6 @@ struct DecodedMessageRow: Sendable {
     var rowClientId: String
 }
 
-struct StoredCloudConversationSummary: Equatable, Sendable {
-    var convId: String
-    var convName: String
-    var convAvatar: String
-    var isGroup: Bool
-    var photoBytes: Int64
-    var videoBytes: Int64
-    var fileBytes: Int64
-    var voiceBytes: Int64
-    var itemCount: Int
-    var lastActivityMs: Int64
-
-    var totalBytes: Int64 { photoBytes + videoBytes + fileBytes + voiceBytes }
-}
-
-struct StoredCloudMediaItem: Equatable, Sendable {
-    var id: String
-    var clientId: String
-    var convId: String
-    var convName: String
-    var kindTag: String
-    var text: String
-    var tsMs: Int64
-    var fileName: String
-    var sizeBytes: Int64
-    var durationSec: Int
-    var width: Int
-    var height: Int
-    var url: String
-}
-
 /// SQLite3 local store for Olaz conversations, message history, shared media index, and account preferences,
 /// backed by Rust `CoreStore` (all public inputs/outputs are strictly `Sendable` for warning-free Swift 6 actor isolation).
 actor ZaloSQLiteStore {
@@ -208,12 +177,6 @@ actor ZaloSQLiteStore {
     }
 
     // MARK: - Messages
-
-    func hasAnyMessages() throws -> Bool {
-        let stmt = try prepare("SELECT 1 FROM messages LIMIT 1;")
-        defer { sqlite3_finalize(stmt) }
-        return sqlite3_step(stmt) == SQLITE_ROW
-    }
 
     func messageIndexNames() throws -> [String] {
         let stmt = try prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'messages';")
@@ -659,97 +622,6 @@ actor ZaloSQLiteStore {
             try await core.markRecalled(convId: convId, id: id, cliMsgId: cliMsgId)
         } catch { throw RustCore.mapError(error) }
     }
-
-    func updateMessageReactionsJSON(convId: String, id: String, reactionsJSONData: Data) async throws {
-        do {
-            try await core.updateMessageReactionsJson(convId: convId, id: id, reactionsJson: reactionsJSONData)
-        } catch { throw RustCore.mapError(error) }
-    }
-
-    /// Queries locally indexed shared-media JSON blobs for `convId` filtered by `kindTags`.
-    /// Cursor format: `"<tsMs>|<id>"` for newest-first keyset pagination.
-    func sharedMediaRaw(convId: String, kindTags: [String], afterCursor: String?, limit: Int) throws -> (rows: [Data], cursor: String?, more: Bool) {
-        guard !kindTags.isEmpty else { return ([], nil, false) }
-        let fetchLimit = max(1, min(limit, 200)) + 1
-        let placeholders = Array(repeating: "?", count: kindTags.count).joined(separator: ",")
-        let cursorParts = afterCursor?.split(separator: "|", maxSplits: 1).map(String.init)
-        let cursorTs = cursorParts.flatMap { Int64($0[0]) }
-        let cursorId = (cursorParts?.count == 2) ? cursorParts?[1] : nil
-
-        let sql: String
-        if cursorTs != nil && cursorId != nil {
-            sql = """
-            SELECT id, ts_ms, raw_json
-            FROM messages
-            WHERE conv_id = ? AND kind_tag IN (\(placeholders))
-              AND (ts_ms < ? OR (ts_ms = ? AND id < ?))
-            ORDER BY ts_ms DESC, id DESC
-            LIMIT ?;
-            """
-        } else {
-            sql = """
-            SELECT id, ts_ms, raw_json
-            FROM messages
-            WHERE conv_id = ? AND kind_tag IN (\(placeholders))
-            ORDER BY ts_ms DESC, id DESC
-            LIMIT ?;
-            """
-        }
-
-        let stmt = try prepare(sql)
-        defer { sqlite3_finalize(stmt) }
-        var bindIdx: Int32 = 1
-        bindText(stmt, bindIdx, convId); bindIdx += 1
-        for tag in kindTags {
-            bindText(stmt, bindIdx, tag); bindIdx += 1
-        }
-        if let cursorTs, let cursorId {
-            sqlite3_bind_int64(stmt, bindIdx, cursorTs); bindIdx += 1
-            sqlite3_bind_int64(stmt, bindIdx, cursorTs); bindIdx += 1
-            bindText(stmt, bindIdx, cursorId); bindIdx += 1
-        }
-        sqlite3_bind_int(stmt, bindIdx, Int32(fetchLimit))
-
-        var collected: [(id: String, ts: Int64, data: Data)] = []
-        while true {
-            let rc = sqlite3_step(stmt)
-            if rc == SQLITE_DONE { break }
-            guard rc == SQLITE_ROW else { throw ZaloSQLiteError.stepFailed(lastError) }
-            let id = columnText(stmt, 0)
-            let ts = sqlite3_column_int64(stmt, 1)
-            let raw = Data(columnText(stmt, 2).utf8)
-            collected.append((id, ts, raw))
-        }
-
-        let hasMore = collected.count >= fetchLimit
-        let page = Array(collected.prefix(max(1, min(limit, 200))))
-        let nextCursor = hasMore ? page.last.map { "\($0.ts)|\($0.id)" } : nil
-        return (page.map(\.data), nextCursor, hasMore)
-    }
-
-    // MARK: - zCloud Media Aggregation & Queries
-
-    private static let cloudItemSizeSQL = """
-    CASE m.kind_tag
-        WHEN 'photo' THEN
-            CASE WHEN json_valid(m.raw_json) AND COALESCE(CAST(json_extract(m.raw_json, '$.kind.size') AS INTEGER), 0) > 0
-                 THEN CAST(json_extract(m.raw_json, '$.kind.size') AS INTEGER)
-                 ELSE 150000 END
-        WHEN 'video' THEN
-            CASE WHEN json_valid(m.raw_json) AND COALESCE(CAST(json_extract(m.raw_json, '$.kind.size') AS INTEGER), 0) > 0
-                 THEN CAST(json_extract(m.raw_json, '$.kind.size') AS INTEGER)
-                 ELSE 1500000 END
-        WHEN 'voice' THEN
-            CASE WHEN json_valid(m.raw_json) AND COALESCE(CAST(json_extract(m.raw_json, '$.kind.size') AS INTEGER), 0) > 0
-                 THEN CAST(json_extract(m.raw_json, '$.kind.size') AS INTEGER)
-                 ELSE 40000 END
-        WHEN 'file' THEN
-            CASE WHEN json_valid(m.raw_json) AND COALESCE(CAST(json_extract(m.raw_json, '$.kind.size') AS INTEGER), 0) > 0
-                 THEN CAST(json_extract(m.raw_json, '$.kind.size') AS INTEGER)
-                 ELSE 0 END
-        ELSE 0
-    END
-    """
 
     /// Returns the subset of `ids` (matching either `id` or `client_id`) already persisted in `convId`.
     func existingMessageIds(convId: String, ids: [String]) async throws -> Set<String> {

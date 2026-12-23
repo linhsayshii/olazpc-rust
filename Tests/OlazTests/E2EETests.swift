@@ -613,7 +613,8 @@ import os
         let recoveredPNG = try await decryptFromURL("https://cdn.example/e2ee_photo_hd.jpg?e2esession=\(decHdSession)", ciphertext: uploadedPhotoBytes)
         #expect(recoveredPNG == plainPNG)
 
-        let recoveredThumb = try await decryptFromURL("https://cdn.example/e2ee_photo_thumb.jpg?e2esession=\(decThumbSession)", ciphertext: uploadedThumbBytes)
+        let recoveredThumb = try #require(
+            try await decryptFromURL("https://cdn.example/e2ee_photo_thumb.jpg?e2esession=\(decThumbSession)", ciphertext: uploadedThumbBytes))
         #expect(recoveredThumb.starts(with: [0xFF, 0xD8, 0xFF]))
 
         // 1b) A photo with a description ("Mô tả"): `desc` is the first value of the official key bundle and is

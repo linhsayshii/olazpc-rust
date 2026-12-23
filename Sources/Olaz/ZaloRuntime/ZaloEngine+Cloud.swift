@@ -1,11 +1,9 @@
 import Foundation
 
 // zCloud ("Zalo Cloud" sidebar tab of the official client): storage quota & usage, plan, browsing the media /
-// files stored in the cloud, download, delete, auto-free-up setting. Bridged to `HostScripts/zcloud-adapter.js`
-// (`window.__zaloCloud`; posts {page:'main', zcloud:{…}} — each key replaces that section). Every call runs through
-// the official client's own cloud services (see the adapter header).
+// files stored in the cloud, download, delete, auto-free-up setting. The core does the work.
 
-enum CloudItemKind: String, Sendable, CaseIterable {
+enum CloudItemKind: String, Sendable {
     case photo, video, file, voice, other
 
     var title: String {
@@ -31,7 +29,7 @@ enum CloudItemKind: String, Sendable, CaseIterable {
 
 /// One media / file item stored in zCloud, as the official ZCloud table describes it.
 struct CloudItem: Identifiable, Hashable, Sendable {
-    /// Official `zKey`; the adapter resolves items by it.
+    /// Official `zKey`; the core resolves items by it.
     let id: String
     let kind: CloudItemKind
     let conversationId: String
@@ -132,7 +130,7 @@ struct CloudState: Equatable {
     var myCloudTypes = CloudBreakdown()
     var conversations: [Conversation] = []
     var settings = Settings()
-    /// Bumped by the adapter whenever cloud items were added / removed.
+    /// Bumped by the core whenever cloud items were added / removed.
     var changed = 0
     var loaded = false
     /// False when the official hidden-chat lookup was not found: conversation-grouped data is withheld (fail closed).
@@ -180,13 +178,6 @@ extension ZaloEngine {
                 if backfill { core.startCloudBackfill() }
                 await self?.waitForMirrorVersion(version)
             }
-        }
-    }
-
-    func performRefreshCloud() async {
-        guard let core = coreLifecycle.core else { return }
-        if let version = try? await core.refreshCloudAsync() {
-            await waitForMirrorVersion(version)
         }
     }
 

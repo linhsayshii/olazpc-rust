@@ -319,6 +319,14 @@ extension ZaloSessionClient {
         }
     }
 
+    /// Whether a failed send may be tried again another way. After a timeout, a lost connection or an
+    /// HTTP 5xx the server may already have posted the message, and a second send would post it twice.
+    static func serverRefusedSend(_ error: Error) -> Bool {
+        if let err = error as? ZaloSessionError { return !err.isAuthError }
+        if case ZaloTransportError.httpError(let status, _) = error { return (400..<500).contains(status) }
+        return false
+    }
+
     /// Runs a chunk upload whose failure the caller handles by its own fallback: a video goes as a
     /// file (`asyncfile`, the Rust loop), which is how the official client sends every local video
     /// (`video/file/upload` is only reached from a forward re-upload, `uploadVideoMessage`
@@ -605,9 +613,7 @@ extension ZaloSessionClient {
                             height: height,
                             durationMs: durationMs
                         )
-                    } catch let err as ZaloSessionError where err.isAuthError {
-                        throw err
-                    } catch {
+                    } catch where Self.serverRefusedSend(error) {
                         // Fall through to E2EE file fallback (`16005`) below — never plaintext.
                     }
                 }
@@ -730,9 +736,7 @@ extension ZaloSessionClient {
                     path: forwardSpec.path,
                     encryptedPayload: forwardSpec.encryptedPayload
                 )
-            } catch let err as ZaloSessionError where err.isAuthError {
-                throw err
-            } catch {
+            } catch where Self.serverRefusedSend(error) {
                 sendResp = nil
             }
         }
@@ -757,9 +761,7 @@ extension ZaloSessionClient {
                         path: asyncSpec.path,
                         encryptedPayload: asyncSpec.encryptedPayload
                     )
-                } catch let err as ZaloSessionError where err.isAuthError {
-                    throw err
-                } catch {
+                } catch where Self.serverRefusedSend(error) {
                     sendResp = nil
                 }
             }

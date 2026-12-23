@@ -70,7 +70,6 @@ struct ConversationExtras: Equatable {
     /// Folder contents: strangers I have not answered, newest first.
     var strangerFolderIds: [String] = []
     var strangerBox = StrangerBox()
-    var unboxStranger = false
     var notice: Notice?
 
     /// conversation id → label id (a conversation has at most one label).

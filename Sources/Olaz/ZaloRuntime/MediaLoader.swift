@@ -333,7 +333,7 @@ actor MediaLoader {
 
     /// Keeps `displaySpace` on the screen of the key window (launch, display changes, a window moving to another screen).
     @MainActor static func trackDisplayColorSpace() {
-        @MainActor @Sendable func update() {
+        let update: @MainActor @Sendable () -> Void = {
             let screen = NSApp.keyWindow?.screen ?? NSScreen.main
             let space = screen?.colorSpace?.cgColorSpace
             displaySpace.withLock { current in

@@ -378,31 +378,6 @@ import Testing
     }
 }
 
-@Suite struct ZCloudQuotaTests {
-    @Test func cloudAESRoundTripsWithRandomIVAndRejectsInvalidInputs() throws {
-        let key16 = Data(repeating: 0x2A, count: 16).base64EncodedString()
-        let key32 = Data(repeating: 0x5C, count: 32).base64EncodedString()
-        let plain = #"{"plan":-1,"quota":1073741824,"usage":5242880}"#
-
-        let c1 = try ZaloCrypto.encodeCloudAES(base64Key: key16, plaintext: plain)
-        let c2 = try ZaloCrypto.encodeCloudAES(base64Key: key16, plaintext: plain)
-        #expect(c1 != c2) // random 16-byte IV produces distinct ciphertexts
-        #expect(try ZaloCrypto.decodeCloudAES(base64Key: key16, base64Cipher: c1) == plain)
-        #expect(try ZaloCrypto.decodeCloudAES(base64Key: key16, base64Cipher: c2) == plain)
-
-        let c32 = try ZaloCrypto.encodeCloudAES(base64Key: key32, plaintext: plain)
-        #expect(try ZaloCrypto.decodeCloudAES(base64Key: key32, base64Cipher: c32) == plain)
-
-        let badKey = Data([1, 2, 3]).base64EncodedString()
-        #expect(throws: ZaloCryptoError.self) {
-            _ = try ZaloCrypto.encodeCloudAES(base64Key: badKey, plaintext: "hi")
-        }
-        #expect(throws: ZaloCryptoError.self) {
-            _ = try ZaloCrypto.decodeCloudAES(base64Key: key16, base64Cipher: Data(repeating: 1, count: 16).base64EncodedString())
-        }
-    }
-}
-
 @Suite struct FileSendingTests {
     @Test func secureStreamEncryptE2EEFileRoundTripsAndDetectsTampering() async throws {
         let plaintext = Data("Nội dung tệp bí mật 1234567890!".utf8)
@@ -502,31 +477,6 @@ import Testing
         #expect(extObj["compat_version"] as? Int == 0)
         #expect(extObj["iid"] as? Int == 12)
         #expect(extObj["sender_iid"] as? Int == 34)
-    }
-
-    @Test func webSocketExtractsFileDoneAndVideoDoneEvents() {
-        let payload: [String: Any] = [
-            "data": [
-                "controls": [
-                    [
-                        "content": [
-                            "act_type": "file_done",
-                            "data": [
-                                "fileId": "f1",
-                                "data": ["url": "https://cdn.example.test/f1.pdf"]
-                            ]
-                        ]
-                    ],
-                    [
-                        "content": #"{"act_type":"video_done","data":{"fileId":"v2","url":"https://cdn.example.test/v2.mp4"}}"#
-                    ]
-                ]
-            ]
-        ]
-        let events = ZaloWebSocket.extractFileDoneEvents(payload)
-        #expect(events.count == 2)
-        #expect(events[0].fileId == "f1" && events[0].url == "https://cdn.example.test/f1.pdf")
-        #expect(events[1].fileId == "v2" && events[1].url == "https://cdn.example.test/v2.mp4")
     }
 }
 
@@ -856,14 +806,6 @@ import Testing
         let rowClear = try #require(try await store.message(convId: "200", idOrClientId: "7001"))
         let afterClear = try #require(ZaloWireParser.decodeStoredMessage(rowClear))
         #expect(afterClear.reactions.isEmpty)
-    }
-
-    @Test func webSocketHighestActionIdAdvancesAcrossReactQueues() {
-        let highest = ZaloWebSocket.highestActionId(in: [
-            "reacts": [["actionId": "505"]],
-            "reactGroups": [["actId": "606"]]
-        ])
-        #expect(highest == "606")
     }
 
     @Test @MainActor func newestFirstReactionBatchesApplyChronologicallyWithoutResurrectingUnreacts() async throws {

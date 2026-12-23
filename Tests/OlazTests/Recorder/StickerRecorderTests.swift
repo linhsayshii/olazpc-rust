@@ -1217,16 +1217,6 @@ enum StickerRecorderHarness {
         engine.composerConfirmSleep = { ms in
             await confirmClock.sleep(ms: ms)
         }
-        await engine.sessionClient.setRawDownloadURLTransform { url in
-            if url.scheme == "https",
-               let host = url.host,
-               host == "127.0.0.1" || host == "localhost",
-               var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-                comps.scheme = "http"
-                return comps.url ?? url
-            }
-            return url
-        }
 
         defer {
             EngineLog.shared.onAppend = nil
@@ -1655,7 +1645,6 @@ enum StickerRecorderHarness {
             )
             let requests = server.canonicalRequests().map { normalizeRecordedURLs($0) }
 
-            await engine.sessionClient.setRawDownloadURLTransform(nil)
             engine.cancelTasksForRecording()
             engine.transportSettleTrace = nil
             server.stop()
@@ -1701,7 +1690,6 @@ enum StickerRecorderHarness {
             let pending = signalWaiters
             signalWaiters.removeAll()
             for cont in pending.values { cont.resume() }
-            await engine.sessionClient.setRawDownloadURLTransform(nil)
             engine.cancelTasksForRecording()
             engine.transportSettleTrace = nil
             server.stop()

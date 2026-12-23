@@ -445,7 +445,8 @@ import Testing
         )
         engine.messages["101"] = [syncedPhoto, unsyncedFile]
 
-        await engine.performRefreshCloud()
+        engine.refreshCloud()
+        await engine.cloudRefreshTask?.value
         #expect(engine.cloud.loaded)
         // Media (non-MyCloud): photo 150k + file (500k + 250k) + video 1.5M = 2.4M (syncedPhoto not double-counted!)
         #expect(engine.cloud.media.photo == 150_000)

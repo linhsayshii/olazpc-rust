@@ -4,8 +4,6 @@ import OlazCore
 import UniformTypeIdentifiers
 import os
 
-/// Per-`op_id` Swift buffer for outgoing file bytes and video thumbnail data so zero media bytes
-/// cross the UniFFI boundary (ADR-031 §2).
 /// The core asked to upload an `op_id` whose file bytes are not staged. Uploading `Data()` instead
 /// would send a 0-byte file under the real size, so the upload fails.
 internal enum MediaHostError: LocalizedError {
@@ -14,6 +12,8 @@ internal enum MediaHostError: LocalizedError {
     var errorDescription: String? { "staged outgoing file missing" }
 }
 
+/// Per-`op_id` Swift buffer for outgoing file bytes and video thumbnail data so zero media bytes
+/// cross the UniFFI boundary (ADR-031 §2).
 internal struct StagedOutgoingFile: @unchecked Sendable {
     var url: URL
     var scoped: Bool
@@ -511,19 +511,10 @@ extension ZaloEngine {
             )
         }
         guard exists,
-              let vals = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey]) else {
+              let vals = try? url.resourceValues(forKeys: [.fileSizeKey]) else {
             return OutgoingFileProbeRecord(
                 exists: false,
                 isDir: false,
-                readable: false,
-                size: 0,
-                mediaType: nil
-            )
-        }
-        if vals.isDirectory == true {
-            return OutgoingFileProbeRecord(
-                exists: true,
-                isDir: true,
                 readable: false,
                 size: 0,
                 mediaType: nil
@@ -574,17 +565,13 @@ extension ZaloEngine {
         name: String,
         size: Int64
     ) async -> VideoMetadataRecord {
-        if let meta = await tryVideoMetadataHook(path: path, name: name, size: size) {
-            mediaHostIO.updateVideoThumb(meta.thumbnailData, for: opId)
-            return VideoMetadataRecord(
-                durationMs: Int64(meta.durationMs),
-                width: Int64(meta.width),
-                height: Int64(meta.height),
-                hasThumb: !meta.thumbnailData.isEmpty
-            )
+        let meta: VideoMetadata
+        if let hooked = await tryVideoMetadataHook(path: path, name: name, size: size) {
+            meta = hooked
+        } else {
+            let url = mediaHostIO.entry(for: opId)?.url ?? URL(fileURLWithPath: path)
+            meta = await Self.extractVideoMetadata(from: url)
         }
-        let url = mediaHostIO.entry(for: opId)?.url ?? URL(fileURLWithPath: path)
-        let meta = await Self.extractVideoMetadata(from: url)
         mediaHostIO.updateVideoThumb(meta.thumbnailData, for: opId)
         return VideoMetadataRecord(
             durationMs: Int64(meta.durationMs),

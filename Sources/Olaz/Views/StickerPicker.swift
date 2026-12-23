@@ -281,7 +281,6 @@ struct StickerPicker: View {
             switch outcome {
             case .done: onSent()
             case .locked(let text), .failed(let text), .unsupported(let text), .pending(let text): error = text
-            default: break
             }
         }
     }

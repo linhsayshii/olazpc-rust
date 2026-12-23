@@ -8,7 +8,6 @@ struct E2EEEnvelope: Codable, Hashable, Sendable {
     var body: String
     var registrationId: Int
 
-    var isPreKeyMessage: Bool { type == 3 }
 }
 
 /// Real end-to-end encryption via the original client's libsignal-protocol build,
