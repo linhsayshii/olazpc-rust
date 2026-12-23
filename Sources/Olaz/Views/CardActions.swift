@@ -611,11 +611,11 @@ struct CallButtons: View {
     var body: some View {
         HStack(spacing: 8) {
             Button { engine.startCall(to: uid, video: false) } label: { Label("Gọi", systemImage: "phone.fill") }
-                .help(engine.canCall ? "Gọi thoại" : CardActionText.callUnsupported)
+                .help(engine.canCall(uid) ? "Gọi thoại" : CardActionText.callUnsupported)
             Button { engine.startCall(to: uid, video: true) } label: { Label("Video", systemImage: "video.fill") }
-                .help(engine.canCall ? "Gọi video" : CardActionText.callUnsupported)
+                .help(engine.canCall(uid) ? "Gọi video" : CardActionText.callUnsupported)
         }
         .buttonStyle(.glass)
-        .disabled(!engine.canCall)
+        .disabled(!engine.canCall(uid))
     }
 }

@@ -44,7 +44,7 @@ import VideoToolbox
         #expect(unnamed.name == "Người dùng Zalo" && unnamed.avatar == nil)
     }
 
-    @Test @MainActor func onlyOneToOneCallsGoToRustAndOnlyWhenSwitchedOn() {
+    @Test @MainActor func onlyOneToOneCallsGoToRustUnlessSwitchedOff() {
         let suite = "olaz-rust-calls-\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
@@ -53,9 +53,12 @@ import VideoToolbox
         engine.call.helperInstalled = false
         let chat = ZaloEngine.ConversationSummary(id: "200", isGroup: false, name: "Lan", avatar: nil, pinned: false, members: 0, unread: 0, preview: nil)
 
+        engine.userDefaults.set(false, forKey: OlazPrefs.rustCalls)
         #expect(!engine.rustCalls.takes(act: "request", data: ["uidN": "200"]))
         #expect(engine.callAvailability(for: chat, video: true) != .available, "without ZaloCall")
-        engine.userDefaults.set(true, forKey: OlazPrefs.rustCalls)
+        #expect(!engine.canCall("200"))
+        engine.userDefaults.removeObject(forKey: OlazPrefs.rustCalls)
+        #expect(engine.canCall("200") && !engine.canCall("g777"))
         #expect(engine.rustCalls.takes(act: "request", data: ["uidN": "200"]))
         #expect(!engine.rustCalls.takes(act: "group_request", data: ["groupId": "777"]))
         #expect(!engine.rustCalls.takes(act: "request", data: ["uidN": "200", "groupId": "777"]))
@@ -318,10 +321,12 @@ import VideoToolbox
         #expect(sizes.withLock { $0 } == [[848, 480]])
     }
 
-    @Test @MainActor func tones() {
-        for tone in [CallTones.Tone.incoming, .ringback] {
-            #expect(NSSound(data: CallTones.wave(tone)) != nil)
-        }
-        #expect(CallTones.wave(.ringback).count == 44 + 5 * 22_050 * 2)
+    @Test @MainActor func tones() throws {
+        func seconds(_ tone: CallTones.Tone) throws -> Double { try #require(CallTones.sound(tone)).duration }
+        #expect(try abs(seconds(.incoming) - 2.972) < 0.01)
+        #expect(try abs(seconds(.ringback) - 5) < 0.01)
+        #expect(try abs(seconds(.ended) - 0.468) < 0.01)
+        let stages: [RustCall.Stage] = [.incoming, .calling, .ringing, .connecting, .talking, .ended]
+        #expect(stages.map { CallTones.Tone($0) } == [.incoming, nil, .ringback, nil, nil, .ended])
     }
 }

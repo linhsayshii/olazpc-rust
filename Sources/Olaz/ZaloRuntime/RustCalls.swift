@@ -3,7 +3,7 @@ import AVFoundation
 import Foundation
 import OlazCore
 
-// 1-1 calls through the Rust core (`CoreCalls`, ADR-039) instead of VNG's `ZaloCall`. Off by default
+// 1-1 calls through the Rust core (`CoreCalls`, ADR-039) instead of VNG's `ZaloCall`. On unless switched off
 // (`OlazPrefs.rustCalls`, Settings ▸ Chung); group calls always go through `ZaloCall`.
 
 /// One call as its window shows it.
@@ -174,7 +174,7 @@ final class RustCalls {
         chosen = CallDevice.Kind.allCases.reduce(into: [:]) { $0[$1] = engine.userDefaults.string(forKey: $1.preference) }
     }
 
-    var isOn: Bool { engine?.userDefaults.bool(forKey: OlazPrefs.rustCalls) ?? false }
+    var isOn: Bool { engine.map { $0.userDefaults.object(forKey: OlazPrefs.rustCalls) as? Bool ?? true } ?? false }
     var cameraSession: AVCaptureSession { bridge.camera.session }
     var peerLayer: CALayer { bridge.peerVideo.layer }
 
@@ -346,7 +346,7 @@ final class RustCalls {
     }
 
     private func showAndSound(_ call: RustCall?) {
-        tones.play(call?.stage == .incoming ? .incoming : call?.stage == .ringing ? .ringback : nil)
+        tones.play(call.flatMap { CallTones.Tone($0.stage) })
         if let call { window.show(call) } else { window.close() }
     }
 
@@ -371,10 +371,22 @@ private extension CallPhaseRecord {
     }
 }
 
-/// The ring of an incoming call, and what the caller hears while the other phone rings. Both are made here.
+/// The ring of an incoming call, what the caller hears while the other phone rings, and the beep at the end of a
+/// call. The ring and the beep are recordings (see NOTICE.md), the ringback is made here.
 @MainActor
 final class CallTones {
-    enum Tone { case incoming, ringback }
+    enum Tone {
+        case incoming, ringback, ended
+
+        init?(_ stage: RustCall.Stage) {
+            switch stage {
+            case .incoming: self = .incoming
+            case .ringing: self = .ringback
+            case .ended: self = .ended
+            case .calling, .connecting, .talking: return nil
+            }
+        }
+    }
 
     private var playing: (tone: Tone, sound: NSSound)?
 
@@ -382,29 +394,31 @@ final class CallTones {
         guard tone != playing?.tone else { return }
         playing?.sound.stop()
         playing = nil
-        guard let tone, let sound = NSSound(data: Self.wave(tone)) else { return }
-        sound.loops = true
+        guard let tone, let sound = Self.sound(tone) else { return }
+        sound.loops = tone != .ended
         sound.play()
         playing = (tone, sound)
     }
 
-    /// One round of the tone as a 16-bit mono WAV file.
-    static func wave(_ tone: Tone) -> Data {
-        let rate = 22_050
-        // (frequency, start, length) in Hz and seconds. The ringback is Vietnam's: 425 Hz, 1 s on, 4 s off.
-        let (notes, length): ([(Double, Double, Double)], Double) = switch tone {
-        case .ringback: ([(425, 0, 1)], 5)
-        case .incoming: ([(659.3, 0, 0.18), (880, 0.2, 0.18), (1046.5, 0.4, 0.4), (659.3, 1, 0.18), (880, 1.2, 0.18), (1046.5, 1.4, 0.4)], 3)
+    static func sound(_ tone: Tone) -> NSSound? {
+        let file: String
+        switch tone {
+        case .ringback: return NSSound(data: ringback())
+        case .incoming: file = "call-incoming.wav"
+        case .ended: file = "call-ended.wav"
         }
-        var samples = [Int16](repeating: 0, count: Int(length * Double(rate)))
-        for (frequency, start, duration) in notes {
-            let count = Int(duration * Double(rate))
-            for i in 0..<count {
-                // 10 ms of fading at both ends, or it clicks.
-                let fade = min(1, Double(min(i, count - i)) / (0.01 * Double(rate)))
-                let value = sin(2 * .pi * frequency * Double(i) / Double(rate)) * fade * 0.2
-                samples[Int(start * Double(rate)) + i] = Int16(value * Double(Int16.max))
-            }
+        return ResourceLocator.url(for: "Olaz/\(file)", in: "Resources").flatMap { NSSound(contentsOf: $0, byReference: true) }
+    }
+
+    /// One round of Vietnam's ringback, 425 Hz for 1 s in 5, as a 16-bit mono WAV file.
+    static func ringback() -> Data {
+        let rate = 22_050
+        var samples = [Int16](repeating: 0, count: 5 * rate)
+        for i in 0..<rate {
+            // 10 ms of fading at both ends, or it clicks.
+            let fade = min(1, Double(min(i, rate - i)) / (0.01 * Double(rate)))
+            let value = sin(2 * .pi * 425 * Double(i) / Double(rate)) * fade * 0.2
+            samples[i] = Int16(value * Double(Int16.max))
         }
         var data = Data()
         func add<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }

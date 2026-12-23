@@ -57,7 +57,7 @@ private struct SettingsPane<Content: View>: View {
 
 private struct GeneralSettings: View {
     @AppStorage("olaz.appearance") private var appearance = Appearance.system
-    @AppStorage(OlazPrefs.rustCalls) private var rustCalls = false
+    @AppStorage(OlazPrefs.rustCalls) private var rustCalls = true
 
     var body: some View {
         Section("Chế độ giao diện") {
@@ -69,8 +69,8 @@ private struct GeneralSettings: View {
         Section("Cuộc gọi") {
             Toggle(isOn: $rustCalls) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Gọi 1-1 bằng \(AppBrand.name) (thử nghiệm)")
-                    Text("Không cần trình gọi của Zalo. Gọi nhóm vẫn dùng trình gọi của Zalo.").font(.caption).foregroundStyle(.secondary)
+                    Text("Gọi 1-1 bằng \(AppBrand.name)")
+                    Text("Tắt để gọi bằng trình gọi của Zalo nếu cuộc gọi gặp lỗi. Gọi nhóm luôn dùng trình gọi của Zalo.").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

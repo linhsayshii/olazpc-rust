@@ -7,7 +7,7 @@ import Foundation
 // (ZaloCall, from Olaz's copy of Zalo.app) that draws the call window and handles mic / camera.
 //
 // Entry points used by the UI (chat header buttons, contact card "Gọi", call-log "Gọi lại"):
-//   engine.canCall                                   calls are available
+//   engine.canCall(uid)                              calls are available
 //   engine.startCall(to: uid, video: Bool)           the chat header's own action (groups: video only → participant picker,
 //                                                     ZaloEngine+GroupCall.swift)
 
@@ -78,8 +78,13 @@ enum CallAvailability: Equatable {
 }
 
 extension ZaloEngine {
-    /// True when the app can place calls.
-    var canCall: Bool { call.supported && call.helperInstalled && call.helperProblem == nil }
+    /// True when the app can call this person or group.
+    func canCall(_ uid: String) -> Bool { callsInRust(uid) || canUseZaloCall }
+
+    /// 1-1 calls, unless switched off; `ZaloCall` takes the others.
+    private func callsInRust(_ uid: String) -> Bool { rustCalls.isOn && !ZaloWireParser.isGroupId(uid) }
+
+    var canUseZaloCall: Bool { call.supported && call.helperInstalled && call.helperProblem == nil }
 
     internal func updateCallGateForConversation(_ id: String) {
         let isGrp = ZaloWireParser.isGroupId(id)
@@ -124,8 +129,8 @@ extension ZaloEngine {
             showCallNotice("Chỉ gọi video cho nhóm", "Zalo chỉ hỗ trợ gọi video trong nhóm. Hãy chọn nút gọi video.")
             return
         }
-        let inRust = rustCalls.isOn && !ZaloWireParser.isGroupId(uid)
-        guard inRust || canCall else {
+        let inRust = callsInRust(uid)
+        guard canCall(uid) else {
             showCallNotice("Chưa thể gọi", call.helperProblem ?? "Cuộc gọi chưa sẵn sàng. Hãy thử lại sau ít giây.")
             return
         }
