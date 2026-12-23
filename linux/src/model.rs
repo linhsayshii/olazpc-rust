@@ -18,7 +18,7 @@ use olaz_core::{
     CloudSnapshotState, ComposerConfirm, CoreChanges, DeleteUndoSnapshot, ForwardRequest, MessageConfirmState,
     SessionSnapshot, StickerSuggestSetting,
 };
-use olaz_wire::{ChatMessage, Kind, Status, sanitize_profile_uid, strip_user_prefix};
+use olaz_wire::{ChatMessage, Kind, Status, normalize_contact_uid, sanitize_profile_uid, strip_user_prefix};
 
 use crate::download::Received;
 
@@ -186,6 +186,25 @@ impl Model {
 
     pub fn roles(&self, group: &str) -> GroupRoles {
         GroupRoles::from_info(&self.groups.detail_object(group).unwrap_or_default())
+    }
+
+    pub fn is_friend(&self, id: &str) -> bool {
+        let id = normalize_contact_uid(id);
+        self.contacts.friends.iter().any(|f| normalize_contact_uid(&f.id) == id)
+    }
+
+    /// Whether I may give this person a name of my own ("Đặt tên gợi nhớ"): only a friend, never myself.
+    pub fn can_name(&self, id: &str) -> bool {
+        let me = normalize_contact_uid(&self.my_uid());
+        self.is_friend(id)
+            && normalize_contact_uid(id) != me
+            && self.session.self_conversation_id.as_deref() != Some(id)
+    }
+
+    /// My own name for this person.
+    pub fn alias(&self, id: &str) -> Option<&str> {
+        let alias = self.aliases.get(&normalize_contact_uid(id)).or_else(|| self.aliases.get(id));
+        alias.map(String::as_str).filter(|a| !a.is_empty())
     }
 
     /// `None` while the blocked list is not known.

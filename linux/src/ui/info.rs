@@ -65,6 +65,8 @@ struct Top {
     subtitle: String,
     muted: bool,
     pinned: bool,
+    /// A friend can be given a name of my own.
+    friend: bool,
 }
 
 #[derive(PartialEq)]
@@ -92,23 +94,24 @@ struct Safety {
     /// `None` until it is known.
     lifetime: Option<i64>,
     blocked: Option<bool>,
+    friend: bool,
     /// The group's roles and whether it is mine.
     group: Option<(GroupRoles, bool)>,
 }
 
-struct Part<T> {
-    root: gtk::Box,
+pub(super) struct Part<T> {
+    pub(super) root: gtk::Box,
     drawn: RefCell<Option<T>>,
 }
 
 impl<T: PartialEq> Part<T> {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = column(6);
         root.set_margin_top(18);
         Self { root, drawn: RefCell::new(None) }
     }
 
-    fn show(&self, new: Option<T>, draw: impl FnOnce(&gtk::Box, &T)) {
+    pub(super) fn show(&self, new: Option<T>, draw: impl FnOnce(&gtk::Box, &T)) {
         if *self.drawn.borrow() == new {
             return;
         }
@@ -453,7 +456,8 @@ impl Ui {
             () => String::new(),
         };
         let (muted, pinned) = (model.is_muted(&c.id, crate::now_ms()), model.is_pinned(c));
-        info.top.show(Some(Top { chat, subtitle, muted, pinned }), |into, top| self.draw_top(into, top));
+        let friend = !c.is_group && model.can_name(&c.id);
+        info.top.show(Some(Top { chat, subtitle, muted, pinned, friend }), |into, top| self.draw_top(into, top));
 
         let roles = c.is_group.then(|| model.roles(&c.id));
         let me = model.my_uid();
@@ -485,15 +489,14 @@ impl Ui {
 
         let lifetime = model.auto_delete.as_ref().map(|all| all.get(&c.id).copied().unwrap_or(0));
         let (chat, name, blocked) = (c.id.clone(), c.name.clone(), model.is_blocked(&c.id));
-        let safety = Safety { chat, name, lifetime, blocked, group: roles.map(|r| (r, owner)) };
+        let safety = Safety { chat, name, lifetime, blocked, friend, group: roles.map(|r| (r, owner)) };
         info.safety.show((!myself).then_some(safety), |into, safety| self.draw_safety(into, safety));
     }
 
     fn draw_top(self: &Rc<Self>, into: &gtk::Box, top: &Top) {
         let c = &top.chat;
-        let face = rows::avatar(c.avatar.as_deref(), &c.name, 76, &self.images);
-        face.set_halign(gtk::Align::Center);
-        into.append(&face);
+        let uid = (!c.is_group).then_some(c.id.as_str());
+        into.append(&self.face_button(uid, c.avatar.as_deref(), &c.name, 76));
         let name = gtk::Label::builder()
             .label(&c.name)
             .css_classes(["big-name"])
@@ -503,7 +506,7 @@ impl Ui {
             .ellipsize(pango::EllipsizeMode::End)
             .justify(gtk::Justification::Center)
             .build();
-        into.append(&name);
+        into.append(&self.with_pencil(&name, top.friend.then_some(c.id.as_str())));
         if !top.subtitle.is_empty() {
             into.append(&gtk::Label::builder().label(&top.subtitle).css_classes(["small", "dim"]).build());
         }
@@ -619,10 +622,9 @@ impl Ui {
         open.set_tooltip_text(Some(&format!("Nhắn tin với {}", member.name)));
         let person = member.clone();
         self.on_click(&open, move |ui| ui.open_person(&person));
-        let items = member_items(g, member);
-        if items.is_empty() {
-            return open.upcast();
-        }
+        let mut items = member_items(g, member);
+        let id = member.id.clone();
+        items.insert(0, item("Xem thông tin", move |ui| ui.show_person(&id)));
         let out = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         out.append(&open);
         let dots = gtk::Image::from_icon_name("view-more-symbolic");
@@ -780,15 +782,14 @@ impl Ui {
                 button.add_css_class("danger");
             }
             let name = s.name.clone();
-            self.on_click(&button, move |ui| {
-                let command = Command::SetBlocked { uid: id.clone(), blocked: !blocked, name: name.clone() };
-                if blocked {
-                    return ui.act(command);
-                }
-                let text = format!("{name} sẽ không thể nhắn tin hay gọi điện cho bạn.");
-                ui.act_if("Chặn tin nhắn và cuộc gọi?".to_owned(), text, "Chặn", command);
-            });
-            return list.append(&button);
+            let uid = id.clone();
+            self.on_click(&button, move |ui| ui.block(&uid, &name, !blocked));
+            list.append(&self.report_row(&id, &s.name));
+            list.append(&button);
+            if s.friend {
+                list.append(&self.unfriend_row(&id));
+            }
+            return;
         };
         let leave = row(&line("application-exit-symbolic", &say(roles, "Rời nhóm"), ""));
         leave.add_css_class("danger");

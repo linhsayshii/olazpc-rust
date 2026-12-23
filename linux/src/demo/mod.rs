@@ -5,7 +5,7 @@ mod cards;
 mod compose;
 mod groups;
 mod lists;
-mod people;
+pub mod people;
 
 use std::collections::BTreeMap;
 
