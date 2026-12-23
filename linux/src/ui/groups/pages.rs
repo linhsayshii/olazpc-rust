@@ -163,6 +163,7 @@ fn person(face: &adw::Avatar, name: &str, detail: &str, classes: &[&str]) -> gtk
     for (value, classes) in [(name, &["name"][..]), (detail, classes)] {
         let label = rows::label(value, classes);
         label.set_ellipsize(pango::EllipsizeMode::End);
+        label.set_visible(!value.is_empty());
         text.append(&label);
     }
     line.append(&text);
@@ -352,11 +353,14 @@ impl Ui {
             into.append(&buttons);
             let from = column(6);
             from.set_halign(gtk::Align::Center);
+            from.set_size_request(380, -1);
             from.set_margin_top(14);
             from.append(&rows::label("Lời mời từ", &["small", "dim"]));
             let face = rows::avatar(Some(&i.inviter_avatar), &i.inviter_name, 36, &self.images);
-            let who = person(&face, &i.inviter_name, "", &[]);
+            let invited = format!("{} đã mời bạn tham gia nhóm", i.inviter_name);
+            let who = column(0);
             who.add_css_class("group-list");
+            who.append(&person(&face, &invited, &waits(i), &["small", "dim"]));
             from.append(&who);
             into.append(&from);
         });

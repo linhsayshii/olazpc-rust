@@ -14,6 +14,7 @@ use olaz_wire::Kind;
 
 use super::{button, clear, column, foot, page, wrapped};
 use crate::model::MessageRow;
+use crate::ui::hug::Hug;
 use crate::ui::parts::{item, waiting};
 use crate::ui::rows::{self, Paint};
 use crate::ui::{Ui, icon_button};
@@ -83,7 +84,7 @@ impl Bar {
             let _ = cairo.fill();
         });
         let line = gtk::Box::builder().spacing(6).css_classes(["poll-text"]).build();
-        let text = wrapped(&option.content, &[]);
+        let text = Hug::new(&wrapped(&option.content, &[]), 0.0);
         text.set_hexpand(true);
         line.append(&text);
         let tick = gtk::Image::builder().icon_name("object-select-symbolic").pixel_size(13).build();
@@ -91,10 +92,11 @@ impl Bar {
         line.append(&tick);
         let votes = rows::label("", &["small", "faint"]);
         line.append(&votes);
-        let root = gtk::Overlay::builder().child(&fill).css_classes(["poll-option"]).build();
+        // The thin colour lies over the text: the text then decides the height, which a bar as the child would not ask for.
+        fill.set_can_target(false);
+        let root = gtk::Overlay::builder().child(&line).css_classes(["poll-option"]).build();
         root.set_overflow(gtk::Overflow::Hidden);
-        root.add_overlay(&line);
-        root.set_measure_overlay(&line, true);
+        root.add_overlay(&fill);
         let bar = Self { root, fill, weight: share, votes, tick };
         bar.show(option, weight);
         bar

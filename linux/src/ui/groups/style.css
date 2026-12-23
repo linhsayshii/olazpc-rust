@@ -1,3 +1,6 @@
+/* The blue of Olaz instead of Adwaita's in buttons, ticks, switches. */
+@define-color accent_bg_color @o_accent;
+@define-color accent_color @o_accent;
 /* Sheets of a group, polls, pages. */
 .olaz.sheet, .olaz .sheet { padding: 4px 16px 16px 16px; }
 .olaz .people { background: transparent; }
