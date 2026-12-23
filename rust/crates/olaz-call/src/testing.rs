@@ -186,6 +186,7 @@ impl Signals for Side {
             ),
             409 => ("end_call", json!({})),
             405 => ("cancel", json!({})),
+            12006 if p["isOnMic"] == -1 => ("onoff_camera", json!({"type": p["isOnCam"]})),
             12006 => ("mute_audio", json!({"type": p["isOnMic"]})),
             12056 => ("requestaudio2video", json!({"status": p["status"]})),
             _ => return Ok(JsonObject::new()),

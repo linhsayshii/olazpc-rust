@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use olaz_call::testing::{ACCOUNT, FakeRelay, FakeServer, call_audio};
 use olaz_call::{CallEngine, CallPhase};
+use openh264::formats::YUVSource;
 use tokio::runtime::Handle;
 
 use super::*;
@@ -87,7 +88,6 @@ fn the_peer_hears_us_and_not_its_own_echo() {
 
 /// The mean difference of brightness between two pictures.
 fn difference(a: &Picture, b: &Picture) -> u64 {
-    use openh264::formats::YUVSource;
     assert_eq!((a.width(), a.height()), (b.width(), b.height()));
     let sum: u64 = a
         .y()
@@ -162,6 +162,20 @@ fn camera_pictures_have_the_right_colours() {
     }
     assert!(Picture::from_jpeg(&include_bytes!("test.jpg")[..100]).is_err());
     assert!(Picture::from_yuyv(&[0; 100], 640, 480, 1280).is_none());
+}
+
+#[test]
+fn reads_nv12_with_padded_lines() {
+    #[rustfmt::skip]
+    let data = [
+        1, 2, 3, 4, 0, 0,
+        5, 6, 7, 8, 0, 0,
+        10, 20, 11, 21, 0, 0,
+    ];
+    let picture = Picture::from_nv12(&data, 4, 2, 6).unwrap();
+    assert_eq!(picture.y(), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!((picture.u(), picture.v()), (&[10, 11][..], &[20, 21][..]));
+    assert!(Picture::from_nv12(&data[..17], 4, 2, 6).is_none());
 }
 
 // ---------------------------------------------------------------- a whole call

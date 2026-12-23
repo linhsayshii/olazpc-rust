@@ -92,6 +92,29 @@ impl Picture {
         Some(out)
     }
 
+    /// From a camera's NV12: the lines of brightness, then half as many of both colours by turns.
+    /// `None` when the data is too short.
+    pub fn from_nv12(data: &[u8], width: usize, height: usize, stride: usize) -> Option<Self> {
+        let mut out = Self::filled(width, height, [0; 3]);
+        let (light, colour) = data.split_at_checked(stride * height)?;
+        let (width, height) = (out.width, out.height);
+        if width == 0 || stride < width || colour.len() < stride * (height / 2) {
+            return None;
+        }
+        let (y, u, v) = out.planes_mut();
+        for (to, from) in y.chunks_exact_mut(width).zip(light.chunks(stride)) {
+            to.copy_from_slice(&from[..width]);
+        }
+        let half = width / 2;
+        let lines = u.chunks_exact_mut(half).zip(v.chunks_exact_mut(half));
+        for ((u, v), from) in lines.zip(colour.chunks(stride)) {
+            for ((u, v), two) in u.iter_mut().zip(v).zip(from.chunks_exact(2)) {
+                (*u, *v) = (two[0], two[1]);
+            }
+        }
+        Some(out)
+    }
+
     /// From one JPEG of a camera's MJPEG stream.
     pub fn from_jpeg(data: &[u8]) -> Result<Self, String> {
         let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::YCbCr);

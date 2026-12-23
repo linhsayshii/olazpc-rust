@@ -9,12 +9,15 @@ final class CallWindow: NSObject, NSWindowDelegate {
     private static let videoSize = NSSize(width: 760, height: 560)
 
     private unowned let calls: RustCalls
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
+    private var callId: UInt32?
     private var showsVideo = false
 
     init(calls: RustCalls) { self.calls = calls }
 
     func show(_ call: RustCall) {
+        // The window of the call before may still be there; it can have the wrong size and be behind others.
+        if call.id != callId { close() }
         if window == nil { open(call) }
         guard let window else { return }
         window.title = call.name
@@ -36,6 +39,7 @@ final class CallWindow: NSObject, NSWindowDelegate {
     }
 
     private func open(_ call: RustCall) {
+        callId = call.id
         showsVideo = call.video
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: call.video ? Self.videoSize : Self.voiceSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],

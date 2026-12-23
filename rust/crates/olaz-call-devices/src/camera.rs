@@ -79,12 +79,16 @@ mod v4l_camera {
                     }
                 };
                 // Virtual cameras offer formats in which they then send nothing.
-                for code in [b"YUYV", b"MJPG"] {
+                for code in [b"YUYV", b"MJPG", b"NV12"] {
+                    // The path, not the name, which can be a person's.
+                    let (path, format) = (node.path(), String::from_utf8_lossy(code));
                     match start(&device, FourCC::new(code)) {
-                        Some(Ok(running)) => return Ok(Box::new(running)),
+                        Some(Ok(running)) => {
+                            tracing::info!(?path, %format, "call camera open");
+                            return Ok(Box::new(running));
+                        }
                         Some(Err(error)) => {
-                            let format = String::from_utf8_lossy(code);
-                            tracing::info!(error, %format, "camera gives no picture");
+                            tracing::info!(error, ?path, %format, "camera gives no picture");
                             problem = error;
                         }
                         None => {}
@@ -104,12 +108,13 @@ mod v4l_camera {
                 let picture = if self.format.fourcc == FourCC::new(b"MJPG") {
                     Picture::from_jpeg(data).ok()
                 } else {
-                    Picture::from_yuyv(
-                        data,
-                        self.format.width as usize,
-                        self.format.height as usize,
-                        self.format.stride as usize,
-                    )
+                    let read = if self.format.fourcc == FourCC::new(b"NV12") {
+                        Picture::from_nv12
+                    } else {
+                        Picture::from_yuyv
+                    };
+                    let f = &self.format;
+                    read(data, f.width as usize, f.height as usize, f.stride as usize)
                 };
                 if let Some(picture) = picture {
                     return Ok(picture);
