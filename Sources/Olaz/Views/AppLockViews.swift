@@ -35,7 +35,6 @@ private struct AppLockCodeEntry: View {
         switch verdict {
         case .ok, .lockedOut: nil
         case .wrong: wrongText
-        case .unreadable: "Không đọc được mã khóa trong Keychain. Hãy mở lại \(AppBrand.name), hoặc đăng xuất để đặt mã mới."
         }
     }
 

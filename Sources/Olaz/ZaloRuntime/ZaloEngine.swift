@@ -454,7 +454,7 @@ final class ZaloEngine {
         let resolvedDefaults = userDefaultsSuiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
         self.dataDirectory = storage.dataDirectory
         self.userDefaults = resolvedDefaults
-        self.appLock = AppLock(useKeychain: storage.useKeychain, defaults: resolvedDefaults)
+        self.appLock = AppLock(defaults: resolvedDefaults)
         self.e2eeManager = ZaloE2EEManager(mode: E2EERustMode.resolve(defaults: resolvedDefaults))
         self.sessionClient = ZaloSessionClient(
             dataDirectory: storage.dataDirectory,
