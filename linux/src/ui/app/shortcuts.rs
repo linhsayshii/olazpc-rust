@@ -93,7 +93,7 @@ impl Ui {
         for (title, keys) in LIST {
             let list = parts::section(&page, title, None);
             for (title, action, fixed) in *keys {
-                let set = app.accels_for_action(action);
+                let set = if action.is_empty() { Vec::new() } else { app.accels_for_action(action) };
                 // Of a part that is not there, or not in this account.
                 let Some(key) = set.first().map(|k| k.as_str()).or(Some(*fixed)).filter(|k| !k.is_empty()) else {
                     continue;

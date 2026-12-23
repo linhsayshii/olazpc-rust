@@ -50,9 +50,10 @@ video), `pw-play` and the freedesktop sound theme (sounds).
 
 ## Not tried yet
 
-Tried by a person: login and 1-1 calls with a phone (sound both ways, the phone's picture). Not yet, for want of a real
+Tried by a person: login, 1-1 calls with a phone (sound both ways, the phone's picture), a group call with one other
+member, and the first phone sync. Not yet, for want of a real
 account or a second person: sending videos, encrypted photos and GIFs, forwarding, bank and contact cards, hidden chats,
-labels, zCloud deletion, phone sync into an empty store, backup, settings against the server, group calls, our own
+labels, zCloud deletion, backup, settings against the server, several people in a group call, our own
 camera, Wayland with a graphics card, other distributions.
 
 ## Different from the Mac
