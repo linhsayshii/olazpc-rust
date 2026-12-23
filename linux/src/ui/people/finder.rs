@@ -36,7 +36,8 @@ impl Ui {
             .hexpand(true)
             .build();
         phone.update_property(&[gtk::accessible::Property::Label("Số điện thoại")]);
-        let find = gtk::Button::builder().label("Tìm kiếm").css_classes(["pill-button", "main"]).sensitive(false).build();
+        let find =
+            gtk::Button::builder().label("Tìm kiếm").css_classes(["pill-button", "main"]).sensitive(false).build();
         line.append(&country);
         line.append(&phone);
         line.append(&find);
@@ -48,7 +49,7 @@ impl Ui {
         let answer = column(4);
         answer.set_vexpand(true);
         content.append(&answer);
-        let dialog = Self::sheet("Thêm bạn", 400, 440, &content);
+        let dialog = Self::sheet("Thêm bạn", 400, 520, &content);
 
         let button = find.clone();
         phone.connect_changed(move |phone| {
@@ -115,9 +116,7 @@ impl Ui {
         let said = match () {
             () if user.is_self => "Đây là tài khoản của bạn.",
             () if user.is_friend => "Đã là bạn bè.",
-            () if user.requesting => {
-                "Người này đã gửi lời mời kết bạn cho bạn. Hãy chấp nhận ở mục “Lời mời kết bạn”."
-            }
+            () if user.requesting => "Người này đã gửi lời mời kết bạn cho bạn. Hãy chấp nhận ở mục “Lời mời kết bạn”.",
             () if user.requested => "Bạn đã gửi lời mời kết bạn. Đang chờ người này chấp nhận.",
             () => "",
         };

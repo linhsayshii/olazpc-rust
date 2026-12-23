@@ -345,8 +345,6 @@ impl Ui {
             .child(&toast_text)
             .halign(gtk::Align::Center)
             .valign(gtk::Align::End)
-            // Above the text field.
-            .margin_bottom(76)
             .can_target(false)
             .build();
         let over = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1101,6 +1099,8 @@ impl Ui {
 
     fn show_toast(&self, text: &str) {
         self.toast_text.set_label(text);
+        // Under a dialog, which hides what is behind it; else above the text field.
+        self.toast.set_margin_bottom(if self.window.visible_dialog().is_some() { 14 } else { 76 });
         self.toast.set_reveal_child(true);
         let toast = self.toast.clone();
         glib::timeout_add_seconds_local_once(4, move || toast.set_reveal_child(false));

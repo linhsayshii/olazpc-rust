@@ -74,11 +74,7 @@ fn details(profile: &serde_json::Map<String, serde_json::Value>) -> Details {
     // A hidden birthday comes as "00/00/0000" or without a year.
     let day = text("sdob");
     let known = day.len() <= 10 && day.contains('/') && !day.starts_with("00");
-    Details {
-        phone: text("phoneNumber"),
-        birthday: if known { day } else { String::new() },
-        bio: text("status"),
-    }
+    Details { phone: text("phoneNumber"), birthday: if known { day } else { String::new() }, bio: text("status") }
 }
 
 /// `text` in UTF-16 units, as Zalo counts.
@@ -88,7 +84,7 @@ pub(super) fn units(text: &str) -> usize {
 
 impl Ui {
     /// Opens the card of a person, from anywhere. A group has none.
-    pub(super) fn show_person(self: &Rc<Self>, id: &str) {
+    pub(in crate::ui) fn show_person(self: &Rc<Self>, id: &str) {
         let id = normalize_contact_uid(id);
         if id.is_empty() || is_group_id(&id) {
             return;
@@ -104,10 +100,7 @@ impl Ui {
         for part in [&top.root, &request, &groups.root, &safety.root] {
             content.append(part);
         }
-        let scroll = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .child(&content)
-            .build();
+        let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&content).build();
         let dialog = Self::sheet("Thông tin tài khoản", 380, 620, &scroll);
         let card = Rc::new(Card {
             id: id.clone(),
@@ -241,6 +234,7 @@ impl Ui {
                 _ => known_name,
             };
             let zalo_name = profile.map(|p| &p.zalo_name).filter(|n| !n.is_empty()).cloned();
+            let zalo_name = zalo_name.or_else(|| friend.map(|f| f.zalo_name.clone()).filter(|n| !n.is_empty()));
             let zalo_name = zalo_name.or_else(|| own_name.map(str::to_owned)).filter(|n| *n != name);
             let mut details = card.details.borrow().clone();
             if details.bio.is_empty() {
@@ -290,7 +284,6 @@ impl Ui {
     fn draw_face(self: &Rc<Self>, into: &gtk::Box, card: &Rc<Card>, face: &Face) {
         into.append(&self.face_button(Some(&card.id), face.avatar.as_deref(), &face.name, 96));
         let name = centred(&face.name, &["big-name"]);
-        name.set_selectable(true);
         into.append(&self.with_pencil(&name, face.can_name.then_some(card.id.as_str())));
         if !face.zalo_name.is_empty() {
             into.append(&centred(&face.zalo_name, &["small", "dim"]));
@@ -490,9 +483,7 @@ impl Ui {
             (model.alias(id).unwrap_or_default().to_owned(), theirs.cloned().unwrap_or_default())
         };
         let who = if theirs.is_empty() { "người này" } else { &theirs };
-        let text = format!(
-            "Hãy đặt cho {who} một cái tên dễ nhớ.\nLưu ý: Tên gợi nhớ sẽ chỉ hiển thị riêng với bạn."
-        );
+        let text = format!("Hãy đặt cho {who} một cái tên dễ nhớ.\nLưu ý: Tên gợi nhớ sẽ chỉ hiển thị riêng với bạn.");
         let dialog = adw::AlertDialog::new(Some("Đặt tên gợi nhớ"), Some(&text));
         let hint = if theirs.is_empty() { "Nhập tên gợi nhớ" } else { &theirs };
         let field = gtk::Entry::builder().text(&old).placeholder_text(hint).activates_default(true).build();
@@ -526,7 +517,11 @@ impl Ui {
             let text = match &ui.engine {
                 Some(engine) => engine.core.request_save_alias(uid, name).await.text,
                 None => {
-                    let text = if name.trim().is_empty() { "Đã xóa tên gợi nhớ." } else { "Đã lưu tên gợi nhớ." };
+                    let text = if name.trim().is_empty() {
+                        "Đã xóa tên gợi nhớ."
+                    } else {
+                        "Đã lưu tên gợi nhớ."
+                    };
                     ui.run(Command::SaveAlias { uid, name }).await;
                     text.to_owned()
                 }
@@ -622,6 +617,7 @@ impl Ui {
                 ui.request_friendship(uid.clone(), text).await
             });
             card.request.append(&form);
+            form.child_focus(gtk::DirectionType::TabForward);
         });
     }
 
@@ -678,9 +674,8 @@ impl Ui {
         problem.set_visible(false);
         out.append(&problem);
 
-        let typed = |buffer: &gtk::TextBuffer| {
-            buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).trim().to_owned()
-        };
+        let typed =
+            |buffer: &gtk::TextBuffer| buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).trim().to_owned();
         let weak = button.downgrade();
         let check = move |buffer: &gtk::TextBuffer| {
             let text = typed(buffer);
@@ -701,7 +696,8 @@ impl Ui {
                 let answer = send(ui, typed(&field.buffer())).await;
                 if let Some(whole) = whole.upgrade().filter(|_| answer.ok) {
                     clear(&whole);
-                    return whole.append(&centred("Đã gửi lời mời kết bạn.", &["small", "dim"]));
+                    whole.append(&centred("Đã gửi lời mời kết bạn.", &["small", "dim"]));
+                    return;
                 }
                 problem.set_label(&answer.text);
                 problem.set_visible(true);
@@ -732,7 +728,10 @@ mod tests {
     fn what_the_server_tells_of_a_person() {
         let read = |row: serde_json::Value| details(row.as_object().unwrap());
         let full = read(serde_json::json!({"phoneNumber": "0900000000", "sdob": "05/09/1999", "status": " Chào "}));
-        assert_eq!((full.phone.as_str(), full.birthday.as_str(), full.bio.as_str()), ("0900000000", "05/09/1999", "Chào"));
+        assert_eq!(
+            (full.phone.as_str(), full.birthday.as_str(), full.bio.as_str()),
+            ("0900000000", "05/09/1999", "Chào")
+        );
         assert!(read(serde_json::json!({"sdob": "00/00/0000", "dob": 0})) == Details::default());
         assert!(read(serde_json::json!({"sdob": "", "status": null})) == Details::default());
     }

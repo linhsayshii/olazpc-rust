@@ -14,13 +14,16 @@ use super::super::parts::{column, item, list, nothing, waiting};
 use super::super::{Ui, rows};
 use super::centred;
 
+/// `None` until the server has told.
+type BlockedList = Part<Option<Vec<BlockedUserState>>>;
+
 pub(in crate::ui) struct Strangers {
     /// Above the conversation list while the mailbox of strangers is open.
     pub(in crate::ui) note: gtk::Box,
     strip: Part<Strip>,
     /// In the place of the text field.
     barred: Part<(String, String)>,
-    blocked_list: RefCell<Option<Rc<Part<Option<Vec<BlockedUserState>>>>>>,
+    blocked_list: RefCell<Option<Rc<BlockedList>>>,
     /// The chat the blocked list was asked for.
     asked: RefCell<Option<String>>,
 }
@@ -50,10 +53,9 @@ impl Strangers {
         note.append(&icon);
         let text = column(2);
         text.append(&rows::label("Tin nhắn từ người lạ", &["name"]));
-        for line in [
-            "Người gửi chưa có trong danh bạ. Trả lời để chuyển vào Tin nhắn.",
-            "Lưu ý rủi ro lừa đảo từ người lạ.",
-        ] {
+        for line in
+            ["Người gửi chưa có trong danh bạ. Trả lời để chuyển vào Tin nhắn.", "Lưu ý rủi ro lừa đảo từ người lạ."]
+        {
             let label = rows::label(line, &["small", "dim"]);
             label.set_wrap(true);
             label.set_width_chars(24);

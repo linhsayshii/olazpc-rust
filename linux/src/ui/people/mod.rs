@@ -123,6 +123,17 @@ impl Ui {
         self.connect_friends();
         self.connect_requests();
         self.connect_strangers();
+        // What has the keyboard in a dialog may go away (a row drawn again): without a focus Escape does nothing.
+        self.window.connect_focus_widget_notify(|window| {
+            let window = window.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(window) = window.upgrade().filter(|w| RootExt::focus(w).is_none())
+                    && let Some(dialog) = window.visible_dialog()
+                {
+                    dialog.child_focus(gtk::DirectionType::TabForward);
+                }
+            });
+        });
         let person = gio::SimpleAction::new("person", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         person.connect_activate(move |_, id| {
@@ -131,7 +142,8 @@ impl Ui {
             }
         });
         self.window.add_action(&person);
-        let actions: [(&str, fn(&Rc<Self>)); 4] = [
+        type Run = fn(&Rc<Ui>);
+        let actions: [(&str, Run); 4] = [
             ("add-friend", Self::find_friend),
             ("my-profile", Self::edit_my_profile),
             ("my-qr", Self::show_my_qr),

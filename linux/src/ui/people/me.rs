@@ -90,7 +90,7 @@ impl Ui {
         content.set_margin_end(18);
         content.set_margin_bottom(18);
         content.append(&waiting());
-        let dialog = Self::sheet("Cập nhật thông tin", 380, -1, &content);
+        let dialog = Self::sheet("Cập nhật thông tin", 380, 420, &content);
         dialog.present(Some(&self.window));
         let ui = Rc::clone(self);
         glib::spawn_future_local(async move {
@@ -165,7 +165,8 @@ impl Ui {
         into.append(&said);
         let foot = gtk::Box::builder().spacing(8).halign(gtk::Align::End).build();
         let no = gtk::Button::builder().label("Hủy").css_classes(["pill-button"]).build();
-        let yes = gtk::Button::builder().label("Cập nhật").css_classes(["pill-button", "main"]).sensitive(false).build();
+        let yes =
+            gtk::Button::builder().label("Cập nhật").css_classes(["pill-button", "main"]).sensitive(false).build();
         foot.append(&no);
         foot.append(&yes);
         into.append(&foot);
@@ -220,8 +221,8 @@ impl Ui {
                 ui.keep_account(&told);
                 tell(false, told.ok, &told.text);
                 if let Some(dialog) = weak.upgrade().filter(|_| told.ok) {
-                    ui.show_toast(&told.text);
                     dialog.close();
+                    ui.show_toast(&told.text);
                 }
             });
         });
@@ -316,7 +317,8 @@ impl Ui {
         states.add_named(&failure, Some("failed"));
         content.append(&states);
         let foot = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).sensitive(false).build();
-        for (button, title) in self.picture_buttons(&picture, "Mã QR của tôi").iter().zip(["Lưu ảnh", "Copy hình ảnh"]) {
+        for (button, title) in self.picture_buttons(&picture, "Mã QR của tôi").iter().zip(["Lưu ảnh", "Copy hình ảnh"])
+        {
             let icon = button.icon_name().unwrap_or_default();
             button.set_child(Some(&adw::ButtonContent::builder().icon_name(icon).label(title).build()));
             button.add_css_class("pill-button");

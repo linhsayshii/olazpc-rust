@@ -111,8 +111,7 @@ pub fn fill(model: &mut Model) {
         &[(false, 75, "Chào anh chị, tiệm em mới khai trương ạ"), (false, 74, "Anh chị xem mẫu hoa bên em nhé 🌷")],
     );
     let last = &messages[messages.len() - 1];
-    let preview =
-        Some(ConversationPreview { text: last.text.clone(), date_ms: Some(last.date_ms), from_me: false });
+    let preview = Some(ConversationPreview { text: last.text.clone(), date_ms: Some(last.date_ms), from_me: false });
     model.conversations.push(ConversationSummary {
         id: STRANGER.0.to_owned(),
         is_group: false,
@@ -191,7 +190,11 @@ pub fn suggestions() -> Vec<FriendSuggestion> {
         source_text: suggestion_source_text(source).to_owned(),
         default_message: greeting(),
     };
-    vec![one("46", "Phan Nhật Minh", 90, &["100", "300"]), one("47", "Tô Thuỳ Dương", 41, &[]), one("48", "Lý Gia Huy", 90, &[])]
+    vec![
+        one("46", "Phan Nhật Minh", 90, &["100", "300"]),
+        one("47", "Tô Thuỳ Dương", 41, &[]),
+        one("48", "Lý Gia Huy", 90, &[]),
+    ]
 }
 
 pub fn my_profile(model: &Model) -> (String, i64, String) {

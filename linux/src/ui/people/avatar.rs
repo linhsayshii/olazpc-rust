@@ -146,10 +146,15 @@ mod tests {
     #[test]
     fn the_largest_copy_of_an_avatar() {
         let of = |url: &str| largest(url);
-        assert_eq!(of("https://s120-ava-talk.zadn.vn/a/b?key=1").as_deref(), Some("https://s240-ava-talk.zadn.vn/a/b?key=1"));
+        assert_eq!(
+            of("https://s120-ava-talk.zadn.vn/a/b?key=1").as_deref(),
+            Some("https://s240-ava-talk.zadn.vn/a/b?key=1")
+        );
         assert_eq!(of("https://s160-26-ava-talk.zadn.vn/a").as_deref(), Some("https://s240-26-ava-talk.zadn.vn/a"));
         assert_eq!(of("https://s120-ava-grp-talk.zadn.vn/a").as_deref(), Some("https://s240-ava-grp-talk.zadn.vn/a"));
-        for other in ["https://f1.example/a", "https://s120-ava-talk.zadn.vn.example/a", "https://s-ava-talk.zadn.vn/a", ""] {
+        for other in
+            ["https://f1.example/a", "https://s120-ava-talk.zadn.vn.example/a", "https://s-ava-talk.zadn.vn/a", ""]
+        {
             assert_eq!(of(other), None, "{other}");
         }
     }

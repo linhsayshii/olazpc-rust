@@ -622,10 +622,9 @@ impl Ui {
         open.set_tooltip_text(Some(&format!("Nhắn tin với {}", member.name)));
         let person = member.clone();
         self.on_click(&open, move |ui| ui.open_person(&person));
-        let items = member_items(g, member);
-        if items.is_empty() {
-            return open.upcast();
-        }
+        let mut items = member_items(g, member);
+        let id = member.id.clone();
+        items.insert(0, item("Xem thông tin", move |ui| ui.show_person(&id)));
         let out = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         out.append(&open);
         let dots = gtk::Image::from_icon_name("view-more-symbolic");

@@ -343,10 +343,10 @@ impl Ui {
             let sent = ui.send_suggested(uid.clone(), text, source).await;
             if sent.ok {
                 ui.forget_suggestion(&uid);
-                ui.show_toast(&sent.text);
                 if let Some(dialog) = weak.upgrade() {
                     dialog.close();
                 }
+                ui.show_toast(&sent.text);
             }
             sent
         }));
