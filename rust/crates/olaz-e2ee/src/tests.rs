@@ -341,6 +341,22 @@ async fn a_damaged_store_is_never_replaced() {
 }
 
 #[tokio::test]
+async fn a_chat_list_that_could_not_be_read_is_not_replaced() {
+    let w = world(&[ME, BOB]);
+    let path = w._dir.path().join("history.sqlite3");
+    w.store(|s| s.set_preference_strings(THREADS_KEY, &["300".to_owned()]))
+        .unwrap();
+    w.store(Store::close);
+    assert!(!w.e2ee.prepare(ME).await);
+    w.store(|s| *s = Store::open(path).unwrap());
+    w.e2ee.mark_threads(ME, vec![BOB.to_owned()]).await;
+    let list = [BOB.to_owned(), "300".to_owned()];
+    let stored = w.store(|s| s.get_preference_strings(THREADS_KEY)).unwrap();
+    assert_eq!(BTreeSet::from_iter(stored), BTreeSet::from(list.clone()));
+    assert_eq!(*w.told.lock().unwrap(), BTreeSet::from(list));
+}
+
+#[tokio::test]
 async fn an_unreadable_message_stays_locked_and_does_not_stop_the_next() {
     let w = world(&[ME, BOB]);
     w.text("mở", None).await.unwrap();

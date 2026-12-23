@@ -88,8 +88,7 @@ type Slot = Option<Result<Output, MediaError>>;
 
 struct Entry {
     waiters: usize,
-    abort: Option<AbortHandle>,
-    done: bool,
+    abort: AbortHandle,
     tx: watch::Sender<Slot>,
     hub: Arc<ProgressHub>,
 }
@@ -112,15 +111,17 @@ impl Drop for Waiter {
             self.hub.remove(id);
         }
         let mut map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(entry) = map.get_mut(&self.key) else {
+        // Our flight may be over and another one for the same key on its way.
+        let Some(entry) = map
+            .get_mut(&self.key)
+            .filter(|e| Arc::ptr_eq(&e.hub, &self.hub))
+        else {
             return;
         };
         entry.waiters = entry.waiters.saturating_sub(1);
-        if entry.waiters == 0
-            && !entry.done
-            && let Some(abort) = map.remove(&self.key).and_then(|e| e.abort)
-        {
-            abort.abort();
+        if entry.waiters == 0 {
+            entry.abort.abort();
+            map.remove(&self.key);
         }
     }
 }
@@ -149,15 +150,18 @@ impl Flights {
                 let fut = start(Arc::clone(&hub));
                 let shared_map = Arc::clone(&self.map);
                 let task_key = key.to_owned();
+                let task_hub = Arc::clone(&hub);
                 let sender = tx.clone();
                 let handle = tokio::spawn(async move {
                     let result = fut.await;
                     {
                         let mut map = shared_map.lock().unwrap_or_else(PoisonError::into_inner);
-                        if let Some(entry) = map.get_mut(&task_key) {
-                            entry.done = true;
+                        if map
+                            .get(&task_key)
+                            .is_some_and(|e| Arc::ptr_eq(&e.hub, &task_hub))
+                        {
+                            map.remove(&task_key);
                         }
-                        map.remove(&task_key);
                     }
                     let _ = sender.send(Some(result));
                 });
@@ -165,8 +169,7 @@ impl Flights {
                     key.to_owned(),
                     Entry {
                         waiters: 1,
-                        abort: Some(handle.abort_handle()),
-                        done: false,
+                        abort: handle.abort_handle(),
                         tx,
                         hub: Arc::clone(&hub),
                     },
@@ -192,5 +195,40 @@ impl Flights {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .len()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// A caller of a finished flight that has not looked at the answer yet must not stop the next one.
+    #[tokio::test]
+    async fn a_late_waiter_leaves_the_next_flight_alone() {
+        let flights = Flights::default();
+        let answer = |n: u8| Ok(Output::Bytes(Arc::new(vec![n])));
+        let mut first = Box::pin(flights.join("k", None, |_| async move { answer(1) }));
+        assert!(pending_after_poll(&mut first).await);
+        while flights.len() > 0 {
+            tokio::task::yield_now().await;
+        }
+        let (go, gate) = tokio::sync::oneshot::channel::<()>();
+        let mut second = Box::pin(flights.join("k", None, |_| async move {
+            let _ = gate.await;
+            answer(2)
+        }));
+        assert!(pending_after_poll(&mut second).await);
+        drop(first);
+        go.send(()).unwrap();
+        assert!(matches!(second.await, Ok(Output::Bytes(b)) if *b == [2]));
+    }
+
+    /// Polls once; true while it is not done.
+    async fn pending_after_poll<F: Future + Unpin>(future: &mut F) -> bool {
+        std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(std::pin::Pin::new(&mut *future).poll(cx).is_pending())
+        })
+        .await
     }
 }

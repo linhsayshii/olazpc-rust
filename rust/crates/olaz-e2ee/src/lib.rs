@@ -209,17 +209,18 @@ impl E2ee {
         let changed = self
             .locked(uid, move |s, store| {
                 let before = s.threads.len();
-                s.threads.extend(
-                    ids.iter()
-                        .map(|id| strip_user_prefix(id))
-                        .filter(|id| wire::is_peer(id, &me)),
-                );
+                // The stored list may not have been read yet: it must not be replaced by the new chats alone.
+                let known = !s.broken
+                    || store
+                        .get_preference_strings(THREADS_KEY)
+                        .map(|stored| s.add_threads(&me, &stored))
+                        .is_ok();
+                s.add_threads(&me, &ids);
                 let list: Vec<String> = s.threads.iter().cloned().collect();
                 (list.len() != before).then(|| {
-                    (
-                        s.threads.clone(),
-                        store.set_preference_strings(THREADS_KEY, &list).is_ok(),
-                    )
+                    let saved =
+                        known && store.set_preference_strings(THREADS_KEY, &list).is_ok();
+                    (s.threads.clone(), saved)
                 })
             })
             .await
@@ -1150,11 +1151,7 @@ impl State {
                 return Some("e2ee: store not readable, encryption is off".to_owned());
             }
         };
-        self.threads = threads
-            .iter()
-            .map(|id| strip_user_prefix(id))
-            .filter(|id| wire::is_peer(id, uid))
-            .collect();
+        self.add_threads(uid, &threads);
         match ZaloSignalStore::init_or_restore(&saved.unwrap_or_default(), &mut rand::rng()) {
             Ok((signal, restored)) => {
                 self.signal = Some(signal);
@@ -1172,6 +1169,14 @@ impl State {
                 ))
             }
         }
+    }
+
+    fn add_threads(&mut self, me: &str, ids: &[String]) {
+        self.threads.extend(
+            ids.iter()
+                .map(|id| strip_user_prefix(id))
+                .filter(|id| wire::is_peer(id, me)),
+        );
     }
 
     fn save(&mut self, store: &mut Store) -> Result<(), String> {
