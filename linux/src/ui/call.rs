@@ -162,7 +162,13 @@ impl CallWindow {
             ["camera-disabled-symbolic", "camera-video-symbolic"],
             ["Bật camera", "Tắt camera"],
         );
-        for button in [&self.mute, &self.camera] {
+        // White is what the other side does not get, as on phones.
+        for (button, off) in [(&self.mute, state.muted), (&self.camera, !state.camera)] {
+            if off {
+                button.add_css_class("off");
+            } else {
+                button.remove_css_class("off");
+            }
             button.set_visible(!state.incoming);
             button.set_sensitive(talking);
         }

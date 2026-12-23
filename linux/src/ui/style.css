@@ -127,7 +127,7 @@ window.olaz-call { background: #16181C; color: white; border-radius: 14px; }
 .olaz-call .call-button { border-radius: 99px; min-width: 56px; min-height: 56px; padding: 0; -gtk-icon-size: 24px;
   color: white; background: rgba(70,74,82,0.85); border: none; box-shadow: none; }
 .olaz-call .call-button:hover { background: rgba(98,103,113,0.9); }
-.olaz-call .call-button:checked { background: white; color: #16181C; }
+.olaz-call .call-button.off { background: white; color: #16181C; }
 .olaz-call .call-button:disabled { opacity: 0.45; }
 .olaz-call .call-button.refuse { background: #E5342B; }
 .olaz-call .call-button.accept { background: #22A94F; }
