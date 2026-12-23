@@ -47,13 +47,22 @@ mod v4l_camera {
         format: Format,
     }
 
-    /// Sets the wanted format. `None` when the device does not have it (infrared, metadata).
-    fn choose_format(device: &Device) -> Option<Format> {
-        [b"YUYV", b"MJPG"].into_iter().find_map(|code| {
-            let code = FourCC::new(code);
-            let format = device.set_format(&Format::new(SIZE.0, SIZE.1, code)).ok()?;
-            (format.fourcc == code).then_some(format)
-        })
+    /// Starts `device` with pictures in `code` and waits for the first one. `None` when it does
+    /// not have that format (infrared, metadata).
+    fn start(device: &Device, code: FourCC) -> Option<Result<Running, String>> {
+        let format = device
+            .set_format(&Format::new(SIZE.0, SIZE.1, code))
+            .ok()
+            .filter(|f| f.fourcc == code)?;
+        // Some drivers have one speed only.
+        let _ = device.set_params(&Parameters::with_fps(FRAMES_PER_SECOND));
+        let mut running = match Stream::with_buffers(device, Type::VideoCapture, 4) {
+            Ok(stream) => Running { stream, format },
+            Err(error) => return Some(Err(format!("camera: {error}"))),
+        };
+        running.stream.set_timeout(PATIENCE);
+        // The first picture shows whether another program has the camera.
+        Some(running.next().map(|_| running))
     }
 
     impl Camera for V4lCamera {
@@ -69,24 +78,17 @@ mod v4l_camera {
                         continue;
                     }
                 };
-                let Some(format) = choose_format(&device) else {
-                    continue;
-                };
-                // Some drivers have one speed only.
-                let _ = device.set_params(&Parameters::with_fps(FRAMES_PER_SECOND));
-                let stream = Stream::with_buffers(&device, Type::VideoCapture, 4);
-                let mut running = match stream {
-                    Ok(stream) => Running { stream, format },
-                    Err(error) => {
-                        problem = format!("camera: {error}");
-                        continue;
+                // Virtual cameras offer formats in which they then send nothing.
+                for code in [b"YUYV", b"MJPG"] {
+                    match start(&device, FourCC::new(code)) {
+                        Some(Ok(running)) => return Ok(Box::new(running)),
+                        Some(Err(error)) => {
+                            let format = String::from_utf8_lossy(code);
+                            tracing::info!(error, %format, "camera gives no picture");
+                            problem = error;
+                        }
+                        None => {}
                     }
-                };
-                running.stream.set_timeout(PATIENCE);
-                // The first picture shows whether another program has the camera.
-                match running.next() {
-                    Ok(_) => return Ok(Box::new(running)),
-                    Err(error) => problem = error,
                 }
             }
             Err(problem)
