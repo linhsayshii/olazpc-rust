@@ -253,6 +253,7 @@ pub fn model(bulk: usize) -> Model {
     let mut team = team_chat();
     if bulk > 0 {
         let first = team[0].date_ms;
+        let kinds = cards::every_kind();
         let mut old: Vec<ChatMessage> = (0..bulk)
             .map(|i| {
                 let from = [LAN, HUY, MAI, ME_NAME][(i / 3) % 4];
@@ -261,6 +262,11 @@ pub fn model(bulk: usize) -> Model {
                 let mut m = message(TEAM, &format!("b{i:06}"), from, first - ago, text.trim_end());
                 if i % 11 == 0 {
                     m.reactions = vec![reaction("5", "/-heart", "❤️", 2, false)];
+                }
+                // Between the texts, one of every kind of card and picture in turn.
+                if i % 4 == 0 {
+                    let one = &kinds[(i / 4) % kinds.len()];
+                    m = ChatMessage { id: m.id, conversation_id: m.conversation_id, date_ms: m.date_ms, ..one.clone() };
                 }
                 m
             })

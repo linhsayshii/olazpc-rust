@@ -2,6 +2,9 @@
 //! case does not matter, the longest wins, and it must stand alone, so `10:30` and `http://` stay. Only what is shown
 //! changes, never the stored or sent text.
 
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
 const TABLE: &[(&str, &str)] = &[
     (":d", "😁"),
     ("b-)", "😄"),
@@ -96,9 +99,16 @@ const TABLE: &[(&str, &str)] = &[
 
 /// Character ranges of the emoticons in `text` with their emoji.
 pub fn matches(chars: &[char]) -> Vec<(std::ops::Range<usize>, &'static str)> {
+    // Every chat text comes by here, and few letters start an emoticon.
+    static STARTS: LazyLock<BTreeSet<char>> =
+        LazyLock::new(|| TABLE.iter().filter_map(|(key, _)| key.chars().next()).collect());
     let mut found = Vec::new();
     let mut at = 0;
     while at < chars.len() {
+        if !STARTS.contains(&chars[at].to_ascii_lowercase()) {
+            at += 1;
+            continue;
+        }
         let fits = |key: &str| {
             let mut here = chars[at..].iter();
             key.chars().all(|k| here.next().is_some_and(|c| c.to_ascii_lowercase() == k))

@@ -35,7 +35,7 @@ use entries::{add_strangers, chat_row, mailbox_entries};
 type Run = Box<dyn Fn(&Rc<Ui>)>;
 
 pub(super) struct Lists {
-    view: gtk::ListView,
+    pub(super) view: gtk::ListView,
     /// The label button beside the search field.
     filter: gtk::MenuButton,
     /// Under the search field: the label that filters the inbox, the kinds of "Nhắc bạn", no network.

@@ -333,22 +333,32 @@ impl Model {
         let Some(messages) = self.windows.get(conv_id) else { return Vec::new() };
         let is_group = self.conversation(conv_id).is_some_and(|c| c.is_group);
         let last_mine = messages.iter().rposition(|m| m.is_mine && is_bubble(m));
-        let joins = |a: &ChatMessage, b: &ChatMessage| {
+        // This runs at every news from the core, and asking for a local day is slow: once for each quarter of an hour
+        // (no clock on earth starts its day in the middle of one).
+        let quarter = |ms: i64| ms.div_euclid(900_000);
+        let mut days: Vec<i64> = Vec::with_capacity(messages.len());
+        for (i, m) in messages.iter().enumerate() {
+            let same = i > 0 && quarter(messages[i - 1].date_ms) == quarter(m.date_ms);
+            days.push(if same { days[i - 1] } else { day_of(m.date_ms) });
+        }
+        // Whether message `i` goes on from the one before it.
+        let joins = |i: usize| {
+            let (a, b) = (&messages[i - 1], &messages[i]);
             a.sender_id == b.sender_id
                 && a.is_mine == b.is_mine
                 && is_bubble(a)
                 && is_bubble(b)
                 && (b.date_ms - a.date_ms).abs() < 300_000
-                && day_of(a.date_ms) == day_of(b.date_ms)
+                && days[i - 1] == days[i]
         };
         messages
             .iter()
             .enumerate()
             .map(|(i, m)| MessageRow {
                 message: m.clone(),
-                new_day: i == 0 || day_of(messages[i - 1].date_ms) != day_of(m.date_ms),
-                first: i == 0 || !joins(&messages[i - 1], m),
-                last: i + 1 == messages.len() || !joins(m, &messages[i + 1]),
+                new_day: i == 0 || days[i - 1] != days[i],
+                first: i == 0 || !joins(i),
+                last: i + 1 == messages.len() || !joins(i + 1),
                 is_group,
                 shows_status: Some(i) == last_mine,
                 received: self.received.get(&m.id).cloned(),

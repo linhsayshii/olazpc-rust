@@ -14,7 +14,7 @@ use crate::download::Received;
 use crate::model::MessageRow;
 use crate::ui::images::Frame;
 use crate::ui::rows::{Paint, duration, label, opens};
-use crate::ui::{Ui, received};
+use crate::ui::{Ui, kept, received};
 
 /// The Mac's largest photo and GIF in a chat, and the size of a video.
 const PHOTO: (f64, f64) = (280.0, 340.0);
@@ -31,7 +31,7 @@ enum Subject {
 
 /// A box of a fixed size, whatever is loaded into it: the list measures a row before its pictures arrive.
 pub(super) fn frame(width: i32, height: i32) -> gtk::Overlay {
-    let floor = gtk::Box::builder().width_request(width).height_request(height).build();
+    let floor = kept::builder().width_request(width).height_request(height).build();
     gtk::Overlay::builder().child(&floor).overflow(gtk::Overflow::Hidden).css_classes(["media"]).build()
 }
 
@@ -129,7 +129,7 @@ fn failed(m: &ChatMessage, frame: &gtk::Overlay, view: &gtk::Picture, what: Subj
         (Subject::Sticker, false) => "Không tải được sticker",
         (Subject::Video, false) => "Không tải được ảnh xem trước",
     };
-    let out = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(5).css_classes(["lost"]).build();
+    let out = kept::builder().orientation(gtk::Orientation::Vertical).spacing(5).css_classes(["lost"]).build();
     out.set_valign(if what == Subject::Video { gtk::Align::Start } else { gtk::Align::Center });
     out.set_halign(gtk::Align::Center);
     out.set_tooltip_text(Some(title));
@@ -282,7 +282,7 @@ pub(super) struct Voice {
 }
 
 pub(super) fn voice(r: &MessageRow, seconds: i64, paint: &Paint) -> gtk::Widget {
-    let out = gtk::Box::builder().spacing(8).css_classes(["voice"]).build();
+    let out = kept::builder().spacing(8).css_classes(["voice"]).build();
     let loading = r.received == Some(Received::Loading);
     let button = icon_button("media-playback-start-symbolic", "Phát tin nhắn thoại");
     button.add_css_class("voice-button");

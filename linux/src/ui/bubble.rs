@@ -6,6 +6,8 @@ use std::cell::{Cell, RefCell};
 use adw::{prelude::*, subclass::prelude::*};
 use gtk::{gdk, glib, graphene, gsk};
 
+use super::kept::set_class;
+
 /// Room kept on the sender's side for the tail, which overhangs the bubble.
 pub const OVERHANG: f32 = 5.0;
 
@@ -58,11 +60,12 @@ mod imp {
             } else {
                 gsk::RoundedRect::new(rect, corner(near_top), corner(big), corner(big), corner(near_bottom))
             };
-            let body = gsk::PathBuilder::new();
-            body.add_rounded_rect(&rounded);
             match *self.fill.borrow() {
                 Some(fill) => {
-                    snapshot.append_fill(&body.to_path(), gsk::FillRule::Winding, &fill);
+                    // Not a path: GTK draws those on the processor and sends the picture to the graphics card.
+                    snapshot.push_rounded_clip(&rounded);
+                    snapshot.append_color(&fill, &rect);
+                    snapshot.pop();
                     if s.last && s.tail && height > 21.0 {
                         let (w, h) = (11.0, 17.0);
                         // Drawn for the left side, mirrored for my bubbles.
@@ -80,6 +83,8 @@ mod imp {
                 }
                 // Recalled messages: an outline.
                 None => {
+                    let body = gsk::PathBuilder::new();
+                    body.add_rounded_rect(&rounded);
                     let mut line = widget.color();
                     line.set_alpha(0.25);
                     snapshot.append_stroke(&body.to_path(), &gsk::Stroke::new(1.0), &line);
@@ -107,5 +112,19 @@ impl Bubble {
         bubble.imp().shape.set(shape);
         bubble.imp().fill.replace(fill);
         bubble
+    }
+
+    /// The same bubble around something else.
+    pub fn reshape(&self, shape: Shape, fill: Option<gdk::RGBA>) {
+        let old = self.imp().shape.replace(shape);
+        let same_fill = self.imp().fill.replace(fill) == fill;
+        if old == shape && same_fill {
+            return;
+        }
+        if let Some(content) = self.child().filter(|_| old.mine != shape.mine) {
+            set_class(&content, "mine", shape.mine);
+            set_class(&content, "theirs", !shape.mine);
+        }
+        self.queue_draw();
     }
 }

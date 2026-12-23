@@ -7,6 +7,7 @@ use olaz_wire::{ChatMessage, UNKNOWN_NAME};
 
 use super::seen::person;
 use crate::ui::compose::emoticon;
+use crate::ui::paragraph::Paragraph;
 use crate::ui::rows::Paint;
 use crate::ui::style;
 
@@ -30,7 +31,14 @@ struct Look {
 }
 
 /// The text of a message, to read and to select.
-pub(super) fn label(m: &ChatMessage, paint: &Paint) -> gtk::Label {
+pub(super) fn label(m: &ChatMessage, paint: &Paint) -> Paragraph {
+    let view = empty(paint);
+    write(&view, m, paint);
+    view
+}
+
+/// Writes the text of `m` into a label of [`empty`].
+pub(super) fn write(view: &Paragraph, m: &ChatMessage, paint: &Paint) {
     let (mut me, mut named) = (String::new(), None);
     if let Some(ui) = paint.ui.upgrade().filter(|_| !m.mentions.is_empty()) {
         let model = ui.model.borrow();
@@ -46,9 +54,17 @@ pub(super) fn label(m: &ChatMessage, paint: &Paint) -> gtk::Label {
         }
     }
     let m = named.as_ref().unwrap_or(m);
+    // Without a floor GTK lays the text out one letter per line to find the smallest width, ten times the cost of all
+    // the rest of a row. Half the letters, so a short text gets no wider.
+    view.write(|label| {
+        label.set_width_chars(i32::try_from(m.text.chars().count() / 2).map_or(16, |n| n.min(16)));
+        label.set_label(&markup(m, &me, paint.dark));
+    });
+}
+
+pub(super) fn empty(paint: &Paint) -> Paragraph {
     let view = gtk::Label::builder()
         .use_markup(true)
-        .label(markup(m, &me, paint.dark))
         .wrap(true)
         .wrap_mode(pango::WrapMode::WordChar)
         .natural_wrap_mode(gtk::NaturalWrapMode::None)
@@ -56,9 +72,6 @@ pub(super) fn label(m: &ChatMessage, paint: &Paint) -> gtk::Label {
         .xalign(0.0)
         .selectable(true)
         .build();
-    // Without a floor GTK lays the text out one letter per line to find the smallest width, ten times the cost of all
-    // the rest of a row. Half the letters, so a short text gets no wider.
-    view.set_width_chars(i32::try_from(m.text.chars().count() / 2).map_or(16, |n| n.min(16)));
     // A label that can be selected takes the keyboard focus on click and would steal it from the composer's Tab order.
     view.set_focusable(false);
     let ui = paint.ui.clone();
@@ -68,7 +81,7 @@ pub(super) fn label(m: &ChatMessage, paint: &Paint) -> gtk::Label {
         }
         glib::Propagation::Stop
     });
-    view
+    Paragraph::new(&view)
 }
 
 /// `me` is my own id: a mention of me stands out.

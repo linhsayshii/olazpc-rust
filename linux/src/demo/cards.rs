@@ -108,6 +108,11 @@ fn mark(m: &mut ChatMessage, part: &str, st: &str) {
     }
 }
 
+/// For `--bench-scroll`.
+pub fn every_kind() -> Vec<ChatMessage> {
+    kinds()
+}
+
 fn kinds() -> Vec<ChatMessage> {
     let mut c = Chat { id: KINDS, first: 500_001, out: Vec::new() };
     let joined = c.add(("0", ""), "Phạm Thanh Mai vừa tham gia nhóm từ liên kết mời", Kind::System);

@@ -427,6 +427,8 @@ impl Ui {
     fn new_look(self: &Rc<Self>, key: &str, value: &str) {
         self.keep(key, value);
         self.apply_look();
+        // Texts of another size need other rows.
+        self.redraw();
         self.settings_changed();
     }
 

@@ -150,33 +150,36 @@ impl Ui {
         answer == "yes"
     }
 
-    /// Opens the menu on a right click (or a long press on a touch screen) on a message.
-    pub(super) fn add_message_menu(self: &Rc<Self>, row: &gtk::Widget, m: &ChatMessage) {
-        let open = {
-            let (weak, row, m) = (Rc::downgrade(self), row.downgrade(), m.clone());
-            Rc::new(move |x: f64, y: f64| {
-                if let (Some(ui), Some(row)) = (weak.upgrade(), row.upgrade()) {
-                    ui.message_menu(&row, &m, x, y);
-                }
-            })
-        };
+    /// Right click or long press on a message. One pair of gestures for the whole list: a row costs nothing.
+    pub(super) fn add_message_menu(self: &Rc<Self>) {
         let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
         // Before the text, whose own menu knows nothing of messages.
         click.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let on_click = Rc::clone(&open);
+        let weak = Rc::downgrade(self);
         click.connect_pressed(move |click, _, x, y| {
-            click.set_state(gtk::EventSequenceState::Claimed);
-            on_click(x, y);
+            if let Some(ui) = weak.upgrade()
+                && let Some(id) = ui.message_at(x, y)
+            {
+                click.set_state(gtk::EventSequenceState::Claimed);
+                ui.message_menu(&id, x, y);
+            }
         });
-        row.add_controller(click);
+        self.message_view.add_controller(click);
         let press = gtk::GestureLongPress::builder().touch_only(true).build();
-        press.connect_pressed(move |_, x, y| open(x, y));
-        row.add_controller(press);
+        let weak = Rc::downgrade(self);
+        press.connect_pressed(move |_, x, y| {
+            if let Some(ui) = weak.upgrade()
+                && let Some(id) = ui.message_at(x, y)
+            {
+                ui.message_menu(&id, x, y);
+            }
+        });
+        self.message_view.add_controller(press);
     }
 
-    fn message_menu(self: &Rc<Self>, row: &gtk::Widget, m: &ChatMessage, x: f64, y: f64) {
-        // The row was drawn with an older copy.
-        let shown = self.shown_messages.borrow().iter().find(|r| r.message.id == m.id).cloned();
+    /// `x` and `y` are places in the list.
+    fn message_menu(self: &Rc<Self>, id: &str, x: f64, y: f64) {
+        let shown = self.shown_messages.borrow().iter().find(|r| r.message.id == id).cloned();
         let Some(shown) = shown.filter(|r| r.extra.selected.is_none()) else { return };
         let m = &shown.message;
         let menu = self.menu_of(&shown);
@@ -190,7 +193,8 @@ impl Ui {
         popover.set_halign(gtk::Align::Start);
         popover.add_child(&reaction_picker(m, popover.upcast_ref()), "emojis");
         #[expect(clippy::cast_possible_truncation, reason = "a place on the screen")]
-        if let Some(at) = row.compute_point(&self.canvas, &gtk::graphene::Point::new(x as f32, y as f32)) {
+        if let Some(at) = self.message_view.compute_point(&self.canvas, &gtk::graphene::Point::new(x as f32, y as f32))
+        {
             popover.set_pointing_to(Some(&gdk::Rectangle::new(at.x() as i32, at.y() as i32, 1, 1)));
         }
         let weak = Rc::downgrade(self);

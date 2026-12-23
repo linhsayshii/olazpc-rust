@@ -77,5 +77,17 @@ camera, Wayland with a graphics card, other distributions.
   `Ui`, and share one style sheet: a class name used by two of them collides.
 - `src/demo/`: the data of `--demo`, and what its buttons do.
 
+## Scrolling
+
+GTK keeps about 200 rows alive around the ones on the screen, so a row must be cheap to change, not only to draw.
+`--bench-scroll` measures it: "rows" is what a frame spends before drawing (16 ms is all of it), "work" adds the drawing.
+Run it before and after a change to the rows of the chat or of the list of chats:
+
+- Those rows are built once and written again (`ui/kept.rs`); a photo or a card is still built each time.
+- Boxes in a row come from `kept::row`, `kept::column` or `kept::builder`, and a row has no widget name of its own.
+  Otherwise GTK works out the styles of all 200 rows again whenever one moves.
+- The text of a message is a `Paragraph` (`ui/paragraph.rs`): laid out once for its size, not three or four times.
+- A path is drawn on the processor; the bubble is a clipped colour.
+
 Typing Vietnamese with fcitx5 and ibus is easy to break: after a change to the composer, type a word and press Enter at
 once with both.

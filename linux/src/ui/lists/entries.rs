@@ -1,5 +1,6 @@
 //! What the conversation list is made of, line by line, and how each line looks (the Mac's `ConversationListRows`).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -10,7 +11,7 @@ use olaz_core::{MentionCandidate, message_preview_label};
 use olaz_wire::ChatMessage;
 
 use super::super::compose::emoticon;
-use super::super::parts::column;
+use super::super::kept::{Kept, column, row, set_class};
 use super::super::places::Place;
 use super::super::{Ui, rows};
 use super::mentions::{self, Mention};
@@ -193,31 +194,199 @@ pub(in crate::ui) fn cloud_face(size: i32) -> gtk::Widget {
     face.halign(gtk::Align::Center).valign(gtk::Align::Center).build().upcast()
 }
 
+/// The two lines are counted per paragraph, so a text of many short lines would show them all.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Face, name with its marks, time; two lines of text under them.
+struct Frame {
+    name: gtk::Label,
+    marks: gtk::Box,
+    time: gtk::Label,
+    /// The text, and what stands at its end.
+    bottom: gtk::Box,
+}
+
+impl Frame {
+    fn new(out: &impl IsA<gtk::Box>, face: &impl IsA<gtk::Widget>, text: &gtk::Label) -> Self {
+        let out = out.upcast_ref::<gtk::Box>();
+        out.append(face);
+        let words = column(1);
+        words.set_hexpand(true);
+        words.set_valign(gtk::Align::Center);
+        let top = row(5);
+        let name = rows::label("", &["name"]);
+        name.set_ellipsize(pango::EllipsizeMode::End);
+        top.append(&name);
+        let marks = row(5);
+        top.append(&marks);
+        let time = rows::label("", &["time", "dim"]);
+        time.set_hexpand(true);
+        time.set_halign(gtk::Align::End);
+        top.append(&time);
+        words.append(&top);
+        let bottom = row(6);
+        text.add_css_class("two-lines");
+        text.set_yalign(0.0);
+        text.set_ellipsize(pango::EllipsizeMode::End);
+        text.set_wrap(true);
+        text.set_wrap_mode(pango::WrapMode::WordChar);
+        text.set_lines(2);
+        text.set_hexpand(true);
+        bottom.append(text);
+        words.append(&bottom);
+        out.append(&words);
+        Self { name, marks, time, bottom }
+    }
+
+    fn set_time(&self, ms: Option<i64>) {
+        let time = ms.zip(glib::DateTime::now_local().ok());
+        self.time.set_label(&time.map(|(ms, now)| rows::list_time(ms, &now)).unwrap_or_default());
+    }
+}
+
+/// The line of a chat, kept from one chat to the next.
+struct ChatLine {
+    frame: Frame,
+    face: rows::Face,
+    person: gtk::Overlay,
+    group: gtk::Image,
+    /// The face of "Cloud của tôi".
+    cloud: gtk::Widget,
+    text: gtk::Label,
+    badge: gtk::Label,
+    dot: gtk::Box,
+    /// What `marks` shows now: pinned, label, stranger, muted.
+    marked: RefCell<Marks>,
+}
+
+type Marks = (bool, Option<(String, String)>, bool, Option<String>);
+
+impl ChatLine {
+    fn new(ui: &Rc<Ui>, out: &Kept) -> Self {
+        out.set_spacing(10);
+        out.add_css_class("conv");
+        let faces = row(0);
+        faces.set_valign(gtk::Align::Center);
+        let face = rows::Face::new(44);
+        let (person, group) = with_badge(&face.view);
+        faces.append(&person);
+        let cloud = cloud_face(44);
+        faces.append(&cloud);
+        let text = rows::label("", &["preview"]);
+        let frame = Frame::new(out, &faces, &text);
+        let badge = rows::unread_badge(1, false);
+        frame.bottom.append(&badge);
+        let dot = unread_dot();
+        frame.bottom.append(&dot);
+        ui.on_menu(out.upcast_ref(), |ui, row, x, y| {
+            if let Some(line) = row.downcast_ref::<Kept>() {
+                ui.chat_menu(row, &line.id(), x, y);
+            }
+        });
+        Self { frame, face, person, group, cloud, text, badge, dot, marked: RefCell::default() }
+    }
+
+    fn show(&self, ui: &Ui, out: &Kept, row: &ChatRow) {
+        let c = &row.chat;
+        // Whose menu a click opens.
+        out.set_id(&c.id);
+        set_class(out, "unread", c.unread > 0);
+        self.person.set_visible(!row.myself);
+        self.cloud.set_visible(row.myself);
+        if !row.myself {
+            self.face.show(c.avatar.as_deref(), &c.name, &ui.images);
+            self.group.set_visible(c.is_group);
+        }
+        self.frame.name.set_label(if row.myself { MY_CLOUD } else { &c.name });
+        self.frame.set_time(c.preview.as_ref().and_then(|p| p.date_ms));
+        let text = row.typing.as_ref().map_or_else(|| subtitle(row), |who| format!("{who}…"));
+        self.text.set_label(&one_line(&text));
+        set_class(&self.text, "typing", row.typing.is_some());
+        set_class(&self.text, "dim", row.typing.is_none() && c.unread == 0);
+        self.badge.set_visible(c.unread > 0);
+        if c.unread > 0 {
+            rows::count_unread(&self.badge, c.unread, row.muted.is_some());
+        }
+        self.dot.set_visible(c.unread == 0 && row.mark);
+        let marks = (row.pinned, row.label.clone(), row.stranger, row.muted.clone());
+        if *self.marked.borrow() != marks {
+            self.mark(&marks);
+            self.marked.replace(marks);
+        }
+        self.frame.marks.set_visible(self.frame.marks.first_child().is_some());
+    }
+
+    fn mark(&self, (pinned, label, stranger, muted): &Marks) {
+        let marks = &self.frame.marks;
+        while let Some(old) = marks.first_child() {
+            marks.remove(&old);
+        }
+        let icon = |name: &str, tip: &str| {
+            let icon = gtk::Image::builder().icon_name(name).pixel_size(12).css_classes(["dim"]).build();
+            icon.set_tooltip_text(Some(tip));
+            marks.append(&icon);
+        };
+        if *pinned {
+            icon("view-pin-symbolic", "Đã ghim");
+        }
+        if let Some((name, color)) = label {
+            let dot = dot(color, 8);
+            dot.set_tooltip_text(Some(name));
+            dot.update_property(&[gtk::accessible::Property::Label(&format!("Phân loại {name}"))]);
+            marks.append(&dot);
+        }
+        if *stranger {
+            marks.append(&rows::label("Người lạ", &["stranger"]));
+        }
+        if let Some(until) = muted {
+            icon("notifications-disabled-symbolic", until);
+        }
+    }
+}
+
+/// A face with the sign of a group on it.
+fn with_badge(face: &adw::Avatar) -> (gtk::Overlay, gtk::Image) {
+    let over = gtk::Overlay::builder().child(face).valign(gtk::Align::Center).halign(gtk::Align::Center).build();
+    let badge = gtk::Image::from_icon_name("system-users-symbolic");
+    badge.set_pixel_size(10);
+    badge.add_css_class("group-badge");
+    badge.set_halign(gtk::Align::End);
+    badge.set_valign(gtk::Align::End);
+    badge.set_tooltip_text(Some("Nhóm"));
+    over.add_overlay(&badge);
+    (over, badge)
+}
+
+fn unread_dot() -> gtk::Box {
+    let dot = row(0);
+    dot.add_css_class("unread-dot");
+    dot.set_valign(gtk::Align::Center);
+    dot.set_tooltip_text(Some("Đánh dấu chưa đọc"));
+    dot
+}
+
 impl Ui {
     pub(super) fn face(&self, c: &ConversationSummary, myself: bool, size: i32) -> gtk::Widget {
         if myself {
             return cloud_face(size);
         }
-        let avatar = rows::avatar(c.avatar.as_deref(), &c.name, size, &self.images);
-        let face = gtk::Overlay::builder().child(&avatar).valign(gtk::Align::Center).halign(gtk::Align::Center).build();
-        if c.is_group {
-            let badge = gtk::Image::from_icon_name("system-users-symbolic");
-            badge.set_pixel_size(10);
-            badge.add_css_class("group-badge");
-            badge.set_halign(gtk::Align::End);
-            badge.set_valign(gtk::Align::End);
-            badge.set_tooltip_text(Some("Nhóm"));
-            face.add_overlay(&badge);
-        }
+        let (face, badge) = with_badge(&rows::avatar(c.avatar.as_deref(), &c.name, size, &self.images));
+        badge.set_visible(c.is_group);
         face.upcast()
     }
 
-    pub(in crate::ui) fn draw_entry(self: &Rc<Self>, entry: &Entry) -> gtk::Widget {
+    pub(in crate::ui) fn draw_entry(self: &Rc<Self>, entry: &Entry, old: Option<gtk::Widget>) -> gtk::Widget {
         match entry {
             Entry::Banner { icon, lead, text, lock } => self.banner(icon, lead, text, *lock),
             Entry::Pins(pins, selected) => self.tiles(pins, selected.as_deref()),
             Entry::Section(title) => rows::label(title, &["list-section", "dim"]).upcast(),
-            Entry::Chat(row) => self.chat_line(row),
+            Entry::Chat(row) => {
+                let (out, line) = Kept::or_new(old, |out| ChatLine::new(self, out));
+                line.show(self, &out, row);
+                out.upcast()
+            }
             Entry::Strangers(line) => self.stranger_line(line),
             Entry::Phone(phone, found) => self.phone_line(phone, found),
             Entry::Hit(hit) => self.hit_line(hit),
@@ -265,7 +434,7 @@ impl Ui {
         out.upcast()
     }
 
-    /// Face, name with its marks, time; two lines of text under them.
+    /// A line of [`Frame`] that is built once.
     #[expect(clippy::too_many_arguments, reason = "the parts of one row")]
     fn line(
         &self,
@@ -278,78 +447,17 @@ impl Ui {
         unread: bool,
     ) -> gtk::Box {
         let out = gtk::Box::builder().spacing(10).css_classes(["conv"]).build();
-        if unread {
-            out.add_css_class("unread");
-        }
-        out.append(face);
-        let words = column(1);
-        words.set_hexpand(true);
-        words.set_valign(gtk::Align::Center);
-        let top = gtk::Box::builder().spacing(5).build();
-        let name = rows::label(name, &["name"]);
-        name.set_ellipsize(pango::EllipsizeMode::End);
-        top.append(&name);
-        for mark in marks {
-            top.append(mark);
-        }
-        let time = time.zip(glib::DateTime::now_local().ok());
-        let time = rows::label(&time.map(|(ms, now)| rows::list_time(ms, &now)).unwrap_or_default(), &["time", "dim"]);
-        time.set_hexpand(true);
-        time.set_halign(gtk::Align::End);
-        top.append(&time);
-        words.append(&top);
-        let bottom = gtk::Box::builder().spacing(6).build();
-        // The two lines are counted per paragraph, so a text of many short lines would show them all.
-        text.set_label(&text.label().split_whitespace().collect::<Vec<_>>().join(" "));
-        text.add_css_class("two-lines");
-        text.set_yalign(0.0);
-        text.set_ellipsize(pango::EllipsizeMode::End);
-        text.set_wrap(true);
-        text.set_wrap_mode(pango::WrapMode::WordChar);
-        text.set_lines(2);
-        text.set_hexpand(true);
-        bottom.append(text);
+        set_class(&out, "unread", unread);
+        let frame = Frame::new(&out, face, text);
+        frame.name.set_label(name);
+        marks.iter().for_each(|mark| frame.marks.append(mark));
+        frame.marks.set_visible(!marks.is_empty());
+        frame.set_time(time);
+        text.set_label(&one_line(&text.label()));
         if let Some(end) = end {
-            bottom.append(&end);
+            frame.bottom.append(&end);
         }
-        words.append(&bottom);
-        out.append(&words);
         out
-    }
-
-    fn chat_line(self: &Rc<Self>, row: &ChatRow) -> gtk::Widget {
-        let c = &row.chat;
-        let icon = |name: &str, tip: &str| {
-            let icon = gtk::Image::builder().icon_name(name).pixel_size(12).css_classes(["dim"]).build();
-            icon.set_tooltip_text(Some(tip));
-            icon.upcast::<gtk::Widget>()
-        };
-        let mut marks = Vec::new();
-        if row.pinned {
-            marks.push(icon("view-pin-symbolic", "Đã ghim"));
-        }
-        if let Some((name, color)) = &row.label {
-            let dot = dot(color, 8);
-            dot.set_tooltip_text(Some(name));
-            dot.update_property(&[gtk::accessible::Property::Label(&format!("Phân loại {name}"))]);
-            marks.push(dot.upcast());
-        }
-        if row.stranger {
-            marks.push(rows::label("Người lạ", &["stranger"]).upcast());
-        }
-        if let Some(until) = &row.muted {
-            marks.push(icon("notifications-disabled-symbolic", until));
-        }
-        let text = match &row.typing {
-            Some(who) => rows::label(&format!("{who}…"), &["preview", "typing"]),
-            None if c.unread > 0 => rows::label(&subtitle(row), &["preview"]),
-            None => rows::label(&subtitle(row), &["preview", "dim"]),
-        };
-        let time = c.preview.as_ref().and_then(|p| p.date_ms);
-        let name = if row.myself { MY_CLOUD } else { &c.name };
-        let out = self.line(&self.face(c, row.myself, 44), name, &marks, time, &text, unread_sign(row), c.unread > 0);
-        self.add_chat_menu(&out, &c.id);
-        out.upcast()
     }
 
     fn tiles(self: &Rc<Self>, pins: &[ChatRow], selected: Option<&str>) -> gtk::Widget {
@@ -514,11 +622,7 @@ fn unread_sign(row: &ChatRow) -> Option<gtk::Widget> {
     if row.chat.unread > 0 {
         return Some(rows::unread_badge(row.chat.unread, row.muted.is_some()).upcast());
     }
-    row.mark.then(|| {
-        let dot = gtk::Box::builder().css_classes(["unread-dot"]).valign(gtk::Align::Center).build();
-        dot.set_tooltip_text(Some("Đánh dấu chưa đọc"));
-        dot.upcast()
-    })
+    row.mark.then(|| unread_dot().upcast())
 }
 
 fn subtitle(row: &ChatRow) -> String {

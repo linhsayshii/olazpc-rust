@@ -14,7 +14,7 @@ use super::media::{cover, frame};
 use super::{icon, link_target, text};
 use crate::model::MessageRow;
 use crate::ui::Ui;
-use crate::ui::parts::column;
+use crate::ui::kept::{self, column};
 use crate::ui::rows::{self, Paint, label, local};
 
 /// Fixed width, the grey of a received bubble, round corners.
@@ -65,7 +65,7 @@ fn foot_button(title: &str, tip: &str) -> gtk::Button {
 }
 
 fn foot() -> gtk::Box {
-    gtk::Box::builder().homogeneous(true).css_classes(["card-foot"]).build()
+    kept::builder().homogeneous(true).css_classes(["card-foot"]).build()
 }
 
 /// The buttons the server put under a card.
@@ -97,7 +97,7 @@ fn is_global_id(uid: &str) -> bool {
 
 pub(super) fn contact(card: &ContactCard, paint: &Paint) -> gtk::Widget {
     let out = column(0);
-    let head = gtk::Box::builder().spacing(12).css_classes(["card-text"]).build();
+    let head = kept::builder().spacing(12).css_classes(["card-text"]).build();
     let face = rows::avatar(card.avatar.as_deref(), &card.name, 52, &paint.images);
     face.set_valign(gtk::Align::Center);
     head.append(&face);
@@ -209,7 +209,7 @@ pub(super) fn location(info: &LocationInfo, paint: &Paint) -> gtk::Widget {
     }
     let lines = padded(2);
     let name = [&info.title, &info.address].into_iter().find(|t| !t.is_empty()).map_or("Vị trí", |t| t);
-    let title = gtk::Box::builder().spacing(6).build();
+    let title = kept::builder().spacing(6).build();
     title.append(&icon("mark-location-symbolic", 16, &["map-pin"]));
     let name = words(name, &["name"], 2);
     name.set_hexpand(true);
@@ -291,7 +291,7 @@ pub(super) fn official(parts: &[OaPart], paint: &Paint) -> gtk::Widget {
             head.append(&lines);
             head.upcast()
         } else {
-            let line = gtk::Box::builder().spacing(10).css_classes(["card-text"]).build();
+            let line = kept::builder().spacing(10).css_classes(["card-text"]).build();
             let title = words(&part.title, &[], 3);
             title.set_hexpand(true);
             line.append(&title);
@@ -308,7 +308,7 @@ pub(super) fn official(parts: &[OaPart], paint: &Paint) -> gtk::Widget {
 }
 
 pub(super) fn sticker_set(title: &str, thumb: Option<&str>, paint: &Paint) -> gtk::Widget {
-    let out = gtk::Box::builder().spacing(12).css_classes(["card-text"]).build();
+    let out = kept::builder().spacing(12).css_classes(["card-text"]).build();
     out.append(&cover(thumb, 60, 60, paint));
     let lines = column(2);
     lines.set_valign(gtk::Align::Center);
@@ -381,15 +381,15 @@ fn fill_bank(out: &gtk::Overlay, url: &str, paint: &Paint) {
         }
         let page = column(10);
         page.add_css_class("bank-face");
-        let head = gtk::Box::builder().spacing(8).build();
+        let head = kept::builder().spacing(8).build();
         head.append(&cover(Some(&face.logo), 32, 32, &paint));
         head.append(&words(&face.bank_name, &[], 2));
         page.append(&head);
-        let line = gtk::Box::builder().spacing(10).vexpand(true).valign(gtk::Align::End).build();
+        let line = kept::builder().spacing(10).vexpand(true).valign(gtk::Align::End).build();
         let lines = column(4);
         lines.set_hexpand(true);
         lines.set_valign(gtk::Align::End);
-        let number = gtk::Box::builder().spacing(4).build();
+        let number = kept::builder().spacing(4).build();
         number.append(&label(&face.number, &["bank-number"]));
         let copy = super::icon_button("edit-copy-symbolic", "Sao chép số tài khoản");
         copy.add_css_class("bank-copy");
@@ -429,7 +429,7 @@ pub(super) fn ecard(r: &MessageRow, card: &ECard, paint: &Paint) -> gtk::Widget 
     head.add_css_class("greeting");
     let over = column(8);
     over.add_css_class(if banner { "banner-face" } else { "greeting-face" });
-    let faces = gtk::Box::builder().halign(gtk::Align::Center).css_classes(["faces"]).build();
+    let faces = kept::builder().halign(gtk::Align::Center).css_classes(["faces"]).build();
     if !banner {
         faces.set_vexpand(true);
         faces.set_valign(gtk::Align::End);
@@ -472,7 +472,7 @@ pub(super) fn ecard(r: &MessageRow, card: &ECard, paint: &Paint) -> gtk::Widget 
 
 /// Stickers to answer a greeting card with. The core may not know them yet when the card is first drawn.
 fn suggested(m: &ChatMessage, paint: &Paint) -> gtk::Widget {
-    let out = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).height_request(66).build();
+    let out = kept::builder().spacing(6).halign(gtk::Align::Center).height_request(66).build();
     out.set_margin_bottom(6);
     let (weak, m, paint) = (out.downgrade(), m.clone(), paint.clone());
     glib::spawn_future_local(async move {
@@ -547,7 +547,7 @@ fn calendar(start: Option<i64>) -> gtk::Widget {
 }
 
 fn reminder_lines(title: &str, start: Option<i64>, repeat: &str, deleted: bool) -> gtk::Widget {
-    let out = gtk::Box::builder().spacing(14).build();
+    let out = kept::builder().spacing(14).build();
     out.append(&calendar(start));
     let lines = column(4);
     lines.set_hexpand(true);
@@ -559,7 +559,7 @@ fn reminder_lines(title: &str, start: Option<i64>, repeat: &str, deleted: bool) 
     ));
     for (name, text) in [("alarm-symbolic", moment(start)), ("media-playlist-repeat-symbolic", repeat.to_owned())] {
         if !text.is_empty() {
-            let line = gtk::Box::builder().spacing(5).css_classes(["dim"]).build();
+            let line = kept::builder().spacing(5).css_classes(["dim"]).build();
             line.append(&icon(name, 12, &[]));
             line.append(&words(&capital(&text), &["small"], 2));
             lines.append(&line);
@@ -600,7 +600,7 @@ fn reminder(r: &MessageRow, card: &ECard, paint: &Paint) -> gtk::Widget {
         return notice(&text, Some(("Xem", "win.reminder", m.id.to_variant())));
     }
     if s.variant == "alert" {
-        let head = gtk::Box::builder().spacing(12).css_classes(["card-text"]).build();
+        let head = kept::builder().spacing(12).css_classes(["card-text"]).build();
         head.append(&icon("alarm-symbolic", 22, &["official"]));
         let lines = column(3);
         if s.only_me {
@@ -662,7 +662,7 @@ fn answers(m: &ChatMessage, s: &ReminderSnapshotData, paint: &Paint) -> Option<g
         }
         return Some(foot.upcast());
     }
-    let line = gtk::Box::builder().spacing(8).css_classes(["card-foot", "card-text"]).build();
+    let line = kept::builder().spacing(8).css_classes(["card-foot", "card-text"]).build();
     let accepted = s.mine == "accept";
     let mine = label(if accepted { "Bạn xác nhận: Tham gia" } else { "Bạn xác nhận: Từ chối" }, &["small", "dim"]);
     mine.set_hexpand(true);
@@ -682,7 +682,7 @@ fn answers(m: &ChatMessage, s: &ReminderSnapshotData, paint: &Paint) -> Option<g
 
 /// A line in the middle of the chat, with something to click behind it.
 pub(super) fn notice(text: &str, action: Option<(&str, &str, glib::Variant)>) -> gtk::Widget {
-    let out = gtk::Box::builder().spacing(6).css_classes(["notice"]).build();
+    let out = kept::builder().spacing(6).css_classes(["notice"]).build();
     let line = label(text, &[]);
     line.set_wrap(true);
     line.set_wrap_mode(pango::WrapMode::WordChar);

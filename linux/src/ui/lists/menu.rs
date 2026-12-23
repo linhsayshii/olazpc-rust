@@ -185,7 +185,7 @@ impl Ui {
         Some(Plan::new(&model.flags, id, model.is_pinned(c), c.unread > 0, muted))
     }
 
-    fn chat_menu(self: &Rc<Self>, row: &gtk::Widget, id: &str, x: f64, y: f64) {
+    pub(super) fn chat_menu(self: &Rc<Self>, row: &gtk::Widget, id: &str, x: f64, y: f64) {
         let Some(plan) = self.plan(id) else { return };
         let (labels, label, muted) = {
             let model = self.model.borrow();

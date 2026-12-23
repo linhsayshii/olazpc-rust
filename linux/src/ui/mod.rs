@@ -2,6 +2,7 @@
 
 mod actions;
 mod app;
+mod bench;
 mod blank;
 mod bubble;
 mod call;
@@ -11,7 +12,10 @@ mod groups;
 mod hug;
 pub(crate) mod images;
 mod info;
+mod kept;
+
 mod lists;
+mod paragraph;
 mod parts;
 mod people;
 mod places;
@@ -157,7 +161,7 @@ pub fn open(app: &adw::Application, options: &Options) {
     ui.window.connect_destroy(move |_| drop(owned.take()));
     ui.window.present();
     if options.bench {
-        ui.bench_scroll();
+        ui.bench_scroll(app);
     }
     for (own, film) in ui.engine.iter().flat_map(|e| e.films.clone()).enumerate() {
         let (ui, mut film) = (Rc::downgrade(&ui), film);
@@ -463,7 +467,7 @@ impl Ui {
             ui.redraw();
         }));
 
-        let entries = self.factory(|ui, entry: &lists::Entry| ui.draw_entry(entry));
+        let entries = self.keeping_factory(|ui, entry: &lists::Entry, old| ui.draw_entry(entry, old));
         // Only a chat can be the open one; the other lines hold their own buttons.
         entries.connect_bind(|_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
@@ -473,11 +477,7 @@ impl Ui {
             item.set_focusable(chat);
         });
         conversation_view.set_factory(Some(&entries));
-        let messages = self.factory(|ui, row: &MessageRow| {
-            let view = rows::message(row, &ui.paint());
-            ui.add_message_menu(&view, &row.message);
-            view
-        });
+        let messages = self.keeping_factory(|ui, row: &MessageRow, old| rows::message(row, &ui.paint(), old));
         // A click must not focus the row: the list scrolls to its start when a focused row goes away.
         messages.connect_setup(|_, item| {
             if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
@@ -503,6 +503,7 @@ impl Ui {
             self.window.add_action(&call);
         }
         self.add_message_actions();
+        self.add_message_menu();
         self.add_find_actions();
         self.add_info_actions();
         self.connect_people();
@@ -603,6 +604,14 @@ impl Ui {
         self: &Rc<Self>,
         draw: impl Fn(&Rc<Self>, &T) -> gtk::Widget + 'static,
     ) -> gtk::SignalListItemFactory {
+        self.keeping_factory(move |ui, data, _| draw(ui, data))
+    }
+
+    /// `draw` also gets the widget this row had until now, and may give it back with something new in it (`kept.rs`).
+    fn keeping_factory<T: 'static>(
+        self: &Rc<Self>,
+        draw: impl Fn(&Rc<Self>, &T, Option<gtk::Widget>) -> gtk::Widget + 'static,
+    ) -> gtk::SignalListItemFactory {
         let factory = gtk::SignalListItemFactory::new();
         let weak = Rc::downgrade(self);
         let draw = Rc::new(draw);
@@ -613,7 +622,11 @@ impl Ui {
                 let (weak, draw, item, data) = (weak.clone(), Rc::clone(&draw), item.clone(), data.clone());
                 move || {
                     if let Some(ui) = weak.upgrade() {
-                        item.set_child(Some(&draw(&ui, &data.borrow::<T>())));
+                        let old = item.child();
+                        let new = draw(&ui, &data.borrow::<T>(), old.clone());
+                        if old.as_ref() != Some(&new) {
+                            item.set_child(Some(&new));
+                        }
                     }
                 }
             };
@@ -623,7 +636,6 @@ impl Ui {
         let weak = Rc::downgrade(self);
         factory.connect_unbind(move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            item.set_child(gtk::Widget::NONE);
             if let (Some(ui), Some(data)) = (weak.upgrade(), item.item().and_downcast::<glib::BoxedAnyObject>()) {
                 ui.bound.borrow_mut().remove(&data);
             }
@@ -925,33 +937,6 @@ impl Ui {
         self.toast.set_reveal_child(true);
         let toast = self.toast.clone();
         glib::timeout_add_seconds_local_once(4, move || toast.set_reveal_child(false));
-    }
-
-    /// Scrolls the open chat from the end to the start, one step per frame, and prints the time between frames.
-    fn bench_scroll(self: &Rc<Self>) {
-        let ui = Rc::clone(self);
-        glib::timeout_add_seconds_local_once(2, move || {
-            let bar = ui.message_scroll.vadjustment();
-            let times = RefCell::new(Vec::<i64>::new());
-            ui.message_view.add_tick_callback(move |_, clock| {
-                // Not laid out yet.
-                if times.borrow().is_empty() && bar.value() == 0.0 {
-                    return glib::ControlFlow::Continue;
-                }
-                times.borrow_mut().push(clock.frame_time());
-                bar.set_value((bar.value() - 240.0).max(0.0));
-                let ran = times.borrow().last().zip(times.borrow().first()).map_or(0, |(b, a)| b - a);
-                if bar.value() > 0.0 && ran < 10_000_000 {
-                    return glib::ControlFlow::Continue;
-                }
-                let stamps = times.borrow();
-                let mut gaps: Vec<i64> = stamps.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > 0).collect();
-                gaps.sort_unstable();
-                let at = |p: usize| gaps.get(gaps.len() * p / 100).copied().unwrap_or(0) as f64 / 1000.0;
-                println!("frames {} p50 {:.1} ms p95 {:.1} ms p99 {:.1} ms", gaps.len(), at(50), at(95), at(99));
-                glib::ControlFlow::Break
-            });
-        });
     }
 }
 

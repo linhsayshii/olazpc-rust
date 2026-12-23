@@ -74,4 +74,10 @@ impl Hug {
         child.set_parent(&hug);
         hug
     }
+
+    pub fn set_at(&self, at: f32) {
+        if self.imp().at.replace(at) != at {
+            self.queue_allocate();
+        }
+    }
 }

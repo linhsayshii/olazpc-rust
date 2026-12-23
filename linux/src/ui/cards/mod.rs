@@ -24,6 +24,8 @@ use olaz_wire::{ChatMessage, Kind, Status};
 use super::bubble::{Bubble, OVERHANG, Shape};
 use super::compose::uploads;
 use super::hug::Hug;
+use super::kept::{self, column};
+use super::paragraph::Paragraph;
 use super::rows::{self, Paint};
 use super::{Ui, icon_button, style};
 use crate::model::{MessageRow, Model};
@@ -136,14 +138,51 @@ impl Ui {
     }
 }
 
-fn bubble(r: &MessageRow, paint: &Paint, content: &impl IsA<gtk::Widget>, tail: bool) -> gtk::Widget {
-    let m = &r.message;
-    let inner = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    inner.append(content);
+fn shape(r: &MessageRow, paint: &Paint, tail: bool) -> (Shape, Option<gtk::gdk::RGBA>) {
+    let mine = r.message.is_mine;
     let (radius, joined) = style::BUBBLE;
-    let shape = Shape { mine: m.is_mine, first: r.first || !tail, last: r.last || !tail, tail, radius, joined };
-    let fill = (m.kind != Kind::Recalled).then(|| style::fill(m.is_mine, paint.dark));
+    let shape = Shape { mine, first: r.first || !tail, last: r.last || !tail, tail, radius, joined };
+    (shape, (r.message.kind != Kind::Recalled).then(|| style::fill(mine, paint.dark)))
+}
+
+fn bubble(r: &MessageRow, paint: &Paint, content: &impl IsA<gtk::Widget>, tail: bool) -> gtk::Widget {
+    let inner = column(6);
+    inner.append(content);
+    let (shape, fill) = shape(r, paint, tail);
     Bubble::new(shape, fill, &inner).upcast()
+}
+
+/// The bubble of a text message, kept from one message to the next: most of a chat is text.
+pub(super) struct Words {
+    pub(super) bubble: Bubble,
+    inner: gtk::Box,
+    quote: RefCell<Option<gtk::Widget>>,
+    text: Paragraph,
+}
+
+impl Words {
+    pub(super) fn new(paint: &Paint) -> Self {
+        let inner = column(6);
+        let text = text::empty(paint);
+        inner.append(&text);
+        let bubble = Bubble::new(Shape::default(), None, &inner);
+        bubble.add_css_class("message-body");
+        Self { bubble, inner, quote: RefCell::default(), text }
+    }
+
+    pub(super) fn show(&self, r: &MessageRow, paint: &Paint) {
+        let quote = rows::quote(&r.message);
+        if let Some(old) = self.quote.replace(quote.clone()) {
+            self.inner.remove(&old);
+        }
+        if let Some(quote) = quote {
+            self.inner.prepend(&quote);
+        }
+        text::write(&self.text, &r.message, paint);
+        let (shape, fill) = shape(r, paint, true);
+        self.bubble.reshape(shape, fill);
+        self.bubble.set_opacity(if r.message.status == Status::Sending { 0.7 } else { 1.0 });
+    }
 }
 
 /// What was written under a photo or a video. "[Hình ảnh]" only names the kind for lists.
@@ -164,7 +203,7 @@ fn bare(r: &MessageRow, content: gtk::Widget) -> gtk::Widget {
 }
 
 fn line(name: &str, text: &str) -> gtk::Widget {
-    let out = gtk::Box::builder().spacing(6).css_classes(["muted"]).build();
+    let out = kept::builder().spacing(6).css_classes(["muted"]).build();
     if !name.is_empty() {
         out.append(&icon(name, 14, &[]));
     }
@@ -183,7 +222,7 @@ pub(super) fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     let quote = rows::quote(m);
     let has_text = caption(&m.text).is_some();
     let words = |paint: &Paint, tail: bool| {
-        let inner = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let inner = column(6);
         if let Some(q) = &quote {
             inner.append(q);
         }
@@ -262,7 +301,7 @@ pub(super) fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     if parts.len() == 1 {
         return parts.remove(0);
     }
-    let out = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    let out = column(3);
     for part in parts {
         out.append(&Hug::new(&part, if m.is_mine { 1.0 } else { 0.0 }));
     }
@@ -312,7 +351,7 @@ fn file(r: &MessageRow, name: &str, size: i64, paint: &Paint) -> gtk::Widget {
         }
         rows::opens(m, &card, tip).upcast()
     });
-    let out = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card", "file"]).build();
+    let out = kept::builder().orientation(gtk::Orientation::Vertical).css_classes(["card", "file"]).build();
     out.append(&card);
     out.upcast()
 }
@@ -328,7 +367,7 @@ fn call(m: &ChatMessage) -> gtk::Widget {
     if *missed && let Some(tile) = card.first_child() {
         tile.add_css_class("missed");
     }
-    let out = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let out = column(8);
     out.append(&card);
     for one in m.card_buttons.iter().filter(|b| b.enabled) {
         let button = gtk::Button::builder().label(&one.label).css_classes(["call-back"]).focus_on_click(false).build();

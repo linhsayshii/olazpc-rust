@@ -12,6 +12,7 @@ use olaz_wire::{Availability, ChatMessage, Kind};
 use super::{icon, icon_button};
 use crate::ui::Ui;
 use crate::ui::actions::reaction_picker;
+use crate::ui::kept::Kept;
 use crate::ui::rows::{clock, label};
 
 #[derive(Default)]
@@ -25,6 +26,9 @@ pub(super) struct Hover {
 }
 
 fn descendant(widget: &gtk::Widget, class: &str) -> Option<gtk::Widget> {
+    if !widget.is_visible() {
+        return None;
+    }
     if widget.has_css_class(class) {
         return Some(widget.clone());
     }
@@ -111,7 +115,7 @@ impl Ui {
     fn show_hover(self: &Rc<Self>, id: &str, x: f64, y: f64) {
         let Some(row) = self.shown_messages.borrow().iter().find(|r| r.message.id == id).cloned() else { return };
         let Some(over) = self.message_scroll.parent().and_downcast::<gtk::Overlay>() else { return };
-        let body = self.row_at(x, y).and_then(|w| descendant(&w, "message-body"));
+        let body = self.row_at(x, y).and_then(|w| descendant(w.upcast_ref(), "message-body"));
         let Some(place) = body.and_then(|b| b.compute_bounds(&over)) else { return };
         if row.extra.selected.is_some() {
             return;
@@ -197,18 +201,18 @@ impl Ui {
     }
 
     /// The row at a place of the list.
-    fn row_at(&self, x: f64, y: f64) -> Option<gtk::Widget> {
+    pub(in crate::ui) fn row_at(&self, x: f64, y: f64) -> Option<Kept> {
         let mut found = self.message_view.pick(x, y, gtk::PickFlags::DEFAULT);
         while let Some(widget) = found {
-            if widget.has_css_class("message") {
-                return Some(widget);
+            match widget.downcast() {
+                Ok(row) => return Some(row),
+                Err(widget) => found = widget.parent(),
             }
-            found = widget.parent();
         }
         None
     }
 
-    pub(super) fn message_at(&self, x: f64, y: f64) -> Option<String> {
-        self.row_at(x, y).map(|row| row.widget_name().into())
+    pub(in crate::ui) fn message_at(&self, x: f64, y: f64) -> Option<String> {
+        self.row_at(x, y).map(|row| row.id())
     }
 }

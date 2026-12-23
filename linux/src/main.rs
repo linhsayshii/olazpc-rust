@@ -32,7 +32,7 @@ olaz [--demo] [--dark|--light]
 
   --demo          made-up conversations; no account, no network
   --demo-call     demo with a video call coming in
-  --bench-scroll  demo with 5,000 messages: scrolls to the top and prints frame times
+  --bench-scroll  demo with 5,000 messages: scrolls both lists and prints frame times
 ";
 
 pub struct Options {
