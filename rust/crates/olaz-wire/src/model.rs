@@ -907,6 +907,10 @@ impl ChatMessage {
         if matches!(kind, Kind::Photo { .. } | Kind::Video { .. }) && is_phone_path(&text) {
             text.clear();
         }
+        // The card of a group call, stored by its title before the parser left it out.
+        if kind == Kind::Text && text == "sendGroupCallMessage" {
+            return None;
+        }
         Some(Self {
             id,
             conversation_id: str_or("conversationId", fallback_conversation),
