@@ -1074,12 +1074,7 @@ fn begin_sender_profile_resolution(
         .collect();
     let first_chunk = chunks.remove(0);
 
-    let resolve_id = state
-        .messages
-        .open_seq
-        .wrapping_add(state.messages.load_older_seq)
-        .wrapping_add(u64::try_from(state.messages.pending_sender_resolves.len()).unwrap_or(0))
-        .wrapping_add(1);
+    let resolve_id = state.actions.next_id();
     state
         .messages
         .pending_sender_resolves
