@@ -131,6 +131,9 @@ struct Member {
     video: Track,
     frames: FrameAssembler,
     asked: Option<Instant>,
+    /// For the log: whole pictures, and times that something was missing.
+    pictures: u32,
+    gaps: u32,
 }
 
 impl Member {
@@ -140,6 +143,8 @@ impl Member {
             video: Track::new(rtp::VIDEO_CLOCK),
             frames: FrameAssembler::default(),
             asked: None,
+            pictures: 0,
+            gaps: 0,
         }
     }
 }
@@ -190,6 +195,9 @@ pub struct GroupMedia {
     audio_packets: AtomicU32,
     /// For the log: audio, video, and packets that made no sense.
     totals: [AtomicU32; 3],
+    /// For the log: video packets sent again, those asked for that we no longer have, and key
+    /// frames asked for.
+    repaired: [AtomicU32; 3],
 }
 
 impl VideoOut for GroupMedia {
@@ -249,6 +257,7 @@ impl GroupMedia {
             pictures: AtomicU32::new(0),
             audio_packets: AtomicU32::new(0),
             totals: Default::default(),
+            repaired: Default::default(),
         })
     }
 
@@ -511,6 +520,8 @@ impl GroupMedia {
         let roc = u32::try_from(index >> 16).ok()?;
         let (frames, lost) = member.frames.push(packet, roc);
         let count = u32::try_from(frames.len()).unwrap_or_default();
+        member.pictures += count;
+        member.gaps += u32::from(lost);
         self.pictures.fetch_add(count, Ordering::Relaxed);
         Some(Received::Video { from, frames, lost })
     }
@@ -518,13 +529,19 @@ impl GroupMedia {
     pub fn receive_rtcp(&self, video: bool, data: &[u8]) {
         for note in rtcp::parse(data) {
             match note {
-                Note::KeyFrameWanted => self.key_frame_wanted.store(true, Ordering::Relaxed),
+                Note::KeyFrameWanted => {
+                    self.repaired[2].fetch_add(1, Ordering::Relaxed);
+                    self.key_frame_wanted.store(true, Ordering::Relaxed);
+                }
                 Note::Arrival(of, loss, round_trip) if video && of == self.own_id => {
                     lock(&self.pace).report(loss, round_trip, self.started.elapsed());
                 }
                 Note::Missing(numbers) if video => {
                     for seq in numbers {
-                        if let Some(packet) = self.outbox.find(seq) {
+                        let packet = self.outbox.find(seq);
+                        self.repaired[usize::from(packet.is_none())]
+                            .fetch_add(1, Ordering::Relaxed);
+                        if let Some(packet) = packet {
                             self.send_numbered(packet);
                         }
                     }
@@ -537,19 +554,26 @@ impl GroupMedia {
     /// What went through, to see afterwards which half of a bad call failed.
     pub fn log_totals(&self, call_id: u32) {
         let [audio, video, refused] = [0, 1, 2].map(|i| self.totals[i].load(Ordering::Relaxed));
-        let (audio_sent, video_sent) = {
+        let [again, unknown, key_frames] =
+            [0, 1, 2].map(|i| self.repaired[i].load(Ordering::Relaxed));
+        let (audio_sent, video_sent, video_octets) = {
             let sent = lock(&self.sending);
-            (sent.audio_sent.packets, sent.video_sent.packets)
+            let video = sent.video_sent;
+            (sent.audio_sent.packets, video.packets, video.octets)
         };
-        let (rate, loss) = {
+        let rate = self.video_bit_rate();
+        let (loss, round_trip) = {
             let pace = lock(&self.pace);
-            (pace.rate, pace.loss)
+            (pace.loss, pace.round_trip)
         };
-        let ways: Vec<_> = lock(&self.receiving)
+        let (ways, pictures): (Vec<_>, Vec<_>) = lock(&self.receiving)
             .members
             .values()
-            .map(|m| (m.audio.ways.first().copied(), m.video.ways.first().copied()))
-            .collect();
+            .map(|m| {
+                let ways = (m.audio.ways.first().copied(), m.video.ways.first().copied());
+                (ways, (m.pictures, m.gaps))
+            })
+            .unzip();
         tracing::info!(
             call_id,
             audio,
@@ -559,6 +583,12 @@ impl GroupMedia {
             video_sent,
             rate,
             loss,
+            video_octets,
+            ?round_trip,
+            again,
+            unknown,
+            key_frames,
+            ?pictures,
             ?ways,
             "group call media"
         );
