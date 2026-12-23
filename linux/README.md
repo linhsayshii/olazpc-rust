@@ -27,6 +27,14 @@ cargo test
 Arch and photographs the demo in sway (`sudo pacman -U olaz-*.pkg.tar.zst`). On Hyprland and other desktops without
 GNOME or KDE, choosing files needs `xdg-desktop-portal-gtk` and notifications need a daemon such as `mako`.
 
+Blur behind the window is the compositor's; Olaz turns off GTK's own say in it. "Nền trong suốt" (Cài đặt ▸ Giao diện)
+makes the grounds see-through and leaves text and pictures sharp. On Hyprland, a rule that makes every window see-through
+fades those too, so exempt Olaz after it:
+
+```lua
+hl.window_rule({ match = { class = "app.olaz.linux" }, opacity = "1.0 override 1.0 override 1.0 override" })
+```
+
 Zalo allows one PC session per account: signing in here signs out Olaz on the Mac and Zalo PC.
 
 Data is in `~/.local/share/olaz`: the saved login (sealed with a key in the desktop's keyring when one runs, otherwise a

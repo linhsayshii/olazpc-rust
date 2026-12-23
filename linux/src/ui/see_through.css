@@ -1,0 +1,7 @@
+/* "Nền trong suốt", after all the others: only the grounds of the main window, so what lies on them stays sharp.
+   Popovers, dialogs and the other windows keep theirs. */
+window.olaz:not(.prefs-window) { background: transparent; }
+.olaz .sidebar-pane { background: alpha(@o_side,0.75); }
+.olaz .list-pane, .olaz .info { background: alpha(@o_list,0.75); }
+.olaz .chat-pane { background: alpha(@o_chat,0.75); }
+.olaz .canvas > picture { opacity: 0.4; }
