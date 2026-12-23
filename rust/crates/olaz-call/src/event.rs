@@ -393,19 +393,13 @@ impl CallGrant {
 ///
 /// The values are what zalux-r sends; what most of them switch in the peer is not known.
 ///
-/// `platform` 2 is a computer, as ZaloCall says; phones say 1. A phone asks nobody before it
-/// refuses to turn a voice call with a computer into a video call, so `OLAZ_CALL_PLATFORM=1`
-/// is there to try whether this is what it goes by.
+/// `platform` 2 is a computer, as ZaloCall says; phones say 1.
 pub fn describe_self(
     relay: SocketAddr,
     local: SocketAddr,
     public: Option<SocketAddr>,
     video: bool,
 ) -> String {
-    let platform = std::env::var("OLAZ_CALL_PLATFORM")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(2u8);
     let relay = relay.to_string();
     let mut direct = vec![json!({"ip": local.ip().to_string(), "port": local.port(), "type": 0})];
     if let Some(public) = public {
@@ -422,7 +416,7 @@ pub fn describe_self(
         "newZrtc": 1,
         "numServers": 0,
         "packetMode": 2,
-        "platform": platform,
+        "platform": 2,
         "p2p": direct,
         "sP2P": 1,
         "select2side": 1,

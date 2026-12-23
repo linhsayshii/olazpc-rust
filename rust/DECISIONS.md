@@ -1057,6 +1057,7 @@ Decision:
 6. **Strangers cannot steer a call.** Media and direct addresses count only after SRTP authentication or when the peer announced them through the server. No public STUN server is asked: the relay already tells our address.
 7. **The macOS app takes camera and H.264 from the system.** `olaz-ffi` (`calls.rs`, `CoreCalls`) uses only the sound of `olaz-call-devices` (its feature `video` is off there). Swift films with AVFoundation, encodes with VideoToolbox and hands the peer's frames to an `AVSampleBufferDisplayLayer`, which decodes them (`CallVideo.swift`). So no copy of OpenH264 ships in the Mac app, and the patent question below does not arise there. The call's state for the window is `RustCalls.swift`, the window `CallWindow.swift`; ring and ringback tones are made in code.
 8. **The status texts are in `olaz-call`** (`CallPhase::text`), so that every app says the same.
+9. **A voice call stays a voice call.** The apps lock the camera button in one, as Zalo PC does ("Camera chỉ dành cho cuộc gọi video"). A phone refuses to turn on video in a voice call with a computer without asking it, also with VNG's own `ZaloCall` (tried 2026-12-23). `olaz-call` still answers signal 12056, should a peer ask.
 
 Not done: group call media (the signals exist), sharing this screen, answering "busy" to a second caller (it rings out), choosing between several cameras or microphones, a video bit rate that follows the network, the camera portal that a sandboxed Linux app needs.
 

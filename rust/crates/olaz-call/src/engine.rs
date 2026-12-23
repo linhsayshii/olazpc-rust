@@ -1173,7 +1173,7 @@ impl Talking {
                     self.set_peer_camera(true);
                 }
             }
-            // Without our answer the phone says this Zalo version cannot do video.
+            // From zalux-r. Phones were not seen to ask: they refuse by themselves (ADR-039).
             "requestaudio2video" | "req_audio2video" | "audio2video" | "switch_video"
             | "change_call_type" => {
                 self.request_video();

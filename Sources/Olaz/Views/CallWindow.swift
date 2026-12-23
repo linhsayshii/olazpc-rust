@@ -179,8 +179,12 @@ private struct CallControls: View {
             case .talking:
                 button(call.isMuted ? "Bật micro" : "Tắt micro", symbol: call.isMuted ? "mic.slash.fill" : "mic.fill",
                        isOff: call.isMuted, action: calls.toggleMute)
-                button(call.cameraOn ? "Tắt camera" : "Bật camera", symbol: call.cameraOn ? "video.fill" : "video.slash.fill",
-                       isOff: !call.cameraOn) { calls.setCamera(!call.cameraOn) }
+                // Phones refuse to turn a voice call with a computer into a video call; Zalo PC locks its button too.
+                button(!call.video ? "Camera chỉ dành cho cuộc gọi video" : call.cameraOn ? "Tắt camera" : "Bật camera",
+                       symbol: call.cameraOn ? "video.fill" : "video.slash.fill",
+                       isOff: call.video && !call.cameraOn) { calls.setCamera(!call.cameraOn) }
+                    .disabled(!call.video)
+                    .opacity(call.video ? 1 : 0.5)
                 button("Kết thúc", symbol: "phone.down.fill", color: .red, action: calls.hangUp)
             case .ended:
                 EmptyView()
