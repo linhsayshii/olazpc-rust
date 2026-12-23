@@ -132,9 +132,6 @@ final class CallBridge {
         callLog.info("\(line, privacy: .public)")
     }
 
-    /// pid of the running helper (for bringing its window forward).
-    var helperPID: Int32? { process?.pid }
-
     // MARK: Renderer → main (`ipcMain.on`)
 
     /// `call-send-to-native`: `_optional` messages are queued without starting the helper; others start it.
@@ -203,28 +200,6 @@ final class CallBridge {
         sendServer = nil
         if let socketDirectory { try? FileManager.default.removeItem(at: socketDirectory) }
         socketDirectory = nil
-    }
-
-    /// IPC arguments of `call-send-to-native` / `call-init`: `[json, optional]` from the preload shim
-    /// (`HostScripts/call-adapter.js`), or the message object itself when the table-driven preload member ran.
-    static func decode(_ args: [Any]) -> (json: String, optional: Bool)? {
-        if let json = args.string(0) { return (json, args.bool(1) ?? false) }
-        guard var object = args.dict(0) else { return nil }
-        // main: `t._optional ? delete t._optional : K()`
-        let optional = (object["_optional"] as? NSNumber)?.boolValue ?? false
-        if optional { object.removeValue(forKey: "_optional") }
-        guard let data = try? JSONSerialization.data(withJSONObject: object),
-              let json = String(data: data, encoding: .utf8) else { return nil }
-        return (json, optional)
-    }
-
-    func handleSendToNative(_ args: [Any]) {
-        guard let (json, optional) = Self.decode(args) else { return }
-        sendToNative(json: json, optional: optional)
-    }
-
-    func handleInit(_ args: [Any]) {
-        setInit(json: Self.decode(args)?.json)
     }
 
     // MARK: Helper process (`K()`)

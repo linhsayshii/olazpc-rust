@@ -267,3 +267,12 @@ struct RemoteAvatar: View {
         .clipShape(Circle())
     }
 }
+
+func nameInitials(_ name: String) -> String {
+    let words = name.split(separator: " ").filter { $0.first?.isLetter ?? false }
+    guard !words.isEmpty else { return String(name.prefix(1)) }
+    let base = words.count > 1
+        ? String(words.first!.prefix(1)) + String(words.last!.prefix(1))
+        : String(words[0].prefix(2))
+    return base.uppercased()
+}

@@ -43,19 +43,4 @@ final class EngineLog {
         handle?.write(Data(text.utf8))
         onAppend?(String(text.dropLast()))
     }
-
-    /// Argument summary without values: `(string, object{3}, bytes[512])`.
-    static func shape(_ args: [Any]) -> String {
-        "(" + args.map { arg -> String in
-            switch arg {
-            case is String: "string"
-            case let n as NSNumber: CFGetTypeID(n) == CFBooleanGetTypeID() ? "bool" : "number"
-            case let d as Data: "bytes[\(d.count)]"
-            case let a as [Any]: "array[\(a.count)]"
-            case let o as [String: Any]: "object{\(o.keys.sorted().prefix(6).joined(separator: ","))}"
-            case is NSNull: "null"
-            default: "\(type(of: arg))"
-            }
-        }.joined(separator: ", ") + ")"
-    }
 }

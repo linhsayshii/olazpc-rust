@@ -103,20 +103,6 @@ import Darwin
         #expect(messages.first?["command"] as? String == "x")
     }
 
-    @Test @MainActor func ipcArgumentsDecode() {
-        let a = CallBridge.decode(["{\"a\":1}", true])
-        #expect(a?.json == "{\"a\":1}" && a?.optional == true)
-        #expect(CallBridge.decode(["{\"a\":1}"])?.optional == false)
-        // Structured object (table-driven preload member): `_optional` truthy is stripped, falsy stays.
-        let b = CallBridge.decode([["type": "update", "_optional": true] as [String: Any]])
-        #expect(b?.optional == true)
-        #expect(b?.json.contains("_optional") == false)
-        let c = CallBridge.decode([["type": "update", "_optional": false] as [String: Any]])
-        #expect(c?.optional == false)
-        #expect(c?.json.contains("_optional") == true)
-        #expect(CallBridge.decode([]) == nil)
-    }
-
     @Test func socketPathLimit() {
         let long = "/tmp/" + String(repeating: "a", count: 120)
         let server = UnixSocketServer(path: long)
@@ -528,22 +514,16 @@ private final class CallHarness {
         .init(id: id, isGroup: group, name: "An", avatar: nil, pinned: false, members: 0, unread: 0, preview: nil)
     }
 
-    private func status(_ engine: ZaloEngine, ready: Bool = true, supported: Bool = true, video: Bool = true, busy: Bool = false,
-                        conv: (String, Bool)? = ("u1", true), group: [String: Any]? = nil) {
-        var call: [String: Any] = ["kind": "status", "ready": ready, "supported": supported, "video": video, "busy": busy]
-        if let conv {
-            var row: [String: Any] = ["id": conv.0, "can": conv.1]
-            if let group { row["group"] = group }
-            call["conv"] = row
-        }
-        engine.handleCall(state: ["page": "main", "call": call])
+    /// The open conversation, as `updateCallGateForConversation` leaves it.
+    private func open(_ engine: ZaloEngine, _ id: String, canCall: Bool = false, groupDisabled: Bool? = nil) {
+        engine.call.conversationId = id
+        engine.call.conversationCanCall = canCall
+        engine.call.conversationGroupDisabled = groupDisabled
     }
 
-    @Test func stubsAreReplacedByRealState() {
+    @Test func zaloCallNeedsItsHelper() {
         let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
-        #expect(!engine.canCall)               // nothing reported yet
-        status(engine)
         #expect(engine.canCall)
         engine.call.helperProblem = "x"
         #expect(!engine.canCall)
@@ -552,29 +532,26 @@ private final class CallHarness {
     @Test func headerAvailabilityFollowsOfficialRules() {
         let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
-        status(engine)
+        open(engine, "u1", canCall: true)
         #expect(engine.callAvailability(for: conversation("u1"), video: false) == .available)
         #expect(engine.callAvailability(for: conversation("u1"), video: true) == .available)
-        // Groups without a gate from the renderer are not offered.
+        // Groups that are not open are not offered.
         #expect(engine.callAvailability(for: conversation("g1", group: true), video: true) == .hidden)
-        // Official header hides calls for non-friends / OA (`canMakeCallAgain` false).
-        status(engine, conv: ("u1", false))
+        // Official header hides calls for non-friends / OA (`canMakeCallAgain` false), whoever carries the call.
+        open(engine, "u1")
+        #expect(engine.callAvailability(for: conversation("u1"), video: false) == .hidden)
+        engine.call.helperInstalled = false
         #expect(engine.callAvailability(for: conversation("u1"), video: false) == .hidden)
         // In another call → disabled with a reason.
-        status(engine, busy: true)
-        if case .disabled = engine.callAvailability(for: conversation("u1"), video: false) {} else { Issue.record("expected disabled") }
-        // Video disabled when the account has no video calls.
-        status(engine, video: false)
-        #expect(engine.callAvailability(for: conversation("u1"), video: false) == .available)
-        if case .disabled = engine.callAvailability(for: conversation("u1"), video: true) {} else { Issue.record("expected disabled") }
-        // Not supported by the account's server config → disabled (buttons stay visible, with a tooltip).
-        status(engine, supported: false, conv: ("u1", false))
+        engine.call.helperInstalled = true
+        open(engine, "u1", canCall: true)
+        engine.call.busy = true
         if case .disabled = engine.callAvailability(for: conversation("u1"), video: false) {} else { Issue.record("expected disabled") }
     }
 
     @Test func missingHelperDisablesWithReason() {
         let engine = ZaloEngine.isolatedWithZaloCall()
-        status(engine)
+        open(engine, "u1", canCall: true)
         engine.call.helperInstalled = false
         guard case .disabled(let reason) = engine.callAvailability(for: conversation("u1"), video: false) else {
             Issue.record("expected disabled"); return
@@ -582,89 +559,52 @@ private final class CallHarness {
         #expect(reason.contains("Zalo"))
     }
 
-    @Test func groupHeaderIsVideoOnlyAndFollowsTheRendererGate() {
+    @Test func groupHeaderIsVideoOnlyAndFollowsTheGate() {
         let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
         let group = conversation("g1", group: true)
-        // No gate (member count above the remote threshold, calls hidden, status not here yet): no button at all.
-        status(engine, conv: ("g1", false))
+        open(engine, "g1")
         #expect(engine.callAvailability(for: group, video: true) == .hidden)
-        status(engine, conv: ("u1", true), group: ["disabled": false, "feature": true])
+        open(engine, "g2", groupDisabled: false)
         #expect(engine.callAvailability(for: group, video: true) == .hidden)          // gate belongs to another conversation
         // Offered: video only (the official header has no group voice button).
-        status(engine, conv: ("g1", false), group: ["disabled": false, "feature": true])
+        open(engine, "g1", groupDisabled: false)
         #expect(engine.callAvailability(for: group, video: true) == .available)
         #expect(engine.callAvailability(for: group, video: false) == .hidden)
-        // Remote config -2: shown but off. Server flag `enable_group_call_for_user` off: shown, off, with the reason.
-        status(engine, conv: ("g1", false), group: ["disabled": true, "feature": true])
+        // Too many members: shown but off.
+        open(engine, "g1", groupDisabled: true)
         if case .disabled = engine.callAvailability(for: group, video: true) {} else { Issue.record("expected disabled") }
-        status(engine, conv: ("g1", false), group: ["disabled": false, "feature": false])
-        guard case .disabled(let reason) = engine.callAvailability(for: group, video: true) else { Issue.record("expected disabled"); return }
-        #expect(reason.contains("gọi nhóm"))
-        // Same device rules as 1-1: busy / no video support.
-        status(engine, busy: true, conv: ("g1", false), group: ["disabled": false, "feature": true])
-        if case .disabled = engine.callAvailability(for: group, video: true) {} else { Issue.record("expected disabled") }
-        status(engine, video: false, conv: ("g1", false), group: ["disabled": false, "feature": true])
+        open(engine, "g1", groupDisabled: false)
+        engine.call.busy = true
         if case .disabled = engine.callAvailability(for: group, video: true) {} else { Issue.record("expected disabled") }
     }
 
-    @Test func startCallNeverTouchesTheRendererWhenUnavailable() {
-        let engine = ZaloEngine.isolatedWithZaloCall()          // no host: callChat would be a no-op anyway
+    @Test func startCallSaysWhyItCannotCall() {
+        let engine = ZaloEngine.isolatedWithZaloCall()
+        engine.call.helperInstalled = false
         engine.startCall(to: "u1", video: false)
         #expect(engine.call.notice != nil)     // told why, not silently ignored
         engine.call.notice = nil
         engine.call.helperInstalled = true
-        status(engine)
         engine.startCall(to: "g123", video: false)   // the official group header has video only
         #expect(engine.call.notice?.title == "Chỉ gọi video cho nhóm")
         engine.call.notice = nil
-        engine.startCall(to: "g123", video: true)    // goes to the renderer (no host here), no notice
+        engine.startCall(to: "g123", video: true)    // no engine started here: nothing to ask, no notice
         #expect(engine.call.notice == nil)
     }
 
-    @Test func incomingGroupCallBannerShowsGroupName() {
-        let engine = ZaloEngine.isolated()
+    /// `ZaloCall`'s calls: every way a call ends takes the ringing banner away.
+    @Test func incomingBannerGoesWithEveryEnd() async {
+        let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
-        engine.handleCall(state: ["call": ["kind": "incoming", "name": "Nhóm A", "caller": "Người A", "avatar": "", "group": true, "busy": false]])
-        #expect(engine.call.incoming?.name == "Nhóm A")
-        #expect(engine.call.incoming?.caller == "Người A")
-        #expect(engine.call.incoming?.group == true)
-        // Group name unknown: the caller stands in (no separate caller line), else a generic title.
-        engine.handleCall(state: ["call": ["kind": "incoming", "name": "", "caller": "Người A", "avatar": "", "group": true, "busy": false]])
-        #expect(engine.call.incoming?.name == "Người A")
-        #expect(engine.call.incoming?.caller == nil)
-        engine.handleCall(state: ["call": ["kind": "incoming", "name": "", "caller": "", "avatar": "", "group": true, "busy": false]])
-        #expect(engine.call.incoming?.name == "Cuộc gọi nhóm")
-        // Busy: nothing rings.
-        engine.call.incoming = nil
-        engine.handleCall(state: ["call": ["kind": "incoming", "name": "Nhóm A", "avatar": "", "group": true, "busy": true]])
+        for act in ["answer", "end_call", "cancel", "reject", "group_finish", "group_end"] {
+            engine.call.incoming = .init(name: "Người A", group: false)
+            await engine.handleVoipControlEvent(act: act, rawDataValue: nil, parsedData: [:], launchHelperIfNeeded: false)
+            #expect(engine.call.incoming == nil, "\(act)")
+        }
+        engine.call.incoming = .init(name: "Người A", group: false)
+        engine.handleCall(event: .callState("free"))
         #expect(engine.call.incoming == nil)
-    }
-
-    @Test func pickerRequestsOpenAndCloseTheSheet() {
-        let engine = ZaloEngine.isolated()
-        let request: [String: Any] = [
-            "kind": "picker", "token": "t1", "add": false, "video": true,
-            "group": ["id": "g1", "name": "Nhóm A", "avatar": ""],
-            "max": 4, "existing": [], "note": "",
-            "members": [["id": "u2", "name": "Người A", "avatar": ""], ["id": "u3", "name": "", "avatar": "https://x.test/a.jpg"], ["id": "", "name": "bỏ"]],
-        ]
-        engine.handleCall(state: ["call": request])
-        let picker = engine.call.picker
-        #expect(picker?.id == "t1" && picker?.adding == false && picker?.video == true)
-        #expect(picker?.groupName == "Nhóm A" && picker?.maxSelectable == 4)
-        #expect(picker?.members.map(\.id) == ["u2", "u3"])            // rows without an id are dropped
-        #expect(picker?.members[1].name == "Người dùng Zalo")           // never an empty row
-        #expect(picker?.members[1].avatar != nil)
-        // A malformed request (no token) is ignored; closing another token leaves the open one alone.
-        engine.handleCall(state: ["call": ["kind": "picker", "members": []]])
-        engine.handleCall(state: ["call": ["kind": "pickerClosed", "token": "other"]])
-        #expect(engine.call.picker?.id == "t1")
-        engine.handleCall(state: ["call": ["kind": "pickerClosed", "token": "t1"]])    // the call ended / modal closed
-        #expect(engine.call.picker == nil)
-        // Add-participant: the running call's video state is unknown (null) — no icon is implied.
-        engine.handleCall(state: ["call": ["kind": "picker", "token": "t2", "add": true, "video": NSNull(), "group": [:], "max": 4, "members": []]])
-        #expect(engine.call.picker?.adding == true && engine.call.picker?.video == nil)
     }
 
     @Test func pickerSelectionFollowsTheOfficialModal() {
@@ -724,17 +664,6 @@ private final class CallHarness {
         #expect(engine.call.picker == nil)
     }
 
-    @Test func incomingCallBannerAndBusyCall() {
-        let engine = ZaloEngine.isolated()
-        engine.call.helperInstalled = true          // independent of whether this Mac has the Zalo runtime
-        engine.handleCall(state: ["call": ["kind": "incoming", "name": "Người A", "avatar": "", "group": false, "busy": true]])
-        #expect(engine.call.incoming == nil)       // already in a call: the client auto-declines, nothing rings
-        engine.handleCall(state: ["call": ["kind": "incoming", "name": "Người A", "avatar": "", "group": false, "busy": false]])
-        #expect(engine.call.incoming?.name == "Người A")
-        engine.handleCall(event: .callState("free"))
-        #expect(engine.call.incoming == nil)
-    }
-
     @Test func nativePopupSurfacesAsNotice() {
         let engine = ZaloEngine.isolated()
         engine.handleCall(event: .popup(header: "Lỗi", content: "Không tìm thấy micro"))
@@ -743,12 +672,6 @@ private final class CallHarness {
         #expect(engine.call.helperProblem == "thiếu")
         engine.handleCall(event: .helperStarted(pid: 77))
         #expect(engine.call.helperProblem == nil && engine.call.nativeRunning && engine.call.nativePID == 77)
-    }
-
-    @Test func resultMessages() {
-        #expect(ZaloEngine.callFailureMessage("started") == nil)
-        #expect(ZaloEngine.callFailureMessage("busy") != nil)
-        #expect(ZaloEngine.callFailureMessage("whatever") != nil)
     }
 }
 

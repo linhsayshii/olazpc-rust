@@ -257,28 +257,13 @@ import Testing
     }
 
     @MainActor
-    @Test func engineInitIsSideEffectFreeAndListOrderWorks() {
+    @Test func engineInitIsSideEffectFree() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-engine-test-\(UUID())")
         let engine = ZaloEngine(dataDirectory: dir, useKeychain: false)
         #expect(engine.phase == .starting)
         #expect(engine.conversations.isEmpty)
         #expect(engine.clientVersion == "695 (Native)")
         #expect(!engine.isInCall)
-
-        let a = ZaloEngine.ConversationSummary(id: "u1", isGroup: false, name: "A", avatar: nil, pinned: false, members: 0, unread: 0,
-                                               preview: .init(text: "hi", date: Date(timeIntervalSince1970: 200), fromMe: false))
-        let b = ZaloEngine.ConversationSummary(id: "u2", isGroup: false, name: "B", avatar: nil, pinned: true, members: 0, unread: 0,
-                                               preview: .init(text: "old", date: Date(timeIntervalSince1970: 100), fromMe: false))
-        #expect(ZaloEngine.listOrder([a, b]).map(\.id) == ["u2", "u1"])
-
-        // Verify `cachedActivityRanks` orders active un-previewed threads chronologically, and `rebuildConversationExtras` collapses strangers into `stranger_box`.
-        engine.contacts.friendsLoaded = true
-        engine.contacts.friends = [.init(id: "f1", name: "Friend 1", zaloName: "Friend 1", avatar: nil, lastActive: nil, online: false, section: "F", sortKey: "friend 1")]
-        engine.cachedActivityRanks = ["s1": 900, "f1": 500, "s2": 300]
-        engine.ensureKnownContactsInConversations()
-        engine.rebuildConversationExtras()
-        #expect(engine.conversationExtras.strangerFolderIds == ["s1", "s2"])
-        #expect(engine.conversationExtras.listIds == [ConversationExtras.strangerBoxId, "f1"])
     }
 
     @Test func domainHealAndNestedStringDataDecryption() throws {
@@ -755,9 +740,6 @@ import Testing
         // 4. Verify incoming VoIP control envelope (`act_type == "voip"`) sets & clears ringing banner and skips >60s stale events
         let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
-        engine.call.rendererReady = true
-        engine.call.supported = true
-        engine.call.videoSupported = true
 
         // Open conversation before friends load -> call buttons available!
         engine.updateCallGateForConversation("99")

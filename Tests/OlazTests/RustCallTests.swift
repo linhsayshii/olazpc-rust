@@ -59,7 +59,7 @@ import VideoToolbox
 
         let group = ZaloEngine.ConversationSummary(id: "g777", isGroup: true, name: "Nhà", avatar: nil, pinned: false, members: 5, unread: 0, preview: nil)
         engine.call.conversationId = "g777"
-        engine.call.conversationGroup = GroupGate(disabled: false, feature: true)
+        engine.call.conversationGroupDisabled = false
 
         engine.userDefaults.set(false, forKey: OlazPrefs.rustCalls)
         #expect(!engine.rustCalls.takesEvents)
@@ -71,7 +71,7 @@ import VideoToolbox
         #expect(engine.callAvailability(for: chat, video: true) == .available)
         #expect(engine.callAvailability(for: group, video: true) == .available)
         #expect(engine.callAvailability(for: group, video: false) == .hidden)
-        engine.call.conversationGroup?.disabled = true
+        engine.call.conversationGroupDisabled = true
         #expect(engine.callAvailability(for: group, video: true) != .available)
         engine.call.inRustCall = true
         #expect(engine.call.busy && engine.callAvailability(for: chat, video: false) != .available)

@@ -2,9 +2,8 @@ import AppKit
 import Foundation
 @preconcurrency import UserNotifications
 
-// Voice / video calls. The official renderer's call helper does the signalling (HostScripts/call-adapter.js
-// drives it: `window.__zaloCall`, posts {page:'main', call:{…}}); `CallBridge` hosts the native call helper
-// (ZaloCall, from Olaz's copy of Zalo.app) that draws the call window and handles mic / camera.
+// Voice / video calls: through `RustCalls`, or, with the switch off, through `CallBridge`, which hosts the native
+// call helper (ZaloCall, from Olaz's copy of Zalo.app) that draws the call window and handles mic / camera.
 //
 // Entry points used by the UI (chat header buttons, contact card "Gọi", call-log "Gọi lại"):
 //   engine.canCall                                   calls are available
@@ -30,11 +29,6 @@ struct CallState: Equatable {
         var message: String
     }
 
-    /// The renderer's call helper was found.
-    var rendererReady = false
-    /// Official `isSupport()` (server config + OS) and the IPC transport.
-    var supported = false
-    var videoSupported = false
     /// `ZaloCall` is in a call.
     var helperBusy = false
     /// `RustCalls` is in a call, or starting one.
@@ -54,19 +48,12 @@ struct CallState: Equatable {
     /// The open conversation and whether the official header would offer calls for it (`canMakeCallAgain`).
     var conversationId: String?
     var conversationCanCall = false
-    /// The open group's call button, by the official header rule (`nil`: no button). Video only.
-    var conversationGroup: GroupGate?
-    /// The participant picker (the renderer's GROUP_CALL modal) waiting for the user.
+    /// The open group's call button, by the official header rule: `nil` no button, `true` shown but off. Video only.
+    var conversationGroupDisabled: Bool?
+    /// The participant picker waiting for the user.
     var picker: GroupCallPicker?
     var incoming: Incoming?
     var notice: Notice?
-}
-
-/// Header rule for a group, from the renderer: `disabled` = shown but off (remote config -2), `feature` =
-/// `enable_group_call_for_user` (without it the official `makeCall` refuses).
-struct GroupGate: Equatable {
-    var disabled: Bool
-    var feature: Bool
 }
 
 enum CallAvailability: Equatable {
@@ -79,7 +66,7 @@ enum CallAvailability: Equatable {
 
 extension ZaloEngine {
     /// Through `RustCalls` unless switched off, else through `ZaloCall`.
-    var canCall: Bool { rustCalls.isOn || (call.supported && call.helperInstalled && call.helperProblem == nil) }
+    var canCall: Bool { rustCalls.isOn || (call.helperInstalled && call.helperProblem == nil) }
 
     internal func updateCallGateForConversation(_ id: String) {
         let isGrp = ZaloWireParser.isGroupId(id)
@@ -88,20 +75,18 @@ extension ZaloEngine {
         call.conversationCanCall = !isGrp && id != selfConversationId && friendAllowed
         let groupMembers = conversations.first(where: { $0.id == id })?.members
             ?? contacts.groups.first(where: { $0.id == id })?.members ?? 0
-        call.conversationGroup = isGrp ? GroupGate(disabled: groupMembers > 100, feature: true) : nil
+        call.conversationGroupDisabled = isGrp ? groupMembers > 100 : nil
     }
 
     /// Header button state for a conversation.
     func callAvailability(for conversation: ConversationSummary, video: Bool) -> CallAvailability {
         if conversation.id == selfConversationId { return .hidden }
         if conversation.isGroup {
-            // The official header has a video button only for groups, shown by the member thresholds of the remote
-            // "call" config; the renderer answers for the open conversation.
-            guard video, call.conversationId == conversation.id, let gate = call.conversationGroup else { return .hidden }
-            if gate.disabled { return .disabled("Cuộc gọi nhóm hiện chưa khả dụng") }
-            if !gate.feature, call.supported { return .disabled("Tài khoản này chưa bật gọi nhóm") }
-        } else if call.conversationId == conversation.id, !call.conversationCanCall, call.supported {
-            // The official header offers calls to friends only; the renderer answers for the open conversation.
+            // The official header has a video button only for groups, off above a number of members.
+            guard video, call.conversationId == conversation.id, let off = call.conversationGroupDisabled else { return .hidden }
+            if off { return .disabled("Cuộc gọi nhóm hiện chưa khả dụng") }
+        } else if call.conversationId == conversation.id, !call.conversationCanCall {
+            // The official header offers calls to friends only.
             return .hidden
         }
         if rustCalls.isOn {
@@ -109,9 +94,6 @@ extension ZaloEngine {
         }
         if !call.helperInstalled { return .disabled("Thiếu trình gọi của Zalo — hãy mở lại \(AppBrand.name)") }
         if let problem = call.helperProblem { return .disabled(problem) }
-        if !call.rendererReady { return .disabled("Đang khởi động cuộc gọi…") }
-        if !call.supported { return .disabled("Tài khoản này chưa bật gọi điện trên Zalo PC") }
-        if video, !call.videoSupported { return .disabled("Tài khoản này chưa bật gọi video") }
         if call.busy { return .disabled("Bạn đang trong một cuộc gọi khác") }
         return .available
     }
@@ -187,7 +169,6 @@ extension ZaloEngine {
                 groupAvatar: groupAvatar,
                 maxSelectable: 10,
                 existing: [],
-                note: nil,
                 members: members
             )
             NSApp?.activate()
@@ -336,18 +317,18 @@ extension ZaloEngine {
         }
     }
 
+    /// Answers a request of the running helper.
+    internal func replyToCallHelper(_ command: String, data: [String: Any]) {
+        let reply: [String: Any] = ["type": "response", "command": command, "data": data]
+        guard let raw = try? JSONSerialization.data(withJSONObject: reply),
+              let json = String(data: raw, encoding: .utf8) else { return }
+        callBridge?.sendToRunningNative(json: json)
+    }
+
     private func handleHelperCallRequest(command: String, data: [String: Any]) {
         switch command {
         case "serverTime":
-            let resp: [String: Any] = [
-                "type": "response",
-                "command": "serverTime",
-                "data": ["timestamp": Int64(Date().timeIntervalSince1970 * 1000)],
-            ]
-            if let raw = try? JSONSerialization.data(withJSONObject: resp),
-               let json = String(data: raw, encoding: .utf8) {
-                callBridge?.sendToRunningNative(json: json)
-            }
+            replyToCallHelper("serverTime", data: ["timestamp": Int64(Date().timeIntervalSince1970 * 1000)])
 
         case "getAliasName":
             let noisedId = JSONLossless.string(data["noisedId"]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -355,18 +336,7 @@ extension ZaloEngine {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let alias = await self.resolveCallAliasName(for: noisedId)
-                let resp: [String: Any] = [
-                    "type": "response",
-                    "command": "getAliasName",
-                    "data": [
-                        "noisedId": noisedId,
-                        "aliasName": alias,
-                    ],
-                ]
-                if let raw = try? JSONSerialization.data(withJSONObject: resp),
-                   let json = String(data: raw, encoding: .utf8) {
-                    self.callBridge?.sendToRunningNative(json: json)
-                }
+                self.replyToCallHelper("getAliasName", data: ["noisedId": noisedId, "aliasName": alias])
             }
 
         case "addUser", "addFriend":
@@ -398,7 +368,6 @@ extension ZaloEngine {
                     groupAvatar: identity.avatar,
                     maxSelectable: max(1, maxUsers - 1),
                     existing: existingSet,
-                    note: nil,
                     members: members
                 )
             }
@@ -411,10 +380,9 @@ extension ZaloEngine {
     private func handleHelperCallUpdate(command: String, data: [String: Any]) {
         switch command {
         case "listDevice":
-            let initJSON = currentCallInitJSON()
             // Official `handleUpdate("listDevice")` → `sendInitData()` only stores the init data for the next
             // `native-ready` (`call-init`); it does not send it to the running helper.
-            callBridge?.setInit(json: initJSON)
+            callBridge?.setInit(json: currentCallInitJSON())
         default:
             break
         }
@@ -593,23 +561,24 @@ extension ZaloEngine {
         }
         if let resolved = known(candidates) { return resolved }
         let profileUids = candidates.compactMap { ZaloWireParser.sanitizeProfileUid($0) }
-        if !profileUids.isEmpty,
-           let profileRows = try? await sessionClient.fetchProfileRows(uids: profileUids) {
-            var nextProfiles = cachedProfiles
-            for (uid, row) in profileRows.objectValues {
-                let c = ZaloWireParser.stripUserPrefix(uid)
-                let n = ZaloWireParser.preferredName(row)
-                let a = JSONLossless.string(row["avatar"] ?? row["avt"])
-                if !c.isEmpty, (!n.isEmpty || !a.isEmpty) {
-                    nextProfiles[c] = ZaloWebKitMigrator.CachedProfile(name: n, avatar: a)
-                }
+        return await cacheProfiles(of: profileUids) ? known(candidates) : nil
+    }
+
+    /// Fetches the names and avatars of `uids` into `cachedProfiles`; false when there was nothing to ask or no answer.
+    @discardableResult
+    internal func cacheProfiles(of uids: [String]) async -> Bool {
+        guard !uids.isEmpty, let rows = try? await sessionClient.fetchProfileRows(uids: uids) else { return false }
+        var next = cachedProfiles
+        for (rawUid, row) in rows.objectValues {
+            let uid = ZaloWireParser.stripUserPrefix(rawUid)
+            let name = ZaloWireParser.preferredName(row)
+            let avatar = JSONLossless.string(row["avatar"] ?? row["avt"])
+            if !uid.isEmpty, !name.isEmpty || !avatar.isEmpty {
+                next[uid] = ZaloWebKitMigrator.CachedProfile(name: name, avatar: avatar)
             }
-            if nextProfiles != cachedProfiles {
-                cachedProfiles = nextProfiles
-            }
-            return known(candidates)
         }
-        return nil
+        if next != cachedProfiles { cachedProfiles = next }
+        return true
     }
 
     /// The conversation of a group call, whose id may be a noised one. The name is empty for a group not known here.
@@ -726,20 +695,7 @@ extension ZaloEngine {
                     guard let uid = ZaloWireParser.sanitizeProfileUid(raw), seenFetch.insert(uid).inserted else { return nil }
                     return uid
                 }
-                if !profileFetchUids.isEmpty,
-                   let profileRows = try? await sessionClient.fetchProfileRows(uids: profileFetchUids) {
-                    var nextProfiles = cachedProfiles
-                    for (uid, row) in profileRows.objectValues {
-                        let c = ZaloWireParser.stripUserPrefix(uid)
-                        let n = ZaloWireParser.preferredName(row)
-                        let a = JSONLossless.string(row["avatar"] ?? row["avt"])
-                        if !c.isEmpty, (!n.isEmpty || !a.isEmpty) {
-                            nextProfiles[c] = ZaloWebKitMigrator.CachedProfile(name: n, avatar: a)
-                        }
-                    }
-                    if nextProfiles != cachedProfiles {
-                        cachedProfiles = nextProfiles
-                    }
+                if await cacheProfiles(of: profileFetchUids) {
                     resolvedCaller = resolvePersonFromCandidates(allCandidates)
                 }
             }
@@ -821,7 +777,9 @@ extension ZaloEngine {
                 callBridge?.sendToNative(json: ctrlJSON, optional: false)
             }
         } else {
-            let terminalActs: Set<String> = ["answer", "cancel", "endcall", "group_answer", "group_cancel", "group_endcall", "finish"]
+            // The answered acts, and the ends of `is_end` in rust/crates/olaz-call/src/event.rs.
+            let terminalActs: Set<String> = ["answer", "group_answer", "end_call", "endcall", "cancel", "reject", "busy",
+                                             "group_cancel", "group_end", "group_endcall", "group_finish", "finish"]
             if terminalActs.contains(trimmedAct) {
                 call.incoming = nil
             }
@@ -869,81 +827,6 @@ extension ZaloEngine {
             }
         }
         if next != call { call = next }
-    }
-
-    /// `{page:'main', call:{kind, …}}` from call-adapter.js.
-    func handleCall(state: [String: Any]) {
-        guard let json = state["call"] as? [String: Any] else { return }
-        var next = call
-        switch json["kind"] as? String {
-        case "status":
-            next.rendererReady = json["ready"] as? Bool ?? false
-            next.supported = json["supported"] as? Bool ?? false
-            next.videoSupported = json["video"] as? Bool ?? false
-            next.busy = json["busy"] as? Bool ?? false
-            if let conv = json["conv"] as? [String: Any], let id = conv["id"] as? String {
-                next.conversationId = id
-                next.conversationCanCall = conv["can"] as? Bool ?? false
-                next.conversationGroup = (conv["group"] as? [String: Any]).map {
-                    GroupGate(disabled: $0["disabled"] as? Bool ?? false, feature: $0["feature"] as? Bool ?? false)
-                }
-            } else {
-                next.conversationId = nil
-                next.conversationCanCall = false
-                next.conversationGroup = nil
-            }
-        case "open":
-            // The call is allowed: show the conversation (the chat box action needs it open).
-            if let id = json["uid"] as? String, !id.isEmpty, openConversationId != id { navigationRequest = id }
-        case "result":
-            if let result = json["result"] as? String,
-               let message = Self.callFailureMessage(result, group: json["group"] as? Bool ?? false) {
-                next.notice = CallState.Notice(title: "Chưa gọi được", message: message)
-            }
-        case "incoming":
-            let name = (json["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            let group = json["group"] as? Bool ?? false
-            let busy = json["busy"] as? Bool ?? false
-            guard !busy else { break } // the official client auto-declines while in a call; nothing rings
-            // Only when the helper can actually ring.
-            guard call.helperInstalled, call.helperProblem == nil else { break }
-            let caller = (json["caller"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            // A group call is announced by the group's name; when only the caller is known, that name stands in.
-            let incoming = CallState.Incoming(name: name ?? caller ?? (group ? "Cuộc gọi nhóm" : "Một người bạn"),
-                                              avatar: (json["avatar"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) },
-                                              group: group,
-                                              caller: group && name != nil ? caller : nil)
-            next.incoming = incoming
-            announceIncomingCall(incoming)
-            scheduleIncomingExpiry(incoming.id)
-        case "picker":
-            if let picker = GroupCallPicker(json: json) {
-                next.picker = picker
-                // Like the official request handler (`$zwindow.focus()`): the helper asked while its own window may be in front.
-                NSApp?.activate()
-            }
-        case "pickerClosed":
-            if next.picker?.id == json["token"] as? String { next.picker = nil }
-        default:
-            break
-        }
-        if next != call { call = next }
-    }
-
-    static func callFailureMessage(_ result: String, group: Bool = false) -> String? {
-        if group, result == "unavailable" {
-            return "Zalo không cho phép gọi nhóm này (nhóm có quá nhiều thành viên hoặc tài khoản chưa bật gọi nhóm)."
-        }
-        switch result {
-        case "started": return nil
-        case "busy": return "Bạn đang trong một cuộc gọi khác."
-        case "offline": return "Không có kết nối mạng."
-        case "unavailable": return "Zalo không cho phép gọi cho cuộc trò chuyện này (chỉ gọi được cho bạn bè)."
-        case "unsupported": return "Tài khoản này chưa bật gọi điện trên Zalo PC."
-        case "not-open", "not-ready": return "Cuộc trò chuyện chưa sẵn sàng. Hãy thử lại sau ít giây."
-        case "invalid": return "Danh sách người tham gia không hợp lệ. Hãy chọn lại."
-        default: return "Đã có lỗi khi bắt đầu cuộc gọi."
-        }
     }
 
     func showCallNotice(_ title: String, _ message: String) {

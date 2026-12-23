@@ -1009,7 +1009,7 @@ import Testing
                 eventId: "ev_900",
                 reactClientId: "cli_peer_900"
             )
-            await engine1.recordSeenReactionKeys(["200|77001|cli:local_react_77|3"])
+            try await engine1.coreLifecycle.core?.recordSeenReactionKeys(keys: ["200|77001|cli:local_react_77|3"])
             engine1.pollState.lastActionId = "456789"
             await engine1.persistPollState()
             await engine1.persistWSQueueCursors([
