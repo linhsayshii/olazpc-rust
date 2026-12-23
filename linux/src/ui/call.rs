@@ -366,7 +366,7 @@ impl Ui {
         }
         if let (Some(text), Some(app)) = (ringing, app) {
             // A desktop may keep a new window behind the others.
-            let note = gio::Notification::new(&name);
+            let note = gio::Notification::new(if self.is_locked() { "Olaz" } else { &name });
             note.set_body(Some(&text));
             note.set_priority(gio::NotificationPriority::Urgent);
             app.send_notification(Some(NOTE), &note);

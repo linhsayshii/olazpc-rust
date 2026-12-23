@@ -75,7 +75,7 @@ fn plain_files(folder: &Path) -> HashMap<String, u64> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let sized = entries.filter_map(|entry| {
         let (name, meta) = (entry.file_name().into_string().ok()?, entry.metadata().ok()?);
-        (meta.is_file() && is_plain(&name)).then(|| (name, meta.len()))
+        (meta.is_file() && is_plain(&name)).then_some((name, meta.len()))
     });
     sized.collect()
 }

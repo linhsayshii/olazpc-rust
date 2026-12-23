@@ -48,7 +48,8 @@ pub(super) const STEPS: [TourStep; 5] = [
 
 #[derive(Default)]
 pub(super) struct Tour {
-    now: RefCell<Option<(usize, gtk::Popover)>>,
+    /// The step, and its balloon once the window has its new shape.
+    now: RefCell<Option<(usize, Option<gtk::Popover>)>>,
     keys: RefCell<Option<gtk::EventControllerKey>>,
 }
 
@@ -77,7 +78,7 @@ impl Ui {
 
     pub(super) fn end_tour(&self) {
         let now = self.app.tour.now.take();
-        if let Some((_, balloon)) = now {
+        if let Some((_, Some(balloon))) = now {
             balloon.popdown();
             balloon.unparent();
         }
@@ -93,7 +94,7 @@ impl Ui {
             return self.end_tour();
         }
         let old = self.app.tour.now.take();
-        if let Some((_, balloon)) = old {
+        if let Some((_, Some(balloon))) = old {
             balloon.unparent();
         }
         self.show_tour(next);
@@ -104,6 +105,19 @@ impl Ui {
             // Opening it never marks anybody else's messages read.
             self.open_my_cloud();
         }
+        self.app.tour.now.replace(Some((at, None)));
+        let weak = Rc::downgrade(self);
+        // A page that was just opened has no size yet.
+        glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+            if let Some(ui) =
+                weak.upgrade().filter(|ui| matches!(&*ui.app.tour.now.borrow(), Some((a, None)) if *a == at))
+            {
+                ui.show_balloon(at);
+            }
+        });
+    }
+
+    fn show_balloon(self: &Rc<Self>, at: usize) {
         let step = &STEPS[at];
         let body = parts::column(8);
         body.add_css_class("tour");
@@ -138,18 +152,26 @@ impl Ui {
             3 => (gtk::PositionType::Top, self.composer.upcast_ref()),
             _ => (gtk::PositionType::Bottom, self.header.upcast_ref()),
         };
-        balloon.set_position(side);
-        balloon.set_parent(over);
-        let (width, height) = (over.width(), over.height());
-        match at {
+        // Without an open chat its parts are not there.
+        let shown = over.is_mapped();
+        let over = if shown { over } else { self.chat.upcast_ref() };
+        // On the page itself: inside the anchor the buttons would take the look of its buttons.
+        let Some(bounds) = over.compute_bounds(&self.pages) else { return };
+        #[expect(clippy::cast_possible_truncation, reason = "places on the screen")]
+        let [x, y, width, height] = [bounds.x(), bounds.y(), bounds.width(), bounds.height()].map(|v| v as i32);
+        let (left, top, wide, high) = match at {
             // The first rows, not the empty space below them.
-            0 => balloon.set_pointing_to(Some(&gdk::Rectangle::new(0, 0, width, 160.min(height)))),
+            0 => (0, 0, width, 160.min(height)),
+            _ if !shown => (width / 2, height / 2, 1, 1),
             // The newest message, which stands above the composer.
-            2 => balloon.set_pointing_to(Some(&gdk::Rectangle::new(width / 2, (height - 60).max(0), 1, 1))),
-            4 => balloon.set_pointing_to(Some(&gdk::Rectangle::new((width - 160).max(0), 0, 120, height))),
-            _ => {}
-        }
+            2 => (width / 2, (height - 60).max(0), 1, 1),
+            4 => ((width - 160).max(0), 0, 120, height),
+            _ => (0, 0, width, height),
+        };
+        balloon.set_position(side);
+        balloon.set_parent(&self.pages);
+        balloon.set_pointing_to(Some(&gdk::Rectangle::new(x + left, y + top, wide, high)));
         balloon.popup();
-        self.app.tour.now.replace(Some((at, balloon)));
+        self.app.tour.now.replace(Some((at, Some(balloon))));
     }
 }

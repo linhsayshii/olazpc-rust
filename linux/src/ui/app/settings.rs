@@ -60,8 +60,9 @@ pub(super) fn setting(list: &gtk::Box, title: &str, detail: &str, control: Optio
     let text = parts::column(1);
     text.set_valign(gtk::Align::Center);
     text.set_hexpand(true);
-    let name = wrapped(title, &[]);
-    text.append(&name);
+    if !title.is_empty() {
+        text.append(&wrapped(title, &[]));
+    }
     if !detail.is_empty() {
         text.append(&wrapped(detail, &["small", "dim"]));
     }
@@ -93,11 +94,11 @@ pub(super) fn button(title: &str) -> gtk::Button {
 fn on_wallpaper(name: &str, content: &impl IsA<gtk::Widget>) -> gtk::Overlay {
     let picture = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
     picture.set_paintable(crate::demo::picture(name).as_ref());
-    let frame = gtk::Overlay::builder().child(&picture).css_classes(["wallpaper"]).build();
+    // Over an empty box, or the frame would take the shape of the picture.
+    let frame = gtk::Overlay::builder().child(&gtk::Box::default()).css_classes(["wallpaper"]).build();
     frame.set_overflow(gtk::Overflow::Hidden);
+    frame.add_overlay(&picture);
     frame.add_overlay(content);
-    // The picture has a size of its own; the content gives the frame its.
-    picture.set_size_request(1, 1);
     frame.set_measure_overlay(content, true);
     frame
 }
@@ -206,12 +207,23 @@ impl Ui {
             }
         });
         actions.add_action(&close);
+        // The keys of the main window do not reach this one.
+        let lock = gio::SimpleAction::new("lock", None);
+        let ui = Rc::downgrade(self);
+        lock.connect_activate(move |_, _| {
+            if let Some(ui) = ui.upgrade() {
+                ui.leave_settings_for("lock");
+            }
+        });
+        actions.add_action(&lock);
         window.insert_action_group("settings", Some(&actions));
         let keys = gtk::ShortcutController::new();
-        for key in ["Escape", "<Control>w"] {
+        for (key, action) in
+            [("Escape", "settings.close"), ("<Control>w", "settings.close"), ("<Control>l", "settings.lock")]
+        {
             keys.add_shortcut(gtk::Shortcut::new(
                 gtk::ShortcutTrigger::parse_string(key),
-                Some(gtk::NamedAction::new("settings.close")),
+                Some(gtk::NamedAction::new(action)),
             ));
         }
         window.add_controller(keys);
@@ -231,7 +243,8 @@ impl Ui {
             let settings = &self.app.settings;
             settings.quick.borrow_mut().get_or_insert_with(|| quick.into());
             settings.privacy.borrow_mut().get_or_insert_with(|| {
-                let on = PRIVACY.iter().flat_map(|s| s.1).map(|p| (p.key.to_owned(), 1));
+                let on =
+                    PRIVACY.iter().flat_map(|s| s.1).map(|p| (p.key.to_owned(), p.choices.last().map_or(1, |c| c.0)));
                 on.collect()
             });
             settings.sticker.set(self.model.borrow().sticker_suggest.map(|s| s.enabled));
@@ -351,8 +364,8 @@ impl Ui {
         chosen: Option<usize>,
         set: impl Fn(&Rc<Self>, usize) + 'static,
     ) {
-        let menu = gtk::DropDown::from_strings(titles);
-        menu.set_selected(chosen.and_then(|c| u32::try_from(c).ok()).unwrap_or(gtk::INVALID_LIST_POSITION));
+        let menu = gtk::DropDown::from_strings(if chosen.is_some() { titles } else { &["…"] });
+        menu.set_selected(chosen.and_then(|c| u32::try_from(c).ok()).unwrap_or(0));
         menu.set_sensitive(chosen.is_some());
         let ui = Rc::downgrade(self);
         menu.connect_selected_notify(move |menu| {
@@ -768,6 +781,7 @@ impl Ui {
             dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
             dialog.set_default_response(Some("save"));
             dialog.set_close_response("cancel");
+            dialog.set_focus(Some(&key));
             let check = {
                 let (dialog, key, words) = (dialog.downgrade(), key.downgrade(), words.downgrade());
                 move || {

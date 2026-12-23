@@ -7,8 +7,11 @@ use gtk::gio;
 
 use crate::ui::{Ui, parts, rows};
 
+/// A title, and its keys: what it does, the action, or the key itself.
+type Group = (&'static str, &'static [(&'static str, &'static str, &'static str)]);
+
 /// Every key of the app by group. The keys come from the action; the last column stands in for what is not an action.
-const LIST: &[(&str, &[(&str, &str, &str)])] = &[
+const LIST: &[Group] = &[
     (
         "Olaz",
         &[

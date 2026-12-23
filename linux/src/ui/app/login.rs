@@ -80,7 +80,7 @@ impl Login {
         let card = gtk::Box::builder().css_classes(["setup-card"]).build();
         card.append(&side);
         card.append(&body);
-        let clamp = adw::Clamp::builder().maximum_size(880).child(&card).build();
+        let clamp = adw::Clamp::builder().maximum_size(880).tightening_threshold(880).child(&card).build();
         clamp.set_valign(gtk::Align::Center);
         clamp.set_vexpand(true);
         card.set_size_request(-1, 580);

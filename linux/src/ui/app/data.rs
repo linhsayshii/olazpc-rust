@@ -151,7 +151,7 @@ impl Ui {
         let at = usage.as_ref().map(|u| when(u.at_ms, "Cập nhật lần cuối lúc %H:%M - %d/%m/%Y."));
         let again = self.press("Làm mới", |ui| ui.measure());
         again.set_sensitive(measuring.is_none());
-        setting(&list, &at.unwrap_or_default(), "", Some(again.upcast_ref()));
+        setting(&list, "", &at.unwrap_or_default(), Some(again.upcast_ref()));
         again.update_property(&[gtk::accessible::Property::Label("Làm mới")]);
         let note = tab.note.borrow();
         if !note.is_empty() {
@@ -409,7 +409,7 @@ impl Ui {
             });
         });
         start.set_sensitive(backup.is_some() && !self.my_uid().is_empty());
-        setting(&list, &tab.backup_note.borrow(), "", Some(start.upcast_ref()));
+        setting(&list, "", &tab.backup_note.borrow(), Some(start.upcast_ref()));
         start.update_property(&[gtk::accessible::Property::Label("Sao lưu tin nhắn")]);
     }
 

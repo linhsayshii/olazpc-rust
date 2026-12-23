@@ -1,7 +1,7 @@
 //! Demo of `ui/app`.
 
 use olaz_core::messages::BlockedUserState;
-use olaz_core::notify::{NotifyBannerPayload, policy};
+use olaz_core::notify::{MuteInfo, NotifyBannerPayload, policy};
 use olaz_core::{Command, StickerSuggestSetting};
 
 use crate::model::Model;
@@ -11,6 +11,7 @@ pub fn fill(model: &mut Model) {
     model.notifications.enabled = true;
     model.notifications.sound = true;
     model.notifications.shows_preview = true;
+    model.notifications.mutes.insert("24".to_owned(), MuteInfo { start_time: 0.0, duration: -1.0 });
     model.flags.loaded = true;
     model.flags.hidden_known = true;
     model.flags.hidden_enabled = true;

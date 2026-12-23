@@ -51,3 +51,6 @@
 .olaz .sample { padding: 7px 12px; border-radius: 16px; background: @o_field; }
 .olaz .sample.mine { background: @o_accent; color: white; }
 
+.prefs-window button { font-weight: 500; }
+.olaz .sizes button { font-weight: 400; }
+.olaz .sizes button:checked { background: @o_accent; color: white; }

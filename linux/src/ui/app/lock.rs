@@ -184,6 +184,14 @@ impl Ui {
         };
         if may {
             self.select(&id);
+            // The list had no size while the lock covered it, so it opened at its top.
+            let ui = Rc::downgrade(self);
+            glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.set_at_end(true);
+                    ui.scroll_to_end();
+                }
+            });
             if !draft.is_empty() {
                 self.composer.buffer().set_text(&draft);
             }
