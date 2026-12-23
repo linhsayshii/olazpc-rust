@@ -11,6 +11,7 @@ makedepends=(rust clang git)
 optdepends=('pipewire-audio: sounds'
             'pipewire-alsa: sound of calls through PipeWire'
             'sound-theme-freedesktop: sounds'
+            'gst-plugins-base: videos and voice messages in the window'
             'gst-plugins-good: videos and voice messages in the window'
             'gst-libav: videos and voice messages in the window'
             'ffmpeg: the picture of a sent video'
