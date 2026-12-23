@@ -173,6 +173,27 @@ fn link_message_keeps_the_senders_text_apart_from_the_page_title() {
 }
 
 #[test]
+fn the_card_of_a_group_call_is_left_out_also_when_it_was_stored() {
+    let card = |action: &str| {
+        let raw = format!(
+            r#"{{"msgId":"105","cliMsgId":"c5","uidFrom":"u1","idTo":"900","msgType":"chat.recommended",
+            "isGroup":true,"content":{{"action":"{action}","title":"Thẻ"}},"ts":3000}}"#
+        );
+        parse(&raw, "me")
+    };
+    assert!(matches!(
+        card("recommened.groupcall"),
+        ParsedWireEvent::Ignore
+    ));
+    // Older builds stored it as a text with that title.
+    let (_, mut stored) = msg_of(card("other"));
+    assert!(decode_stored_message(&stored).is_some());
+    let old = String::from_utf8(stored.raw_json_data).unwrap();
+    stored.raw_json_data = old.replace("Thẻ", "sendGroupCallMessage").into_bytes();
+    assert!(decode_stored_message(&stored).is_none());
+}
+
+#[test]
 fn e2ee_contact_card_reads_name_from_title_and_ids_from_the_json_description() {
     let root = val(r#"{"error_code":0,"data":[{"threadId":"t","type":0,"msgs":[
         {"msgId":"301","uidFrom":"peer1","idTo":"0","msgType":"chat.recommended",
