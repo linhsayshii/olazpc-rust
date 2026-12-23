@@ -60,13 +60,7 @@ pub(super) fn arrows() -> [gtk::MenuButton; 2] {
 
 impl Ui {
     pub(super) fn connect_devices(self: &Rc<Self>, call: &Rc<CallWindow>) {
-        // Ready before the first click.
-        let ui = Rc::clone(self);
-        glib::spawn_future_local(async move {
-            for kind in SOUND.iter().chain(CAMERA) {
-                ui.read_devices(*kind).await;
-            }
-        });
+        self.read_all_devices();
         for (arrow, kinds) in call.arrows.iter().zip([SOUND, CAMERA]) {
             let (ui, call) = (Rc::downgrade(self), Rc::downgrade(call));
             // Built each time: devices come and go.
@@ -83,6 +77,16 @@ impl Ui {
                 }
             });
         }
+    }
+
+    /// When Olaz starts, so that a call has its lists from the first moment, and with each call, as devices come and go.
+    pub(super) fn read_all_devices(self: &Rc<Self>) {
+        let ui = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            for kind in SOUND.iter().chain(CAMERA) {
+                ui.read_devices(*kind).await;
+            }
+        });
     }
 
     /// Asks the system for the devices of `kind`, which can take a second. True when they are not the known ones.

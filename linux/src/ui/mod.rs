@@ -137,6 +137,7 @@ pub fn open(app: &adw::Application, options: &Options) {
         devices::restore(&prefs, &engine.devices);
     }
     let ui = Ui::build(app, engine, prefs);
+    ui.read_all_devices();
     if options.demo {
         ui.model.replace(demo::model(if options.bench { 5000 } else { 0 }));
         if options.login_preview {
