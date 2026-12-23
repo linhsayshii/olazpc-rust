@@ -28,6 +28,6 @@ pub(crate) fn json_int64(v: &Value) -> Option<i64> {
 }
 
 /// Foundation `JSONSerialization` text (compact, `\/`, sorted keys).
-pub(crate) fn to_swift_json(v: &Value) -> Option<String> {
-    Some(olaz_json::to_swift_json_string(v))
+pub(crate) fn to_swift_json(v: &Value) -> String {
+    olaz_json::to_swift_json_string(v)
 }

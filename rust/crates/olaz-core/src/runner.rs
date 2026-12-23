@@ -1684,7 +1684,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::CheckSessionStatus { boot_gen } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1725,7 +1724,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::SyncProfileMe { boot_gen } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1744,7 +1742,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::RequestQr { qr_gen, language } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1759,7 +1756,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::WaitQrScan { qr_gen, ticket } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1780,7 +1776,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::WaitQrConfirm { qr_gen, ticket } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1796,7 +1791,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                 }
                 Effect::CompleteLogin { qr_gen } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_cancellable(async move {
@@ -1924,7 +1918,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     {
                         prev.abort();
                     }
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let fetch_sink = sink.clone();
                     let guard = sink.track();
@@ -1995,7 +1988,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     // Handled directly by the actor before reaching EffectRunner.
                 }
                 Effect::UpdatePinnedConversationApi { id, pinned, op_id } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2017,7 +2009,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     unpin_remaining,
                     pin_id,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2042,7 +2033,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     archived,
                     op_id,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2090,7 +2080,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::SetUnreadMarkApi { conv_id, unread } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let guard = sink.track();
                     self.runtime.spawn(async move {
@@ -2125,7 +2114,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::SendSeenApi(target) => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let host = Arc::clone(&self.host);
                     let guard = sink.track();
@@ -2173,7 +2161,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     op_id,
                     result,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2257,7 +2244,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     remaining_chunks,
                     profiles_cache_changed,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2279,7 +2265,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     label_data_json,
                     op_id,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2295,7 +2280,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::FetchConversationLabelsApi { op_id } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2310,7 +2294,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     self.cancel_bootstrap_tasks();
                 }
                 Effect::BootstrapFetchAliasesApi { boot_gen } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2325,7 +2308,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::BootstrapFetchPamApi { boot_gen } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2345,7 +2327,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::BootstrapFetchLabelsApi { boot_gen } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2371,7 +2352,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::BootstrapFetchContactsApi { boot_gen } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2397,7 +2377,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     thread_ids,
                     is_overview,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2416,7 +2395,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     conv_id,
                     count,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -2439,7 +2417,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     count,
                 } => {
                     let client = Arc::clone(&self.client);
-                    let _api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.spawn_bootstrap(async move {
@@ -2475,7 +2452,6 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     remaining_chunks,
                     profiles_cache_changed,
                 } => {
-                    let _client = Arc::clone(&self.client);
                     let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
@@ -3934,14 +3910,13 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     self.cancel_confirm_promote_timer();
                 }
                 Effect::CommitDeleteBatch { items } => {
-                    let client = Arc::clone(&self.client);
+                    let api = Arc::clone(&self.api);
                     let store_tx = self.store_tx.clone();
                     let host_tx = self.host_tx.clone();
                     let host_dispatched = Arc::clone(&self.host_dispatched);
                     let sink_inner = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let api = ZaloApi::from_shared(client);
                         for item in items {
                             let resolved_cli = if item.cli_msg_id.is_empty() {
                                 item.msg_id.as_str()
@@ -3974,11 +3949,10 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     });
                 }
                 Effect::FetchAutoDeleteApi { op_id } => {
-                    let client = Arc::clone(&self.client);
+                    let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let api = ZaloApi::from_shared(client);
                         let outcome = api.fetch_auto_delete().await.ok();
                         sink.send(Input::AutoDeleteLoaded { outcome, op_id });
                         drop(guard);
@@ -4233,11 +4207,10 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                     now_ms,
                     op_id,
                 } => {
-                    let client = Arc::clone(&self.client);
+                    let api = Arc::clone(&self.api);
                     let sink = sink.clone();
                     let guard = sink.track();
                     self.runtime.spawn(async move {
-                        let api = ZaloApi::from_shared(client);
                         let error_type = match api.update_auto_delete(&conv_id, ttl).await {
                             Ok(()) => None,
                             Err(err) => Some(swift_error_type_name(&err).to_owned()),
@@ -5339,6 +5312,21 @@ impl SearchReader {
     }
 }
 
+/// Runs `f` on the open store, off the runtime's own threads. The default when no store is open.
+async fn on_store<T: Default + Send + 'static>(
+    runtime: &Handle,
+    store: Option<Arc<Mutex<Store>>>,
+    f: impl FnOnce(&mut Store) -> T + Send + 'static,
+) -> T {
+    let Some(store) = store else {
+        return T::default();
+    };
+    runtime
+        .spawn_blocking(move || f(&mut store.lock().unwrap_or_else(PoisonError::into_inner)))
+        .await
+        .unwrap_or_default()
+}
+
 async fn run_store_worker(
     rx: mpsc::UnboundedReceiver<StoreJob>,
     shared_store: SharedStoreSlot,
@@ -5382,31 +5370,20 @@ async fn run_store_worker_with(
                         group_ids,
                         my_uid: _,
                     } => {
-                        let messages = if let Some(store_arc) = store_opt {
-                            runtime
-                                .spawn_blocking(move || {
-                                    let store =
-                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                                    let mut map = BTreeMap::new();
-                                    for gid in group_ids {
-                                        if let Ok(rows) = store.messages(&gid, None, 1)
-                                            && let Some(latest) = rows.last()
-                                            && let Some(msg) =
-                                                decode_stored_message(&to_wire_stored(latest))
-                                        {
-                                            map.insert(
-                                                gid,
-                                                MessagePreviewInput::from_chat_message(&msg),
-                                            );
-                                        }
-                                    }
-                                    map
-                                })
-                                .await
-                                .unwrap_or_default()
-                        } else {
-                            BTreeMap::new()
-                        };
+                        let messages = on_store(&runtime, store_opt, move |store| {
+                            let mut map = BTreeMap::new();
+                            for gid in group_ids {
+                                if let Ok(rows) = store.messages(&gid, None, 1)
+                                    && let Some(latest) = rows.last()
+                                    && let Some(msg) =
+                                        decode_stored_message(&to_wire_stored(latest))
+                                {
+                                    map.insert(gid, MessagePreviewInput::from_chat_message(&msg));
+                                }
+                            }
+                            map
+                        })
+                        .await;
                         sink.send(Input::MentionPreviewsLoaded { op_id, messages });
                     }
                     StoreOp::LoadOpenLocalMessages {
@@ -5416,24 +5393,12 @@ async fn run_store_worker_with(
                         op_id,
                     } => {
                         let conv_clone = conv_id.clone();
-                        let rows = if let Some(store_arc) = store_opt {
-                            runtime
-                                .spawn_blocking(move || {
-                                    let store =
-                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                                    store
-                                        .messages(
-                                            &conv_clone,
-                                            None,
-                                            i64::try_from(limit).unwrap_or(50),
-                                        )
-                                        .unwrap_or_default()
-                                })
-                                .await
+                        let rows = on_store(&runtime, store_opt, move |store| {
+                            store
+                                .messages(&conv_clone, None, i64::try_from(limit).unwrap_or(50))
                                 .unwrap_or_default()
-                        } else {
-                            Vec::new()
-                        };
+                        })
+                        .await;
                         sink.send(Input::OpenLocalMessagesLoaded {
                             open_seq,
                             conv_id,
@@ -5449,24 +5414,16 @@ async fn run_store_worker_with(
                         op_id,
                     } => {
                         let conv_clone = conv_id.clone();
-                        let rows = if let Some(store_arc) = store_opt {
-                            runtime
-                                .spawn_blocking(move || {
-                                    let store =
-                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                                    store
-                                        .messages(
-                                            &conv_clone,
-                                            Some(before_ts_ms),
-                                            i64::try_from(limit).unwrap_or(50),
-                                        )
-                                        .unwrap_or_default()
-                                })
-                                .await
+                        let rows = on_store(&runtime, store_opt, move |store| {
+                            store
+                                .messages(
+                                    &conv_clone,
+                                    Some(before_ts_ms),
+                                    i64::try_from(limit).unwrap_or(50),
+                                )
                                 .unwrap_or_default()
-                        } else {
-                            Vec::new()
-                        };
+                        })
+                        .await;
                         sink.send(Input::LoadOlderStoreRead {
                             load_seq,
                             conv_id,
@@ -5538,21 +5495,13 @@ async fn run_store_worker_with(
                             );
                             continue;
                         }
-                        let rows = if let Some(store_arc) = store_opt {
-                            runtime
-                                .spawn_blocking(move || {
-                                    let store =
-                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                                    let cursor = before.as_ref().map(|(ts, id)| (*ts, id.as_str()));
-                                    store
-                                        .search_messages_page(&conv_id, &query, cursor, limit)
-                                        .unwrap_or_default()
-                                })
-                                .await
+                        let rows = on_store(&runtime, store_opt, move |store| {
+                            let cursor = before.as_ref().map(|(ts, id)| (*ts, id.as_str()));
+                            store
+                                .search_messages_page(&conv_id, &query, cursor, limit)
                                 .unwrap_or_default()
-                        } else {
-                            Vec::new()
-                        };
+                        })
+                        .await;
                         sink.send(Input::SearchMessagesPageLoaded {
                             op_id,
                             rows,
@@ -5565,27 +5514,18 @@ async fn run_store_worker_with(
                         target_ts_ms,
                         before_oldest_ts_ms,
                     } => {
-                        let window = if let Some(store_arc) = store_opt {
-                            runtime
-                                .spawn_blocking(move || {
-                                    let store =
-                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                                    store
-                                        .messages_around(
-                                            &conv_id,
-                                            target_ts_ms,
-                                            before_oldest_ts_ms,
-                                            25,
-                                            3000,
-                                        )
-                                        .ok()
-                                })
-                                .await
+                        let window = on_store(&runtime, store_opt, move |store| {
+                            store
+                                .messages_around(
+                                    &conv_id,
+                                    target_ts_ms,
+                                    before_oldest_ts_ms,
+                                    25,
+                                    3000,
+                                )
                                 .ok()
-                                .flatten()
-                        } else {
-                            None
-                        };
+                        })
+                        .await;
                         sink.send(Input::EnsureMessageWindowLoaded { op_id, window });
                     }
                     StoreOp::LookupMessage {
@@ -5593,19 +5533,10 @@ async fn run_store_worker_with(
                         conv_id,
                         key,
                     } => {
-                        let row = if let Some(store_arc) = store_opt {
-                            runtime
-                                .spawn_blocking(move || {
-                                    let store =
-                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                                    store.message(&conv_id, &key).ok().flatten()
-                                })
-                                .await
-                                .ok()
-                                .flatten()
-                        } else {
-                            None
-                        };
+                        let row = on_store(&runtime, store_opt, move |store| {
+                            store.message(&conv_id, &key).ok().flatten()
+                        })
+                        .await;
                         sink.send(Input::QuotedLookupDone { op_id, row });
                     }
                     StoreOp::FindLegacyQuoted {
@@ -5617,60 +5548,34 @@ async fn run_store_worker_with(
                         mine_only,
                         limit,
                     } => {
-                        let rows = if let Some(store_arc) = store_opt {
-                            runtime
-                                .spawn_blocking(move || {
-                                    let store =
-                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                                    store
-                                        .find_legacy_quoted_candidates(
-                                            &conv_id,
-                                            &exclude_id,
-                                            max_ts_ms,
-                                            &trimmed_text,
-                                            mine_only,
-                                            limit,
-                                        )
-                                        .unwrap_or_default()
-                                })
-                                .await
+                        let rows = on_store(&runtime, store_opt, move |store| {
+                            store
+                                .find_legacy_quoted_candidates(
+                                    &conv_id,
+                                    &exclude_id,
+                                    max_ts_ms,
+                                    &trimmed_text,
+                                    mine_only,
+                                    limit,
+                                )
                                 .unwrap_or_default()
-                        } else {
-                            Vec::new()
-                        };
+                        })
+                        .await;
                         sink.send(Input::LegacyQuotedLookupDone { op_id, rows });
                     }
                     StoreOp::LoadCloudBackfillProgress { key, run_gen } => {
-                        let value = if let Some(store_arc) = store_opt {
-                            runtime
-                                .spawn_blocking(move || {
-                                    let store =
-                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                                    store.get_preference_string(&key).ok().flatten()
-                                })
-                                .await
-                                .ok()
-                                .flatten()
-                        } else {
-                            None
-                        };
+                        let value = on_store(&runtime, store_opt, move |store| {
+                            store.get_preference_string(&key).ok().flatten()
+                        })
+                        .await;
                         sink.send(Input::CloudBackfillProgressLoaded { run_gen, value });
                     }
                     // U4-bootstrap
                     StoreOp::LoadPreferenceString { key, boot_gen } => {
-                        let last_refresh_pref = if let Some(store_arc) = store_opt {
-                            runtime
-                                .spawn_blocking(move || {
-                                    let store =
-                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                                    store.get_preference_string(&key).ok().flatten()
-                                })
-                                .await
-                                .ok()
-                                .flatten()
-                        } else {
-                            None
-                        };
+                        let last_refresh_pref = on_store(&runtime, store_opt, move |store| {
+                            store.get_preference_string(&key).ok().flatten()
+                        })
+                        .await;
                         sink.send(Input::BootstrapFreshnessLoaded {
                             boot_gen,
                             last_refresh_pref,
@@ -5682,40 +5587,37 @@ async fn run_store_worker_with(
                         preserve_existing_reactions,
                         reply_boot_gen,
                     } => {
-                        let probes = if let Some(store_arc) = store_opt {
-                            runtime
-                                .spawn_blocking(move || {
-                                    let mut store =
-                                        store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                                    let mut out = Vec::with_capacity(probe_targets.len());
-                                    for (conv_id, msg_id) in probe_targets {
-                                        let exists = store
-                                            .existing_message_ids(
-                                                &conv_id,
-                                                std::slice::from_ref(&msg_id),
-                                            )
-                                            .map(|set| set.contains(&msg_id))
-                                            .unwrap_or(false);
-                                        out.push((conv_id, exists));
-                                    }
-                                    if !rows.is_empty() {
-                                        let _ = store.save_messages_with(
-                                            &rows,
-                                            SaveOptions {
-                                                skip_twin_checks: false,
-                                                preserve_existing_reactions,
-                                            },
-                                        );
-                                    }
-                                    out
-                                })
-                                .await
-                                .unwrap_or_default()
-                        } else {
+                        let probes = if store_opt.is_none() {
+                            // No store holds any of them.
                             probe_targets
                                 .into_keys()
                                 .map(|conv_id| (conv_id, false))
                                 .collect()
+                        } else {
+                            on_store(&runtime, store_opt, move |store| {
+                                let mut out = Vec::with_capacity(probe_targets.len());
+                                for (conv_id, msg_id) in probe_targets {
+                                    let exists = store
+                                        .existing_message_ids(
+                                            &conv_id,
+                                            std::slice::from_ref(&msg_id),
+                                        )
+                                        .map(|set| set.contains(&msg_id))
+                                        .unwrap_or(false);
+                                    out.push((conv_id, exists));
+                                }
+                                if !rows.is_empty() {
+                                    let _ = store.save_messages_with(
+                                        &rows,
+                                        SaveOptions {
+                                            skip_twin_checks: false,
+                                            preserve_existing_reactions,
+                                        },
+                                    );
+                                }
+                                out
+                            })
+                            .await
                         };
                         if !probes.is_empty() || reply_boot_gen.is_some() {
                             sink.send(Input::FreshnessProbed {
@@ -6114,18 +6016,11 @@ async fn run_store_worker_with(
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone();
-                let rows = if let Some(store_arc) = store_opt {
-                    runtime
-                        .spawn_blocking(move || {
-                            let store = store_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                            let raw = store.get_preference_data("recentStickers").ok().flatten();
-                            parse_recent_stickers_bytes(raw.as_deref())
-                        })
-                        .await
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                };
+                let rows = on_store(&runtime, store_opt, move |store| {
+                    let raw = store.get_preference_data("recentStickers").ok().flatten();
+                    parse_recent_stickers_bytes(raw.as_deref())
+                })
+                .await;
                 let _ = reply.send(rows);
             }
             StoreJob::LoadStickerSuggestPref { reply } => {

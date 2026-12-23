@@ -236,6 +236,22 @@ async fn giving_up_and_other_devices() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_slow_look_up_of_our_id_does_not_hold_the_call() {
+    let (server, mut phones) = phones::<2>();
+    let [a, b] = &mut phones;
+    server.ids_unknown.store(true, Ordering::Relaxed);
+    a.engine.start_group(group(&[1]), false).unwrap();
+    b.rings(false).await;
+    b.engine.hang_up(b.id());
+    b.until(CallPhase::Ended(EndReason::Declined)).await;
+    a.engine.hang_up(a.id());
+    a.until(CallPhase::Ended(EndReason::HungUp)).await;
+
+    a.engine.start_group(group(&[1]), false).unwrap();
+    b.until(CallPhase::Ended(EndReason::Missed)).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn nobody_comes() {
     let (server, mut phones) = phones::<2>();
     let [a, b] = &mut phones;

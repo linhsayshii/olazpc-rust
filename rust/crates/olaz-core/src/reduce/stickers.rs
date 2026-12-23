@@ -9,23 +9,13 @@ use olaz_wire::is_group_id;
 use crate::changes::DirtyKey;
 use crate::effect::{Effect, OpResult, StoreOp};
 use crate::input::{Command, Input};
-use crate::reduce::ReduceOutput;
+use crate::reduce::{ReduceOutput, complete_op};
 use crate::state::CoreState;
 use crate::stickers::{
     STICKER_CATEGORIES_CACHE_MIN, STICKER_SEARCH_LIMIT, STICKER_SUGGEST_DEBOUNCE_MS,
     STICKER_SUGGEST_LIMIT, STICKER_TAB_ENTRY_LIMIT, STICKER_TAB_RECENT_ID, StickerSuggestSetting,
     sticker_entries_from_recent_json, sticker_entries_from_rows, sticker_tabs_from_categories,
 };
-
-fn complete_op(op_id: Option<u64>, result: OpResult, after_store: bool, out: &mut ReduceOutput) {
-    if let Some(op_id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id,
-            result,
-            after_store,
-        });
-    }
-}
 
 /// Reduces a U13 sticker [`Input`].
 pub(crate) fn reduce_stickers(state: &mut CoreState, input: Input, out: &mut ReduceOutput) {
@@ -205,11 +195,6 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 true,
                 out,
             );
-        }
-        Command::SeedStickerSuggestSetting(setting) => {
-            state.stickers.suggest_setting = setting;
-            out.dirty.insert(DirtyKey::StickerSuggest);
-            complete_op(op_id, OpResult::Unit, false, out);
         }
         Command::ResetStickers => {
             state.stickers.reset();

@@ -8,7 +8,7 @@ use olaz_core::{
     CachedGroup, GroupAvatarUpload, GroupCreateOutcome, GroupRoles, GroupsState, MentionCandidate,
     group_member_ids, not_added_text,
 };
-use olaz_wire::{clean_group_id, group_conv_id, group_event_notice};
+use olaz_wire::{clean_group_id, group_conv_id};
 
 use crate::conversations::{CachedGroupEntry, StringPairEntry};
 
@@ -454,21 +454,4 @@ pub fn group_member_ids_from_detail_ffi(
         ..GroupsState::default()
     };
     group_member_ids(&group_id, &groups)
-}
-
-/// Pure helper: formats a group control event into its official Vietnamese system line.
-#[uniffi::export]
-#[must_use]
-pub fn group_event_notice_ffi(
-    act: String,
-    data_json: String,
-    my_uid: String,
-    resolved_names: Vec<StringPairEntry>,
-) -> Option<String> {
-    let data = olaz_json::parse_object_str(&data_json)?;
-    let names: HashMap<String, String> = resolved_names
-        .into_iter()
-        .map(|p| (p.key, p.value))
-        .collect();
-    group_event_notice(&act, &data, &my_uid, |uid| names.get(uid).cloned())
 }

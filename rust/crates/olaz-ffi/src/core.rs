@@ -3631,6 +3631,34 @@ impl CoreEngine {
         Arc::clone(&self.handle)
     }
 
+    /// Runs `cmd` until its host and store work is done and returns the settled version.
+    async fn unit_settled(&self, cmd: Command) -> Result<u64, CoreError> {
+        let handle = Arc::clone(&self.handle);
+        let runner = Arc::clone(&self.runner);
+        run(async move {
+            handle.request_unit(cmd).await;
+            runner.flush_host().await;
+            runner.flush_store().await;
+            handle.settled_version().await
+        })
+        .await
+    }
+
+    async fn poll_action(&self, cmd: Command) -> Result<PollActionOutcomeRecord, CoreError> {
+        let handle = Arc::clone(&self.handle);
+        let runner = Arc::clone(&self.runner);
+        run(async move {
+            let result = handle.request_poll_action(cmd).await;
+            runner.flush_host().await;
+            let version = handle.settled_version().await;
+            PollActionOutcomeRecord {
+                result: result.into(),
+                version,
+            }
+        })
+        .await
+    }
+
     /// A group command answered with a bool, settled like the other group calls.
     async fn group_bool(&self, cmd: Command) -> Result<GroupBoolResultRecord, CoreError> {
         let handle = Arc::clone(&self.handle);
@@ -3639,10 +3667,7 @@ impl CoreEngine {
             let ok = handle.request_bool(cmd).await;
             runner.flush_host().await;
             runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             GroupBoolResultRecord { ok, version }
         })
         .await
@@ -3894,11 +3919,6 @@ impl CoreEngine {
         self.handle.send(Command::ConfirmDeleteConversation { id });
     }
 
-    /// Clears the active conversation prompt.
-    pub fn dismiss_conversation_prompt(&self) {
-        self.handle.send(Command::DismissConversationPrompt);
-    }
-
     /// Sets or clears the active conversation prompt.
     pub fn set_conversation_prompt(&self, prompt: Option<ConversationPromptRecord>) {
         self.handle
@@ -4145,25 +4165,6 @@ impl CoreEngine {
         self.handle.send(Command::ResetConversationActions);
     }
 
-    /// Applies server-fetched pinned and archived conversation ID sets during bootstrap sync.
-    pub async fn apply_bootstrap_pin_archive(
-        &self,
-        pinned_ids: Option<Vec<String>>,
-        archived_ids: Option<Vec<String>>,
-    ) -> Result<u64, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        run(async move {
-            handle
-                .request_unit(Command::ApplyBootstrapPinArchive {
-                    pinned_ids,
-                    archived_ids,
-                })
-                .await;
-            handle.current_version()
-        })
-        .await
-    }
-
     /// Removes a conversation locally (e.g. after leaving a group) and persists the removal.
     pub async fn remove_local_conversation(&self, id: String) -> Result<u64, CoreError> {
         let handle = Arc::clone(&self.handle);
@@ -4204,10 +4205,7 @@ impl CoreEngine {
                 .await;
             runner.flush_host().await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -4333,11 +4331,6 @@ impl CoreEngine {
         });
     }
 
-    pub fn write_through_remove_messages(&self, conv_id: String, ids: Vec<String>) {
-        self.handle
-            .send(Command::WriteThroughRemoveMessages { conv_id, ids });
-    }
-
     pub fn write_through_replace_window(&self, conv_id: String, messages: Vec<ChatMessageRecord>) {
         self.handle.send(Command::WriteThroughReplaceWindow {
             conv_id,
@@ -4387,10 +4380,7 @@ impl CoreEngine {
             runner.flush_store().await;
             let _ = handle.settle().await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -4465,10 +4455,7 @@ impl CoreEngine {
                 Some(olaz_core::OpResult::Bool(true))
             );
             runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             SendTextOutcomeRecord { ok, version }
         })
         .await
@@ -4513,10 +4500,7 @@ impl CoreEngine {
                 })
                 .await;
             runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             ForwardOpResultRecord {
                 outcome: outcome.into(),
                 version,
@@ -4544,10 +4528,7 @@ impl CoreEngine {
                 })
                 .await;
             runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             ForwardOpResultRecord {
                 outcome: outcome.into(),
                 version,
@@ -4638,24 +4619,12 @@ impl CoreEngine {
         remove_all: bool,
         now_ms: i64,
     ) -> Result<u64, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            handle
-                .request_unit(Command::React {
-                    conv_id,
-                    msg_id,
-                    emoji,
-                    remove_all,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+        self.unit_settled(Command::React {
+            conv_id,
+            msg_id,
+            emoji,
+            remove_all,
+            now_ms,
         })
         .await
     }
@@ -4703,10 +4672,7 @@ impl CoreEngine {
             runner.flush_store().await;
             let _ = handle.settle().await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -4762,10 +4728,7 @@ impl CoreEngine {
             runner.flush_store().await;
             let _ = handle.settle().await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -4813,20 +4776,8 @@ impl CoreEngine {
         ok: bool,
         now_ms: i64,
     ) -> Result<u64, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            handle
-                .request_unit(Command::AnswerMessageConfirm { ok, now_ms })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
-        })
-        .await
+        self.unit_settled(Command::AnswerMessageConfirm { ok, now_ms })
+            .await
     }
 
     // --- Board pins domain (U7) ---
@@ -4838,10 +4789,7 @@ impl CoreEngine {
         run(async move {
             let _ = handle.refresh_board_pins(conv_id).await;
             runner.flush_host().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -4853,10 +4801,7 @@ impl CoreEngine {
         run(async move {
             handle.request_unit(Command::RewatchPins).await;
             runner.flush_host().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -4872,20 +4817,8 @@ impl CoreEngine {
         conv_id: String,
         msg_id: String,
     ) -> Result<u64, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            handle
-                .request_unit(Command::PinMessage { conv_id, msg_id })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
-        })
-        .await
+        self.unit_settled(Command::PinMessage { conv_id, msg_id })
+            .await
     }
 
     /// Executes a pin directly (optionally replacing an older topic ref first) and awaits completion.
@@ -4895,22 +4828,10 @@ impl CoreEngine {
         msg_id: String,
         replacing: Option<String>,
     ) -> Result<u64, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            handle
-                .request_unit(Command::Pin {
-                    conv_id,
-                    msg_id,
-                    replacing,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+        self.unit_settled(Command::Pin {
+            conv_id,
+            msg_id,
+            replacing,
         })
         .await
     }
@@ -4936,10 +4857,7 @@ impl CoreEngine {
                 .request_unit(Command::Unpin { conv_id, topic_ref })
                 .await;
             runner.flush_host().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -4961,10 +4879,7 @@ impl CoreEngine {
                 .request_unit(Command::HandlePinTopicEvent { conv_id })
                 .await;
             runner.flush_host().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -5032,10 +4947,7 @@ impl CoreEngine {
         run(async move {
             handle.request_unit(Command::LoadAutoDelete).await;
             runner.flush_host().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -5047,22 +4959,10 @@ impl CoreEngine {
         ttl: i64,
         now_ms: i64,
     ) -> Result<u64, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            handle
-                .request_unit(Command::SetAutoDelete {
-                    conv_id,
-                    ttl,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+        self.unit_settled(Command::SetAutoDelete {
+            conv_id,
+            ttl,
+            now_ms,
         })
         .await
     }
@@ -5133,20 +5033,8 @@ impl CoreEngine {
         &self,
         enabled: bool,
     ) -> Result<u64, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            handle
-                .request_unit(Command::SetNotificationsEnabled { enabled })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
-        })
-        .await
+        self.unit_settled(Command::SetNotificationsEnabled { enabled })
+            .await
     }
 
     pub fn set_notification_sound(&self, enabled: bool) {
@@ -5161,10 +5049,7 @@ impl CoreEngine {
                 .request_unit(Command::SetNotificationSound { enabled })
                 .await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -5187,22 +5072,10 @@ impl CoreEngine {
         duration_secs: i64,
         now_ms: i64,
     ) -> Result<u64, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            handle
-                .request_unit(Command::MuteConversation {
-                    conv_id,
-                    duration_secs,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+        self.unit_settled(Command::MuteConversation {
+            conv_id,
+            duration_secs,
+            now_ms,
         })
         .await
     }
@@ -5217,20 +5090,8 @@ impl CoreEngine {
         conv_id: String,
         now_ms: i64,
     ) -> Result<u64, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            handle
-                .request_unit(Command::UnmuteConversation { conv_id, now_ms })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
-        })
-        .await
+        self.unit_settled(Command::UnmuteConversation { conv_id, now_ms })
+            .await
     }
 
     pub fn handle_notification_settings_payload(&self, payload_json: String) {
@@ -5247,10 +5108,7 @@ impl CoreEngine {
                 .request_unit(Command::LoadNotificationPreferences)
                 .await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -5272,10 +5130,7 @@ impl CoreEngine {
                 .await;
             runner.flush_host().await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -5664,12 +5519,6 @@ impl CoreEngine {
         .await
     }
 
-    /// Seeds in-memory sticker suggest setting (for tests / state sync).
-    pub fn seed_sticker_suggest_setting(&self, setting: Option<StickerSuggestSettingRecord>) {
-        self.handle
-            .send(Command::SeedStickerSuggestSetting(setting.map(Into::into)));
-    }
-
     /// Resets sticker pack cache and in-memory suggest setting.
     pub fn reset_stickers(&self) {
         self.handle.send(Command::ResetStickers);
@@ -5781,22 +5630,6 @@ impl CoreEngine {
 
     // --- Core-owned WebSocket pass-throughs for Swift feature domains ---
 
-    /// Sends a raw WebSocket frame. `false` unless authenticated and the write succeeded.
-    pub async fn ws_send_frame(
-        &self,
-        cmd: u16,
-        sub_cmd: u8,
-        version: u8,
-        payload_json: Option<String>,
-    ) -> Result<bool, CoreError> {
-        let ws = Arc::clone(&self.ws_driver);
-        run(async move {
-            ws.send_frame_versioned(cmd, sub_cmd, version, payload_json.map(String::into_bytes))
-                .await
-        })
-        .await
-    }
-
     /// Sends a `requestAsyncV2` request frame on the core's WebSocket and awaits its reply.
     pub async fn ws_send_request(
         &self,
@@ -5843,13 +5676,6 @@ impl CoreEngine {
     pub async fn ws_is_authed(&self) -> Result<bool, CoreError> {
         let ws = Arc::clone(&self.ws_driver);
         run(async move { ws.is_authed().await }).await
-    }
-
-    /// Returns the core's current WebSocket queue cursors.
-    pub async fn ws_current_cursors(&self) -> Result<Vec<CursorEntry>, CoreError> {
-        let ws = Arc::clone(&self.ws_driver);
-        let map = run(async move { ws.current_cursors().await }).await?;
-        Ok(cursors_to_entries(&map))
     }
 
     /// Seeds the core's WebSocket queue cursors.
@@ -6071,10 +5897,7 @@ impl CoreEngine {
         run(async move {
             let state = handle.request_poll_pin_state(id, conv_id).await;
             runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             PollPinStateOutcomeRecord {
                 state: state.into(),
                 version,
@@ -6096,10 +5919,7 @@ impl CoreEngine {
                 .request_poll_pin_outcome(id, conv_id, confirming)
                 .await;
             runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             PollPinActionOutcomeRecord {
                 outcome: outcome.into(),
                 version,
@@ -6113,23 +5933,7 @@ impl CoreEngine {
         id: String,
         conv_id: String,
     ) -> Result<PollActionOutcomeRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let result = handle
-                .request_poll_action(Command::UnpinPoll { id, conv_id })
-                .await;
-            runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            PollActionOutcomeRecord {
-                result: result.into(),
-                version,
-            }
-        })
-        .await
+        self.poll_action(Command::UnpinPoll { id, conv_id }).await
     }
 
     pub async fn poll_capabilities(
@@ -6156,27 +5960,12 @@ impl CoreEngine {
         detail: Option<PollDetailRecord>,
         now_ms: i64,
     ) -> Result<PollActionOutcomeRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let result = handle
-                .request_poll_action(Command::VotePoll {
-                    id,
-                    conv_id,
-                    draft: draft.into(),
-                    detail: detail.map(Into::into),
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            PollActionOutcomeRecord {
-                result: result.into(),
-                version,
-            }
+        self.poll_action(Command::VotePoll {
+            id,
+            conv_id,
+            draft: draft.into(),
+            detail: detail.map(Into::into),
+            now_ms,
         })
         .await
     }
@@ -6187,25 +5976,10 @@ impl CoreEngine {
         conv_id: String,
         now_ms: i64,
     ) -> Result<PollActionOutcomeRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let result = handle
-                .request_poll_action(Command::LockPoll {
-                    id,
-                    conv_id,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            PollActionOutcomeRecord {
-                result: result.into(),
-                version,
-            }
+        self.poll_action(Command::LockPoll {
+            id,
+            conv_id,
+            now_ms,
         })
         .await
     }
@@ -6215,23 +5989,7 @@ impl CoreEngine {
         id: String,
         conv_id: String,
     ) -> Result<PollActionOutcomeRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let result = handle
-                .request_poll_action(Command::SharePoll { id, conv_id })
-                .await;
-            runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            PollActionOutcomeRecord {
-                result: result.into(),
-                version,
-            }
-        })
-        .await
+        self.poll_action(Command::SharePoll { id, conv_id }).await
     }
 
     pub async fn create_poll(
@@ -6241,26 +5999,11 @@ impl CoreEngine {
         config: PollConfigRecord,
         can_pin: bool,
     ) -> Result<PollActionOutcomeRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let result = handle
-                .request_poll_action(Command::CreatePoll {
-                    conv_id,
-                    draft: draft.into(),
-                    config: config.into(),
-                    can_pin,
-                })
-                .await;
-            runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            PollActionOutcomeRecord {
-                result: result.into(),
-                version,
-            }
+        self.poll_action(Command::CreatePoll {
+            conv_id,
+            draft: draft.into(),
+            config: config.into(),
+            can_pin,
         })
         .await
     }
@@ -6468,15 +6211,6 @@ impl CoreEngine {
         .flatten()
     }
 
-    pub fn remember_downloaded_file(&self, key: String, path: String) {
-        self.handle
-            .send(Command::RememberDownloadedFile { key, path });
-    }
-
-    pub fn forget_downloaded_file(&self, key: String) {
-        self.handle.send(Command::ForgetDownloadedFile { key });
-    }
-
     pub fn seed_downloaded_file_paths(&self, entries: Vec<DownloadedFilePathEntryRecord>) {
         let map = entries
             .into_iter()
@@ -6523,10 +6257,7 @@ impl CoreEngine {
         run(async move {
             let _ = handle.request(Command::PerformContactsSync).await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -6541,10 +6272,7 @@ impl CoreEngine {
         run(async move {
             let _ = handle.request(Command::AcceptFriendRequest { uid }).await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -6557,10 +6285,7 @@ impl CoreEngine {
         let handle = Arc::clone(&self.handle);
         run(async move {
             let _ = handle.request(Command::DeclineFriendRequest { uid }).await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -6573,10 +6298,7 @@ impl CoreEngine {
         let handle = Arc::clone(&self.handle);
         run(async move {
             let _ = handle.request(Command::CancelFriendRequest { uid }).await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -6598,26 +6320,16 @@ impl CoreEngine {
                 .request(Command::SendFriendRequest { uid, message })
                 .await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
-    }
-
-    pub fn find_friend_by_phone(&self, phone: String) {
-        self.handle.send(Command::FindFriendByPhone { phone });
     }
 
     pub async fn find_friend_by_phone_and_wait(&self, phone: String) -> Result<u64, CoreError> {
         let handle = Arc::clone(&self.handle);
         run(async move {
             let _ = handle.request(Command::FindFriendByPhone { phone }).await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -6635,10 +6347,7 @@ impl CoreEngine {
         let handle = Arc::clone(&self.handle);
         run(async move {
             let _ = handle.request(Command::LoadBlockedUsers).await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -6648,10 +6357,7 @@ impl CoreEngine {
         let handle = Arc::clone(&self.handle);
         run(async move {
             let _ = handle.request(Command::RemoveFriend { uid }).await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -6669,10 +6375,7 @@ impl CoreEngine {
                 .request(Command::SetBlocked { uid, blocked, name })
                 .await;
             runner.flush_host().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -6724,10 +6427,7 @@ impl CoreEngine {
             runner.flush_host().await;
             let _ = handle.settle().await;
             runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             GroupCreateResultRecord {
                 outcome: outcome.into(),
                 version,
@@ -6742,23 +6442,10 @@ impl CoreEngine {
         name: String,
         now_ms: i64,
     ) -> Result<GroupBoolResultRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let ok = handle
-                .request_bool(Command::RenameGroup {
-                    group_id,
-                    name,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            GroupBoolResultRecord { ok, version }
+        self.group_bool(Command::RenameGroup {
+            group_id,
+            name,
+            now_ms,
         })
         .await
     }
@@ -6769,23 +6456,10 @@ impl CoreEngine {
         member_ids: Vec<String>,
         now_ms: i64,
     ) -> Result<GroupBoolResultRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let ok = handle
-                .request_bool(Command::InviteGroupMembers {
-                    group_id,
-                    member_ids,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            GroupBoolResultRecord { ok, version }
+        self.group_bool(Command::InviteGroupMembers {
+            group_id,
+            member_ids,
+            now_ms,
         })
         .await
     }
@@ -6796,23 +6470,10 @@ impl CoreEngine {
         member_id: String,
         now_ms: i64,
     ) -> Result<GroupBoolResultRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let ok = handle
-                .request_bool(Command::KickGroupMember {
-                    group_id,
-                    member_id,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            GroupBoolResultRecord { ok, version }
+        self.group_bool(Command::KickGroupMember {
+            group_id,
+            member_id,
+            now_ms,
         })
         .await
     }
@@ -6824,23 +6485,10 @@ impl CoreEngine {
         silent: bool,
         disperse: bool,
     ) -> Result<GroupBoolResultRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let ok = handle
-                .request_bool(Command::LeaveGroup {
-                    group_id,
-                    silent,
-                    disperse,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            GroupBoolResultRecord { ok, version }
+        self.group_bool(Command::LeaveGroup {
+            group_id,
+            silent,
+            disperse,
         })
         .await
     }
@@ -6857,10 +6505,7 @@ impl CoreEngine {
                 .request(Command::RefreshGroupMetadata { group_id, now_ms })
                 .await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }
@@ -6880,10 +6525,7 @@ impl CoreEngine {
                     excluding,
                 })
                 .await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             GroupMembersResultRecord {
                 members: members.into_iter().map(Into::into).collect(),
                 version,
@@ -6904,10 +6546,7 @@ impl CoreEngine {
                 .request_mention_candidates(Command::LoadGroupMembers { group_id, now_ms })
                 .await;
             runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             GroupMembersResultRecord {
                 members: members.into_iter().map(Into::into).collect(),
                 version,
@@ -6923,24 +6562,11 @@ impl CoreEngine {
         admin: bool,
         now_ms: i64,
     ) -> Result<GroupBoolResultRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let ok = handle
-                .request_bool(Command::SetGroupAdmin {
-                    group_id,
-                    uid,
-                    admin,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            GroupBoolResultRecord { ok, version }
+        self.group_bool(Command::SetGroupAdmin {
+            group_id,
+            uid,
+            admin,
+            now_ms,
         })
         .await
     }
@@ -6951,23 +6577,10 @@ impl CoreEngine {
         uid: String,
         now_ms: i64,
     ) -> Result<GroupBoolResultRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let ok = handle
-                .request_bool(Command::ChangeGroupOwner {
-                    group_id,
-                    uid,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            GroupBoolResultRecord { ok, version }
+        self.group_bool(Command::ChangeGroupOwner {
+            group_id,
+            uid,
+            now_ms,
         })
         .await
     }
@@ -6978,23 +6591,10 @@ impl CoreEngine {
         uid: String,
         now_ms: i64,
     ) -> Result<GroupBoolResultRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let ok = handle
-                .request_bool(Command::BlockGroupMember {
-                    group_id,
-                    uid,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            GroupBoolResultRecord { ok, version }
+        self.group_bool(Command::BlockGroupMember {
+            group_id,
+            uid,
+            now_ms,
         })
         .await
     }
@@ -7006,10 +6606,7 @@ impl CoreEngine {
         let handle = Arc::clone(&self.handle);
         run(async move {
             let members = handle.request_group_pending(group_id).await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             GroupPendingResultRecord {
                 members: members.map(|list| list.into_iter().map(Into::into).collect()),
                 version,
@@ -7025,24 +6622,11 @@ impl CoreEngine {
         approve: bool,
         now_ms: i64,
     ) -> Result<GroupBoolResultRecord, CoreError> {
-        let handle = Arc::clone(&self.handle);
-        let runner = Arc::clone(&self.runner);
-        run(async move {
-            let ok = handle
-                .request_bool(Command::ReviewGroupPending {
-                    group_id,
-                    uids,
-                    approve,
-                    now_ms,
-                })
-                .await;
-            runner.flush_host().await;
-            runner.flush_store().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
-            GroupBoolResultRecord { ok, version }
+        self.group_bool(Command::ReviewGroupPending {
+            group_id,
+            uids,
+            approve,
+            now_ms,
         })
         .await
     }
@@ -7125,10 +6709,7 @@ impl CoreEngine {
             let link = handle
                 .request_group_link(Command::FetchGroupLink { group_id })
                 .await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             GroupLinkResultRecord {
                 link: link.map(Into::into),
                 version,
@@ -7149,10 +6730,7 @@ impl CoreEngine {
                 .request_group_link(Command::SetGroupLink { group_id, renew })
                 .await;
             runner.flush_host().await;
-            let version = handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version());
+            let version = handle.settled_version().await;
             GroupLinkResultRecord {
                 link: link.map(Into::into),
                 version,
@@ -7181,10 +6759,7 @@ impl CoreEngine {
                 })
                 .await;
             runner.flush_store().await;
-            handle
-                .settle()
-                .await
-                .unwrap_or_else(|| handle.current_version())
+            handle.settled_version().await
         })
         .await
     }

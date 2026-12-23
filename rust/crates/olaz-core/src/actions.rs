@@ -36,8 +36,8 @@ use crate::conversations::{
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::input::{Command, Input};
 use crate::messages::{PendingWindowOp, WindowChange, to_db_stored};
-use crate::reduce::ReduceOutput;
 use crate::reduce::conversations::{apply_batch_delta, apply_message_preview_update};
+use crate::reduce::{ReduceOutput, complete_unit};
 use crate::state::CoreState;
 
 /// SQLite preference key for persisted reaction dedupe keys (Swift `ZaloEngine.swift:528,1495`).
@@ -1571,7 +1571,7 @@ pub(crate) fn reduce_actions(state: &mut CoreState, input: Input, out: &mut Redu
         }
         Input::AutoDeleteLoaded { outcome, op_id } => {
             apply_auto_delete_loaded(state, outcome, out);
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         Input::AutoDeleteUpdated {
             conv_id,
@@ -1582,7 +1582,7 @@ pub(crate) fn reduce_actions(state: &mut CoreState, input: Input, out: &mut Redu
         } => {
             let persisted =
                 apply_auto_delete_updated(state, &conv_id, ttl, now_ms, error_type, out);
-            complete_unit_after(op_id, persisted, out);
+            complete_unit(op_id, persisted, out);
         }
         _ => {}
     }
@@ -1676,7 +1676,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                         out,
                     );
                 }
-                complete_unit(op_id, out);
+                complete_unit(op_id, false, out);
             } else {
                 start_recall_many(state, conv_id, msg_ids, now_ms, op_id, out);
             }
@@ -1688,7 +1688,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             now_ms,
         } => {
             start_delete_for_me(state, &conv_id, &msg_id, confirmed, now_ms, out);
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         Command::DeleteMany {
             conv_id,
@@ -1719,27 +1719,27 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             } else {
                 start_delete_messages(state, &conv_id, list, now_ms, out);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         Command::AnswerMessageConfirm { ok, now_ms } => {
             let Some(confirm) = state.actions.message_confirm.take() else {
-                complete_unit(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             };
             out.dirty.insert(DirtyKey::MessageConfirm);
             if !ok {
-                complete_unit(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             match confirm.action {
                 MessageConfirmAction::DeleteForMe { msg_id } => {
                     start_delete_for_me(state, &confirm.conv_id, &msg_id, true, now_ms, out);
-                    complete_unit(op_id, out);
+                    complete_unit(op_id, false, out);
                 }
                 MessageConfirmAction::DeleteMany { msg_ids } => {
                     let list = select_messages_in_window_order(state, &confirm.conv_id, &msg_ids);
                     start_delete_messages(state, &confirm.conv_id, list, now_ms, out);
-                    complete_unit(op_id, out);
+                    complete_unit(op_id, false, out);
                 }
                 MessageConfirmAction::RecallMany { msg_ids } => {
                     start_recall_many(state, confirm.conv_id, msg_ids, now_ms, op_id, out);
@@ -1771,7 +1771,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
         }
         Command::AskMessageConfirm { confirm } => {
             ask_message_confirm(state, *confirm, out);
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         Command::SetStarred {
             conv_id,
@@ -1779,7 +1779,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             on,
         } => {
             let persisted = handle_set_starred(state, &conv_id, &msg_id, on, out);
-            complete_unit_after(op_id, persisted, out);
+            complete_unit(op_id, persisted, out);
         }
         Command::UndoDelete => {
             if let Some((_conv_id, restored)) = state.actions.delete_undo.undo(out) {
@@ -1799,11 +1799,11 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                     out.dirty.insert(DirtyKey::Messages);
                 }
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         Command::DismissDeleteUndo => {
             state.actions.delete_undo.dismiss(out);
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         Command::LoadAutoDelete => {
             out.effects.push(Effect::FetchAutoDeleteApi { op_id });
@@ -1814,7 +1814,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             now_ms,
         } => {
             if conv_id.is_empty() || state.actions.auto_delete_ttl(&conv_id) == ttl {
-                complete_unit(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             out.effects.push(Effect::UpdateAutoDeleteApi {
@@ -1843,7 +1843,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                         values: state.actions.seen_reactions.ordered(),
                     }));
             }
-            complete_unit_after(op_id, persisted, out);
+            complete_unit(op_id, persisted, out);
         }
         _ => {}
     }
@@ -1940,7 +1940,7 @@ fn start_delete_messages(
 
 fn start_react(state: &mut CoreState, args: ReactStartArgs, out: &mut ReduceOutput) {
     if args.conv_id.is_empty() || args.msg_id.is_empty() {
-        complete_unit(args.op_id, out);
+        complete_unit(args.op_id, false, out);
         return;
     }
     let Some(initial_msg) = state
@@ -1954,25 +1954,25 @@ fn start_react(state: &mut CoreState, args: ReactStartArgs, out: &mut ReduceOutp
         })
         .cloned()
     else {
-        complete_unit(args.op_id, out);
+        complete_unit(args.op_id, false, out);
         return;
     };
     if initial_msg.kind == Kind::Recalled
         || initial_msg.status == Status::Sending
         || initial_msg.status == Status::Failed
     {
-        complete_unit(args.op_id, out);
+        complete_unit(args.op_id, false, out);
         return;
     }
     let busy_key = format!("{}|{}", args.conv_id, initial_msg.id);
     if !state.actions.reaction_busy_keys.insert(busy_key.clone()) {
-        complete_unit(args.op_id, out);
+        complete_unit(args.op_id, false, out);
         return;
     }
     let (spec_icon, spec_type) = reaction_spec(&args.emoji);
     if args.remove_all && !initial_msg.reactions.iter().any(|r| r.includes_me) {
         state.actions.reaction_busy_keys.remove(&busy_key);
-        complete_unit(args.op_id, out);
+        complete_unit(args.op_id, false, out);
         return;
     }
     let spec_type_str = spec_type.to_string();
@@ -2156,7 +2156,7 @@ fn handle_react_done(
                 }));
                 store_written = true;
             }
-            complete_unit_after(flight.op_id, store_written, out);
+            complete_unit(flight.op_id, store_written, out);
         }
         Some(err) => {
             state.actions.pending_reactions.remove_by_tag(react_id);
@@ -2188,7 +2188,7 @@ fn handle_react_done(
                 conv_id: Some(flight.conv_id),
                 text: REACT_FAILED_CARD_TEXT.to_owned(),
             }));
-            complete_unit(flight.op_id, out);
+            complete_unit(flight.op_id, false, out);
         }
     }
 }
@@ -2351,7 +2351,7 @@ fn start_recall_many(
 ) {
     let mut queue: VecDeque<String> = msg_ids.into_iter().collect();
     let Some(first_id) = queue.pop_front() else {
-        complete_unit(op_id, out);
+        complete_unit(op_id, false, out);
         return;
     };
     let batch_id = state.actions.next_id();
@@ -2409,10 +2409,10 @@ fn finish_recall_step(
                 out,
             );
         } else if let Some(done) = state.actions.in_flight_recall_many.remove(&batch_id) {
-            complete_unit_after(done.op_id, after_store, out);
+            complete_unit(done.op_id, after_store, out);
         }
     } else {
-        complete_unit_after(op_id, after_store, out);
+        complete_unit(op_id, after_store, out);
     }
 }
 
@@ -3070,20 +3070,6 @@ fn apply_auto_delete_updated(
     let preview_input = MessagePreviewInput::from_chat_message(&msg);
     let _ = apply_message_preview_update(state, &preview_input, false, out);
     true
-}
-
-fn complete_unit(op_id: Option<u64>, out: &mut ReduceOutput) {
-    complete_unit_after(op_id, false, out);
-}
-
-fn complete_unit_after(op_id: Option<u64>, after_store: bool, out: &mut ReduceOutput) {
-    if let Some(id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id: id,
-            result: OpResult::Unit,
-            after_store,
-        });
-    }
 }
 
 #[cfg(test)]

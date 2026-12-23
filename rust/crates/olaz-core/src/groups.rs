@@ -34,9 +34,6 @@ use crate::messages::{
 /// Default failure message when group creation fails (`STR_CREATE_GROUP_FAIL`).
 pub const GROUP_CREATE_DEFAULT_FAILURE: &str = "Tạo nhóm không thành công.";
 
-/// `STR_COMMUNITY_CREATE_GROUP_FAIL`.
-pub const COMMUNITY_CREATE_DEFAULT_FAILURE: &str = "Tạo cộng đồng không thành công.";
-
 /// Group info `type` of a community (official `GroupType.COMMUNITY`; 1 is a normal group).
 pub const GROUP_TYPE_COMMUNITY: i64 = 2;
 
@@ -518,26 +515,6 @@ pub fn admin_error_text(code: Option<i64>, default_fail: &str) -> String {
     } else {
         default_fail.to_owned()
     }
-}
-
-/// Port of `ZaloWireParser.preferredName(_:)`.
-#[must_use]
-pub fn preferred_profile_name(row: &Map<String, Value>) -> String {
-    for key in [
-        "zaloName",
-        "zalo_name",
-        "displayName",
-        "display_name",
-        "dName",
-        "name",
-    ] {
-        let value = lossless::string(row.get(key));
-        let trimmed = value.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    String::new()
 }
 
 /// Port of `ZaloEngine.contactName(_:)` (friends lookup with `Người dùng Zalo` fallback).

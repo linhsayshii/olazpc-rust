@@ -7,7 +7,9 @@ use serde_json::{Map, Value, json};
 
 use crate::api::{SendMessageResult, ZaloApi};
 use crate::error::ApiError;
-use crate::messaging::{CallSpec, SendTextArgs, insert, mention_info, sent_result};
+use crate::messaging::{
+    CallSpec, SendTextArgs, insert, insert_text_style, mention_info, sent_result,
+};
 use crate::util::{conv_target, data_object, parse_i64, swift_json};
 
 /// Thumbnail the official client gives a `.pdf` link.
@@ -157,12 +159,7 @@ pub fn build_send_link_request(
         "ttl": a.ttl,
         "clientId": client_id,
     });
-    if let Some(tp) = a.text_properties.filter(|t| !t.is_empty()) {
-        insert(&mut payload, "textProperties", Value::from(tp));
-    }
-    if a.urgency > 0 {
-        insert(&mut payload, "metaData", json!({"urgency": a.urgency}));
-    }
+    insert_text_style(&mut payload, a.text_properties, a.urgency);
     let (service, path) = if is_group {
         insert(&mut payload, "grid", Value::from(clean_id));
         insert(&mut payload, "mentionInfo", mention_info(a.mentions));

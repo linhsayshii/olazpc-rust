@@ -227,6 +227,8 @@ pub struct FakeGroup {
     engines: Vec<OnceLock<CallEngine>>,
     call: Mutex<FakeRoom>,
     log: Mutex<Vec<(usize, i64, JsonObject)>>,
+    /// Nobody is told their own id: the invitation leaves it out and the server never answers.
+    pub ids_unknown: AtomicBool,
 }
 
 #[derive(Default)]
@@ -270,6 +272,7 @@ impl FakeGroup {
             engines: (0..sides).map(|_| OnceLock::new()).collect(),
             call: Mutex::default(),
             log: Mutex::default(),
+            ids_unknown: AtomicBool::default(),
         });
         std::thread::spawn(move || pass_on(&socket, &stop));
         group
@@ -312,7 +315,7 @@ impl FakeGroup {
     }
 
     fn request(&self, to: usize) {
-        let data = {
+        let mut data = {
             let call = lock(&self.call);
             json!({
                 "id": call.id, "groupId": 555, "groupNoiseId": "123456789012345678",
@@ -322,6 +325,9 @@ impl FakeGroup {
                 "callSetting": self.setting()
             })
         };
+        if self.ids_unknown.load(Ordering::Relaxed) {
+            data["receiverId"] = json!(0);
+        }
         self.deliver(to, "group_request", &data);
     }
 }
@@ -476,6 +482,9 @@ impl Signals for Member {
     }
 
     async fn own_short_id(&self) -> Option<u32> {
+        if self.0.ids_unknown.load(Ordering::Relaxed) {
+            std::future::pending::<()>().await;
+        }
         Some(group_short(self.1))
     }
 }

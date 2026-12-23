@@ -15,7 +15,7 @@ use crate::conversations::{MessagePreviewInput, message_preview_label};
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::input::{Command, E2eeQuoteArg, Input, SeenTarget, StickerSendError};
 use crate::messages::{WindowChange, is_valid_url_str, to_db_stored};
-use crate::reduce::{ReduceOutput, conversations};
+use crate::reduce::{ReduceOutput, complete_op, conversations};
 use crate::state::CoreState;
 use crate::stickers::{CardActionOutcome, StickerEntry};
 
@@ -803,16 +803,6 @@ pub(crate) fn update_conversation_after_send(
 ) {
     let preview = MessagePreviewInput::from_chat_message(msg);
     conversations::apply_message_preview_update(state, &preview, false, out);
-}
-
-fn complete_op(op_id: Option<u64>, result: OpResult, after_store: bool, out: &mut ReduceOutput) {
-    if let Some(op_id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id,
-            result,
-            after_store,
-        });
-    }
 }
 
 #[cfg(test)]

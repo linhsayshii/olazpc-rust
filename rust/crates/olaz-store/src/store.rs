@@ -648,9 +648,7 @@ LIMIT ?3;"
             menu.insert("star".into(), json!(""));
             menu.insert("starred".into(), json!(false));
         }
-        let Some(updated) = to_swift_json(&Value::Object(dict)) else {
-            return Ok(());
-        };
+        let updated = to_swift_json(&Value::Object(dict));
         let msg = StoredMessage {
             text: String::new(),
             kind_tag: "recalled".into(),
@@ -681,9 +679,7 @@ LIMIT ?3;"
             return Ok(());
         };
         dict.insert("reactions".into(), reactions);
-        let Some(updated) = to_swift_json(&Value::Object(dict)) else {
-            return Ok(());
-        };
+        let updated = to_swift_json(&Value::Object(dict));
         let msg = StoredMessage {
             raw_json_data: updated.into_bytes(),
             ..existing
@@ -1067,9 +1063,7 @@ WHERE json_valid(raw_json)
                     "reactions".into(),
                     Value::Array(cleaned.into_iter().map(Value::Object).collect()),
                 );
-                let Some(updated) = to_swift_json(&Value::Object(obj)) else {
-                    continue;
-                };
+                let updated = to_swift_json(&Value::Object(obj));
                 upd.execute(params![updated, conv_id, id])?;
                 repaired += 1;
             }
@@ -1219,9 +1213,7 @@ WHERE conv_id = ?3 AND id = ?4;",
                 json_obj.insert("text".into(), json!(short_preview));
                 json_obj.insert("isE2EE".into(), json!(true));
                 json_obj.insert("undecryptedE2EE".into(), json!(true));
-                let Some(updated) = to_swift_json(&Value::Object(json_obj)) else {
-                    continue;
-                };
+                let updated = to_swift_json(&Value::Object(json_obj));
                 upd.execute(params![short_preview, updated, c.conv_id, c.id])?;
                 repaired += 1;
             }
@@ -1292,7 +1284,7 @@ ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json;",
 
     /// Stores a JSON string (Swift `JSONEncoder`, which escapes `/`).
     pub fn set_preference_string(&mut self, key: &str, value: &str) -> Result<()> {
-        let json = to_swift_json(&Value::String(value.to_owned())).unwrap_or_default();
+        let json = to_swift_json(&Value::String(value.to_owned()));
         self.set_preference_data(key, json.as_bytes())
     }
 
@@ -1320,7 +1312,7 @@ ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json;",
     /// Stores a JSON string array (Swift `JSONEncoder`, which escapes `/`).
     pub fn set_preference_strings(&mut self, key: &str, value: &[String]) -> Result<()> {
         let v = Value::Array(value.iter().cloned().map(Value::String).collect());
-        let json = to_swift_json(&v).unwrap_or_default();
+        let json = to_swift_json(&v);
         self.set_preference_data(key, json.as_bytes())
     }
 
@@ -1755,7 +1747,7 @@ LIMIT 1;",
             if !client_id.is_empty() {
                 obj.insert("clientId".into(), json!(client_id));
             }
-            to_swift_json(&Value::Object(obj)).unwrap_or_else(|| old_raw.clone())
+            to_swift_json(&Value::Object(obj))
         }
         _ => old_raw.clone(),
     };

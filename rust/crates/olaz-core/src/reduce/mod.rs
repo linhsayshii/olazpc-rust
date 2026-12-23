@@ -24,7 +24,7 @@ pub mod stickers;
 pub mod transport;
 
 use crate::changes::DirtySet;
-use crate::effect::Effect;
+use crate::effect::{Effect, OpResult};
 use crate::input::{Command, Input};
 use crate::state::CoreState;
 
@@ -36,6 +36,26 @@ pub struct ReduceOutput {
     pub refresh_identity_snapshot: bool,
 }
 
+/// Answers the request `op_id`; with `after_store`, once the store writes before it are done.
+pub(crate) fn complete_op(
+    op_id: Option<u64>,
+    result: OpResult,
+    after_store: bool,
+    out: &mut ReduceOutput,
+) {
+    if let Some(op_id) = op_id {
+        out.effects.push(Effect::CompleteOp {
+            op_id,
+            result,
+            after_store,
+        });
+    }
+}
+
+pub(crate) fn complete_unit(op_id: Option<u64>, after_store: bool, out: &mut ReduceOutput) {
+    complete_op(op_id, OpResult::Unit, after_store, out);
+}
+
 fn is_message_command(cmd: &Command) -> bool {
     matches!(
         cmd,
@@ -45,7 +65,6 @@ fn is_message_command(cmd: &Command) -> bool {
             | Command::ApplyBatchDirect { .. }
             | Command::ApplyParsedEventsDirect { .. }
             | Command::WriteThroughUpsertMessage { .. }
-            | Command::WriteThroughRemoveMessages { .. }
             | Command::WriteThroughReplaceWindow { .. }
             | Command::WriteThroughSetHasMore { .. }
             | Command::WriteThroughRemoveWindow { .. }
@@ -162,7 +181,6 @@ fn is_sticker_command(cmd: &Command) -> bool {
             | Command::TypingStickerSuggestions { .. }
             | Command::StickerSetting
             | Command::SetStickerSuggest { .. }
-            | Command::SeedStickerSuggestSetting(_)
             | Command::ResetStickers
     )
 }

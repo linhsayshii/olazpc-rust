@@ -13,9 +13,7 @@ use olaz_wire::{
 use serde_json::{Map, Value};
 
 use crate::changes::DirtyKey;
-use crate::conversations::{
-    BatchApplyDelta, CachedProfile, ConvMessageDelta, ConvPreviewOverride, MessagePreviewInput,
-};
+use crate::conversations::{BatchApplyDelta, CachedProfile, ConvMessageDelta, MessagePreviewInput};
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::input::{Command, Input};
 use crate::messages::{
@@ -23,7 +21,7 @@ use crate::messages::{
     newest_message_ids, numeric_msg_cursor, parse_batch_events, preferred_contact_name,
     serialize_cached_profiles_json,
 };
-use crate::reduce::{ReduceOutput, conversations};
+use crate::reduce::{ReduceOutput, complete_unit, conversations};
 use crate::state::CoreState;
 
 const SENDER_PROFILES_CHUNK_SIZE: usize = 50;
@@ -46,7 +44,7 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 .as_ref()
                 .is_none_or(|f| f.open_seq != open_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             let stored: Vec<ChatMessage> = rows.iter().filter_map(decode_db_stored).collect();
@@ -66,7 +64,7 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 .as_ref()
                 .is_none_or(|f| f.open_seq != open_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             if page.is_none()
@@ -132,7 +130,7 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 .as_ref()
                 .is_none_or(|f| f.load_seq != load_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             let mut added_count = 0usize;
@@ -228,7 +226,7 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 .as_ref()
                 .is_none_or(|f| f.load_seq != load_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             if page.is_none()
@@ -493,7 +491,7 @@ fn reduce_message_command(
             skip_local_read,
         } => {
             if id.is_empty() {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             state.messages.open_seq = state.messages.open_seq.saturating_add(1);
@@ -556,12 +554,12 @@ fn reduce_message_command(
             }
             out.effects
                 .push(Effect::Host(HostCall::OnCloseConversation));
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::LoadOlderMessages { id } => {
             if id.is_empty() {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             state.messages.load_older_seq = state.messages.load_older_seq.saturating_add(1);
@@ -696,37 +694,26 @@ fn reduce_message_command(
             ) {
                 out.dirty.insert(DirtyKey::Messages);
             }
-            complete_op(op_id, out);
-        }
-
-        Command::WriteThroughRemoveMessages { conv_id, ids } => {
-            if matches!(
-                state.messages.write_through_remove(&conv_id, &ids),
-                WindowChange::Changed(_)
-            ) {
-                out.dirty.insert(DirtyKey::Messages);
-            }
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::WriteThroughReplaceWindow { conv_id, messages } => {
-            let snap = state.identity_snapshot();
             if matches!(
                 state
                     .messages
-                    .write_through_replace_window(&conv_id, messages, &snap),
+                    .write_through_replace_window(&conv_id, messages),
                 WindowChange::Changed(_)
             ) {
                 out.dirty.insert(DirtyKey::Messages);
             }
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::WriteThroughSetHasMore { conv_id, has_more } => {
             if state.messages.has_more_history.insert(conv_id, has_more) != Some(has_more) {
                 out.dirty.insert(DirtyKey::MessageMeta);
             }
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::WriteThroughRemoveWindow { conv_id } => {
@@ -737,7 +724,7 @@ fn reduce_message_command(
             if meta_removed {
                 out.dirty.insert(DirtyKey::MessageMeta);
             }
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::RefreshReactionNames { conv_id } => {
@@ -755,23 +742,23 @@ fn reduce_message_command(
                     preserve_existing_reactions: true,
                 }));
             }
-            complete_op_after_store(op_id, wrote_store, out);
+            complete_unit(op_id, wrote_store, out);
         }
 
         Command::SeedHistoryFreshness(entries) => {
             state.messages.history_freshness = entries.into_iter().collect();
             out.dirty.insert(DirtyKey::MessageMeta);
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::SeedContacts(contacts) => {
             state.contacts.apply_seeded_contacts(*contacts);
             out.refresh_identity_snapshot = true;
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         _ => {
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
     }
 }
@@ -1074,12 +1061,7 @@ fn begin_sender_profile_resolution(
         .collect();
     let first_chunk = chunks.remove(0);
 
-    let resolve_id = state
-        .messages
-        .open_seq
-        .wrapping_add(state.messages.load_older_seq)
-        .wrapping_add(u64::try_from(state.messages.pending_sender_resolves.len()).unwrap_or(0))
-        .wrapping_add(1);
+    let resolve_id = state.actions.next_id();
     state
         .messages
         .pending_sender_resolves
@@ -1111,7 +1093,7 @@ fn finish_sender_resolve_followup(
                 .as_ref()
                 .is_none_or(|f| f.open_seq != open_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             state.messages.active_open = None;
@@ -1162,7 +1144,7 @@ fn finish_sender_resolve_followup(
                     conv_id,
                     seen_target,
                 }));
-                complete_op_after_store(op_id, true, out);
+                complete_unit(op_id, true, out);
             }
         }
 
@@ -1177,7 +1159,7 @@ fn finish_sender_resolve_followup(
                 .as_ref()
                 .is_none_or(|f| f.load_seq != load_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             state.messages.active_load_older = None;
@@ -1190,7 +1172,7 @@ fn finish_sender_resolve_followup(
                 .saturating_add(1);
             state.messages.history_ticks.insert(conv_id, next_tick);
             out.dirty.insert(DirtyKey::MessageMeta);
-            complete_op_after_store(op_id, true, out);
+            complete_unit(op_id, true, out);
         }
     }
 }
@@ -1325,7 +1307,6 @@ fn ingest_parsed_events_with_now(
 
     let self_conv_id = state.session.self_conversation_id.clone();
     let snap = state.identity_snapshot();
-    let my_uid = snap.my_uid.clone();
 
     let mut stored_rows = Vec::new();
     let mut e2ee_conv_ids = Vec::new();
@@ -1427,7 +1408,7 @@ fn ingest_parsed_events_with_now(
     }
 
     // Pass 2: chronological reactions, recalls, deletes, typing.
-    let preview_overrides = emit_pass2_events(
+    emit_pass2_events(
         state,
         events,
         Pass2Options {
@@ -1471,7 +1452,7 @@ fn ingest_parsed_events_with_now(
     let delta = BatchApplyDelta {
         applied_count,
         updates,
-        preview_overrides,
+        preview_overrides: Vec::new(),
         persist_conversations,
     };
     conversations::apply_batch_delta(state, delta, out);
@@ -1483,7 +1464,6 @@ fn ingest_parsed_events_with_now(
             }));
     }
 
-    let _ = my_uid;
     applied_count
 }
 
@@ -1499,7 +1479,7 @@ pub(crate) fn emit_pass2_events(
     events: &[ParsedWireEvent],
     opts: Pass2Options,
     out: &mut ReduceOutput,
-) -> Vec<ConvPreviewOverride> {
+) {
     let has_messages = events
         .iter()
         .any(|e| matches!(e, ParsedWireEvent::Message(..)));
@@ -1540,7 +1520,6 @@ pub(crate) fn emit_pass2_events(
         .as_ref()
         .map_or("", |p| p.user_id.as_str())
         .to_owned();
-    let preview_overrides = Vec::new();
     for ev in events {
         match ev {
             ParsedWireEvent::Undo {
@@ -1583,7 +1562,6 @@ pub(crate) fn emit_pass2_events(
             _ => {}
         }
     }
-    preview_overrides
 }
 
 /// Remembers the names and avatars of fetched profile rows. `false`: there was none.
@@ -1606,24 +1584,4 @@ pub(crate) fn cache_profiles(state: &mut CoreState, profiles: Map<String, Value>
         }
     }
     updated
-}
-
-fn complete_op(op_id: Option<u64>, out: &mut ReduceOutput) {
-    if let Some(id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id: id,
-            result: OpResult::Unit,
-            after_store: false,
-        });
-    }
-}
-
-fn complete_op_after_store(op_id: Option<u64>, after_store: bool, out: &mut ReduceOutput) {
-    if let Some(id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id: id,
-            result: OpResult::Unit,
-            after_store,
-        });
-    }
 }

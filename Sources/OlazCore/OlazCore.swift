@@ -2633,11 +2633,6 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func applyBatchDirect(payloadJson: String, defaultCmd: UInt16, fallbackConvId: String?, isGroupHint: Bool?, incrementUnread: Bool, notifyIncoming: Bool, persistConversations: Bool, probeFreshness: Bool, nowMs: Int64?) async throws  -> Int64
     
     /**
-     * Applies server-fetched pinned and archived conversation ID sets during bootstrap sync.
-     */
-    func applyBootstrapPinArchive(pinnedIds: [String]?, archivedIds: [String]?) async throws  -> UInt64
-    
-    /**
      * Merges a `getStatusMsg` answer for `conv_id` ("Đã nhận" / "Đã xem").
      */
     func applyMessageStatus(convId: String, entries: [ReadReceiptRecord]) 
@@ -2779,11 +2774,6 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func detachStore() 
     
     /**
-     * Clears the active conversation prompt.
-     */
-    func dismissConversationPrompt() 
-    
-    /**
      * Dismisses the active 5 s delete-undo bar and commits the pending delete immediately.
      */
     func dismissDeleteUndo() 
@@ -2823,8 +2813,6 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     
     func fetchGroupPending(groupId: String) async throws  -> GroupPendingResultRecord
     
-    func findFriendByPhone(phone: String) 
-    
     func findFriendByPhoneAndWait(phone: String) async throws  -> UInt64
     
     func firePollDebounce(pollId: String, seq: UInt64, nowMs: Int64) 
@@ -2832,8 +2820,6 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func fireReminderWatchTimer(waiterId: UInt64) 
     
     func flushAll() async throws  -> UInt64
-    
-    func forgetDownloadedFile(key: String) 
     
     /**
      * Forwards one message to `targets`, returning the outcome and settled mirror revision.
@@ -3129,8 +3115,6 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      */
     func relockHidden() 
     
-    func rememberDownloadedFile(key: String, path: String) 
-    
     /**
      * Queries reminder compose capabilities and title limits for `conv_id`.
      */
@@ -3297,11 +3281,6 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * Seeds previously loaded seen-reaction dedup keys into core without writing back to SQLite.
      */
     func seedSeenReactionKeys(keys: [String]) 
-    
-    /**
-     * Seeds in-memory sticker suggest setting (for tests / state sync).
-     */
-    func seedStickerSuggestSetting(setting: StickerSuggestSettingRecord?) 
     
     func sendFilesCore(convId: String, paths: [String], nowMs: Int64) async  -> ComposerOutcomeRecord
     
@@ -3553,8 +3532,6 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     
     func watchPoll(id: String, convId: String, nowMs: Int64) 
     
-    func writeThroughRemoveMessages(convId: String, ids: [String]) 
-    
     func writeThroughRemoveWindow(convId: String) 
     
     func writeThroughReplaceWindow(convId: String, messages: [ChatMessageRecord]) 
@@ -3562,11 +3539,6 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
     func writeThroughSetHasMore(convId: String, hasMore: Bool) 
     
     func writeThroughUpsertMessage(msg: ChatMessageRecord, replacingClientId: String?) 
-    
-    /**
-     * Returns the core's current WebSocket queue cursors.
-     */
-    func wsCurrentCursors() async throws  -> [CursorEntry]
     
     /**
      * Returns whether the core's WebSocket is currently authenticated.
@@ -3587,11 +3559,6 @@ public protocol CoreEngineProtocol: AnyObject, Sendable {
      * Seeds the core's WebSocket queue cursors.
      */
     func wsSeedCursors(cursors: [CursorEntry]) async throws 
-    
-    /**
-     * Sends a raw WebSocket frame. `false` unless authenticated and the write succeeded.
-     */
-    func wsSendFrame(cmd: UInt16, subCmd: UInt8, version: UInt8, payloadJson: String?) async throws  -> Bool
     
     /**
      * Sends a `requestAsyncV2` request frame on the core's WebSocket and awaits its reply.
@@ -4069,25 +4036,6 @@ open func applyBatchDirect(payloadJson: String, defaultCmd: UInt16, fallbackConv
             completeFunc: ffi_olaz_ffi_rust_future_complete_i64,
             freeFunc: ffi_olaz_ffi_rust_future_free_i64,
             liftFunc: FfiConverterInt64.lift,
-            errorHandler: FfiConverterTypeCoreError_lift
-        )
-}
-    
-    /**
-     * Applies server-fetched pinned and archived conversation ID sets during bootstrap sync.
-     */
-open func applyBootstrapPinArchive(pinnedIds: [String]?, archivedIds: [String]?)async throws  -> UInt64  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_method_coreengine_apply_bootstrap_pin_archive(
-                        self.uniffiCloneHandle(),FfiConverterOptionSequenceString.lower(pinnedIds),FfiConverterOptionSequenceString.lower(archivedIds)
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_u64,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_u64,
-            freeFunc: ffi_olaz_ffi_rust_future_free_u64,
-            liftFunc: FfiConverterUInt64.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -4627,17 +4575,6 @@ open func detachStore()  {try! rustCall() {
 }
     
     /**
-     * Clears the active conversation prompt.
-     */
-open func dismissConversationPrompt()  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_method_coreengine_dismiss_conversation_prompt(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-}
-}
-    
-    /**
      * Dismisses the active 5 s delete-undo bar and commits the pending delete immediately.
      */
 open func dismissDeleteUndo()  {try! rustCall() {
@@ -4771,15 +4708,6 @@ open func fetchGroupPending(groupId: String)async throws  -> GroupPendingResultR
         )
 }
     
-open func findFriendByPhone(phone: String)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_method_coreengine_find_friend_by_phone(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(phone),uniffiCallStatus
-    )
-}
-}
-    
 open func findFriendByPhoneAndWait(phone: String)async throws  -> UInt64  {
     return
         try  await uniffiRustCallAsync(
@@ -4830,15 +4758,6 @@ open func flushAll()async throws  -> UInt64  {
             liftFunc: FfiConverterUInt64.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
-}
-    
-open func forgetDownloadedFile(key: String)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_method_coreengine_forget_downloaded_file(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(key),uniffiCallStatus
-    )
-}
 }
     
     /**
@@ -6000,16 +5919,6 @@ open func relockHidden()  {try! rustCall() {
 }
 }
     
-open func rememberDownloadedFile(key: String, path: String)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_method_coreengine_remember_downloaded_file(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(key),
-        FfiConverterString.lower(path),uniffiCallStatus
-    )
-}
-}
-    
     /**
      * Queries reminder compose capabilities and title limits for `conv_id`.
      */
@@ -6622,18 +6531,6 @@ open func seedSeenReactionKeys(keys: [String])  {try! rustCall() {
     uniffi_olaz_ffi_fn_method_coreengine_seed_seen_reaction_keys(
             self.uniffiCloneHandle(),
         FfiConverterSequenceString.lower(keys),uniffiCallStatus
-    )
-}
-}
-    
-    /**
-     * Seeds in-memory sticker suggest setting (for tests / state sync).
-     */
-open func seedStickerSuggestSetting(setting: StickerSuggestSettingRecord?)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_method_coreengine_seed_sticker_suggest_setting(
-            self.uniffiCloneHandle(),
-        FfiConverterOptionTypeStickerSuggestSettingRecord.lower(setting),uniffiCallStatus
     )
 }
 }
@@ -7595,16 +7492,6 @@ open func watchPoll(id: String, convId: String, nowMs: Int64)  {try! rustCall() 
 }
 }
     
-open func writeThroughRemoveMessages(convId: String, ids: [String])  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_method_coreengine_write_through_remove_messages(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(convId),
-        FfiConverterSequenceString.lower(ids),uniffiCallStatus
-    )
-}
-}
-    
 open func writeThroughRemoveWindow(convId: String)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_olaz_ffi_fn_method_coreengine_write_through_remove_window(
@@ -7642,25 +7529,6 @@ open func writeThroughUpsertMessage(msg: ChatMessageRecord, replacingClientId: S
         FfiConverterOptionString.lower(replacingClientId),uniffiCallStatus
     )
 }
-}
-    
-    /**
-     * Returns the core's current WebSocket queue cursors.
-     */
-open func wsCurrentCursors()async throws  -> [CursorEntry]  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_method_coreengine_ws_current_cursors(
-                        self.uniffiCloneHandle()
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterSequenceTypeCursorEntry.lift,
-            errorHandler: FfiConverterTypeCoreError_lift
-        )
 }
     
     /**
@@ -7721,25 +7589,6 @@ open func wsSeedCursors(cursors: [CursorEntry])async throws   {
             completeFunc: ffi_olaz_ffi_rust_future_complete_void,
             freeFunc: ffi_olaz_ffi_rust_future_free_void,
             liftFunc: { $0 },
-            errorHandler: FfiConverterTypeCoreError_lift
-        )
-}
-    
-    /**
-     * Sends a raw WebSocket frame. `false` unless authenticated and the write succeeded.
-     */
-open func wsSendFrame(cmd: UInt16, subCmd: UInt8, version: UInt8, payloadJson: String?)async throws  -> Bool  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_method_coreengine_ws_send_frame(
-                        self.uniffiCloneHandle(),FfiConverterUInt16.lower(cmd),FfiConverterUInt8.lower(subCmd),FfiConverterUInt8.lower(version),FfiConverterOptionString.lower(payloadJson)
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_i8,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_i8,
-            freeFunc: ffi_olaz_ffi_rust_future_free_i8,
-            liftFunc: FfiConverterBool.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -18270,11 +18119,6 @@ public protocol WsSessionProtocol: AnyObject, Sendable {
     func sendRequestWithTimeout(cmd: UInt16, subCmd: UInt8, reqId: String?, innerDataJson: String, timeoutSecs: Double) async throws  -> String?
     
     /**
-     * Updates the uid / "My Cloud" id typed envelopes are parsed with.
-     */
-    func setParseContext(myUid: String, selfConvId: String?) 
-    
-    /**
      * Closes the socket and ends the session; returns the cursors left (empty after a reset).
      * Pass them as `seed_cursors` to a later `ws_start` to resume.
      */
@@ -18447,19 +18291,6 @@ open func sendRequestWithTimeout(cmd: UInt16, subCmd: UInt8, reqId: String?, inn
             liftFunc: FfiConverterOptionString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
-}
-    
-    /**
-     * Updates the uid / "My Cloud" id typed envelopes are parsed with.
-     */
-open func setParseContext(myUid: String, selfConvId: String?)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_method_wssession_set_parse_context(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(myUid),
-        FfiConverterOptionString.lower(selfConvId),uniffiCallStatus
-    )
-}
 }
     
     /**
@@ -45605,20 +45436,6 @@ public func groupInvitationExpiryText(expiredTs: Int64, nowMs: Int64) -> String 
 })
 }
 /**
- * Pure helper: formats a group control event into its official Vietnamese system line.
- */
-public func groupEventNoticeFfi(act: String, dataJson: String, myUid: String, resolvedNames: [StringPairEntry]) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_func_group_event_notice_ffi(
-        FfiConverterString.lower(act),
-        FfiConverterString.lower(dataJson),
-        FfiConverterString.lower(myUid),
-        FfiConverterSequenceTypeStringPairEntry.lower(resolvedNames),uniffiCallStatus
-    )
-})
-}
-/**
  * Pure helper: extracts cleaned member IDs from a serialized group detail JSON + cached member IDs.
  */
 public func groupMemberIdsFromDetailFfi(groupId: String, detailJson: String?, cachedMemberIds: [String]) -> [String]  {
@@ -46035,15 +45852,6 @@ public func pollDetailFromJson(json: String) -> PollDetailRecord?  {
     )
 })
 }
-public func pollDetailIsExpired(detail: PollDetailRecord, nowMs: Int64) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_func_poll_detail_is_expired(
-        FfiConverterTypePollDetailRecord_lower(detail),
-        FfiConverterInt64.lower(nowMs),uniffiCallStatus
-    )
-})
-}
 public func pollDetailIsVotingLocked(detail: PollDetailRecord, nowMs: Int64) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
@@ -46127,14 +45935,6 @@ public func pollVoteDraftApplied(draft: PollVoteDraftRecord, detail: PollDetailR
     )
 })
 }
-public func pollVoteDraftHasChanges(draft: PollVoteDraftRecord) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_func_poll_vote_draft_has_changes(
-        FfiConverterTypePollVoteDraftRecord_lower(draft),uniffiCallStatus
-    )
-})
-}
 public func pollVoteDraftHasDuplicates(draft: PollVoteDraftRecord, detail: PollDetailRecord) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
@@ -46198,14 +45998,6 @@ public func pollVoteDraftToggle(draft: PollVoteDraftRecord, optionId: String, de
         FfiConverterTypePollVoteDraftRecord_lower(draft),
         FfiConverterString.lower(optionId),
         FfiConverterOptionTypePollDetailRecord.lower(detail),uniffiCallStatus
-    )
-})
-}
-public func pollVoteDraftVotesNothing(draft: PollVoteDraftRecord) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_func_poll_vote_draft_votes_nothing(
-        FfiConverterTypePollVoteDraftRecord_lower(draft),uniffiCallStatus
     )
 })
 }
@@ -46407,9 +46199,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_group_invitation_expiry_text() != 4956) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_func_group_event_notice_ffi() != 50999) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_func_group_member_ids_from_detail_ffi() != 40826) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46530,9 +46319,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_poll_detail_from_json() != 30392) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_func_poll_detail_is_expired() != 53666) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_func_poll_detail_is_voting_locked() != 20342) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46563,9 +46349,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_poll_vote_draft_applied() != 55287) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_func_poll_vote_draft_has_changes() != 59817) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_func_poll_vote_draft_has_duplicates() != 27302) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46585,9 +46368,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_poll_vote_draft_toggle() != 38970) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_func_poll_vote_draft_votes_nothing() != 39763) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_poll_voters_from_json() != 36580) {
@@ -46812,9 +46592,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_apply_batch_direct() != 43894) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_apply_bootstrap_pin_archive() != 46002) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_apply_message_status() != 39778) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46923,9 +46700,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_detach_store() != 29144) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_dismiss_conversation_prompt() != 65413) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_dismiss_delete_undo() != 25334) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46953,9 +46727,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_fetch_group_pending() != 16706) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_find_friend_by_phone() != 43863) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_find_friend_by_phone_and_wait() != 45433) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46966,9 +46737,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_flush_all() != 42808) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_forget_downloaded_file() != 42663) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_forward() != 47586) {
@@ -47202,9 +46970,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_relock_hidden() != 28977) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_remember_downloaded_file() != 26807) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_reminder_compose_info() != 61775) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -47341,9 +47106,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_seed_seen_reaction_keys() != 30558) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_seed_sticker_suggest_setting() != 40980) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_send_files_core() != 36608) {
@@ -47538,9 +47300,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_watch_poll() != 36175) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_write_through_remove_messages() != 30454) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_write_through_remove_window() != 23830) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -47553,9 +47312,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_coreengine_write_through_upsert_message() != 27495) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_ws_current_cursors() != 24277) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_method_coreengine_ws_is_authed() != 12709) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -47566,9 +47322,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_ws_seed_cursors() != 24955) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_method_coreengine_ws_send_frame() != 7654) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_ws_send_request() != 4064) {
@@ -48208,9 +47961,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_wssession_send_request_with_timeout() != 23725) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_method_wssession_set_parse_context() != 65268) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_wssession_stop() != 61129) {

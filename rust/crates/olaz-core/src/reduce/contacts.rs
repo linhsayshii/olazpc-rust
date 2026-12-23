@@ -17,22 +17,12 @@ use crate::messages::{
     FoundUserEntry, FriendEntry, FriendRequestEntry, GroupEntry, SaveAliasOutcome,
     apply_fetched_contacts, fold_contact_str, is_valid_url_str,
 };
-use crate::reduce::ReduceOutput;
 use crate::reduce::conversations;
 use crate::reduce::groups::show_toast;
+use crate::reduce::{ReduceOutput, complete_op};
 use crate::state::CoreState;
 use crate::state::{CoreFailKind, FailReason};
 use olaz_wire::UNKNOWN_NAME;
-
-fn complete_op(out: &mut ReduceOutput, op_id: Option<u64>, result: OpResult, after_store: bool) {
-    if let Some(op_id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id,
-            result,
-            after_store,
-        });
-    }
-}
 
 fn bump_contacts_notice(contacts: &mut ContactsState, ok: bool, text: &str) {
     let next_seq = contacts.notice.as_ref().map_or(1, |n| n.seq + 1);
@@ -465,7 +455,7 @@ pub(crate) fn reduce_contacts_command(
         Command::FindFriendByPhone { phone } => {
             let trimmed = phone.trim().to_owned();
             if trimmed.is_empty() {
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
                 return;
             }
             state.contacts.search_gen = state.contacts.search_gen.saturating_add(1);
@@ -489,20 +479,20 @@ pub(crate) fn reduce_contacts_command(
                 state.contacts.search = ContactSearchState::default();
                 out.dirty.insert(DirtyKey::Contacts);
             }
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Command::HandleContactsState { state_json } => {
             if apply_contacts_adapter_state(&mut state.contacts, &state_json) {
                 out.dirty.insert(DirtyKey::Contacts);
             }
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Command::RemoveFriend { uid } => {
             let uid = normalize_contact_uid(&uid);
             if uid.is_empty() {
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
                 return;
             }
             out.effects.push(Effect::RemoveFriendApi { uid, op_id });
@@ -515,7 +505,7 @@ pub(crate) fn reduce_contacts_command(
         Command::SetBlocked { uid, blocked, name } => {
             let clean = normalize_contact_uid(&uid);
             if clean.is_empty() {
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
                 return;
             }
             let open_conv_id = state.conversations.open_conversation_id.clone();
@@ -540,7 +530,7 @@ pub(crate) fn reduce_contacts_command(
 
         Command::SeedBlockedUsers(users) => {
             state.contacts.blocked_users = users;
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         _ => unreachable!("non-contacts command routed to reduce_contacts_command"),
@@ -571,7 +561,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
             out.dirty.insert(DirtyKey::Contacts);
             out.dirty.insert(DirtyKey::Groups);
             apply_post_contacts_sync_followups(state, out);
-            complete_op(out, op_id, OpResult::Unit, true);
+            complete_op(op_id, OpResult::Unit, true, out);
         }
 
         Input::FriendRequestAccepted { uid: _, ok, op_id } => {
@@ -582,7 +572,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
             } else {
                 bump_contacts_notice(&mut state.contacts, false, "Không thể chấp nhận lời mời.");
                 out.dirty.insert(DirtyKey::Contacts);
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
             }
         }
 
@@ -598,7 +588,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
                 bump_contacts_notice(&mut state.contacts, false, "Không thể từ chối lời mời.");
             }
             out.dirty.insert(DirtyKey::Contacts);
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Input::FriendRequestCancelled { uid, ok, op_id } => {
@@ -612,7 +602,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
                 bump_contacts_notice(&mut state.contacts, false, "Không thể thu hồi lời mời.");
             }
             out.dirty.insert(DirtyKey::Contacts);
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Input::FriendRequestSent { uid: _, ok, op_id } => {
@@ -623,7 +613,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
             } else {
                 bump_contacts_notice(&mut state.contacts, false, "Không thể gửi lời mời kết bạn.");
                 out.dirty.insert(DirtyKey::Contacts);
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
             }
         }
 
@@ -633,7 +623,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
             op_id,
         } => {
             if search_gen != state.contacts.search_gen {
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
                 return;
             }
             match result {
@@ -716,7 +706,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
                 }
             }
             out.dirty.insert(DirtyKey::Contacts);
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Input::FriendRemoved { uid, ok, op_id } => {
@@ -737,7 +727,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
                     out,
                 );
             }
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Input::BlockedUsersLoaded { users, op_id } => {
@@ -761,7 +751,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
                     }
                 }
             }
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Input::BlockedUserUpdated {
@@ -827,7 +817,7 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
                     text: text.to_owned(),
                 }));
             }
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Input::AliasSaved {
@@ -862,23 +852,23 @@ pub(crate) fn reduce_contacts_input(state: &mut CoreState, input: Input, out: &m
                     "Đã lưu tên gợi nhớ."
                 };
                 complete_op(
-                    out,
                     op_id,
                     OpResult::SaveAlias(SaveAliasOutcome {
                         ok: true,
                         text: text.to_owned(),
                     }),
                     true,
+                    out,
                 );
             } else {
                 complete_op(
-                    out,
                     op_id,
                     OpResult::SaveAlias(SaveAliasOutcome {
                         ok: false,
                         text: "Không lưu được tên gợi nhớ.".to_owned(),
                     }),
                     false,
+                    out,
                 );
             }
         }
