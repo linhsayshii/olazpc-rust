@@ -39,7 +39,12 @@ impl When {
         let date = gtk::MenuButton::builder().popover(&popover).tooltip_text(name).build();
         date.update_property(&[gtk::accessible::Property::Label(name)]);
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        for part in [date.upcast_ref::<gtk::Widget>(), hour.upcast_ref(), rows::label(":", &[]).upcast_ref(), minute.upcast_ref()] {
+        for part in [
+            date.upcast_ref::<gtk::Widget>(),
+            hour.upcast_ref(),
+            rows::label(":", &[]).upcast_ref(),
+            minute.upcast_ref(),
+        ] {
             root.append(part);
         }
         let out = Rc::new(Self { root, day, hour, minute, changed: RefCell::default() });

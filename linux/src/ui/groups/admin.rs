@@ -466,7 +466,8 @@ impl Ui {
                 let (ui, line, list, empty) = (Rc::clone(ui), line.clone(), list.clone(), empty.clone());
                 let left = Rc::clone(&left);
                 glib::spawn_future_local(async move {
-                    let (Some(line), Some(list), Some(empty)) = (line.upgrade(), list.upgrade(), empty.upgrade()) else {
+                    let (Some(line), Some(list), Some(empty)) = (line.upgrade(), list.upgrade(), empty.upgrade())
+                    else {
                         return;
                     };
                     line.set_sensitive(false);

@@ -291,7 +291,8 @@ impl Vote {
         self.draw_head(ui, &p, &pin);
         let same = {
             let rows = self.rows.borrow();
-            rows.len() == p.options.len() && rows.iter().zip(&p.options).all(|(r, o)| r.id == o.id && r.content == o.content)
+            rows.len() == p.options.len()
+                && rows.iter().zip(&p.options).all(|(r, o)| r.id == o.id && r.content == o.content)
         };
         if !same {
             clear(&self.options);
@@ -356,7 +357,8 @@ impl Vote {
         if p.voter_count > 0 {
             let text = format!("{} người bình chọn", p.voter_count);
             if p.voters_visible() {
-                let who = gtk::Button::builder().label(&text).css_classes(["poll-link"]).halign(gtk::Align::Start).build();
+                let who =
+                    gtk::Button::builder().label(&text).css_classes(["poll-link"]).halign(gtk::Align::Start).build();
                 acts(&who, "win.poll-voters", &self.id);
                 self.head.append(&who);
             } else {
@@ -581,7 +583,8 @@ impl Vote {
             // With hidden results a vote is for good.
             if p.hide_preview && !draft.votes_nothing() {
                 let title = "Ẩn kết quả khi chưa bình chọn";
-                if !ui.question(title, "Bạn không thể thay đổi lựa chọn", "Xác nhận", "Hủy", false).await {
+                if !ui.question(title, "Bạn không thể thay đổi lựa chọn", "Xác nhận", "Hủy", false).await
+                {
                     return;
                 }
             }

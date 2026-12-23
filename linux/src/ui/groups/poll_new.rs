@@ -5,8 +5,8 @@ use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gtk::glib;
-use olaz_core::polls::{PollAction, PollActionResult, PollCapabilities, PollCreateDraft, PollCreateIssue};
 use olaz_core::Command;
+use olaz_core::polls::{PollAction, PollActionResult, PollCapabilities, PollCreateDraft, PollCreateIssue};
 
 use super::when::{When, titled};
 use super::{button, clip, column, foot, page, switch_line, text_of, wrapped};
@@ -261,7 +261,7 @@ impl Ui {
         });
         super::keep(&dialog, s);
         dialog.present(Some(&self.window));
-        dialog.set_focus(Some(&area));
+        area.child_focus(gtk::DirectionType::TabForward);
     }
 
     async fn send_new_poll(self: &Rc<Self>, s: &Rc<Create>) {

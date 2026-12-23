@@ -167,7 +167,7 @@ impl Ui {
             });
         });
         dialog.present(Some(&self.window));
-        dialog.set_focus(Some(&area));
+        area.child_focus(gtk::DirectionType::TabForward);
     }
 
     pub(super) fn create_reminder(self: &Rc<Self>) {
@@ -244,7 +244,8 @@ impl Ui {
         for (at, chip) in buttons.iter().enumerate() {
             let weak = Rc::downgrade(&s);
             chip.connect_toggled(move |chip| {
-                let (Some(s), Ok(now)) = (weak.upgrade().filter(|_| chip.is_active()), glib::DateTime::now_local()) else {
+                let (Some(s), Ok(now)) = (weak.upgrade().filter(|_| chip.is_active()), glib::DateTime::now_local())
+                else {
                     return;
                 };
                 if at == OWN_TIME {
@@ -271,7 +272,7 @@ impl Ui {
         s.refresh();
         super::keep(&dialog, s);
         dialog.present(Some(&self.window));
-        dialog.set_focus(Some(&area));
+        area.child_focus(gtk::DirectionType::TabForward);
     }
 
     async fn send_reminder(self: &Rc<Self>, s: &Rc<Compose>) {
@@ -376,8 +377,7 @@ impl Ui {
             let leaf = column(0);
             leaf.add_css_class("calendar-leaf");
             leaf.set_valign(gtk::Align::Start);
-            for (text, class) in
-                [(format!("Tháng {}", at.month()), "month"), (at.day_of_month().to_string(), "number")]
+            for (text, class) in [(format!("Tháng {}", at.month()), "month"), (at.day_of_month().to_string(), "number")]
             {
                 let label = gtk::Label::builder().label(text).css_classes([class]).build();
                 leaf.append(&label);
@@ -407,7 +407,8 @@ impl Ui {
             d.body.append(&wrapped(&format!("{} tạo nhắc hẹn", s.creator_name), &["small", "dim"]));
         }
         if let Some(summary) = answers(&s).filter(|_| of_group) {
-            let who = gtk::Button::builder().label(&summary).css_classes(["poll-link"]).halign(gtk::Align::Start).build();
+            let who =
+                gtk::Button::builder().label(&summary).css_classes(["poll-link"]).halign(gtk::Align::Start).build();
             who.set_sensitive(!s.deleted);
             let (conv_id, msg_id) = (d.conv_id.clone(), d.msg_id.clone());
             self.on_click(&who, move |ui| ui.open_responders(conv_id.clone(), msg_id.clone()));

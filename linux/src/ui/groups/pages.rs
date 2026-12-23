@@ -10,7 +10,7 @@ use olaz_api::GroupInvitation;
 use olaz_core::messages::GroupEntry;
 use olaz_core::{Command, features};
 
-use super::{by_key, button, clear, column, members};
+use super::{button, by_key, clear, column, members};
 use crate::model::fold;
 use crate::ui::places::Place;
 use crate::ui::{Ui, icon_button, rows};
@@ -199,12 +199,8 @@ impl Ui {
         invitations.bar.append(&again);
         invitations.view.set_factory(Some(&self.factory(|ui, i: &GroupInvitation| {
             let face = rows::avatar(Some(&i.avatar), &i.name, 36, &ui.images);
-            let line = person(
-                &face,
-                &i.name,
-                &format!("{} đã mời bạn tham gia nhóm", i.inviter_name),
-                &["preview", "dim"],
-            );
+            let line =
+                person(&face, &i.name, &format!("{} đã mời bạn tham gia nhóm", i.inviter_name), &["preview", "dim"]);
             if let Some(text) = line.last_child().and_downcast::<gtk::Box>() {
                 text.append(&rows::label(&waits(i), &["small", "dim"]));
             }
@@ -289,8 +285,11 @@ impl Ui {
         let (found, any, loaded) = {
             let (model, query) = (self.model.borrow(), fold(&page.search.text()));
             let all: Vec<_> = model.contacts.groups.iter().filter(|g| !model.flags.is_hidden(&g.id)).collect();
-            let mut found: Vec<GroupEntry> =
-                all.iter().filter(|g| query.is_empty() || fold(&g.name).contains(&query)).map(|g| (*g).clone()).collect();
+            let mut found: Vec<GroupEntry> = all
+                .iter()
+                .filter(|g| query.is_empty() || fold(&g.name).contains(&query))
+                .map(|g| (*g).clone())
+                .collect();
             found.sort_by(|a, b| by_key((&a.sort_key, &a.name), (&b.sort_key, &b.name)));
             (found, !all.is_empty(), model.contacts.groups_loaded)
         };
@@ -306,21 +305,26 @@ impl Ui {
                 page.stand_in(Some(("Chưa tham gia nhóm nào", text)), Some(new));
             }
         }
-        page.show(self, found, |g| &g.id, |into, group| {
-            let Some(g) = group else {
-                centred(into, "Nhóm và cộng đồng", &["big-name"]);
-                let hint = "Chọn một nhóm ở danh sách bên cạnh, hoặc nhấn Return để mở trò chuyện.";
-                return centred(into, hint, &["dim"]);
-            };
-            into.append(&rows::avatar(g.avatar.as_deref(), &g.name, 96, &self.images));
-            centred(into, &g.name, &["big-name"]);
-            centred(into, &members(g.members), &["dim"]);
-            let open = button("Mở trò chuyện", "suggested-action");
-            open.set_halign(gtk::Align::Center);
-            let group = g.clone();
-            self.on_click(&open, move |ui| ui.open_known_group(&group));
-            into.append(&open);
-        });
+        page.show(
+            self,
+            found,
+            |g| &g.id,
+            |into, group| {
+                let Some(g) = group else {
+                    centred(into, "Nhóm và cộng đồng", &["big-name"]);
+                    let hint = "Chọn một nhóm ở danh sách bên cạnh, hoặc nhấn Return để mở trò chuyện.";
+                    return centred(into, hint, &["dim"]);
+                };
+                into.append(&rows::avatar(g.avatar.as_deref(), &g.name, 96, &self.images));
+                centred(into, &g.name, &["big-name"]);
+                centred(into, &members(g.members), &["dim"]);
+                let open = button("Mở trò chuyện", "suggested-action");
+                open.set_halign(gtk::Align::Center);
+                let group = g.clone();
+                self.on_click(&open, move |ui| ui.open_known_group(&group));
+                into.append(&open);
+            },
+        );
     }
 
     fn refresh_invitations(self: &Rc<Self>, page: &Browser<GroupInvitation>, received: Option<Vec<GroupInvitation>>) {
@@ -329,41 +333,46 @@ impl Ui {
             Some(list) if list.is_empty() => page.stand_in(Some(("Không còn lời mời vào nhóm", "")), None),
             Some(_) => page.stand_in(None, None),
         }
-        page.show(self, received.unwrap_or_default(), |i| &i.group_id, |into, invitation| {
-            let Some(i) = invitation else {
-                centred(into, "Chọn một lời mời", &["big-name"]);
-                return centred(into, "Chọn lời mời ở danh sách bên cạnh để xem và trả lời.", &["dim"]);
-            };
-            into.append(&rows::avatar(Some(&i.avatar), &i.name, 96, &self.images));
-            centred(into, &i.name, &["big-name"]);
-            centred(into, &format!("{} · {}", members(i.total_member), waits(i)), &["dim"]);
-            let buttons = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
-            if i.pending_review {
-                let asked = button("Đã yêu cầu tham gia", "");
-                asked.set_sensitive(false);
-                buttons.append(&asked);
-            } else {
-                let (refuse, join) = (button("Từ chối", ""), button("Tham gia", "suggested-action"));
-                let (one, two) = (i.clone(), i.clone());
-                self.on_click(&refuse, move |ui| ui.refuse_invitation(one.clone()));
-                self.on_click(&join, move |ui| ui.accept_invitation(two.clone()));
-                buttons.append(&refuse);
-                buttons.append(&join);
-            }
-            into.append(&buttons);
-            let from = column(6);
-            from.set_halign(gtk::Align::Center);
-            from.set_size_request(380, -1);
-            from.set_margin_top(14);
-            from.append(&rows::label("Lời mời từ", &["small", "dim"]));
-            let face = rows::avatar(Some(&i.inviter_avatar), &i.inviter_name, 36, &self.images);
-            let invited = format!("{} đã mời bạn tham gia nhóm", i.inviter_name);
-            let who = column(0);
-            who.add_css_class("group-list");
-            who.append(&person(&face, &invited, &waits(i), &["small", "dim"]));
-            from.append(&who);
-            into.append(&from);
-        });
+        page.show(
+            self,
+            received.unwrap_or_default(),
+            |i| &i.group_id,
+            |into, invitation| {
+                let Some(i) = invitation else {
+                    centred(into, "Chọn một lời mời", &["big-name"]);
+                    return centred(into, "Chọn lời mời ở danh sách bên cạnh để xem và trả lời.", &["dim"]);
+                };
+                into.append(&rows::avatar(Some(&i.avatar), &i.name, 96, &self.images));
+                centred(into, &i.name, &["big-name"]);
+                centred(into, &format!("{} · {}", members(i.total_member), waits(i)), &["dim"]);
+                let buttons = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
+                if i.pending_review {
+                    let asked = button("Đã yêu cầu tham gia", "");
+                    asked.set_sensitive(false);
+                    buttons.append(&asked);
+                } else {
+                    let (refuse, join) = (button("Từ chối", ""), button("Tham gia", "suggested-action"));
+                    let (one, two) = (i.clone(), i.clone());
+                    self.on_click(&refuse, move |ui| ui.refuse_invitation(one.clone()));
+                    self.on_click(&join, move |ui| ui.accept_invitation(two.clone()));
+                    buttons.append(&refuse);
+                    buttons.append(&join);
+                }
+                into.append(&buttons);
+                let from = column(6);
+                from.set_halign(gtk::Align::Center);
+                from.set_size_request(380, -1);
+                from.set_margin_top(14);
+                from.append(&rows::label("Lời mời từ", &["small", "dim"]));
+                let face = rows::avatar(Some(&i.inviter_avatar), &i.inviter_name, 36, &self.images);
+                let invited = format!("{} đã mời bạn tham gia nhóm", i.inviter_name);
+                let who = column(0);
+                who.add_css_class("group-list");
+                who.append(&person(&face, &invited, &waits(i), &["small", "dim"]));
+                from.append(&who);
+                into.append(&from);
+            },
+        );
     }
 
     /// Keeps what is shown when the server does not answer.

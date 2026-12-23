@@ -30,11 +30,13 @@ use super::{Ui, rows};
 pub(super) use admin::board_polls;
 pub(super) use polls::poll_card;
 
+type Draw = Rc<dyn Fn(&Rc<Ui>)>;
+
 #[derive(Default)]
 pub(super) struct Groups {
     pages: OnceCell<pages::Pages>,
     /// What to draw again when the model changed, for each open sheet.
-    live: RefCell<Vec<(adw::Dialog, Rc<dyn Fn(&Rc<Ui>)>)>>,
+    live: RefCell<Vec<(adw::Dialog, Draw)>>,
     /// The open chat and the polls in it the core was asked for.
     watched: RefCell<(String, HashSet<String>)>,
     /// The demo has no store to keep it in.
@@ -79,6 +81,16 @@ impl Ui {
             app.set_accels_for_action("win.new-group(@as [])", &["<Control><Shift>n"]);
         }
         self.add_group_pages();
+        // A sheet with nothing focused (a list that is on its way, a button switched off) does not hear Escape itself.
+        let keys = gtk::EventControllerKey::new();
+        let window = self.window.downgrade();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let window = window.upgrade().filter(|w| key == gtk::gdk::Key::Escape && GtkWindowExt::focus(w).is_none());
+            let Some(dialog) = window.and_then(|w| w.visible_dialog()) else { return glib::Propagation::Proceed };
+            dialog.close();
+            glib::Propagation::Stop
+        });
+        self.window.add_controller(keys);
     }
 
     fn group_action(
@@ -133,7 +145,13 @@ impl Ui {
     }
 
     /// For a sheet whose `can_close` is off while there is something to lose.
-    fn ask_before_closing(self: &Rc<Self>, dialog: &adw::Dialog, title: &'static str, yes: &'static str, no: &'static str) {
+    fn ask_before_closing(
+        self: &Rc<Self>,
+        dialog: &adw::Dialog,
+        title: &'static str,
+        yes: &'static str,
+        no: &'static str,
+    ) {
         let weak = Rc::downgrade(self);
         dialog.connect_close_attempt(move |dialog| {
             let (Some(ui), dialog) = (weak.upgrade(), dialog.downgrade()) else { return };
@@ -266,7 +284,8 @@ fn text_area(hint: &str, name: &str, height: i32) -> (gtk::Overlay, gtk::TextBuf
         .build();
     view.update_property(&[gtk::accessible::Property::Label(name)]);
     let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&view);
-    let scroll = scroll.min_content_height(height).max_content_height(height * 2).propagate_natural_height(true).build();
+    let scroll =
+        scroll.min_content_height(height).max_content_height(height * 2).propagate_natural_height(true).build();
     let hint = gtk::Label::builder().label(hint).css_classes(["dim"]).can_target(false).margin_start(11).margin_top(8);
     let hint = hint.halign(gtk::Align::Start).valign(gtk::Align::Start).build();
     let out = gtk::Overlay::builder().child(&scroll).css_classes(["text-area"]).build();

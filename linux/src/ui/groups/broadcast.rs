@@ -123,7 +123,7 @@ impl Ui {
             });
         });
         dialog.present(Some(&self.window));
-        dialog.set_focus(Some(&area));
+        area.child_focus(gtk::DirectionType::TabForward);
     }
 
     async fn send_to_all(self: &Rc<Self>, to: Vec<String>, text: String) {
@@ -131,20 +131,22 @@ impl Ui {
         for id in &to {
             let sent = match &self.engine {
                 Some(engine) => engine.send_text(id.clone(), text.trim().to_owned(), None).await,
-                None => self.run(Command::SendText {
-                    conv_id: id.clone(),
-                    text: text.trim().to_owned(),
-                    quote_id: None,
-                    mentions: Vec::new(),
-                    styles: Vec::new(),
-                    urgency: 0,
-                    client_id: 0,
-                    now_ms: crate::now_ms(),
-                    is_e2ee: None,
-                    ttl_ms: None,
-                    link: None,
-                })
-                .await,
+                None => {
+                    self.run(Command::SendText {
+                        conv_id: id.clone(),
+                        text: text.trim().to_owned(),
+                        quote_id: None,
+                        mentions: Vec::new(),
+                        styles: Vec::new(),
+                        urgency: 0,
+                        client_id: 0,
+                        now_ms: crate::now_ms(),
+                        is_e2ee: None,
+                        ttl_ms: None,
+                        link: None,
+                    })
+                    .await
+                }
             };
             failed += usize::from(!sent);
             glib::timeout_future(Duration::from_millis(SEND_DELAY_MS)).await;

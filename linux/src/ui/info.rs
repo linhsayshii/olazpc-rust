@@ -814,7 +814,8 @@ impl Ui {
     pub(super) fn disband(self: &Rc<Self>, id: &str) {
         let roles = self.model.borrow().roles(id);
         let title = say(&roles, "Giải tán nhóm");
-        let text = say(&roles, "Mời tất cả mọi người rời nhóm và xóa tin nhắn? Nhóm đã giải tán sẽ KHÔNG THỂ khôi phục.");
+        let text =
+            say(&roles, "Mời tất cả mọi người rời nhóm và xóa tin nhắn? Nhóm đã giải tán sẽ KHÔNG THỂ khôi phục.");
         self.leave(title.clone(), text, title, id.to_owned(), true);
     }
 
@@ -917,6 +918,7 @@ mod tests {
             every_member: false,
             roles: GroupRoles::from_info(info.as_object().unwrap()),
             me: me.into(),
+            polls: Vec::new(),
         };
         let can = |me: &str, whom: &str| member_items(&group(me), &person(whom)).len();
         assert_eq!((can("1", "2"), can("1", "4")), (4, 4));

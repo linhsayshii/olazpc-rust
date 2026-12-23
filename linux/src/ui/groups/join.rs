@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
+use olaz_core::Command;
 use olaz_core::effect::OpResult;
 use olaz_core::notify::{GroupInvitePreviewResult, GroupJoinResultData};
-use olaz_core::Command;
 
 use super::{button, clear, clip, column, foot, members, page, say, wrapped};
 use crate::ui::{Ui, rows};
@@ -95,10 +95,8 @@ impl Ui {
         centred(&name, &["big-name"]);
         let by = if g.creator_name.is_empty() { String::new() } else { format!(" • Tạo bởi {}", g.creator_name) };
         centred(&format!("{}{by}", members(g.total_member)), &["small", "dim"]);
-        let waiting = say(
-            g.community,
-            "Bạn đang ở phòng chờ. Hãy tham gia chat để cùng trò chuyện với mọi người trong nhóm.",
-        );
+        let waiting =
+            say(g.community, "Bạn đang ở phòng chờ. Hãy tham gia chat để cùng trò chuyện với mọi người trong nhóm.");
         let about = clip(g.desc.trim(), 2000);
         centred(if about.is_empty() { &waiting } else { &about }, &[]);
         if g.members.is_empty() {

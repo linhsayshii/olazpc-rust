@@ -21,10 +21,7 @@ const RECENT: usize = 5;
 
 const KINDS: [(&str, &str); 2] = [
     ("Nhóm", "Tối đa 100 thành viên · Dành cho các trò chuyện với gia đình, bạn bè, đồng nghiệp"),
-    (
-        "Cộng đồng",
-        "Tối đa 1000 thành viên · Dành cho các trò chuyện kinh doanh, giúp tiếp cận khách hàng hiệu quả hơn",
-    ),
+    ("Cộng đồng", "Tối đa 1000 thành viên · Dành cho các trò chuyện kinh doanh, giúp tiếp cận khách hàng hiệu quả hơn"),
 ];
 
 /// Official `groupNameRegex`.
@@ -76,8 +73,7 @@ impl Sheet {
     }
 
     fn show_picture(&self, picture: Option<GroupAvatarUpload>) {
-        let texture =
-            picture.as_ref().and_then(|p| gdk::Texture::from_bytes(&glib::Bytes::from(&p.jpeg[..])).ok());
+        let texture = picture.as_ref().and_then(|p| gdk::Texture::from_bytes(&glib::Bytes::from(&p.jpeg[..])).ok());
         self.face.set_custom_image(texture.as_ref());
         self.no_picture.set_enabled(picture.is_some());
         self.picture.replace(picture);
@@ -252,8 +248,11 @@ impl Ui {
             if filled.replace(Some(loaded)) == Some(loaded) {
                 return;
             }
-            let empty =
-                if loaded { "Chưa có bạn bè\nNhóm được tạo từ danh sách bạn bè của bạn." } else { "Đang tải danh sách bạn bè…" };
+            let empty = if loaded {
+                "Chưa có bạn bè\nNhóm được tạo từ danh sách bạn bè của bạn."
+            } else {
+                "Đang tải danh sách bạn bè…"
+            };
             sheet.picker.show(ui.compose_sections(), empty);
             if loaded {
                 let model = ui.model.borrow();

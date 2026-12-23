@@ -1,6 +1,7 @@
 //! Demo of `ui/groups`.
 
 use olaz_api::{GroupInvitation, GroupLink, GroupPendingMember};
+use olaz_core::Command;
 use olaz_core::composer::{REMINDER_TITLE_MAX_BYTES, REMINDER_TITLE_MAX_CHARS, ReminderComposeInfo};
 use olaz_core::conversations::{ConversationPreview, ConversationSummary, message_preview_label};
 use olaz_core::messages::GroupEntry;
@@ -8,7 +9,6 @@ use olaz_core::notify::{
     GroupInviteMember, GroupInvitePreviewResult, ReminderResponderPerson, ReminderRespondersData, ReminderSnapshotData,
 };
 use olaz_core::polls::{PollDetail, PollOption, PollPinState, PollVoterGroup, PollVoterUser, PollVoters};
-use olaz_core::Command;
 use olaz_wire::{Kind, PollInfo};
 use serde_json::{Value, json};
 
@@ -21,7 +21,8 @@ const DAY: i64 = 86_400_000;
 
 pub fn fill(model: &mut Model) {
     let now = crate::now_ms();
-    for (at, (id, question)) in [(OLD_POLL, "Ăn trưa ở đâu?"), (POLL, "Khởi hành lúc mấy giờ?")].into_iter().enumerate() {
+    for (at, (id, question)) in [(OLD_POLL, "Ăn trưa ở đâu?"), (POLL, "Khởi hành lúc mấy giờ?")].into_iter().enumerate()
+    {
         let mut m = message(TEAM, &format!("poll{id}"), LAN, now - 50 * 60_000 + i64::try_from(at).unwrap_or(0), "");
         m.kind = poll_kind(id, question, "Nguyễn Ngọc Lan tạo bình chọn");
         let list = model.windows.entry(TEAM.to_owned()).or_default();
@@ -83,11 +84,16 @@ pub fn fill(model: &mut Model) {
         });
     }
     model.contacts.groups_loaded = true;
-    edit(model, TEAM, |d| d["setting"] = json!({"blockName": 0, "joinAppr": 1, "lockSendMsg": 0, "enableMsgHistory": 1}));
+    edit(model, TEAM, |d| {
+        d["setting"] = json!({"blockName": 0, "joinAppr": 1, "lockSendMsg": 0, "enableMsgHistory": 1})
+    });
     for friend in &mut model.contacts.friends {
         friend.sort_key.clone_from(&friend.name);
         // The first letter without its marks, as the core does.
-        friend.section = crate::model::fold(&friend.name).chars().next().map_or_else(|| "#".into(), |c| c.to_uppercase().to_string());
+        friend.section = crate::model::fold(&friend.name)
+            .chars()
+            .next()
+            .map_or_else(|| "#".into(), |c| c.to_uppercase().to_string());
     }
 }
 
@@ -186,7 +192,7 @@ pub fn act(model: &mut Model, command: Command) -> Option<Command> {
             }
         }
         Command::VotePoll { id, draft, .. } => {
-            let Some(poll) = model.polls.details.get_mut(&id) else { return None };
+            let poll = model.polls.details.get_mut(&id)?;
             let was = poll.joined;
             *poll = draft.applied(poll);
             for new in draft.added.iter().filter(|a| !a.text.trim().is_empty()) {
@@ -203,7 +209,7 @@ pub fn act(model: &mut Model, command: Command) -> Option<Command> {
             say(model, TEAM, "", Some(poll_kind(&id, &question, "Bạn đã bình chọn")));
         }
         Command::LockPoll { id, .. } => {
-            let Some(poll) = model.polls.details.get_mut(&id) else { return None };
+            let poll = model.polls.details.get_mut(&id)?;
             poll.closed = true;
             let question = poll.question.clone();
             say(model, TEAM, "", Some(poll_kind(&id, &question, "Bạn đã khóa bình chọn")));

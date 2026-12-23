@@ -40,9 +40,11 @@ pub(super) struct Picker {
     blocked: HashSet<String>,
     chosen: RefCell<Vec<String>>,
     limit: usize,
-    changed: RefCell<Option<Rc<dyn Fn(Option<Refusal>)>>>,
+    changed: RefCell<Option<Changed>>,
     ui: Weak<Ui>,
 }
+
+type Changed = Rc<dyn Fn(Option<Refusal>)>;
 
 /// Why a click chose nobody.
 #[derive(Clone, Copy, PartialEq)]
@@ -76,7 +78,8 @@ impl Picker {
         view.set_factory(Some(&ui.factory(|ui, line: &Line| draw(ui, line))));
         let empty = gtk::Label::builder().css_classes(["dim"]).wrap(true).justify(gtk::Justification::Center);
         let empty = empty.margin_top(40).margin_start(20).margin_end(20).valign(gtk::Align::Start).build();
-        let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&view).vexpand(true);
+        let scroll =
+            gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&view).vexpand(true);
         let body = gtk::Overlay::builder().child(&scroll.build()).build();
         body.add_overlay(&empty);
         let root = column(8);
@@ -86,8 +89,21 @@ impl Picker {
 
         let (chosen, sections) = (RefCell::new(chosen), RefCell::default());
         let (shown, changed, ui) = (RefCell::default(), RefCell::default(), Rc::downgrade(ui));
-        let out =
-            Rc::new(Self { root, search, chips, chips_scroll, list, shown, empty, sections, blocked, chosen, limit, changed, ui });
+        let out = Rc::new(Self {
+            root,
+            search,
+            chips,
+            chips_scroll,
+            list,
+            shown,
+            empty,
+            sections,
+            blocked,
+            chosen,
+            limit,
+            changed,
+            ui,
+        });
         let weak = Rc::downgrade(&out);
         view.connect_activate(move |_, at| {
             let Some(picker) = weak.upgrade() else { return };
