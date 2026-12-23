@@ -53,7 +53,15 @@ impl CallWindow {
         title.set_margin_end(24);
         title.set_margin_top(14);
         let status = gtk::Label::builder().css_classes(["status"]).build();
-        let note = gtk::Label::builder().css_classes(["note"]).halign(gtk::Align::Center).visible(false).build();
+        let note = gtk::Label::builder()
+            .css_classes(["note"])
+            .halign(gtk::Align::Center)
+            .justify(gtk::Justification::Center)
+            .wrap(true)
+            .margin_start(12)
+            .margin_end(12)
+            .visible(false)
+            .build();
         person.append(&title);
         person.append(&status);
 
@@ -146,6 +154,9 @@ impl CallWindow {
         }
         if talking && state.peer_muted {
             notes.push("Người kia đã tắt micro");
+        }
+        if talking && state.no_camera {
+            notes.push("Không dùng được camera của máy này");
         }
         self.note.set_label(&notes.join(" · "));
         self.note.set_visible(!notes.is_empty());
@@ -261,7 +272,8 @@ impl Ui {
             CallNews::CameraLost => {
                 if let Some(call) = current {
                     self.call_act(&call, Act::Camera(false));
-                    self.show_toast("Camera đã ngừng hoạt động");
+                    call.state.borrow_mut().no_camera = true;
+                    call.refresh();
                 }
             }
             CallNews::Changed(update) => {
@@ -363,7 +375,7 @@ impl Ui {
             let mut state = call.state.borrow_mut();
             match act {
                 Act::Mute(muted) => state.muted = muted,
-                Act::Camera(on) => state.camera = on,
+                Act::Camera(on) => (state.camera, state.no_camera) = (on, false),
                 Act::Answer | Act::HangUp => {}
             }
         }

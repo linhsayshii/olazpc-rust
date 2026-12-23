@@ -85,6 +85,8 @@ pub struct CallState {
     pub video: bool,
     pub muted: bool,
     pub camera: bool,
+    /// Our camera was wanted and is missing, taken by another program, or gone.
+    pub no_camera: bool,
     pub peer_muted: bool,
     pub peer_camera: bool,
     /// The peer's phone rings.
@@ -107,6 +109,7 @@ impl CallState {
             video,
             muted: false,
             camera: video,
+            no_camera: false,
             peer_muted: false,
             peer_camera: false,
             ringing: false,
@@ -127,7 +130,11 @@ impl CallState {
                 (self.video, self.peer_camera) = (*video, *video);
             }
             CallPhase::Video => self.video = true,
-            CallPhase::OwnCamera(on) => self.camera = *on,
+            CallPhase::OwnCamera(on) => {
+                // Switched off with the button, it is already off here.
+                self.no_camera = !on && (self.camera || self.no_camera);
+                self.camera = *on;
+            }
             CallPhase::PeerMuted(muted) => self.peer_muted = *muted,
             CallPhase::PeerCamera(on) => self.peer_camera = *on,
             CallPhase::Ended(reason) => {
@@ -169,6 +176,21 @@ mod tests {
         assert!(call.video && call.peer_camera && !call.camera);
         call.apply(&CallPhase::Ended(EndReason::PeerHungUp), start);
         assert_eq!(call.status(start), "Cuộc gọi đã kết thúc");
+    }
+
+    #[test]
+    fn a_missing_camera_is_told_from_one_switched_off() {
+        let now = Instant::now();
+        let mut call = CallState::begin(&CallPhase::Calling { video: true }).unwrap();
+        call.apply(&CallPhase::Connected { video: true }, now);
+        call.apply(&CallPhase::OwnCamera(false), now);
+        assert!(call.no_camera && !call.camera);
+        call.apply(&CallPhase::OwnCamera(true), now);
+        assert!(!call.no_camera && call.camera);
+        // The button.
+        call.camera = false;
+        call.apply(&CallPhase::OwnCamera(false), now);
+        assert!(!call.no_camera && !call.camera);
     }
 
     #[test]
