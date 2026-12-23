@@ -22,10 +22,9 @@ pub fn now_ms() -> i64 {
 }
 
 const HELP: &str = "\
-olaz [--demo] [--look olaz|telegram|gnome] [--dark|--light]
+olaz [--demo] [--dark|--light]
 
   --demo          made-up conversations; no account, no network
-  --look NAME     olaz (default, like the macOS app), telegram, gnome
   --bench-scroll  demo with 5,000 messages: scrolls to the top and prints frame times
 ";
 
@@ -33,30 +32,18 @@ pub struct Options {
     pub demo: bool,
     pub bench: bool,
     pub login_preview: bool,
-    pub look: ui::Look,
     pub scheme: adw::ColorScheme,
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
-    let mut out = Options {
-        demo: false,
-        bench: false,
-        login_preview: false,
-        look: ui::Look::Olaz,
-        scheme: adw::ColorScheme::Default,
-    };
-    let mut args = args;
-    while let Some(arg) = args.next() {
+    let mut out = Options { demo: false, bench: false, login_preview: false, scheme: adw::ColorScheme::Default };
+    for arg in args {
         match arg.as_str() {
             "--demo" => out.demo = true,
             "--demo-login" => (out.demo, out.login_preview) = (true, true),
             "--bench-scroll" => (out.demo, out.bench) = (true, true),
             "--dark" => out.scheme = adw::ColorScheme::ForceDark,
             "--light" => out.scheme = adw::ColorScheme::ForceLight,
-            "--look" => {
-                let name = args.next().unwrap_or_default();
-                out.look = ui::Look::parse(&name).ok_or_else(|| format!("unknown look '{name}'\n\n{HELP}"))?;
-            }
             _ => return Err(HELP.to_owned()),
         }
     }

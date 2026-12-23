@@ -69,6 +69,7 @@ impl Ui {
         let one = glib::VariantTy::STRING;
         self.on_message("open-message", one, |ui, m, _| ui.open_message(&m));
         self.on_message("reply", one, |ui, m, _| ui.set_reply(Some(m)));
+        self.on_message("quoted", one, |ui, m, _| ui.jump_to_quoted(m));
         self.on_message("copy", one, |ui, m, _| {
             if let Some(text) = copyable(&m) {
                 ui.window.clipboard().set_text(text);
@@ -107,7 +108,7 @@ impl Ui {
     }
 
     /// The core decides whether this adds the reaction or takes mine back.
-    fn react(&self, m: &ChatMessage, emoji: &str) {
+    fn react(self: &Rc<Self>, m: &ChatMessage, emoji: &str) {
         match &self.engine {
             Some(engine) => engine.core.send(Command::React {
                 conv_id: m.conversation_id.clone(),
@@ -148,7 +149,7 @@ impl Ui {
         });
     }
 
-    fn change_demo(&self, m: &ChatMessage, change: impl FnOnce(&mut Vec<ChatMessage>, usize)) {
+    fn change_demo(self: &Rc<Self>, m: &ChatMessage, change: impl FnOnce(&mut Vec<ChatMessage>, usize)) {
         if let Some(list) = self.model.borrow_mut().windows.get_mut(&m.conversation_id)
             && let Some(at) = list.iter().position(|x| x.id == m.id)
         {

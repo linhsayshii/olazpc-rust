@@ -12,13 +12,12 @@ use olaz_wire::{ChatMessage, Kind, Status};
 use super::bubble::{Bubble, Shape};
 use super::hug::Hug;
 use super::images::Images;
-use super::style::Look;
+use super::style;
 use crate::download::Received;
 use crate::model::{MessageRow, is_bubble};
 
 #[derive(Clone)]
 pub struct Paint {
-    pub look: Look,
     pub dark: bool,
     pub images: Rc<Images>,
 }
@@ -136,11 +135,10 @@ pub fn conversation(c: &ConversationSummary, extra: &ConversationExtrasOfRow, pa
     if c.unread > 0 {
         out.add_css_class("unread");
     }
-    let avatar = avatar(c.avatar.as_deref(), &c.name, paint.look.list_avatar(), &paint.images);
+    let avatar = avatar(c.avatar.as_deref(), &c.name, 44, &paint.images);
     avatar.set_valign(gtk::Align::Center);
-    let badge_on_avatar = paint.look == Look::Olaz;
     let face = gtk::Overlay::builder().child(&avatar).valign(gtk::Align::Center).build();
-    if c.is_group && badge_on_avatar {
+    if c.is_group {
         let badge = gtk::Image::from_icon_name("system-users-symbolic");
         badge.set_pixel_size(10);
         badge.add_css_class("group-badge");
@@ -155,13 +153,6 @@ pub fn conversation(c: &ConversationSummary, extra: &ConversationExtrasOfRow, pa
     text.set_hexpand(true);
     text.set_valign(gtk::Align::Center);
     let top = row(4);
-    if c.is_group && !badge_on_avatar {
-        let icon = gtk::Image::from_icon_name("system-users-symbolic");
-        icon.add_css_class("dim");
-        icon.set_pixel_size(13);
-        icon.set_tooltip_text(Some("Nhóm"));
-        top.append(&icon);
-    }
     let name = label(&c.name, &["name"]);
     name.set_ellipsize(pango::EllipsizeMode::End);
     top.append(&name);
@@ -187,13 +178,9 @@ pub fn conversation(c: &ConversationSummary, extra: &ConversationExtrasOfRow, pa
         (None, None) => label("", &["preview"]),
     };
     preview.set_ellipsize(pango::EllipsizeMode::End);
-    if paint.look == Look::Olaz {
-        preview.set_wrap(true);
-        preview.set_wrap_mode(pango::WrapMode::WordChar);
-        preview.set_lines(2);
-    } else {
-        preview.set_single_line_mode(true);
-    }
+    preview.set_wrap(true);
+    preview.set_wrap_mode(pango::WrapMode::WordChar);
+    preview.set_lines(2);
     preview.set_hexpand(true);
     bottom.append(&preview);
     if c.unread > 0 {
@@ -279,7 +266,7 @@ pub fn markup(m: &ChatMessage, link: &str) -> String {
 fn text_label(m: &ChatMessage, paint: &Paint) -> gtk::Label {
     let view = gtk::Label::builder()
         .use_markup(true)
-        .label(markup(m, paint.look.link(m.is_mine, paint.dark)))
+        .label(markup(m, style::link(m.is_mine, paint.dark)))
         .wrap(true)
         .wrap_mode(pango::WrapMode::WordChar)
         .natural_wrap_mode(gtk::NaturalWrapMode::None)
@@ -377,15 +364,23 @@ fn quote(m: &ChatMessage) -> Option<gtk::Widget> {
     what.set_max_width_chars(40);
     what.set_single_line_mode(true);
     out.append(&what);
-    Some(out.upcast())
+    let button = gtk::Button::builder()
+        .child(&out)
+        .css_classes(["bare"])
+        .tooltip_text("Xem tin nhắn gốc")
+        .focus_on_click(false)
+        .build();
+    button.set_action_target_value(Some(&m.id.to_variant()));
+    button.set_action_name(Some("win.quoted"));
+    Some(button.upcast())
 }
 
 /// The bubble (or the bare picture / sticker) of one message.
 fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     let m = &r.message;
-    let (radius, joined, tail) = paint.look.bubble();
-    let shape = Shape { mine: m.is_mine, first: r.first, last: r.last, tail, radius, joined };
-    let fill = Some(paint.look.fill(m.is_mine, paint.dark));
+    let (radius, joined) = style::BUBBLE;
+    let shape = Shape { mine: m.is_mine, first: r.first, last: r.last, tail: true, radius, joined };
+    let fill = Some(style::fill(m.is_mine, paint.dark));
     let content: gtk::Widget = match &m.kind {
         Kind::Photo { url: Some(url), width, height } => {
             let photo = picture(url, (*width, *height), PHOTO, paint);
@@ -435,7 +430,7 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
             line.upcast()
         }
     };
-    let inner = column(if paint.look.time_in_bubble() { 1 } else { 6 });
+    let inner = column(6);
     if let Some(q) = quote(m) {
         inner.append(&q);
     }
@@ -444,15 +439,8 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     if has_caption && !m.text.trim().is_empty() {
         inner.append(&text_label(m, paint));
     }
-    if paint.look.time_in_bubble() {
-        let stamp = label(&clock(m.date_ms), &["stamp"]);
-        stamp.set_halign(gtk::Align::End);
-        inner.append(&stamp);
-    }
     let bubble = Bubble::new(shape, fill, &inner);
-    if !paint.look.time_in_bubble() {
-        bubble.set_tooltip_text(Some(&clock(m.date_ms)));
-    }
+    bubble.set_tooltip_text(Some(&clock(m.date_ms)));
     if m.status == Status::Sending {
         bubble.set_opacity(0.7);
     }
@@ -462,6 +450,9 @@ fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
 pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     let m = &r.message;
     let out = column(0);
+    if r.highlighted {
+        out.add_css_class("highlighted");
+    }
     if r.new_day
         && let Ok(now) = glib::DateTime::now_local()
     {

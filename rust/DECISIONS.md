@@ -1053,6 +1053,7 @@ Decision:
 2. **`linux/` is its own Cargo workspace.** `rust/` is built on macOS runners, which have no GTK. The lock file carries the same versions as `rust/Cargo.lock`.
 3. **`linux/src/host.rs` implements `Host`**, `model.rs` turns `CoreChanges` into rows with the Mac's window rules, and only `ui/` knows GTK.
 4. **`olaz-e2ee` does what `ZaloE2EEManager.swift` does** around `olaz-signal`, with the same preference keys and JSON, so one store works in both. Two rules differ from Swift. A store that cannot be read or parsed turns encryption off; it never makes a new identity, which would replace the account's key on the server. Building sessions and encrypting run one send at a time.
-5. The Mac keeps JavaScript as the authority (ADR-015). It can move to this crate after the shadow evidence is in; `e2ee_signal`, `e2ee_deliver_reports`, `e2ee_connected` and `send_e2ee_*` are the calls to replace.
+5. **It looks like the macOS Olaz.** The user chose this on 2026-12-23 over a Telegram Desktop and a GNOME look; both were removed.
+6. The Mac keeps JavaScript as the authority (ADR-015). It can move to this crate after the shadow evidence is in; `e2ee_signal`, `e2ee_deliver_reports`, `e2ee_connected` and `send_e2ee_*` are the calls to replace.
 
 Not checked yet: a login with a real account, an encrypted chat with a real phone, a real GPU.

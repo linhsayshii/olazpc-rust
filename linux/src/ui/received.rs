@@ -51,7 +51,7 @@ impl Ui {
         }
     }
 
-    fn mark(&self, id: &str, state: Option<Received>) {
+    fn mark(self: &Rc<Self>, id: &str, state: Option<Received>) {
         let mut model = self.model.borrow_mut();
         match state {
             Some(state) => model.received.insert(id.to_owned(), state),
@@ -62,7 +62,7 @@ impl Ui {
     }
 
     /// Puts a copy in Downloads. Returns what to tell the user, nothing when this message is already being fetched.
-    async fn save(&self, m: &ChatMessage, url: Option<String>, name: String) -> Option<String> {
+    async fn save(self: &Rc<Self>, m: &ChatMessage, url: Option<String>, name: String) -> Option<String> {
         if self.model.borrow().received.get(&m.id) == Some(&Received::Loading) {
             return None;
         }

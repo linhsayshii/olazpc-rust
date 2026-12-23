@@ -165,14 +165,8 @@ fn team_chat() -> Vec<ChatMessage> {
     let m = c.add(HUY, 44, "@Phạm Thanh Mai nhớ mang thêm ít hoa quả nhé, hôm trước hết sớm quá 😅");
     m.mentions = vec![Mention { uid: "13".to_owned(), pos: 0, len: 15, is_all: false }];
     c.add(LAN, 31, "").kind = Kind::Photo { url: Some("demo:wallpaper-lotus".to_owned()), width: 1600, height: 1000 };
-    c.add(LAN, 30, "Homestay này view đẹp mà giá ổn, mọi người xem thử.");
-    let m = c.add(ME_NAME, 22, "Chốt chỗ này nhé, mình vừa gọi, còn đúng 2 phòng.");
-    m.quote = Some(Quote {
-        sender_name: LAN.1.to_owned(),
-        text: "Homestay này view đẹp mà giá ổn, mọi người xem thử.".to_owned(),
-        msg_id: String::new(),
-        cli_msg_id: String::new(),
-    });
+    let answered = quote(c.add(LAN, 30, "Homestay này view đẹp mà giá ổn, mọi người xem thử."));
+    c.add(ME_NAME, 22, "Chốt chỗ này nhé, mình vừa gọi, còn đúng 2 phòng.").quote = Some(answered);
     c.add(ME_NAME, 21, "").kind =
         Kind::File { name: "Lịch trình Tam Đảo.pdf".to_owned(), size: 1_284_000, url: None };
     c.add(HUY, 9, "Ok, xuất phát 6 giờ sáng thứ Bảy, đón ở https://maps.example/ho-guom nha.");

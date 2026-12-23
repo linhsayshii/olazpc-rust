@@ -31,6 +31,7 @@ pub struct MessageRow {
     /// Only the newest message of mine shows "Đã gửi" / "Đã xem".
     pub shows_status: bool,
     pub received: Option<Received>,
+    pub highlighted: bool,
 }
 
 #[derive(Default)]
@@ -45,6 +46,8 @@ pub struct Model {
     pub notifications: NotificationSettingsSnapshot,
     /// Files downloaded since the program started, by message id.
     pub received: HashMap<String, Received>,
+    /// The message a search or a quote led to.
+    pub highlighted: Option<String>,
 }
 
 impl Model {
@@ -197,6 +200,7 @@ impl Model {
                 is_group,
                 shows_status: Some(i) == last_mine,
                 received: self.received.get(&m.id).cloned(),
+                highlighted: self.highlighted.as_ref() == Some(&m.id),
             })
             .collect()
     }

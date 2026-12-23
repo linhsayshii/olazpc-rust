@@ -6,6 +6,7 @@ mod hug;
 mod images;
 mod received;
 mod rows;
+mod search;
 mod stickers;
 mod style;
 mod tray;
@@ -22,8 +23,6 @@ use olaz_core::state::{LoginState, LoginStep};
 use olaz_core::{Command, Phase};
 use olaz_wire::ChatMessage;
 
-pub use style::Look;
-
 use crate::engine::{Engine, Event};
 use crate::host::HostEvent;
 use crate::model::{Mailbox, MessageRow, Model, diff};
@@ -31,6 +30,7 @@ use crate::{Options, demo};
 use actions::Reply;
 use images::Images;
 use rows::Paint;
+use search::Find;
 use tray::{Tray, Waiting};
 
 /// What a conversation row shows; compared to redraw only the rows that changed.
@@ -44,7 +44,6 @@ struct ConversationRow {
 
 struct Ui {
     window: adw::ApplicationWindow,
-    look: Look,
     css: gtk::CssProvider,
     images: Rc<Images>,
     engine: Option<Engine>,
@@ -83,10 +82,15 @@ struct Ui {
     attach: gtk::Button,
     smile: gtk::Button,
     tray: Rc<Tray>,
+    find: Find,
+    /// The message to scroll to as soon as it is in the list.
+    jump: RefCell<Option<String>>,
     reply_bar: Reply,
     reply: RefCell<Option<ChatMessage>>,
     /// Files dropped here join the tray.
     canvas: gtk::Overlay,
+    /// Back to the newest message.
+    newest: gtk::Button,
     toast: gtk::Revealer,
     toast_text: gtk::Label,
 }
@@ -113,7 +117,7 @@ pub fn open(app: &adw::Application, options: &Options) {
             }
         }
     };
-    let ui = Ui::build(app, options.look, engine);
+    let ui = Ui::build(app, engine);
     if options.demo {
         ui.model.replace(demo::model(if options.bench { 5000 } else { 0 }));
         if options.login_preview {
@@ -182,7 +186,7 @@ const NAV: &[(&str, &str, Option<Mailbox>)] = &[
 ];
 
 impl Ui {
-    fn build(app: &adw::Application, look: Look, engine: Option<Engine>) -> Rc<Self> {
+    fn build(app: &adw::Application, engine: Option<Engine>) -> Rc<Self> {
         let css = gtk::CssProvider::new();
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -203,34 +207,20 @@ impl Ui {
             if let Some(mailbox) = mailbox {
                 counts.push((*mailbox, count.clone()));
             }
-            nav.append(&nav_row(look, icon, title, Some(&count)));
+            nav.append(&nav_row(icon, title, Some(&count)));
         }
-        if !look.has_rail() {
-            nav.append(&nav_section("Lưu trữ"));
-        }
-        nav.append(&nav_soon(nav_row(look, "weather-overcast-symbolic", "Cloud của tôi", None)));
-        if !look.has_rail() {
-            nav.append(&nav_section("Danh bạ"));
-        }
-        nav.append(&nav_soon(nav_row(look, "avatar-default-symbolic", "Bạn bè", None)));
-        nav.append(&nav_soon(nav_row(
-            look,
-            "system-users-symbolic",
-            if look.has_rail() { "Nhóm" } else { "Nhóm và cộng đồng" },
-            None,
-        )));
-        nav.append(&nav_soon(nav_row(
-            look,
-            "contact-new-symbolic",
-            if look.has_rail() { "Lời mời" } else { "Lời mời kết bạn" },
-            None,
-        )));
+        nav.append(&nav_section("Lưu trữ"));
+        nav.append(&nav_soon(nav_row("weather-overcast-symbolic", "Cloud của tôi", None)));
+        nav.append(&nav_section("Danh bạ"));
+        nav.append(&nav_soon(nav_row("avatar-default-symbolic", "Bạn bè", None)));
+        nav.append(&nav_soon(nav_row("system-users-symbolic", "Nhóm và cộng đồng", None)));
+        nav.append(&nav_soon(nav_row("contact-new-symbolic", "Lời mời kết bạn", None)));
         let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 0);
         sidebar.add_css_class("sidebar-pane");
-        sidebar.set_size_request(if look.has_rail() { 76 } else { 212 }, -1);
+        sidebar.set_size_request(212, -1);
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         top.append(&gtk::WindowControls::new(gtk::PackType::Start));
-        top.set_size_request(-1, if look.has_rail() { 10 } else { 46 });
+        top.set_size_request(-1, 46);
         sidebar.append(&gtk::WindowHandle::builder().child(&top).build());
         sidebar.append(
             &gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&nav).vexpand(true).build(),
@@ -265,18 +255,11 @@ impl Ui {
         let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         title_row.set_margin_start(16);
         title_row.set_margin_end(10);
-        if !look.has_rail() {
-            title_row.append(&list_title);
-            title_row.append(&pending(icon_button("document-edit-symbolic", "Tin nhắn mới")));
-            title_row.set_size_request(-1, 46);
-        }
+        title_row.append(&list_title);
+        title_row.append(&pending(icon_button("document-edit-symbolic", "Tin nhắn mới")));
+        title_row.set_size_request(-1, 46);
         list.append(&gtk::WindowHandle::builder().child(&title_row).build());
-        let search_row = gtk::Box::builder()
-            .margin_start(12)
-            .margin_end(12)
-            .margin_top(if look.has_rail() { 9 } else { 0 })
-            .margin_bottom(9)
-            .build();
+        let search_row = gtk::Box::builder().margin_start(12).margin_end(12).margin_bottom(9).build();
         search_row.append(&search);
         list.append(&search_row);
         list.append(&tiles);
@@ -308,7 +291,6 @@ impl Ui {
             .accepts_tab(false)
             .top_margin(9)
             .bottom_margin(9)
-            .left_margin(if look == Look::Telegram { 6 } else { 0 })
             .hexpand(true)
             .build();
         composer.update_property(&[gtk::accessible::Property::Label("Nhập tin nhắn")]);
@@ -316,17 +298,13 @@ impl Ui {
             .css_classes(["dim"])
             .halign(gtk::Align::Start)
             .valign(gtk::Align::Center)
-            .margin_start(if look == Look::Telegram { 6 } else { 0 })
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .can_target(false)
             .build();
         let send = icon_button("go-up-symbolic", "Gửi");
         send.add_css_class("send");
         send.set_valign(gtk::Align::End);
-        let attach = icon_button(
-            if look == Look::Telegram { "mail-attachment-symbolic" } else { "list-add-symbolic" },
-            "Gửi ảnh hoặc file",
-        );
+        let attach = icon_button("list-add-symbolic", "Gửi ảnh hoặc file");
         let tray = Tray::new();
         let smile = icon_button("face-smile-symbolic", "Gửi Sticker");
         let compose_row = composer_row(&attach, &composer, &placeholder, &smile, &send);
@@ -340,7 +318,17 @@ impl Ui {
             .build();
         let over = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let list_and_toast = gtk::Overlay::builder().child(&message_scroll).build();
+        let newest = icon_button("go-down-symbolic", "Cuộn xuống tin nhắn mới nhất");
+        newest.add_css_class("round");
+        newest.set_halign(gtk::Align::End);
+        newest.set_valign(gtk::Align::End);
+        newest.set_margin_end(14);
+        newest.set_margin_bottom(14);
+        newest.set_visible(false);
+        list_and_toast.add_overlay(&newest);
         list_and_toast.add_overlay(&toast);
+        let find = Find::new();
+        over.append(&find.root);
         over.append(&list_and_toast);
         let reply_bar = Reply::new();
         over.append(&reply_bar.root);
@@ -383,7 +371,6 @@ impl Ui {
         let images = Images::new(engine.as_ref().map(|e| (std::sync::Arc::clone(&e.media), e.handle())));
         let ui = Rc::new(Self {
             window,
-            look,
             css,
             images,
             engine,
@@ -417,9 +404,12 @@ impl Ui {
             attach,
             smile,
             tray,
+            find,
+            jump: RefCell::default(),
             reply_bar,
             reply: RefCell::default(),
             canvas,
+            newest,
             toast,
             toast_text,
         });
@@ -492,6 +482,7 @@ impl Ui {
         soon.connect_activate(on!(|ui, _, _| ui.show_toast(SOON)));
         self.window.add_action(&soon);
         self.add_message_actions();
+        self.add_find_actions();
         self.nav.select_row(self.nav.row_at_index(0).as_ref());
         self.search.connect_search_changed(on!(|ui, _| ui.refresh_list()));
 
@@ -537,6 +528,10 @@ impl Ui {
         }));
         self.send.set_sensitive(false);
         self.send.connect_clicked(on!(|ui, _| ui.send_draft()));
+        self.newest.connect_clicked(on!(|ui, _| {
+            ui.set_at_end(true);
+            ui.scroll_to_end();
+        }));
         self.tray.on_change(on!(|ui| ui.refresh_send()));
         self.attach.connect_clicked(on!(|ui, _| ui.pick_files()));
         self.smile.connect_clicked(on!(|ui, button| ui.pick_sticker(button)));
@@ -571,7 +566,7 @@ impl Ui {
         bar.connect_value_changed(on!(|ui, bar| {
             // The list also moves the bar while it measures new rows; only a move at a settled height is the user's.
             if last_upper.replace(bar.upper()) == bar.upper() {
-                ui.at_end.set(bar.value() + bar.page_size() >= bar.upper() - 40.0);
+                ui.check_at_end();
             }
             if bar.value() < 600.0 {
                 ui.load_older();
@@ -650,24 +645,24 @@ impl Ui {
     }
 
     fn paint(&self) -> Paint {
-        Paint { look: self.look, dark: adw::StyleManager::default().is_dark(), images: Rc::clone(&self.images) }
+        Paint { dark: adw::StyleManager::default().is_dark(), images: Rc::clone(&self.images) }
     }
 
     fn restyle(&self) {
         let dark = adw::StyleManager::default().is_dark();
-        self.css.load_from_string(&self.look.css(dark));
-        let picture = self.look.wallpaper(dark).and_then(demo::picture);
+        self.css.load_from_string(&style::css(dark));
+        let picture = demo::picture(style::wallpaper(dark));
         self.wallpaper.set_paintable(picture.as_ref());
     }
 
     /// Draws every visible row again (the bubble colours are not in the style sheet).
-    fn redraw(&self) {
+    fn redraw(self: &Rc<Self>) {
         self.shown_messages.borrow_mut().clear();
         self.messages.remove_all();
         self.refresh();
     }
 
-    fn refresh(&self) {
+    fn refresh(self: &Rc<Self>) {
         let phase = self.model.borrow().session.phase.clone();
         if phase == Phase::Ready {
             self.pages.set_visible_child_name("shell");
@@ -697,16 +692,11 @@ impl Ui {
         let avatar = rows::avatar(profile.avatar.as_deref(), &profile.display_name, 32, &self.images);
         avatar.set_tooltip_text(Some(&profile.display_name));
         self.account.append(&avatar);
-        if self.look.has_rail() {
-            self.account.set_halign(gtk::Align::Center);
-            self.account.set_margin_bottom(10);
-        } else {
-            let name = rows::label(&profile.display_name, &["name"]);
-            name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            name.set_hexpand(true);
-            self.account.append(&name);
-            self.account.append(&pending(icon_button("emblem-system-symbolic", "Cài đặt")));
-        }
+        let name = rows::label(&profile.display_name, &["name"]);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        name.set_hexpand(true);
+        self.account.append(&name);
+        self.account.append(&pending(icon_button("emblem-system-symbolic", "Cài đặt")));
     }
 
     fn refresh_list(&self) {
@@ -735,7 +725,7 @@ impl Ui {
                 conversation: c,
             })
             .collect();
-        let as_tiles = self.look.has_pin_tiles() && mailbox == Mailbox::Inbox && !searching;
+        let as_tiles = mailbox == Mailbox::Inbox && !searching;
         let (pins, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| as_tiles && r.pinned);
         drop(model);
 
@@ -758,17 +748,18 @@ impl Ui {
         self.syncing.set(false);
     }
 
-    fn select(&self, id: &str) {
+    fn select(self: &Rc<Self>, id: &str) {
         if self.selected.borrow().as_deref() == Some(id) {
             return;
         }
         self.selected.replace(Some(id.to_owned()));
-        self.at_end.set(true);
+        self.set_at_end(true);
         self.messages.remove_all();
         self.shown_messages.borrow_mut().clear();
         self.composer.buffer().set_text("");
         self.tray.take();
         self.set_reply(None);
+        self.close_find();
         if let Some(engine) = &self.engine {
             engine.core.send(Command::OpenConversation {
                 id: id.to_owned(),
@@ -781,7 +772,7 @@ impl Ui {
         self.composer.grab_focus();
     }
 
-    fn refresh_chat(&self) {
+    fn refresh_chat(self: &Rc<Self>) {
         let selected = self.selected.borrow().clone();
         let model = self.model.borrow();
         let Some(conversation) = selected.as_deref().and_then(|id| model.conversation(id)).cloned() else {
@@ -791,29 +782,39 @@ impl Ui {
         let typing = model.typing_text(&conversation);
         drop(model);
         self.chat.set_visible_child_name("chat");
-        self.placeholder.set_label(&if self.look == Look::Telegram {
-            "Nhập tin nhắn…".to_owned()
-        } else {
-            format!("Tin nhắn tới {}", conversation.name)
-        });
+        self.placeholder.set_label(&format!("Tin nhắn tới {}", conversation.name));
         self.refresh_header(&conversation, typing.as_deref());
 
         let newest_is_new_and_mine = rows.last().is_some_and(|r| r.message.is_mine)
             && self.shown_messages.borrow().last().map(|r| &r.message.id) != rows.last().map(|r| &r.message.id);
         if newest_is_new_and_mine {
-            self.at_end.set(true);
+            self.set_at_end(true);
         }
         if self.splice(&self.messages, &self.shown_messages, rows, |r| &r.message.id) && self.at_end.get() {
             self.scroll_to_end();
         }
+        self.finish_jump();
     }
 
-    fn scroll_to_end(&self) {
-        let view = self.message_view.clone();
+    fn set_at_end(&self, at_end: bool) {
+        self.at_end.set(at_end);
+        self.newest.set_visible(!at_end);
+    }
+
+    fn check_at_end(&self) {
+        let bar = self.message_scroll.vadjustment();
+        self.set_at_end(bar.value() + bar.page_size() >= bar.upper() - 40.0);
+    }
+
+    fn scroll_to_end(self: &Rc<Self>) {
+        let ui = Rc::downgrade(self);
         // After the new rows have a size.
         glib::idle_add_local_once(move || {
-            if let Some(last) = view.model().and_then(|m| m.n_items().checked_sub(1)) {
-                view.scroll_to(last, gtk::ListScrollFlags::NONE, None);
+            // A jump can have started meanwhile.
+            if let Some(ui) = ui.upgrade().filter(|ui| ui.at_end.get())
+                && let Some(last) = ui.messages.n_items().checked_sub(1)
+            {
+                ui.message_view.scroll_to(last, gtk::ListScrollFlags::NONE, None);
             }
         });
     }
@@ -851,7 +852,9 @@ impl Ui {
             ("edit-find-symbolic", "Tìm tin nhắn"),
             ("sidebar-show-right-symbolic", "Thông tin"),
         ] {
-            self.header.append(&pending(icon_button(icon, tip)));
+            let button = icon_button(icon, tip);
+            button.set_action_name(Some(if icon == "edit-find-symbolic" { "win.toggle-find" } else { "win.soon" }));
+            self.header.append(&button);
         }
         self.header.append(&gtk::WindowControls::new(gtk::PackType::End));
     }
@@ -921,7 +924,14 @@ impl Ui {
         }
     }
 
-    fn send_demo(&self, id: &str, text: &str, items: &[Rc<Waiting>], caption: bool, reply: Option<ChatMessage>) {
+    fn send_demo(
+        self: &Rc<Self>,
+        id: &str,
+        text: &str,
+        items: &[Rc<Waiting>],
+        caption: bool,
+        reply: Option<ChatMessage>,
+    ) {
         let now = crate::now_ms();
         let mut model = self.model.borrow_mut();
         let window = model.windows.entry(id.to_owned()).or_default();
@@ -1038,34 +1048,17 @@ impl Ui {
     }
 }
 
-fn nav_row(look: Look, icon: &str, title: &str, count: Option<&gtk::Label>) -> gtk::ListBoxRow {
+fn nav_row(icon: &str, title: &str, count: Option<&gtk::Label>) -> gtk::ListBoxRow {
     let image = gtk::Image::from_icon_name(icon);
-    let content = if look.has_rail() {
-        let out = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        let over = gtk::Overlay::builder().child(&image).build();
-        if let Some(count) = count {
-            count.set_halign(gtk::Align::End);
-            count.set_valign(gtk::Align::Start);
-            count.set_margin_end(8);
-            over.add_overlay(count);
-        }
-        out.append(&over);
-        let caption = gtk::Label::builder().label(title).css_classes(["caption"]).build();
-        caption.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        out.append(&caption);
-        out
-    } else {
-        let out = gtk::Box::new(gtk::Orientation::Horizontal, 9);
-        out.append(&image);
-        let name = rows::label(title, &[]);
-        name.set_hexpand(true);
-        out.append(&name);
-        if let Some(count) = count {
-            out.append(count);
-        }
-        out
-    };
-    gtk::ListBoxRow::builder().child(&content).tooltip_text(title).build()
+    let out = gtk::Box::new(gtk::Orientation::Horizontal, 9);
+    out.append(&image);
+    let name = rows::label(title, &[]);
+    name.set_hexpand(true);
+    out.append(&name);
+    if let Some(count) = count {
+        out.append(count);
+    }
+    gtk::ListBoxRow::builder().child(&out).tooltip_text(title).build()
 }
 
 fn nav_section(title: &str) -> gtk::ListBoxRow {

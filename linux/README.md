@@ -13,7 +13,6 @@ sudo dnf install gcc pkgconf gtk4-devel libadwaita-devel                    # Fe
 
 cd linux
 cargo run --release -- --demo                   # made-up chats, no account, no network
-cargo run --release -- --demo --look telegram   # other looks: olaz (default), telegram, gnome
 cargo run --release                             # the real app: sign in with a QR code
 cargo test
 ```
@@ -33,7 +32,7 @@ file to Downloads, the next click shows it in the file manager; a photo opens la
 messages open in the desktop's player.
 
 A right click on a message (long press on a touch screen) opens its menu: six reactions, reply, copy, recall, delete for
-me. The smile button opens the stickers, with search. Stickers and photos in WebP need the system's WebP loader
+me. Ctrl+F searches the open chat; a click on a quote goes to the message it answers. The smile button opens the stickers, with search. Stickers and photos in WebP need the system's WebP loader
 (`webp-pixbuf-loader`), which most desktops install.
 
 ## What does not yet
@@ -41,7 +40,7 @@ me. The smile button opens the stickers, with search. Stickers and photos in Web
 | Missing | Where it will come from |
 |---|---|
 | Videos sent as videos (they go as files), upload progress and cancel | `src/upload.rs` |
-| Polls, profile, groups, settings, search inside a chat | the core has them; the window does not show the controls |
+| Polls, profile, groups, settings, search over all chats | the core has them; the window does not show the controls |
 | Moving stickers, sticker suggestions while typing, undo after deleting, formatted text | `src/ui/` |
 | Phone sync | being moved into the core |
 | Calls | `olaz-call` and `olaz-call-devices` (PR 99); the window has to draw the call screen |
@@ -55,7 +54,7 @@ Buttons for missing parts say so when pressed.
 - `src/engine.rs`: starts the core on its own threads.
 - `src/upload.rs`, `src/download.rs`: photos and files on their way out and in.
 - `src/model.rs`: the core's changes as list rows. No GTK.
-- `src/ui/`: the window. One CSS file per look over `base.css`.
+- `src/ui/`: the window. It follows the macOS app: colours in `style.rs`, sizes in `style.css`.
 - `src/demo.rs`: the data of `--demo`.
 
 Typing Vietnamese with fcitx5 and ibus is easy to break: after a change to the composer, type a word and press Enter at
