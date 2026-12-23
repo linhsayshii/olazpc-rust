@@ -104,6 +104,33 @@ const COLORS: &[(&str, &str, &str)] = &[
     ("o_mine", "#FFFFFF", "#FFFFFF"),
 ];
 
+/// Grounds of libadwaita's own surfaces, by day and by night; the text on them is `o_text`.
+const SURFACES: &[(&str, &str, &str)] = &[
+    ("window", "#FAFAFA", "#242424"),
+    ("view", "#FFFFFF", "#1E1E1E"),
+    ("headerbar", "#FFFFFF", "#303030"),
+    ("sidebar", "#EBEBEB", "#303030"),
+    ("card", "#FFFFFF", "rgba(255,255,255,0.08)"),
+    ("dialog", "#FAFAFA", "#383838"),
+    ("popover", "#FFFFFF", "#383838"),
+];
+
+/// libadwaita's surface colours, which its lists, menus and dialogs give to the text in them. Desktops that make a theme
+/// from the wallpaper write them into the user's gtk.css, and GTK reads that file only at launch: after a change between
+/// light and dark the text kept the old colour. So Olaz sets them itself, above that file.
+/// `variables`: GTK 4.16 and later, where a theme may set the same colours as CSS variables.
+pub fn surfaces(dark: bool, variables: bool) -> String {
+    let mut named = String::new();
+    let mut root = String::new();
+    let text = COLORS.iter().find(|c| c.0 == "o_text").map_or("", |c| if dark { c.2 } else { c.1 });
+    for (name, light, night) in SURFACES {
+        let ground = if dark { night } else { light };
+        named.push_str(&format!("@define-color {name}_bg_color {ground};\n@define-color {name}_fg_color {text};\n"));
+        root.push_str(&format!(" --{name}-bg-color: {ground}; --{name}-fg-color: {text};"));
+    }
+    if variables { format!("{named}:root {{{root} }}\n") } else { named }
+}
+
 pub fn css(dark: bool) -> String {
     // libadwaita's switches, buttons and focus rings follow the accent too.
     let mut css = ["o_accent", "accent_bg_color", "accent_color"]
@@ -129,4 +156,17 @@ pub fn css(dark: bool) -> String {
     let scale = TEXT_SIZES[look().text].2;
     css.push_str(&format!(".olaz .bubble, .olaz .sample {{ font-size: {:.2}pt; }}\n", 10.1 * scale));
     css
+}
+
+#[cfg(test)]
+mod tests {
+    use super::surfaces;
+
+    #[test]
+    fn text_in_lists_follows_light_and_dark() {
+        let (light, dark) = (surfaces(false, true), surfaces(true, false));
+        assert!(light.contains("@define-color view_fg_color #081B3A;") && light.contains("--view-fg-color: #081B3A;"));
+        // GTK before 4.16 cannot read CSS variables.
+        assert!(dark.contains("@define-color view_fg_color #F2F3F5;") && !dark.contains("--"));
+    }
 }

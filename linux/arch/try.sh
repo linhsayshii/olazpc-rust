@@ -14,12 +14,19 @@ pacman -Qo /usr/lib/gstreamer-1.0/libgstplayback.so
 ls /usr/lib/gtk-4.0/4.0.0/media/*gst* || ldd /usr/lib/libgtk-4.so.1 | grep libgstplay
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 mkdir -p "$HOME" -m 700 "$XDG_RUNTIME_DIR"
+# Colours a wallpaper theme left from the dark mode: the light window in arch-1.png must keep dark text.
+mkdir -p "$HOME/.config/gtk-4.0"
+for name in window view headerbar sidebar card dialog popover; do
+  echo "@define-color ${name}_fg_color #e6e1e9; @define-color ${name}_bg_color #141318;"
+  echo ":root { --$name-fg-color: #e6e1e9; --$name-bg-color: #141318; }"
+done > "$HOME/.config/gtk-4.0/gtk.css"
 cat > /tmp/sway <<'SWAY'
 output HEADLESS-1 resolution 1920x1080
 default_border none
-exec olaz --demo > /tmp/olaz.log 2>&1
+exec olaz --demo --light > /tmp/olaz.log 2>&1
 exec sh -c 'sleep 20; grim arch-1.png; olaz --demo-login > /tmp/login.log 2>&1 & sleep 32; grim arch-2.png; swaymsg exit'
 SWAY
 timeout 90 dbus-run-session sway --unsupported-gpu -c /tmp/sway 2>/tmp/sway.log || tail -30 /tmp/sway.log
 cat /tmp/olaz.log /tmp/login.log
+if grep 'Theme parser' /tmp/olaz.log; then exit 1; fi
 test -s arch-1.png && test -s arch-2.png

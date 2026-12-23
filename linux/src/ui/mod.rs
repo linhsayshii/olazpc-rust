@@ -56,6 +56,8 @@ use tray::Tray;
 struct Ui {
     window: adw::ApplicationWindow,
     css: gtk::CssProvider,
+    /// Above the user's gtk.css, see [`style::surfaces`].
+    surfaces: gtk::CssProvider,
     images: Rc<Images>,
     engine: Option<Engine>,
     model: RefCell<Model>,
@@ -232,9 +234,10 @@ fn icon_button(icon: &str, tip: &str) -> gtk::Button {
 
 impl Ui {
     fn build(app: &adw::Application, engine: Option<Engine>, prefs: Prefs) -> Rc<Self> {
-        let css = gtk::CssProvider::new();
+        let (css, surfaces) = (gtk::CssProvider::new(), gtk::CssProvider::new());
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            gtk::style_context_add_provider_for_display(&display, &surfaces, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
         }
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -405,6 +408,7 @@ impl Ui {
         let ui = Rc::new(Self {
             window,
             css,
+            surfaces,
             images,
             engine,
             model: RefCell::default(),
@@ -705,6 +709,7 @@ impl Ui {
     fn restyle(&self) {
         let dark = adw::StyleManager::default().is_dark();
         self.css.load_from_string(&style::css(dark));
+        self.surfaces.load_from_string(&style::surfaces(dark, gtk::check_version(4, 16, 0).is_none()));
         let picture = demo::picture(style::wallpaper(dark));
         self.wallpaper.set_paintable(picture.as_ref());
     }
