@@ -1970,6 +1970,11 @@ public func FfiConverterTypeCoreApi_lower(_ value: CoreApi) -> UInt64 {
 public protocol CoreCallCameraProtocol: AnyObject, Sendable {
     
     /**
+     * Bits a second the encoder should aim for. Follows the line, so ask before every frame.
+     */
+    func bitRate()  -> UInt32
+    
+    /**
      * One H.264 frame in Annex-B, a key frame with its parameter sets.
      */
     func send(annexb: Data, captureUs: UInt64) 
@@ -2035,6 +2040,18 @@ open class CoreCallCamera: CoreCallCameraProtocol, @unchecked Sendable {
 
     
 
+    
+    /**
+     * Bits a second the encoder should aim for. Follows the line, so ask before every frame.
+     */
+open func bitRate() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecallcamera_bit_rate(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
     
     /**
      * One H.264 frame in Annex-B, a key frame with its parameter sets.
@@ -45834,6 +45851,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_callscreenhost_peer_frame() != 12252) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecallcamera_bit_rate() != 56056) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corecallcamera_send() != 36748) {
