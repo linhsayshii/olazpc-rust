@@ -61,8 +61,9 @@ pub struct Link {
     pub public: Option<SocketAddr>,
     direct: Mutex<Direct>,
     forward_seq: AtomicU32,
-    /// One bit for each kind of relayed message already logged.
+    /// One bit for each kind already logged: messages of the peer, and what we do not know.
     forwards_logged: AtomicU32,
+    unknown_logged: AtomicU32,
     /// Packets that came from the peer, for noticing a dead call.
     heard_from_peer: AtomicU64,
 }
@@ -82,6 +83,12 @@ pub enum Incoming<'a> {
     Nothing,
 }
 
+/// Whether `kind` was not in `seen` yet. Everything from 31 on counts as one.
+fn is_first(seen: &AtomicU32, kind: u8) -> bool {
+    let bit = 1u32 << kind.min(31);
+    seen.fetch_or(bit, Ordering::Relaxed) & bit == 0
+}
+
 impl Link {
     pub fn new(call_id: u32, caller: bool) -> Result<Self> {
         let socket = UdpSocket::bind("0.0.0.0:0")?;
@@ -95,6 +102,7 @@ impl Link {
             direct: Mutex::default(),
             forward_seq: AtomicU32::new(1),
             forwards_logged: AtomicU32::new(0),
+            unknown_logged: AtomicU32::new(0),
             heard_from_peer: AtomicU64::new(0),
         })
     }
@@ -321,8 +329,7 @@ impl Link {
 
     /// Logs the first message of each kind; the numbers only where they are known to be a state.
     fn log_forward(&self, kind: u8, body: &[u8]) {
-        let bit = 1u32 << kind.min(31);
-        if self.forwards_logged.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+        if is_first(&self.forwards_logged, kind) {
             let numbers = matches!(kind, 7..=10).then(|| &body[..body.len().min(32)]);
             tracing::info!(kind, len = body.len(), ?numbers, "call relay message");
         }
@@ -365,6 +372,14 @@ impl Link {
             return Incoming::Nothing;
         };
         let Some(parsed) = packet::parse_relay(data) else {
+            // The command of a relay packet; anything else has its type in front.
+            let kind = match data {
+                [1 | 2, ..] => data.get(18),
+                _ => data.first(),
+            };
+            if kind.is_some_and(|k| is_first(&self.unknown_logged, *k)) {
+                tracing::info!(?kind, len, "call relay packet not known");
+            }
             return Incoming::Nothing;
         };
         self.heard_from_peer.fetch_add(1, Ordering::Relaxed);
