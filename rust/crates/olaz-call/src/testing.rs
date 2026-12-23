@@ -439,6 +439,12 @@ impl Signals for Member {
                 server.request(added);
                 server.deliver_to_others(added, "group_add_user", &data);
             }
+            12436 if p["data"].as_str().is_some_and(|d| d.contains("status")) => {
+                lock(&server.call).members.insert(side, [4, 0, 1]);
+                let mut own = own.clone();
+                own["status"] = json!(3);
+                server.deliver_to_others(side, "group_answer", &own);
+            }
             12436 => {
                 lock(&server.call).members.insert(side, [2, 0, 1]);
                 server.deliver_to_others(side, "group_answer", &own);

@@ -184,12 +184,13 @@ async fn somebody_comes_later() {
     b.hears(true).await;
     c.hears(false).await;
 
-    // Refusing says nothing to anybody.
+    // Refusing tells the others, and nobody counts as there.
     a.engine.add_people(a.id(), vec![person(3)]);
     d.rings(false).await;
     d.engine.hang_up(d.id());
     d.until(CallPhase::Ended(EndReason::Declined)).await;
-    assert!(server.sent(3).is_empty());
+    eventually(|| server.sent(3) == [12436]).await;
+    a.sees(3, |m| m.state == MemberState::Absent).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
