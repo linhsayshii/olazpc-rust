@@ -24,22 +24,12 @@ use crate::groups::{
 };
 use crate::input::{Command, Input};
 use crate::messages::{is_valid_url_str, serialize_cached_groups_json, to_db_stored};
-use crate::reduce::ReduceOutput;
 use crate::reduce::contacts::{format_session_failure_localized, start_contacts_sync};
 use crate::reduce::conversations;
+use crate::reduce::{ReduceOutput, complete_op};
 use crate::state::CoreState;
 
 const MENTION_PROFILE_FETCH_LIMIT: usize = 50;
-
-fn complete_op(out: &mut ReduceOutput, op_id: Option<u64>, result: OpResult, after_store: bool) {
-    if let Some(id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id: id,
-            result,
-            after_store,
-        });
-    }
-}
 
 fn my_profile_info(state: &CoreState) -> (&str, Option<&str>) {
     let uid = state
@@ -142,10 +132,10 @@ fn finish_load_group_members_fallback(
         .collect();
     if known_ids.is_empty() {
         complete_op(
-            out,
             op_id,
             OpResult::MentionCandidates(Vec::new()),
             after_store,
+            out,
         );
         return;
     }
@@ -182,10 +172,10 @@ fn finish_load_group_members_fallback(
     state.groups.member_cache.insert(gid.to_owned(), cached);
     out.dirty.insert(DirtyKey::Groups);
     complete_op(
-        out,
         op_id,
         OpResult::MentionCandidates(fallback),
         after_store,
+        out,
     );
 }
 
@@ -230,10 +220,10 @@ fn continue_load_group_members(
         let via_mention = load_members_via_mention(cached, &state.contacts.aliases);
         if !via_mention.is_empty() {
             complete_op(
-                out,
                 op_id,
                 OpResult::MentionCandidates(via_mention),
                 after_store,
+                out,
             );
             return;
         }
@@ -433,7 +423,6 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                 out.effects
                     .push(Effect::EngineLog(format!("group create failed: {desc}")));
                 complete_op(
-                    out,
                     op_id,
                     OpResult::GroupCreate(GroupCreateOutcome::Failed {
                         title: None,
@@ -441,6 +430,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                         closes: false,
                     }),
                     false,
+                    out,
                 );
             }
             Ok(root) => {
@@ -451,7 +441,6 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                 let gid = group_conv_id(&raw_gid);
                 if gid.is_empty() {
                     complete_op(
-                        out,
                         op_id,
                         OpResult::GroupCreate(GroupCreateOutcome::Failed {
                             title: None,
@@ -459,6 +448,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                             closes: false,
                         }),
                         false,
+                        out,
                     );
                     return;
                 }
@@ -628,14 +618,14 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     had_store = emit_persistence(persisted, out);
                 }
                 show_toast(state, ToastKind::Success, "Đã đổi tên nhóm", out);
-                complete_op(out, op_id, OpResult::Bool(true), had_store);
+                complete_op(op_id, OpResult::Bool(true), had_store, out);
             }
             Err(failure) => {
                 let desc = format_session_failure_localized(&failure);
                 out.effects
                     .push(Effect::EngineLog(format!("rename group failed: {desc}")));
                 show_toast(state, ToastKind::Failure, "Không thể đổi tên nhóm.", out);
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
             }
         },
 
@@ -657,7 +647,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     "Không thể thêm thành viên vào nhóm.",
                     out,
                 );
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
             }
             Ok(root) => {
                 let d = root.get("data").and_then(Value::as_object);
@@ -685,7 +675,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                         "Không thể thêm thành viên vào nhóm.",
                         out,
                     );
-                    complete_op(out, op_id, OpResult::Bool(false), false);
+                    complete_op(op_id, OpResult::Bool(false), false, out);
                     return;
                 }
 
@@ -747,7 +737,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     "kick group member failed: {desc}"
                 )));
                 show_toast(state, ToastKind::Failure, "Không thể xóa thành viên.", out);
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
             }
             Ok(()) => {
                 if let Some(cached) = state.groups.member_cache.get_mut(&gid) {
@@ -820,7 +810,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     community_text("Không thể rời nhóm.", community)
                 };
                 show_toast(state, ToastKind::Failure, &text, out);
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
             }
             Ok(()) => {
                 let clean_grid = clean_group_id(&gid);
@@ -868,7 +858,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
 
                 mark_group_metadata_dirty(out);
                 show_toast(state, ToastKind::Success, "Đã rời nhóm", out);
-                complete_op(out, op_id, OpResult::Bool(true), true);
+                complete_op(op_id, OpResult::Bool(true), true, out);
             }
         },
 
@@ -908,7 +898,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
 
             match purpose {
                 GroupDetailPurpose::Refresh { op_id, .. } => {
-                    complete_op(out, op_id, OpResult::Unit, had_store);
+                    complete_op(op_id, OpResult::Unit, had_store, out);
                 }
                 GroupDetailPurpose::CreateFollowup {
                     op_id,
@@ -947,10 +937,10 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     }
 
                     complete_op(
-                        out,
                         op_id,
                         OpResult::GroupCreate(GroupCreateOutcome::Created { id: gid, failed }),
                         true,
+                        out,
                     );
                 }
                 GroupDetailPurpose::InviteFollowup {
@@ -972,7 +962,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                             out,
                         );
                     }
-                    complete_op(out, op_id, OpResult::Bool(true), true);
+                    complete_op(op_id, OpResult::Bool(true), true, out);
                 }
                 GroupDetailPurpose::KickFollowup { op_id, .. } => {
                     show_toast(
@@ -981,7 +971,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                         "Đã xóa thành viên khỏi nhóm",
                         out,
                     );
-                    complete_op(out, op_id, OpResult::Bool(true), true);
+                    complete_op(op_id, OpResult::Bool(true), true, out);
                 }
                 GroupDetailPurpose::AdminFollowup { op_id, ok_text, .. } => {
                     if !ok_text.is_empty() {
@@ -990,7 +980,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                             text: ok_text,
                         }));
                     }
-                    complete_op(out, op_id, OpResult::Bool(true), had_store);
+                    complete_op(op_id, OpResult::Bool(true), had_store, out);
                 }
                 GroupDetailPurpose::LoadMembers { op_id, .. } => {
                     continue_load_group_members(state, &gid, op_id, had_store, out);
@@ -1041,13 +1031,13 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                         &excluding,
                         &state.contacts.aliases,
                     );
-                    complete_op(out, op_id, OpResult::MentionCandidates(filtered), false);
+                    complete_op(op_id, OpResult::MentionCandidates(filtered), false, out);
                 }
                 MemberProfilesPurpose::LoadMembers => {
                     let via_mention =
                         load_members_via_mention(&candidates, &state.contacts.aliases);
                     if !via_mention.is_empty() {
-                        complete_op(out, op_id, OpResult::MentionCandidates(via_mention), false);
+                        complete_op(op_id, OpResult::MentionCandidates(via_mention), false, out);
                     } else {
                         finish_load_group_members_fallback(state, &gid, op_id, false, out);
                     }
@@ -1085,12 +1075,12 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     text: community_text(&admin_error_text(code, action.fail_text()), community),
                     conv_id: Some(gid),
                 }));
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
             }
         },
 
         Input::GroupPendingFetched { op_id, members } => {
-            complete_op(out, op_id, OpResult::GroupPending(members), false);
+            complete_op(op_id, OpResult::GroupPending(members), false, out);
         }
 
         Input::GroupLinkFetched {
@@ -1105,7 +1095,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     text: "Không thể thực hiện, vui lòng thử lại".to_owned(),
                 }));
             }
-            complete_op(out, op_id, OpResult::GroupLink(link), false);
+            complete_op(op_id, OpResult::GroupLink(link), false, out);
         }
 
         _ => {}
@@ -1140,7 +1130,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             let clean_grid = clean_group_id(&group_id);
             let trimmed = name.trim().to_owned();
             if gid.is_empty() || clean_grid.is_empty() || clean_grid == "0" || trimmed.is_empty() {
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
                 return;
             }
             out.effects.push(Effect::RenameGroupApi {
@@ -1165,7 +1155,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 .collect();
             if gid.is_empty() || clean_grid.is_empty() || clean_grid == "0" || clean_ids.is_empty()
             {
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
                 return;
             }
             out.effects.push(Effect::InviteGroupMembersApi {
@@ -1184,16 +1174,16 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             let gid = group_conv_id(&group_id);
             let clean_grid = clean_group_id(&group_id);
             let Some(clean_member) = clean_group_member_ids(&[member_id]).into_iter().next() else {
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
                 return;
             };
             if gid.is_empty() || clean_grid.is_empty() || clean_grid == "0" {
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
                 return;
             }
             let my_raw = my_profile_info(state).0;
             if !my_raw.is_empty() && clean_member == strip_user_prefix(my_raw) {
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
                 return;
             }
             out.effects.push(Effect::KickGroupMemberApi {
@@ -1212,7 +1202,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             let gid = group_conv_id(&group_id);
             let clean_grid = clean_group_id(&group_id);
             if gid.is_empty() || clean_grid.is_empty() || clean_grid == "0" {
-                complete_op(out, op_id, OpResult::Bool(false), false);
+                complete_op(op_id, OpResult::Bool(false), false, out);
                 return;
             }
             out.effects.push(Effect::LeaveGroupApi {
@@ -1227,7 +1217,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             let gid = group_conv_id(&group_id);
             let clean_grid = clean_group_id(&group_id);
             if gid.is_empty() || clean_grid.is_empty() {
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
                 return;
             }
             out.effects.push(Effect::FetchGroupDetailApi {
@@ -1242,13 +1232,13 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             excluding,
         } => {
             if !is_group_id(&group_id) {
-                complete_op(out, op_id, OpResult::MentionCandidates(Vec::new()), false);
+                complete_op(op_id, OpResult::MentionCandidates(Vec::new()), false, out);
                 return;
             }
             if let Some(cached) = state.groups.member_cache.get(&group_id) {
                 let filtered =
                     filter_mention_candidates(cached, &query, &excluding, &state.contacts.aliases);
-                complete_op(out, op_id, OpResult::MentionCandidates(filtered), false);
+                complete_op(op_id, OpResult::MentionCandidates(filtered), false, out);
                 return;
             }
             if state.groups.detail_object(&group_id).is_some() {
@@ -1273,14 +1263,14 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 filter_mention_candidates(&cached, &query, &excluding, &state.contacts.aliases);
             state.groups.member_cache.insert(group_id, cached);
             out.dirty.insert(DirtyKey::Groups);
-            complete_op(out, op_id, OpResult::MentionCandidates(filtered), false);
+            complete_op(op_id, OpResult::MentionCandidates(filtered), false, out);
         }
 
         Command::LoadGroupMembers { group_id, now_ms } => {
             let gid = group_conv_id(&group_id);
             let clean_grid = clean_group_id(&group_id);
             if gid.is_empty() {
-                complete_op(out, op_id, OpResult::MentionCandidates(Vec::new()), false);
+                complete_op(op_id, OpResult::MentionCandidates(Vec::new()), false, out);
                 return;
             }
             if !state.groups.details_json.contains_key(&clean_grid) {
@@ -1419,14 +1409,14 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             now_ms,
         } => {
             let had_store = handle_group_event_notice(state, &act, &data, ts, now_ms, out);
-            complete_op(out, op_id, OpResult::Unit, had_store);
+            complete_op(op_id, OpResult::Unit, had_store, out);
         }
 
         Command::ClearGroupNavigationRequest => {
             if state.groups.navigation_request.take().is_some() {
                 out.dirty.insert(DirtyKey::Groups);
             }
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Command::SeedGroups(groups) => {
@@ -1434,7 +1424,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             out.dirty.insert(DirtyKey::Groups);
             out.dirty.insert(DirtyKey::CachedGroups);
             out.refresh_identity_snapshot = true;
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         _ => {}

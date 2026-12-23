@@ -23,7 +23,7 @@ use crate::messages::{
     newest_message_ids, numeric_msg_cursor, parse_batch_events, preferred_contact_name,
     serialize_cached_profiles_json,
 };
-use crate::reduce::{ReduceOutput, conversations};
+use crate::reduce::{ReduceOutput, complete_unit, conversations};
 use crate::state::CoreState;
 
 const SENDER_PROFILES_CHUNK_SIZE: usize = 50;
@@ -46,7 +46,7 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 .as_ref()
                 .is_none_or(|f| f.open_seq != open_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             let stored: Vec<ChatMessage> = rows.iter().filter_map(decode_db_stored).collect();
@@ -66,7 +66,7 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 .as_ref()
                 .is_none_or(|f| f.open_seq != open_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             if page.is_none()
@@ -132,7 +132,7 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 .as_ref()
                 .is_none_or(|f| f.load_seq != load_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             let mut added_count = 0usize;
@@ -228,7 +228,7 @@ pub(crate) fn reduce_messages(state: &mut CoreState, input: Input, out: &mut Red
                 .as_ref()
                 .is_none_or(|f| f.load_seq != load_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             if page.is_none()
@@ -493,7 +493,7 @@ fn reduce_message_command(
             skip_local_read,
         } => {
             if id.is_empty() {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             state.messages.open_seq = state.messages.open_seq.saturating_add(1);
@@ -556,12 +556,12 @@ fn reduce_message_command(
             }
             out.effects
                 .push(Effect::Host(HostCall::OnCloseConversation));
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::LoadOlderMessages { id } => {
             if id.is_empty() {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             state.messages.load_older_seq = state.messages.load_older_seq.saturating_add(1);
@@ -696,7 +696,7 @@ fn reduce_message_command(
             ) {
                 out.dirty.insert(DirtyKey::Messages);
             }
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::WriteThroughReplaceWindow { conv_id, messages } => {
@@ -709,14 +709,14 @@ fn reduce_message_command(
             ) {
                 out.dirty.insert(DirtyKey::Messages);
             }
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::WriteThroughSetHasMore { conv_id, has_more } => {
             if state.messages.has_more_history.insert(conv_id, has_more) != Some(has_more) {
                 out.dirty.insert(DirtyKey::MessageMeta);
             }
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::WriteThroughRemoveWindow { conv_id } => {
@@ -727,7 +727,7 @@ fn reduce_message_command(
             if meta_removed {
                 out.dirty.insert(DirtyKey::MessageMeta);
             }
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::RefreshReactionNames { conv_id } => {
@@ -745,23 +745,23 @@ fn reduce_message_command(
                     preserve_existing_reactions: true,
                 }));
             }
-            complete_op_after_store(op_id, wrote_store, out);
+            complete_unit(op_id, wrote_store, out);
         }
 
         Command::SeedHistoryFreshness(entries) => {
             state.messages.history_freshness = entries.into_iter().collect();
             out.dirty.insert(DirtyKey::MessageMeta);
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::SeedContacts(contacts) => {
             state.contacts.apply_seeded_contacts(*contacts);
             out.refresh_identity_snapshot = true;
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         _ => {
-            complete_op(op_id, out);
+            complete_unit(op_id, false, out);
         }
     }
 }
@@ -1096,7 +1096,7 @@ fn finish_sender_resolve_followup(
                 .as_ref()
                 .is_none_or(|f| f.open_seq != open_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             state.messages.active_open = None;
@@ -1147,7 +1147,7 @@ fn finish_sender_resolve_followup(
                     conv_id,
                     seen_target,
                 }));
-                complete_op_after_store(op_id, true, out);
+                complete_unit(op_id, true, out);
             }
         }
 
@@ -1162,7 +1162,7 @@ fn finish_sender_resolve_followup(
                 .as_ref()
                 .is_none_or(|f| f.load_seq != load_seq || f.conv_id != conv_id)
             {
-                complete_op(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             state.messages.active_load_older = None;
@@ -1175,7 +1175,7 @@ fn finish_sender_resolve_followup(
                 .saturating_add(1);
             state.messages.history_ticks.insert(conv_id, next_tick);
             out.dirty.insert(DirtyKey::MessageMeta);
-            complete_op_after_store(op_id, true, out);
+            complete_unit(op_id, true, out);
         }
     }
 }
@@ -1591,24 +1591,4 @@ pub(crate) fn cache_profiles(state: &mut CoreState, profiles: Map<String, Value>
         }
     }
     updated
-}
-
-fn complete_op(op_id: Option<u64>, out: &mut ReduceOutput) {
-    if let Some(id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id: id,
-            result: OpResult::Unit,
-            after_store: false,
-        });
-    }
-}
-
-fn complete_op_after_store(op_id: Option<u64>, after_store: bool, out: &mut ReduceOutput) {
-    if let Some(id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id: id,
-            result: OpResult::Unit,
-            after_store,
-        });
-    }
 }

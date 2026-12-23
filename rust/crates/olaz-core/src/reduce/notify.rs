@@ -26,7 +26,7 @@ use crate::notify::{
     map_join_group_outcome, map_suggested_stickers, normalize_reminder_snapshot,
     parse_group_invite_preview,
 };
-use crate::reduce::ReduceOutput;
+use crate::reduce::{ReduceOutput, complete_unit};
 use crate::state::CoreState;
 
 const REMINDER_WATCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -75,16 +75,6 @@ pub(crate) fn persist_notification_preferences(state: &CoreState, out: &mut Redu
         key: "mutedThreads".to_owned(),
         data: state.notify.settings.serialize_muted_threads_json(),
     }));
-}
-
-fn complete_unit(op_id: Option<u64>, out: &mut ReduceOutput) {
-    if let Some(id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id: id,
-            result: OpResult::Unit,
-            after_store: true,
-        });
-    }
 }
 
 fn resolve_reminder_id(state: &CoreState, conv_id: &str, msg_id: &str) -> String {
@@ -387,7 +377,7 @@ fn step_incoming_batch(
     out: &mut ReduceOutput,
 ) {
     if !state.notify.settings.enabled || flight.cursor >= flight.messages.len() {
-        complete_unit(flight.op_id, out);
+        complete_unit(flight.op_id, true, out);
         return;
     }
 
@@ -454,7 +444,7 @@ fn step_incoming_batch(
         return;
     }
 
-    complete_unit(flight.op_id, out);
+    complete_unit(flight.op_id, true, out);
 }
 
 fn resolve_local_avatar_url(
@@ -576,7 +566,7 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
                 state.notify.settings.mutes = m;
             }
             out.dirty.insert(DirtyKey::NotificationSettings);
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Input::NotifAuthResolved { auth, op_id } => {
@@ -584,7 +574,7 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
                 state.notify.settings.authorization = auth;
                 out.dirty.insert(DirtyKey::NotificationSettings);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Input::SetMuteApiDone { req_id, ok } => {
@@ -616,7 +606,7 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
                     text: MUTE_ERROR_TOAST_TEXT.to_owned(),
                 }));
             }
-            complete_unit(flight.op_id, out);
+            complete_unit(flight.op_id, true, out);
         }
 
         Input::NotifyProfilesFetched { batch_id, profiles } => {
@@ -973,7 +963,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 out.effects
                     .push(Effect::Host(HostCall::RequestNotifAuth { op_id }));
             } else {
-                complete_unit(op_id, out);
+                complete_unit(op_id, true, out);
             }
         }
 
@@ -982,7 +972,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             state.notify.settings.has_sound_setting = true;
             out.dirty.insert(DirtyKey::NotificationSettings);
             persist_notification_preferences(state, out);
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::SetMessagePreview { shown } => {
@@ -990,7 +980,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 state.notify.settings.shows_preview = shown;
                 out.dirty.insert(DirtyKey::NotificationSettings);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::SetNotifAuthorization { auth } => {
@@ -998,7 +988,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 state.notify.settings.authorization = auth;
                 out.dirty.insert(DirtyKey::NotificationSettings);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::MuteConversation {
@@ -1007,7 +997,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             now_ms,
         } => {
             if conv_id.is_empty() {
-                complete_unit(op_id, out);
+                complete_unit(op_id, true, out);
                 return;
             }
             let start_time_sec = now_ms / 1000;
@@ -1036,7 +1026,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
 
         Command::UnmuteConversation { conv_id, now_ms } => {
             if conv_id.is_empty() {
-                complete_unit(op_id, out);
+                complete_unit(op_id, true, out);
                 return;
             }
             let start_time_sec = now_ms / 1000;
@@ -1083,7 +1073,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                     out.dirty.insert(DirtyKey::NotificationSettings);
                 }
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::LoadNotificationPreferences => {
@@ -1440,7 +1430,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                     event_id: w.event_id,
                 });
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::FireReminderWatchTimer { waiter_id } => {
@@ -1466,7 +1456,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                     event_id: w.event_id,
                 });
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::SyncPinReminderRefs { conv_id, refs } => {
@@ -1475,10 +1465,10 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             } else {
                 state.notify.pin_reminder_refs.insert(conv_id, refs);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
-        _ => complete_unit(op_id, out),
+        _ => complete_unit(op_id, true, out),
     }
 }
 

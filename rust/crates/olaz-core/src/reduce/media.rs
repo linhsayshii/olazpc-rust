@@ -22,7 +22,7 @@ use crate::media::{
     shared_media_memory, split_sanitized_stem_ext, stable_hash, validate_outgoing_file_probe,
 };
 use crate::messages::{is_valid_url_str, to_db_stored};
-use crate::reduce::{ReduceOutput, send};
+use crate::reduce::{ReduceOutput, complete_op, send};
 use crate::state::CoreState;
 
 /// Returns true if `cmd` belongs to the U15 media domain.
@@ -2209,16 +2209,6 @@ fn on_shared_media_loaded(
         }
     };
     complete_op(Some(op_id), OpResult::SharedMedia(result), false, out);
-}
-
-fn complete_op(op_id: Option<u64>, result: OpResult, after_store: bool, out: &mut ReduceOutput) {
-    if let Some(op_id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id,
-            result,
-            after_store,
-        });
-    }
 }
 
 #[cfg(test)]

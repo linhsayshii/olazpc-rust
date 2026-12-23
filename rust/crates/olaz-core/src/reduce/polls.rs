@@ -15,21 +15,11 @@ use crate::polls::{
     build_pin_limit_confirm, build_poll_voters, normalize_poll_detail,
     poll_detail_shape_anomaly_log_line, refresh_poll_pin_state, resolve_poll_group_id,
 };
-use crate::reduce::ReduceOutput;
+use crate::reduce::{ReduceOutput, complete_op};
 use crate::state::CoreState;
 
 /// Default board pin limit when `PinnedList(json:)` receives no positive `limit` (`ZaloWireParser.defaultPinLimit`).
 pub const DEFAULT_BOARD_PIN_LIMIT: i64 = 3;
-
-fn complete_op(out: &mut ReduceOutput, op_id: Option<u64>, result: OpResult, after_store: bool) {
-    if let Some(op_id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id,
-            result,
-            after_store,
-        });
-    }
-}
 
 fn my_profile_info(state: &CoreState) -> (&str, Option<&str>) {
     match state.session.profile.as_ref() {
@@ -73,7 +63,7 @@ fn finish_poll_refresh(
     {
         out.dirty.insert(DirtyKey::Polls);
     }
-    complete_op(out, op_id, OpResult::Unit, after_store);
+    complete_op(op_id, OpResult::Unit, after_store, out);
 }
 
 fn run_refresh_poll_pin_step(
@@ -136,7 +126,7 @@ fn complete_refresh_poll_pin_now(
     } else {
         OpResult::PollPinState(pin_state)
     };
-    complete_op(out, op_id, result, false);
+    complete_op(op_id, result, false, out);
 }
 
 /// Returns `true` when `cmd` belongs to the U12 polls reducer (or temporary U7 board sync).
@@ -202,10 +192,10 @@ pub(crate) fn handle_poll_board_refreshed(
         } => {
             if for_create {
                 complete_op(
-                    out,
                     op_id,
                     OpResult::PollActionResult(PollActionResult::ok_pin_skipped()),
                     false,
+                    out,
                 );
                 return;
             }
@@ -213,7 +203,7 @@ pub(crate) fn handle_poll_board_refreshed(
                 Some(confirm) => PollPinOutcome::NeedsConfirmation(confirm),
                 None => PollPinOutcome::Failed(mapped),
             };
-            complete_op(out, op_id, OpResult::PollPinOutcome(outcome), false);
+            complete_op(op_id, OpResult::PollPinOutcome(outcome), false, out);
         }
         PollBoardContinuation::AfterUnpinSuccess { op_id, poll_id } => {
             run_refresh_poll_pin_step(state, poll_id, conv_id, op_id, true, None, out);
@@ -249,7 +239,7 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
                             &state.groups,
                         )
                     });
-                complete_op(out, op_id, OpResult::PollVoters(voters), false);
+                complete_op(op_id, OpResult::PollVoters(voters), false, out);
             }
             PollDetailPurpose::Refresh { now_ms } => {
                 let Some(data_node) = payload
@@ -263,7 +253,7 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
                     {
                         out.dirty.insert(DirtyKey::Polls);
                     }
-                    complete_op(out, op_id, OpResult::Unit, false);
+                    complete_op(op_id, OpResult::Unit, false, out);
                     return;
                 };
                 if let Some(line) = poll_detail_shape_anomaly_log_line(&data_node) {
@@ -382,17 +372,17 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
                     });
                 } else if for_create {
                     complete_op(
-                        out,
                         op_id,
                         OpResult::PollActionResult(PollActionResult::ok_pin_skipped()),
                         false,
+                        out,
                     );
                 } else {
                     complete_op(
-                        out,
                         op_id,
                         OpResult::PollPinOutcome(PollPinOutcome::Failed(mapped)),
                         false,
+                        out,
                     );
                 }
             }
@@ -414,10 +404,10 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
                 });
             } else {
                 complete_op(
-                    out,
                     op_id,
                     OpResult::PollActionResult(PollActionResult::err(Some("network"))),
                     false,
+                    out,
                 );
             }
         }
@@ -430,10 +420,10 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
         } => {
             if ok {
                 complete_op(
-                    out,
                     op_id,
                     OpResult::PollActionResult(PollActionResult::ok()),
                     false,
+                    out,
                 );
                 if !poll_id.is_empty() {
                     out.effects.push(Effect::FetchPollDetailApi {
@@ -444,10 +434,10 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
                 }
             } else {
                 complete_op(
-                    out,
                     op_id,
                     OpResult::PollActionResult(PollActionResult::err(Some("network"))),
                     false,
+                    out,
                 );
             }
         }
@@ -460,10 +450,10 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
         } => {
             if ok {
                 complete_op(
-                    out,
                     op_id,
                     OpResult::PollActionResult(PollActionResult::ok()),
                     false,
+                    out,
                 );
                 if !poll_id.is_empty() {
                     out.effects.push(Effect::FetchPollDetailApi {
@@ -474,10 +464,10 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
                 }
             } else {
                 complete_op(
-                    out,
                     op_id,
                     OpResult::PollActionResult(PollActionResult::err(Some("network"))),
                     false,
+                    out,
                 );
             }
         }
@@ -488,7 +478,7 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
             } else {
                 PollActionResult::err(Some("network"))
             };
-            complete_op(out, op_id, OpResult::PollActionResult(res), false);
+            complete_op(op_id, OpResult::PollActionResult(res), false, out);
         }
 
         Input::PollCreateApiDone {
@@ -498,22 +488,22 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
             result,
         } => match result {
             Err(mapped) => {
-                complete_op(out, op_id, OpResult::PollActionResult(mapped), false);
+                complete_op(op_id, OpResult::PollActionResult(mapped), false, out);
             }
             Ok(created_poll_id) => {
                 if !should_pin {
                     complete_op(
-                        out,
                         op_id,
                         OpResult::PollActionResult(PollActionResult::ok()),
                         false,
+                        out,
                     );
                 } else if created_poll_id.trim().is_empty() || !is_group_id(&conv_id) {
                     complete_op(
-                        out,
                         op_id,
                         OpResult::PollActionResult(PollActionResult::ok_pin_skipped()),
                         false,
+                        out,
                     );
                 } else {
                     out.effects.push(Effect::UnpinThenPinPollApi {
@@ -557,7 +547,7 @@ fn fire_poll_debounce(
             });
         }
     }
-    complete_op(out, op_id, OpResult::Unit, false);
+    complete_op(op_id, OpResult::Unit, false, out);
 }
 
 fn reduce_poll_command(
@@ -573,7 +563,7 @@ fn reduce_poll_command(
             now_ms,
         } => {
             if id.is_empty() {
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
                 return;
             }
             let should_fetch = state.polls.watch_poll(&id, &conv_id, now_ms);
@@ -585,7 +575,7 @@ fn reduce_poll_command(
                     purpose: PollDetailPurpose::Refresh { now_ms },
                 });
             } else {
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
             }
         }
 
@@ -603,7 +593,7 @@ fn reduce_poll_command(
                     purpose: PollDetailPurpose::Refresh { now_ms },
                 });
             } else {
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
             }
         }
 
@@ -615,12 +605,12 @@ fn reduce_poll_command(
                     purpose: PollDetailPurpose::Refresh { now_ms },
                 });
             }
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Command::RefreshPoll { id, now_ms } => {
             if id.is_empty() {
-                complete_op(out, op_id, OpResult::Unit, false);
+                complete_op(op_id, OpResult::Unit, false, out);
                 return;
             }
             out.effects.push(Effect::FetchPollDetailApi {
@@ -649,12 +639,12 @@ fn reduce_poll_command(
         } => {
             if !is_group_id(&conv_id) || id.trim().is_empty() {
                 complete_op(
-                    out,
                     op_id,
                     OpResult::PollPinOutcome(PollPinOutcome::Failed(PollActionResult::err(Some(
                         "forbidden",
                     )))),
                     false,
+                    out,
                 );
                 return;
             }
@@ -691,7 +681,7 @@ fn reduce_poll_command(
 
         Command::PollCapabilities { conv_id } => {
             let caps = PollCapabilities::for_conversation(&conv_id);
-            complete_op(out, op_id, OpResult::PollCapabilities(caps), false);
+            complete_op(op_id, OpResult::PollCapabilities(caps), false, out);
         }
 
         Command::VotePoll {
@@ -704,10 +694,10 @@ fn reduce_poll_command(
             let resolved_detail = detail.or_else(|| state.polls.details.get(&id).cloned());
             let Some(detail) = resolved_detail else {
                 complete_op(
-                    out,
                     op_id,
                     OpResult::PollActionResult(PollActionResult::err(Some("network"))),
                     false,
+                    out,
                 );
                 return;
             };
@@ -789,7 +779,7 @@ fn reduce_poll_command(
                     });
                 }
             }
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Command::FirePollDebounce {
@@ -804,19 +794,19 @@ fn reduce_poll_command(
             if state.polls.apply_poll_state_event(&poll_state) {
                 out.dirty.insert(DirtyKey::Polls);
             }
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Command::ResetPolls { sync_epoch } => {
             state.polls.reset_to_epoch(sync_epoch);
             out.dirty.insert(DirtyKey::Polls);
             out.effects.push(Effect::CancelAllPollDebounces);
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Command::SeedPolls { polls } => {
             state.polls = *polls;
-            complete_op(out, op_id, OpResult::Unit, false);
+            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         _ => {}

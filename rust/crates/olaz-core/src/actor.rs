@@ -739,6 +739,14 @@ impl CoreHandle {
         rx.await.ok()
     }
 
+    /// [`Self::settle`], or the last published revision once stopped.
+    pub async fn settled_version(&self) -> u64 {
+        match self.settle().await {
+            Some(version) => version,
+            None => self.current_version(),
+        }
+    }
+
     /// Reads the current [`SessionSnapshot`] directly from the actor (tests / diagnostics).
     pub async fn snapshot(&self) -> Option<SessionSnapshot> {
         let (tx, rx) = oneshot::channel();

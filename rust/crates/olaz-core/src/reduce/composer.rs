@@ -23,19 +23,9 @@ use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::input::{Command, Input};
 use crate::messages::{WindowChange, is_valid_url_str, to_db_stored};
 use crate::pins::{DEFAULT_PIN_LIMIT, PinLimitDecision, RefreshBoardFollowup};
-use crate::reduce::ReduceOutput;
 use crate::reduce::send::update_conversation_after_send;
+use crate::reduce::{ReduceOutput, complete_op};
 use crate::state::CoreState;
-
-fn complete_op(op_id: Option<u64>, result: OpResult, after_store: bool, out: &mut ReduceOutput) {
-    if let Some(op_id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id,
-            result,
-            after_store,
-        });
-    }
-}
 
 /// Shared contact-card send entry point (plain `POST /api/message/contact` vs E2EE 1-1
 /// `HostCall::SendE2eeContactCard`). Used by `send_my_card` (U13) and contact-card forward (U8).

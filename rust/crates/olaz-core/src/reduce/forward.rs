@@ -15,10 +15,10 @@ use crate::forward::{
 };
 use crate::input::{Command, Input};
 use crate::messages::{WindowChange, is_valid_url_str, to_db_stored};
-use crate::reduce::ReduceOutput;
 use crate::reduce::send::{
     SendCompletion, SendTextRequest, start_send_text, update_conversation_after_send,
 };
+use crate::reduce::{ReduceOutput, complete_unit};
 use crate::state::CoreState;
 
 const MSG_BLOCKED_FORWARD: &str = "Trò chuyện này đã bật Chặn chia sẻ";
@@ -96,7 +96,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                         text: MSG_BLOCKED_FORWARD.to_owned(),
                     }));
                 }
-                complete_unit(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             let id = state.forward.alloc_request_id();
@@ -107,13 +107,13 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 more: Vec::new(),
             });
             out.dirty.insert(DirtyKey::ForwardRequest);
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::ForwardSelection { messages } => {
             let mut iter = messages.into_iter();
             let Some(first) = iter.next() else {
-                complete_unit(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             };
             let more: Vec<ChatMessage> = iter.collect();
@@ -126,7 +126,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                     conv_id: Some(first.conversation_id),
                     text: MSG_SELECTION_BLOCKED.to_owned(),
                 }));
-                complete_unit(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             let id = state.forward.alloc_request_id();
@@ -137,14 +137,14 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 more,
             });
             out.dirty.insert(DirtyKey::ForwardRequest);
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::ClearForwardRequest => {
             if state.forward.clear_request() {
                 out.dirty.insert(DirtyKey::ForwardRequest);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
 
         Command::Forward {
@@ -800,16 +800,6 @@ fn on_send_files_done(
     flow.step = ForwardStep::Idle;
     state.forward.in_flight.insert(forward_id, flow);
     advance_forward(state, forward_id, out);
-}
-
-fn complete_unit(op_id: Option<u64>, out: &mut ReduceOutput) {
-    if let Some(op_id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id,
-            result: OpResult::Unit,
-            after_store: false,
-        });
-    }
 }
 
 fn complete_forward(
