@@ -919,7 +919,10 @@ fn parse_u64_id(raw: &str) -> Option<u64> {
     raw.parse::<u64>().ok().filter(|n| *n > 0)
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page of the backfill state machine, read top to bottom"
+)]
 fn handle_backfill_page(
     state: &mut CoreState,
     run_gen: u64,
