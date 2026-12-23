@@ -653,7 +653,7 @@ impl Ui {
             avatar: p.avatar.clone(),
             state: if joined { MemberState::Joined } else { MemberState::Invited },
             muted: joined && i % 3 == 1,
-            camera: joined && i % 2 == 0,
+            camera: joined && i.is_multiple_of(2),
             host: false,
             own: false,
         };

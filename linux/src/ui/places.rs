@@ -37,6 +37,8 @@ const NAV: &[(&str, &str, Option<Place>)] = &[
     ("mail-read-symbolic", "Lời mời vào nhóm", Some(Place::Page("invitations"))),
 ];
 
+type Opened = Rc<dyn Fn()>;
+
 pub(super) struct Places {
     pub(super) list: gtk::ListBox,
     /// "chats" (list, chat and panel) and one child for every page.
@@ -44,7 +46,7 @@ pub(super) struct Places {
     rows: Vec<(Place, gtk::ListBoxRow, gtk::Label)>,
     now: Cell<Place>,
     /// Runs each time a page comes on the screen.
-    opened: RefCell<HashMap<&'static str, Rc<dyn Fn()>>>,
+    opened: RefCell<HashMap<&'static str, Opened>>,
 }
 
 pub(super) fn title(place: Place) -> &'static str {
