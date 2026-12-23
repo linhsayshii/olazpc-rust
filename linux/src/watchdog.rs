@@ -95,10 +95,25 @@ fn stack_of(thread: libc::pthread_t) -> Vec<String> {
             }
         });
         if !known {
-            names.push(format!("{address:#x}"));
+            names.push(place(address));
         }
     }
     names
+}
+
+/// `library+offset`, for a function whose name was stripped.
+fn place(address: usize) -> String {
+    // SAFETY: a zeroed `Dl_info` is valid, and `dladdr` only looks the address up. The name it gives stays valid as
+    // long as the library is loaded.
+    unsafe {
+        let mut info: libc::Dl_info = std::mem::zeroed();
+        if libc::dladdr(address as *const _, &raw mut info) == 0 || info.dli_fname.is_null() {
+            return format!("{address:#x}");
+        }
+        let path = std::ffi::CStr::from_ptr(info.dli_fname).to_string_lossy();
+        let name = path.rsplit('/').next().unwrap_or_default();
+        format!("{name}+{:#x}", address - info.dli_fbase as usize)
+    }
 }
 
 #[cfg(test)]
@@ -120,5 +135,7 @@ mod tests {
         assert!(stack.iter().any(|name| name.contains("stuck_here")), "{stack:?}");
         go.send(()).unwrap();
         stuck.join().unwrap();
+        assert!(place(gtk::ffi::gtk_get_major_version as usize).starts_with("libgtk-4.so"));
+        assert_eq!(place(0), "0x0");
     }
 }
