@@ -404,7 +404,7 @@ import Testing
 }
 
 @Suite struct FileSendingTests {
-    @Test func secureStreamEncryptE2EEFileRoundTripsAndDetectsTampering() throws {
+    @Test func secureStreamEncryptE2EEFileRoundTripsAndDetectsTampering() async throws {
         let plaintext = Data("Nội dung tệp bí mật 1234567890!".utf8)
         let encrypted = try SecureStream.encryptE2EEFile(plaintext)
         let sessionData = try #require(Data(base64Encoded: encrypted.base64Session))
@@ -414,14 +414,11 @@ import Testing
             Issue.record("Expected valid AES-GCM SecureStream")
             return
         }
-        let decrypted = try stream.decrypt(encrypted.ciphertext)
-        #expect(decrypted == plaintext)
+        #expect(try await stream.decrypted(encrypted.ciphertext) == plaintext)
 
         var tampered = encrypted.ciphertext
         tampered[0] ^= 0xFF
-        #expect(throws: (any Error).self) {
-            _ = try stream.decrypt(tampered)
-        }
+        #expect(try await stream.decrypted(tampered) == nil)
     }
 
     @Test func asyncFilePayloadUsesFType1EvenForVideoFileAttachment() {

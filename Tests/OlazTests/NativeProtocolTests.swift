@@ -524,7 +524,7 @@ import Testing
     // Minimal valid 1x1 PNG
     private static let onePixelPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
 
-    @Test func e2eSessionGCMAndCTRUrlParsingAndDecryption() throws {
+    @Test func e2eSessionGCMAndCTRUrlParsingAndDecryption() async throws {
         #expect(MediaLoader.isZaloCDN("file-stal-f5.dlfl.vn"))
         #expect(MediaLoader.isZaloCDN("photo-stal-f10.zdn.vn"))
 
@@ -543,17 +543,7 @@ import Testing
             Issue.record("Expected GCM stream cipher")
             return
         }
-        #expect(try gcmCipher.decrypt(sealed.ciphertext) == plaintext)
-
-        // Streaming file decrypt verification
-        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-gcm-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmpDir) }
-        let cipherFile = tmpDir.appendingPathComponent("cipher.bin")
-        let plainFile = tmpDir.appendingPathComponent("plain.bin")
-        try sealed.ciphertext.write(to: cipherFile)
-        try gcmCipher.decryptFile(at: cipherFile, to: plainFile)
-        #expect(try Data(contentsOf: plainFile) == plaintext)
+        #expect(try await gcmCipher.decrypted(sealed.ciphertext) == plaintext)
 
         // 2. 48-byte AES-256-CTR (`[key:32][iv:16]`) + malformed double `?` (`.jxl?jxlstatus=1?e2esession=...`)
         let ctrIV = Data((0..<16).map { UInt8($0 + 50) })

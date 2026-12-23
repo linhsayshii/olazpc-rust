@@ -157,7 +157,7 @@ import UserNotifications
 
     @Test func aBannerOfALockedAppNamesNobody() {
         let content = NotificationPolicy.lockedContent(
-            for: NativeNotificationRequest(title: "Lan", body: "Xin chào", tag: "200", silent: false, icon: nil,
+            for: NativeNotificationRequest(title: "Lan", body: "Xin chào", tag: "200", silent: false, avatarURL: nil,
                                            senderId: "200", senderName: "Lan", isGroup: false), id: "n1")
         #expect(content.title == AppBrand.name)
         #expect(content.body == "Bạn có tin nhắn mới")

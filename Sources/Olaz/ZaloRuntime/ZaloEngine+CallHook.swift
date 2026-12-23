@@ -841,7 +841,7 @@ extension ZaloEngine {
         guard NativeNotifier.shared.isAvailable, !(NSApp?.isActive ?? true) else { return }
         let content = UNMutableNotificationContent()
         content.title = "Cuộc gọi đến"
-        content.body = "\(incoming.name) đang gọi cho bạn"
+        content.body = "\(appLock.isLocked ? "Có người" : incoming.name) đang gọi cho bạn"
         content.threadIdentifier = "zalo-call"
         Task {
             let center = UNUserNotificationCenter.current()

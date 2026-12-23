@@ -88,8 +88,4 @@ enum RustCore {
     static func object(_ json: String) -> [String: Any] {
         JSONLossless.parseObject(string: json) ?? [:]
     }
-
-    static func objects(_ blobs: [String]) -> [[String: Any]] {
-        blobs.compactMap { JSONLossless.parseObject(string: $0) }
-    }
 }
