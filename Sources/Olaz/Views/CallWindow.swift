@@ -108,7 +108,8 @@ struct CallWindowView: View {
                 }
             }
             // The window's smallest size, 300 × 400 with the title bar. The hosting view overwrites `contentMinSize`.
-            .frame(minWidth: 300, minHeight: 368)
+            // A group call has one more button.
+            .frame(minWidth: call.isGroup ? 360 : 300, minHeight: 368)
             .ignoresSafeArea()
             .foregroundStyle(.white)
             .sheet(item: Binding(get: { calls.picker }, set: { _ in })) { GroupCallPickerSheet(picker: $0) }
@@ -142,6 +143,7 @@ struct CallWindowView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(.black.opacity(0.45), in: Capsule())
+        .padding(.horizontal, 12)
         // Below the window's buttons, which a long name would reach in a narrow window.
         .padding(.top, 36)
     }
@@ -178,14 +180,32 @@ private struct CallTiles: View {
             } else if !member.own, member.camera, let layer = calls.layer(of: member.id) {
                 LayerView(layer: layer)
             } else {
-                RemoteAvatar(url: member.avatar.isEmpty ? nil : URL(string: member.avatar), name: member.name, size: 64)
+                GeometryReader { tile in
+                    // Above the name, which takes the lowest 34 points.
+                    let size = max(24, min(64, tile.size.width - 12, tile.size.height - 42))
+                    RemoteAvatar(url: member.avatar.isEmpty ? nil : URL(string: member.avatar), name: member.shownName, size: size)
+                        .position(x: tile.size.width / 2, y: min(tile.size.height / 2, tile.size.height - 34 - size / 2))
+                }
             }
         }
         .overlay(alignment: .bottomLeading) {
             HStack(spacing: 5) {
                 if member.muted { Image(systemName: "mic.slash.fill").accessibilityLabel("Đã tắt micro") }
-                Text(member.own ? "Bạn" : member.name.isEmpty ? "Người dùng Zalo" : member.name)
-                if member.ringing { Text("Đang đổ chuông…").foregroundStyle(.white.opacity(0.8)) }
+                if member.ringing {
+                    // In a small tile a sign stands for the words.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 5) {
+                            Text(member.shownName)
+                            Text("Đang đổ chuông…").foregroundStyle(.white.opacity(0.8))
+                        }
+                        HStack(spacing: 5) {
+                            Image(systemName: "phone.connection.fill").accessibilityLabel("Đang đổ chuông…")
+                            Text(member.shownName)
+                        }
+                    }
+                } else {
+                    Text(member.own ? "Bạn" : member.shownName)
+                }
             }
             .font(.system(size: 12, weight: .medium))
             .lineLimit(1)
@@ -206,6 +226,7 @@ private struct CallTiles: View {
 
 private extension CallMemberRecord {
     var tileId: String { id == 0 ? "?\(userId)" : "\(id)" }
+    var shownName: String { name.isEmpty ? "Người dùng Zalo" : name }
 }
 
 /// Tiles of one size that fill the space, the last row in the middle.
