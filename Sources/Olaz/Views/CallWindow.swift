@@ -124,7 +124,8 @@ struct CallWindowView: View {
     private func caption(_ call: RustCall) -> some View {
         HStack(spacing: 8) {
             Text(call.name).fontWeight(.semibold).lineLimit(1)
-            CallStatusLine(call: call).foregroundStyle(.white.opacity(0.8))
+            // A long name gives way, not the time.
+            CallStatusLine(call: call).fixedSize().foregroundStyle(.white.opacity(0.8))
         }
         .font(.system(size: 13))
         .padding(.horizontal, 12)
