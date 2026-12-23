@@ -100,24 +100,36 @@ pub fn layers() -> Vec<u8> {
     list(&[[0, a, b, c, d, w, x, y, z]])
 }
 
-/// Whose media we want, as Zalo's clients ask for it. The numbers are bits for the qualities;
-/// one who did not start the call names itself too.
-pub fn subscription(own_id: u32, others: &[u32], host: bool) -> Vec<u8> {
+/// The qualities of a member's video, for [`subscription`]: 640x480 with 24 pictures a second, or
+/// 480x360 with 20. ZaloCall chooses by the size of the tile.
+const BEST: u8 = 6;
+const MIDDLE: u8 = 3;
+const NO_VIDEO: u8 = 0xff;
+/// More tiles than this are small.
+const LARGE_TILES: usize = 4;
+
+pub fn quality_for(others: usize) -> u8 {
+    if others <= LARGE_TILES { BEST } else { MIDDLE }
+}
+
+/// Whose media we want and in which `quality`, as Zalo's clients ask for it. One who did not
+/// start the call names itself too.
+pub fn subscription(own_id: u32, others: &[u32], quality: u8, host: bool) -> Vec<u8> {
     let mut wanted: Vec<(u32, u8)> = others
         .iter()
         .filter(|id| **id != 0 && **id != own_id)
-        .map(|id| (*id, if host { 0x06 } else { 0x03 }))
+        .map(|id| (*id, quality))
         .collect();
     if !host {
-        wanted.push((own_id, 0xff));
+        wanted.push((own_id, NO_VIDEO));
     }
     wanted.sort_unstable();
     wanted.dedup();
     let entries: Vec<[u8; 5]> = wanted
         .iter()
-        .map(|(id, bits)| {
+        .map(|(id, quality)| {
             let [a, b, c, d] = id.to_le_bytes();
-            [a, b, c, d, *bits]
+            [a, b, c, d, *quality]
         })
         .collect();
     list(&entries)
@@ -173,11 +185,11 @@ mod tests {
     fn lists_of_real_clients() {
         let (own, peer) = (466_795_960, 100_589_984);
         assert_eq!(
-            hex::encode(subscription(own, &[peer], false)),
+            hex::encode(subscription(own, &[peer], MIDDLE, false)),
             "0b0002a0e1fe0503b8bdd21bff"
         );
         assert_eq!(
-            hex::encode(subscription(own, &[peer, own, peer, 0], true)),
+            hex::encode(subscription(own, &[peer, own, peer, 0], BEST, true)),
             "060001a0e1fe0506"
         );
         assert_eq!(hex::encode(layers()), "0a000100bc0200008002e001");
