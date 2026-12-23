@@ -134,6 +134,16 @@ window.olaz-call { background: #16181C; color: white; border-radius: 14px; }
 .olaz-call .call-button:hover { background: rgba(98,103,113,0.9); }
 .olaz-call .call-button.off { background: white; color: #16181C; }
 .olaz-call .call-button:disabled { opacity: 0.45; }
+.olaz-call .device-arrow > button { border-radius: 99px; min-width: 26px; min-height: 26px; padding: 0; background: rgba(66,70,78,0.9);
+  color: white; box-shadow: none; -gtk-icon-size: 14px; }
+.olaz-call .device-arrow > button:hover, .olaz-call .device-arrow > button:checked { background: rgba(98,103,113,0.9); }
+.olaz-call .device-arrow:disabled { opacity: 0.45; }
+.olaz-call-devices > contents { background: #262A30; color: white; padding: 8px; border-radius: 14px; }
+.olaz-call-devices > arrow { background: #262A30; }
+.olaz-call-devices .heading { font-size: 9.5pt; color: rgba(255,255,255,0.72); padding: 4px 8px; }
+.olaz-call-devices checkbutton { padding: 6px 8px; border-radius: 8px; }
+.olaz-call-devices radio:not(:checked) { box-shadow: inset 0 0 0 2px rgba(255,255,255,0.5); }
+.olaz-call-devices checkbutton:hover { background: rgba(255,255,255,0.1); }
 .olaz-call .call-button.refuse { background: #E5342B; }
 .olaz-call .call-button.accept { background: #22A94F; }
 .olaz-call .call-button:focus-visible { outline: 2px solid white; outline-offset: 3px; }

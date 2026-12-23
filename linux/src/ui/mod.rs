@@ -7,6 +7,7 @@ mod bubble;
 mod call;
 mod cards;
 mod compose;
+mod devices;
 mod groups;
 mod hug;
 pub(crate) mod images;
@@ -130,6 +131,9 @@ pub fn open(app: &adw::Application, options: &Options) {
     };
     // The demo starts from the defaults and leaves nothing behind.
     let prefs = Prefs::open((!options.demo).then(|| crate::data_dir().join("settings.json")));
+    if let Some(engine) = &engine {
+        devices::restore(&prefs, &engine.devices);
+    }
     let ui = Ui::build(app, engine, prefs);
     if options.demo {
         ui.model.replace(demo::model(if options.bench { 5000 } else { 0 }));

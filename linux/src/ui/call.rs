@@ -14,7 +14,7 @@ use olaz_wire::strip_user_prefix;
 
 use super::images::Images;
 use super::parts::{Choice, Pick};
-use super::{Ui, icon_button, rows};
+use super::{Ui, devices, icon_button, rows};
 use crate::call::{CallNews, CallState};
 
 /// The id of the desktop notification.
@@ -44,6 +44,8 @@ pub(super) struct CallWindow {
     corner: gtk::Overlay,
     mute: gtk::ToggleButton,
     camera: gtk::ToggleButton,
+    /// Beside the two buttons above: which device to use.
+    pub(super) arrows: [gtk::MenuButton; 2],
     answer: gtk::Button,
     hang_up: gtk::Button,
     ring: RefCell<Option<Ring>>,
@@ -116,10 +118,16 @@ impl CallWindow {
         buttons.set_halign(gtk::Align::Center);
         let add = icon_button("contact-new-symbolic", "Thêm người vào cuộc gọi");
         add.set_css_classes(&["call-button"]);
-        for button in [mute.upcast_ref::<gtk::Widget>(), camera.upcast_ref(), add.upcast_ref(), hang_up.upcast_ref()] {
+        let arrows = devices::arrows();
+        for (button, arrow) in [&mute, &camera].into_iter().zip(&arrows) {
+            let pair = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            pair.append(button);
+            pair.append(arrow);
+            buttons.append(&pair);
+        }
+        for button in [&add, &hang_up, &answer] {
             buttons.append(button);
         }
-        buttons.append(&answer);
         let bottom = gtk::Box::new(gtk::Orientation::Vertical, 12);
         bottom.set_valign(gtk::Align::End);
         bottom.set_margin_bottom(26);
@@ -170,6 +178,7 @@ impl CallWindow {
             corner,
             mute,
             camera,
+            arrows,
             answer,
             hang_up,
             ring: RefCell::default(),
@@ -305,6 +314,14 @@ impl CallWindow {
             button.set_sensitive(talking);
         }
         self.camera.set_sensitive(talking && state.video);
+        for (button, arrow) in [&self.mute, &self.camera].into_iter().zip(&self.arrows) {
+            // An empty pair would push the other buttons aside.
+            if let Some(pair) = arrow.parent() {
+                pair.set_visible(button.get_visible());
+            }
+        }
+        self.arrows[0].set_sensitive(state.ended.is_none());
+        self.arrows[1].set_sensitive(state.ended.is_none() && state.video);
         self.answer.set_visible(state.incoming);
         self.hang_up.set_sensitive(state.ended.is_none());
         let tip = if state.incoming { "Từ chối" } else { "Kết thúc" };
@@ -562,6 +579,7 @@ impl Ui {
                 ui.add_to_call(&call);
             }
         });
+        self.connect_devices(&call);
         let (id, members) = self.call_members.take();
         if id == call.id {
             call.show_members(members);
@@ -602,6 +620,17 @@ impl Ui {
             note.set_body(Some(&text));
             note.set_priority(gio::NotificationPriority::Urgent);
             app.send_notification(Some(NOTE), &note);
+        }
+    }
+
+    /// Another camera was chosen after the one before it gave no picture.
+    pub(super) fn retry_camera(self: &Rc<Self>, call: &Rc<CallWindow>) {
+        let failed = {
+            let state = call.state.borrow();
+            state.no_camera && state.ended.is_none()
+        };
+        if failed {
+            self.call_act(call, Act::Camera(true));
         }
     }
 
