@@ -911,6 +911,21 @@ public protocol CallScreenHost: AnyObject, Sendable {
      */
     func peerFrame(annexb: Data, key: Bool, hevc: Bool)  -> Bool
     
+    /**
+     * Who is in a group call or rings, at every change; the first time before `call_changed`.
+     */
+    func membersChanged(callId: UInt32, members: [CallMemberRecord]) 
+    
+    /**
+     * A member of the group call starts or stops speaking.
+     */
+    func memberSpeaks(callId: UInt32, member: UInt32, on: Bool) 
+    
+    /**
+     * `peer_frame` of a member of the group call.
+     */
+    func memberFrame(member: UInt32, annexb: Data, key: Bool, hevc: Bool)  -> Bool
+    
 }
 /**
  * The app's side of a call. Called from the call's threads, never the main one; everything but
@@ -1007,6 +1022,49 @@ open func peerFrame(annexb: Data, key: Bool, hevc: Bool) -> Bool  {
         uniffiCallStatus in
     uniffi_olaz_ffi_fn_method_callscreenhost_peer_frame(
             self.uniffiCloneHandle(),
+        FfiConverterData.lower(annexb),
+        FfiConverterBool.lower(key),
+        FfiConverterBool.lower(hevc),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Who is in a group call or rings, at every change; the first time before `call_changed`.
+     */
+open func membersChanged(callId: UInt32, members: [CallMemberRecord])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_callscreenhost_members_changed(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(callId),
+        FfiConverterSequenceTypeCallMemberRecord.lower(members),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * A member of the group call starts or stops speaking.
+     */
+open func memberSpeaks(callId: UInt32, member: UInt32, on: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_callscreenhost_member_speaks(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(callId),
+        FfiConverterUInt32.lower(member),
+        FfiConverterBool.lower(on),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * `peer_frame` of a member of the group call.
+     */
+open func memberFrame(member: UInt32, annexb: Data, key: Bool, hevc: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_callscreenhost_member_frame(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(member),
         FfiConverterData.lower(annexb),
         FfiConverterBool.lower(key),
         FfiConverterBool.lower(hevc),uniffiCallStatus
@@ -1126,6 +1184,90 @@ fileprivate struct UniffiCallbackInterfaceCallScreenHost {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return uniffiObj.peerFrame(
+                     annexb: try FfiConverterData.lift(annexb),
+                     key: try FfiConverterBool.lift(key),
+                     hevc: try FfiConverterBool.lift(hevc)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterBool.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        membersChanged: { (
+            uniffiHandle: UInt64,
+            callId: UInt32,
+            members: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeCallScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.membersChanged(
+                     callId: try FfiConverterUInt32.lift(callId),
+                     members: try FfiConverterSequenceTypeCallMemberRecord.lift(members)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        memberSpeaks: { (
+            uniffiHandle: UInt64,
+            callId: UInt32,
+            member: UInt32,
+            on: Int8,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeCallScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.memberSpeaks(
+                     callId: try FfiConverterUInt32.lift(callId),
+                     member: try FfiConverterUInt32.lift(member),
+                     on: try FfiConverterBool.lift(on)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        memberFrame: { (
+            uniffiHandle: UInt64,
+            member: UInt32,
+            annexb: RustBuffer,
+            key: Int8,
+            hevc: Int8,
+            uniffiOutReturn: UnsafeMutablePointer<Int8>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> Bool in
+                guard let uniffiObj = try? FfiConverterTypeCallScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.memberFrame(
+                     member: try FfiConverterUInt32.lift(member),
                      annexb: try FfiConverterData.lift(annexb),
                      key: try FfiConverterBool.lift(key),
                      hevc: try FfiConverterBool.lift(hevc)
@@ -2129,9 +2271,14 @@ public func FfiConverterTypeCoreCallCamera_lower(_ value: CoreCallCamera) -> UIn
 
 
 /**
- * Places and takes 1-1 calls, one at a time. Methods return at once; the host hears the rest.
+ * Places and takes calls, one at a time. Methods return at once; the host hears the rest.
  */
 public protocol CoreCallsProtocol: AnyObject, Sendable {
+    
+    /**
+     * Rings more people of the group into the running group call.
+     */
+    func addPeople(callId: UInt32, people: [CallPersonRecord]) 
     
     /**
      * Takes the ringing call.
@@ -2163,9 +2310,14 @@ public protocol CoreCallsProtocol: AnyObject, Sendable {
      */
     func start(peerId: String, video: Bool)  -> Bool
     
+    /**
+     * Calls `people` of the group with this id (without the `g`), as [`Self::start`].
+     */
+    func startGroup(groupId: String, name: String, avatar: String, people: [CallPersonRecord], video: Bool)  -> Bool
+    
 }
 /**
- * Places and takes 1-1 calls, one at a time. Methods return at once; the host hears the rest.
+ * Places and takes calls, one at a time. Methods return at once; the host hears the rest.
  */
 open class CoreCalls: CoreCallsProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -2229,6 +2381,19 @@ public convenience init(api: CoreApi, screen: CallScreenHost)throws  {
 
     
 
+    
+    /**
+     * Rings more people of the group into the running group call.
+     */
+open func addPeople(callId: UInt32, people: [CallPersonRecord])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecalls_add_people(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(callId),
+        FfiConverterSequenceTypeCallPersonRecord.lower(people),uniffiCallStatus
+    )
+}
+}
     
     /**
      * Takes the ringing call.
@@ -2312,6 +2477,23 @@ open func start(peerId: String, video: Bool) -> Bool  {
     uniffi_olaz_ffi_fn_method_corecalls_start(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(peerId),
+        FfiConverterBool.lower(video),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Calls `people` of the group with this id (without the `g`), as [`Self::start`].
+     */
+open func startGroup(groupId: String, name: String, avatar: String, people: [CallPersonRecord], video: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_corecalls_start_group(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(groupId),
+        FfiConverterString.lower(name),
+        FfiConverterString.lower(avatar),
+        FfiConverterSequenceTypeCallPersonRecord.lower(people),
         FfiConverterBool.lower(video),uniffiCallStatus
     )
 })
@@ -19349,10 +19531,171 @@ public func FfiConverterTypeCachedProfileEntry_lower(_ value: CachedProfileEntry
 }
 
 
+/**
+ * Somebody who is in a group call or whose phone rings.
+ */
+public struct CallMemberRecord: Equatable, Hashable {
+    /**
+     * The id inside this call, 0 until the server named it.
+     */
+    public var id: UInt32
+    /**
+     * Account id, which may be a noised one; empty when the server did not say.
+     */
+    public var userId: String
+    public var name: String
+    public var avatar: String
+    public var ringing: Bool
+    public var muted: Bool
+    public var camera: Bool
+    /**
+     * This account.
+     */
+    public var own: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The id inside this call, 0 until the server named it.
+         */id: UInt32, 
+        /**
+         * Account id, which may be a noised one; empty when the server did not say.
+         */userId: String, name: String, avatar: String, ringing: Bool, muted: Bool, camera: Bool, 
+        /**
+         * This account.
+         */own: Bool) {
+        self.id = id
+        self.userId = userId
+        self.name = name
+        self.avatar = avatar
+        self.ringing = ringing
+        self.muted = muted
+        self.camera = camera
+        self.own = own
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CallMemberRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCallMemberRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CallMemberRecord {
+        return
+            try CallMemberRecord(
+                id: FfiConverterUInt32.read(from: &buf), 
+                userId: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                avatar: FfiConverterString.read(from: &buf), 
+                ringing: FfiConverterBool.read(from: &buf), 
+                muted: FfiConverterBool.read(from: &buf), 
+                camera: FfiConverterBool.read(from: &buf), 
+                own: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CallMemberRecord, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.id, into: &buf)
+        FfiConverterString.write(value.userId, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.avatar, into: &buf)
+        FfiConverterBool.write(value.ringing, into: &buf)
+        FfiConverterBool.write(value.muted, into: &buf)
+        FfiConverterBool.write(value.camera, into: &buf)
+        FfiConverterBool.write(value.own, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallMemberRecord_lift(_ buf: RustBuffer) throws -> CallMemberRecord {
+    return try FfiConverterTypeCallMemberRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallMemberRecord_lower(_ value: CallMemberRecord) -> RustBuffer {
+    return FfiConverterTypeCallMemberRecord.lower(value)
+}
+
+
+/**
+ * Somebody of a group to call.
+ */
+public struct CallPersonRecord: Equatable, Hashable {
+    public var userId: String
+    public var name: String
+    public var avatar: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(userId: String, name: String, avatar: String) {
+        self.userId = userId
+        self.name = name
+        self.avatar = avatar
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CallPersonRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCallPersonRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CallPersonRecord {
+        return
+            try CallPersonRecord(
+                userId: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                avatar: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CallPersonRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.userId, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.avatar, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallPersonRecord_lift(_ buf: RustBuffer) throws -> CallPersonRecord {
+    return try FfiConverterTypeCallPersonRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallPersonRecord_lower(_ value: CallPersonRecord) -> RustBuffer {
+    return FfiConverterTypeCallPersonRecord.lower(value)
+}
+
+
 public struct CallUpdateRecord: Equatable, Hashable {
     public var callId: UInt32
     /**
-     * Account id of the other side; an incoming call may name it by its noised id.
+     * Account id of the other side, `g` and the group's id in a group call. An incoming call may
+     * name either by its noised id.
      */
     public var peerId: String
     public var phase: CallPhaseRecord
@@ -19365,7 +19708,8 @@ public struct CallUpdateRecord: Equatable, Hashable {
     // declare one manually.
     public init(callId: UInt32, 
         /**
-         * Account id of the other side; an incoming call may name it by its noised id.
+         * Account id of the other side, `g` and the group's id in a group call. An incoming call may
+         * name either by its noised id.
          */peerId: String, phase: CallPhaseRecord, 
         /**
          * The line under the name, when this update changes it.
@@ -42905,6 +43249,56 @@ fileprivate struct FfiConverterSequenceTypeCachedProfileEntry: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCallMemberRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [CallMemberRecord]
+
+    public static func write(_ value: [CallMemberRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCallMemberRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CallMemberRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CallMemberRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCallMemberRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeCallPersonRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [CallPersonRecord]
+
+    public static func write(_ value: [CallPersonRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCallPersonRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CallPersonRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CallPersonRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCallPersonRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeCardButtonRecord: FfiConverterRustBuffer {
     typealias SwiftType = [CardButtonRecord]
 
@@ -46325,6 +46719,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_callscreenhost_peer_frame() != 12252) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_method_callscreenhost_members_changed() != 5050) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_callscreenhost_member_speaks() != 53072) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_callscreenhost_member_frame() != 47747) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_method_corecallcamera_bit_rate() != 56056) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46332,6 +46735,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corecallcamera_take_key_frame_wanted() != 39774) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecalls_add_people() != 54755) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corecalls_answer() != 47006) {
@@ -46353,6 +46759,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corecalls_start() != 37177) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_corecalls_start_group() != 39584) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreengine_delete_bank_card() != 7518) {

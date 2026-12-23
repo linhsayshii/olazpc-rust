@@ -1,4 +1,4 @@
-//! `CoreCalls`: 1-1 voice and video calls (`olaz-call`, ADR-039) for the macOS app.
+//! `CoreCalls`: voice and video calls, 1-1 and in groups (`olaz-call`, ADR-039), for the macOS app.
 //!
 //! The sound runs in Rust. The camera, H.264 and the pictures stay in Swift, which has them from
 //! the system.
@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use olaz_call::{
-    CallAudio, CallCamera, CallEngine, CallHost, CallPhase, CallUpdate, Signals, VideoFrame,
+    CallAudio, CallCamera, CallEngine, CallHost, CallPhase, CallUpdate, Group, GroupMember,
+    MemberState, Person, Signals, VideoFrame,
 };
 use olaz_call_devices::{Sound, SoundKind};
 use tracing_subscriber::filter::{LevelFilter, Targets};
@@ -51,7 +52,8 @@ pub enum CallPhaseRecord {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CallUpdateRecord {
     pub call_id: u32,
-    /// Account id of the other side; an incoming call may name it by its noised id.
+    /// Account id of the other side, `g` and the group's id in a group call. An incoming call may
+    /// name either by its noised id.
     pub peer_id: String,
     pub phase: CallPhaseRecord,
     /// The line under the name, when this update changes it.
@@ -90,6 +92,59 @@ impl From<CallUpdate> for CallUpdateRecord {
     }
 }
 
+/// Somebody of a group to call.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CallPersonRecord {
+    pub user_id: String,
+    pub name: String,
+    pub avatar: String,
+}
+
+impl From<CallPersonRecord> for Person {
+    fn from(person: CallPersonRecord) -> Self {
+        Self {
+            user_id: person.user_id,
+            name: person.name,
+            avatar: person.avatar,
+        }
+    }
+}
+
+/// Somebody who is in a group call or whose phone rings.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CallMemberRecord {
+    /// The id inside this call, 0 until the server named it.
+    pub id: u32,
+    /// Account id, which may be a noised one; empty when the server did not say.
+    pub user_id: String,
+    pub name: String,
+    pub avatar: String,
+    pub ringing: bool,
+    pub muted: bool,
+    pub camera: bool,
+    /// This account.
+    pub own: bool,
+}
+
+/// `None` for somebody who left or never came.
+fn present(member: GroupMember) -> Option<CallMemberRecord> {
+    let ringing = match member.state {
+        MemberState::Invited => true,
+        MemberState::Joined => false,
+        MemberState::Left | MemberState::Absent => return None,
+    };
+    Some(CallMemberRecord {
+        id: member.id,
+        user_id: member.user_id,
+        name: member.name,
+        avatar: member.avatar,
+        ringing,
+        muted: member.muted,
+        camera: member.camera,
+        own: member.own,
+    })
+}
+
 /// The app's side of a call. Called from the call's threads, never the main one; everything but
 /// `start_camera` must return quickly.
 #[uniffi::export(with_foreign)]
@@ -100,6 +155,12 @@ pub trait CallScreenHost: Send + Sync {
     fn stop_camera(&self);
     /// One encoded frame of the peer's video (Annex-B). False asks the peer for a key frame.
     fn peer_frame(&self, annexb: Vec<u8>, key: bool, hevc: bool) -> bool;
+    /// Who is in a group call or rings, at every change; the first time before `call_changed`.
+    fn members_changed(&self, call_id: u32, members: Vec<CallMemberRecord>);
+    /// A member of the group call starts or stops speaking.
+    fn member_speaks(&self, call_id: u32, member: u32, on: bool);
+    /// `peer_frame` of a member of the group call.
+    fn member_frame(&self, member: u32, annexb: Vec<u8>, key: bool, hevc: bool) -> bool;
 }
 
 /// Takes the lines the call code logs: shapes and counts, no ids of people, keys or addresses.
@@ -230,9 +291,27 @@ impl CallHost for Devices {
     fn video_frame(&self, frame: VideoFrame) -> bool {
         self.screen.peer_frame(frame.annexb, frame.key, frame.hevc)
     }
+
+    fn group_calls(&self) -> bool {
+        true
+    }
+
+    fn members(&self, call_id: u32, members: Vec<GroupMember>) {
+        let members = members.into_iter().filter_map(present).collect();
+        self.screen.members_changed(call_id, members);
+    }
+
+    fn speaking(&self, call_id: u32, member: u32, on: bool) {
+        self.screen.member_speaks(call_id, member, on);
+    }
+
+    fn member_frame(&self, member: u32, frame: VideoFrame) -> bool {
+        self.screen
+            .member_frame(member, frame.annexb, frame.key, frame.hevc)
+    }
 }
 
-/// Places and takes 1-1 calls, one at a time. Methods return at once; the host hears the rest.
+/// Places and takes calls, one at a time. Methods return at once; the host hears the rest.
 #[derive(uniffi::Object)]
 pub struct CoreCalls {
     engine: CallEngine,
@@ -269,6 +348,31 @@ impl CoreCalls {
     #[expect(clippy::needless_pass_by_value)]
     pub fn start(&self, peer_id: String, video: bool) -> bool {
         self.engine.start(&peer_id, video).is_ok()
+    }
+
+    /// Calls `people` of the group with this id (without the `g`), as [`Self::start`].
+    pub fn start_group(
+        &self,
+        group_id: String,
+        name: String,
+        avatar: String,
+        people: Vec<CallPersonRecord>,
+        video: bool,
+    ) -> bool {
+        let people = people.into_iter().map(Person::from).collect();
+        let group = Group {
+            group_id,
+            name,
+            avatar,
+            people,
+        };
+        self.engine.start_group(group, video).is_ok()
+    }
+
+    /// Rings more people of the group into the running group call.
+    pub fn add_people(&self, call_id: u32, people: Vec<CallPersonRecord>) {
+        self.engine
+            .add_people(call_id, people.into_iter().map(Person::from).collect());
     }
 
     /// Takes the ringing call.
@@ -309,23 +413,42 @@ impl CoreCalls {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use std::sync::Mutex;
-    use std::sync::mpsc::{Sender, channel};
+    use std::sync::mpsc::{Receiver, Sender, channel};
 
     use olaz_call::testing::{ACCOUNT, FakeRelay, FakeServer};
 
     use super::*;
 
-    struct Screen(Mutex<Sender<CallUpdateRecord>>);
+    struct Screen {
+        updates: Mutex<Sender<CallUpdateRecord>>,
+        members: Mutex<Vec<CallMemberRecord>>,
+    }
+
+    fn screen() -> (Arc<Screen>, Receiver<CallUpdateRecord>) {
+        let (sender, updates) = channel();
+        let screen = Screen {
+            updates: Mutex::new(sender),
+            members: Mutex::default(),
+        };
+        (Arc::new(screen), updates)
+    }
 
     impl CallScreenHost for Screen {
         fn call_changed(&self, update: CallUpdateRecord) {
-            let _ = self.0.lock().unwrap().send(update);
+            let _ = self.updates.lock().unwrap().send(update);
         }
         fn start_camera(&self, _: Arc<CoreCallCamera>) -> bool {
             false
         }
         fn stop_camera(&self) {}
         fn peer_frame(&self, _: Vec<u8>, _: bool, _: bool) -> bool {
+            true
+        }
+        fn members_changed(&self, _: u32, members: Vec<CallMemberRecord>) {
+            *self.members.lock().unwrap() = members;
+        }
+        fn member_speaks(&self, _: u32, _: u32, _: bool) {}
+        fn member_frame(&self, _: u32, _: Vec<u8>, _: bool, _: bool) -> bool {
             true
         }
     }
@@ -345,8 +468,7 @@ mod tests {
         let relay = FakeRelay::start();
         let server = FakeServer::new(relay.addr, None);
         let phone = |side: usize| {
-            let (sender, updates) = channel();
-            let screen = Arc::new(Screen(Mutex::new(sender)));
+            let (screen, updates) = screen();
             let calls = CoreCalls::over(server.signals(side), screen).unwrap();
             server.connect(side, &calls.engine);
             (calls, updates)
@@ -372,6 +494,45 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|l| l.contains("call ended"))
+        );
+    }
+
+    /// Stays unanswered: taking a call opens the microphone.
+    #[test]
+    fn a_group_call_rings_with_its_members() {
+        let server = FakeServer::new(FakeRelay::start().addr, None);
+        let (screen, updates) = screen();
+        let host = Arc::clone(&screen) as Arc<dyn CallScreenHost>;
+        let calls = CoreCalls::over(server.signals(0), host).unwrap();
+        let request = serde_json::json!({
+            "id": 5, "groupId": 555, "groupNoiseId": "777", "groupName": "Nhà", "hostCall": 2,
+            "receiverId": 1, "callType": 1, "mapNoiseId": {"200": 2, "300": 3},
+            "partnerInfo": [
+                {"userId": 1, "name": "Tôi", "callState": 1, "audioState": 0, "videoState": 1},
+                {"userId": 2, "name": "Lan", "callState": 2, "audioState": 1, "videoState": 1},
+                {"userId": 3, "name": "Minh", "callState": 0, "audioState": 0, "videoState": 1}
+            ]
+        });
+        calls.handle_event("group_request".to_owned(), request.to_string(), 0);
+        let wait = Duration::from_secs(20);
+        let ring = updates.recv_timeout(wait).unwrap();
+        assert_eq!(ring.peer_id, "g777");
+        assert!(
+            matches!(ring.phase, CallPhaseRecord::Incoming { video: true, name, .. } if name == "Nhà")
+        );
+        let members = screen.members.lock().unwrap().clone();
+        let seen: Vec<_> = members
+            .iter()
+            .map(|m| (m.id, m.user_id.as_str(), m.name.as_str(), m.ringing, m.own))
+            .collect();
+        assert_eq!(
+            seen,
+            [(2, "200", "Lan", false, false), (1, "", "Tôi", true, true)]
+        );
+        calls.hang_up(ring.call_id);
+        assert_eq!(
+            updates.recv_timeout(wait).unwrap().phase,
+            CallPhaseRecord::Ended
         );
     }
 }

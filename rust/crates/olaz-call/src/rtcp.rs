@@ -43,6 +43,10 @@ impl Incoming {
         }
     }
 
+    pub fn has_any(&self) -> bool {
+        self.highest.is_some()
+    }
+
     /// The index closest to the newest packet. Changes nothing: the packet is not verified yet.
     pub fn index(&self, seq: u16) -> u64 {
         let seq = u64::from(seq);
@@ -268,7 +272,7 @@ fn description(ssrc: u32) -> Vec<u8> {
 }
 
 /// Seconds and their fraction, as in a sender report.
-fn ntp_now() -> (u32, u32) {
+pub fn ntp_now() -> (u32, u32) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -330,8 +334,8 @@ pub enum Note {
     /// Middle 32 bits of the NTP time in its sender report.
     SenderReport(u32),
     KeyFrameWanted,
-    /// How our stream arrives: loss since the report before in 1/256, and the round trip.
-    Arrival(u8, Option<Duration>),
+    /// How a stream arrives: its SSRC, loss since the report before in 1/256, and the round trip.
+    Arrival(u32, u8, Option<Duration>),
     /// Numbers of our packets that did not arrive.
     Missing(Vec<u16>),
 }
@@ -356,7 +360,7 @@ pub fn parse(mut data: &[u8]) -> Vec<Note> {
                 let at = if kind == 200 { 28 } else { 8 };
                 if len >= at + 24 {
                     let time = round_trip(be32(one, at + 16), be32(one, at + 20));
-                    notes.push(Note::Arrival(one[at + 4], time));
+                    notes.push(Note::Arrival(be32(one, at), one[at + 4], time));
                 }
             }
             (205, 1) if len > 12 => {
@@ -469,18 +473,18 @@ mod tests {
         let ntp = u32::from_be_bytes(sr[10..14].try_into().unwrap());
         assert_eq!(
             parse(&sr),
-            [Note::SenderReport(ntp), Note::Arrival(0, None)],
+            [Note::SenderReport(ntp), Note::Arrival(2, 0, None)],
             "a report of ours that never was"
         );
-        assert_eq!(parse(&rr), [Note::Arrival(64, None)]);
+        assert_eq!(parse(&rr), [Note::Arrival(2, 64, None)]);
 
         // The peer got our report and answers half a second later.
         let half = Duration::from_millis(500);
         let back = report(2, 1, SentStats::default(), &mut s, Some((ntp, half))).unwrap();
-        assert_eq!(parse(&back), [Note::Arrival(0, None)], "from the future");
+        assert_eq!(parse(&back), [Note::Arrival(1, 0, None)], "from the future");
         let earlier = ntp.wrapping_sub(3 << 15);
         let back = report(2, 1, SentStats::default(), &mut s, Some((earlier, half))).unwrap();
-        let [Note::Arrival(0, Some(time))] = parse(&back)[..] else {
+        let [Note::Arrival(1, 0, Some(time))] = parse(&back)[..] else {
             panic!()
         };
         assert!((1.0..1.5).contains(&time.as_secs_f64()), "{time:?}");

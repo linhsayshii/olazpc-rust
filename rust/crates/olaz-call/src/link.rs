@@ -57,6 +57,8 @@ pub struct Link {
     side: u8,
     /// `None` when no relay took the call and only a direct path is left.
     pub relay: Option<Relay>,
+    /// Where RTCP goes when not to the relay's own address (group calls).
+    pub rtcp: Option<SocketAddr>,
     /// This machine's address as the relay sees it.
     pub public: Option<SocketAddr>,
     direct: Mutex<Direct>,
@@ -98,6 +100,7 @@ impl Link {
             call_id,
             side: u8::from(!caller),
             relay: None,
+            rtcp: None,
             public: None,
             direct: Mutex::default(),
             forward_seq: AtomicU32::new(1),
@@ -125,8 +128,21 @@ impl Link {
         hellos: &[Hello<'_>],
         timeout: Duration,
     ) -> std::result::Result<(), RelayError> {
-        let deadline = Instant::now() + timeout;
         let packets: Vec<_> = hellos.iter().map(Hello::build).collect();
+        let ids: Vec<_> = hellos.iter().map(|h| h.own_id).collect();
+        self.open_with(relays, &packets, &ids, packet::parse_hello_reply, timeout)
+    }
+
+    /// [`Self::open`] with the hellos built: `ids` are what they open the stream with.
+    pub fn open_with(
+        &mut self,
+        relays: &[SocketAddr],
+        hellos: &[Vec<u8>],
+        ids: &[u32],
+        parse: fn(&[u8]) -> Option<HelloReply>,
+        timeout: Duration,
+    ) -> std::result::Result<(), RelayError> {
+        let deadline = Instant::now() + timeout;
         let mut refused = None;
         let mut buf = [0; 2048];
         for round in 0.. {
@@ -136,7 +152,7 @@ impl Link {
             }
             for (i, relay) in (0..).zip(relays) {
                 self.send(&packet::probe(round + 0x14 * i, 551 + round), *relay);
-                for p in &packets {
+                for p in hellos {
                     self.send(p, *relay);
                 }
             }
@@ -148,12 +164,12 @@ impl Link {
                 if !relays.contains(&from) {
                     continue;
                 }
-                match packet::parse_hello_reply(&buf[..len]) {
+                match parse(&buf[..len]) {
                     Some(HelloReply::Accepted {
                         own_id,
                         stream_id,
                         public,
-                    }) if hellos.iter().any(|h| h.own_id == own_id) => {
+                    }) if ids.contains(&own_id) => {
                         self.relay = Some(Relay {
                             addr: from,
                             stream_id,
@@ -277,10 +293,11 @@ impl Link {
 
     pub fn send_relay(&self, stream: Stream, body: &[u8]) {
         if let Some(relay) = self.relay {
-            self.send(
-                &packet::wrap_relay(stream, relay.stream_id, body),
-                relay.addr,
-            );
+            let to = match stream {
+                Stream::Audio | Stream::Video => relay.addr,
+                Stream::AudioRtcp | Stream::VideoRtcp => self.rtcp.unwrap_or(relay.addr),
+            };
+            self.send(&packet::wrap_relay(stream, relay.stream_id, body), to);
         }
     }
 
@@ -308,9 +325,20 @@ impl Link {
         }
     }
 
-    fn forward(&self, kind: u8, body: &[u8], copies: usize) {
+    /// Sends a packet built for the open stream to the relay.
+    pub fn send_built(&self, build: impl Fn(&Relay) -> Vec<u8>) {
+        if let Some(relay) = &self.relay {
+            self.send(&build(relay), relay.addr);
+        }
+    }
+
+    pub fn next_forward_seq(&self) -> u32 {
+        self.forward_seq.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn forward(&self, kind: u8, body: &[u8], copies: usize) {
         if let Some(r) = self.relay {
-            let seq = self.forward_seq.fetch_add(1, Ordering::Relaxed);
+            let seq = self.next_forward_seq();
             let packet = packet::forward(r.own_id, r.stream_id, seq, kind, body);
             for _ in 0..copies {
                 self.send(&packet, r.addr);
@@ -368,7 +396,10 @@ impl Link {
         if packet::is_direct(data) {
             return self.receive_direct(data, from);
         }
-        let Some(relay) = self.relay.filter(|r| r.addr == from) else {
+        let Some(relay) = self
+            .relay
+            .filter(|r| r.addr == from || self.rtcp == Some(from))
+        else {
             return Incoming::Nothing;
         };
         let Some(parsed) = packet::parse_relay(data) else {

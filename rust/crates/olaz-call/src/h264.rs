@@ -84,7 +84,7 @@ fn fragment_marks(payload: &[u8]) -> Option<(bool, bool)> {
     (zalo || fu_a).then(|| (payload[1] & 0x80 != 0, payload[1] & 0x40 != 0))
 }
 
-fn has_start_code(data: &[u8]) -> bool {
+pub fn has_start_code(data: &[u8]) -> bool {
     data.starts_with(&[0, 0, 0, 1]) || data.starts_with(&[0, 0, 1])
 }
 

@@ -3,6 +3,7 @@
 //! The platform supplies the microphone and the loudspeaker as 16 kHz mono samples, and cancels
 //! the echo between them (macOS voice processing, PipeWire's echo-cancel on Linux).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -34,21 +35,37 @@ const TRIM_WINDOW: u32 = 100;
 /// The longest Opus packet, 120 ms.
 const MAX_PACKET_SAMPLES: usize = 6 * FRAME_SAMPLES;
 
+/// A voice louder than this counts as speaking, until it was quieter for a while.
+const SPEAKING: u16 = 600;
+const SPEAKING_TAIL: Duration = Duration::from_millis(500);
+
+/// One person we hear.
+struct Voice {
+    playing: Playing,
+    spoke: Option<Instant>,
+}
+
 /// The two ends the platform's audio devices plug into.
 pub struct CallAudio {
     pub(crate) captured: Mutex<VecDeque<i16>>,
     capturing: Condvar,
     muted: AtomicBool,
-    pub(crate) playing: Mutex<Playing>,
+    /// By the id its packets carry; [`PEER`] in a 1-1 call.
+    voices: Mutex<BTreeMap<u32, Voice>>,
 }
+
+/// The only voice of a 1-1 call.
+pub(crate) const PEER: u32 = 0;
 
 impl CallAudio {
     pub(crate) fn new() -> Result<Self, &'static str> {
+        // Fails here instead of in the middle of the call.
+        Playing::new()?;
         Ok(Self {
             captured: Mutex::default(),
             capturing: Condvar::new(),
             muted: AtomicBool::new(false),
-            playing: Mutex::new(Playing::new()?),
+            voices: Mutex::default(),
         })
     }
 
@@ -63,19 +80,61 @@ impl CallAudio {
         self.capturing.notify_one();
     }
 
-    /// Fills `out` with the peer's voice, or silence: 16 kHz, mono. Called by the loudspeaker's
+    /// Fills `out` with the voices of the others, or silence: 16 kHz, mono. Called by the loudspeaker's
     /// callback, whose pace is the pace of playing.
     pub fn playback(&self, out: &mut [i16]) {
-        lock(&self.playing).pull(out);
+        out.fill(0);
+        let mut one = vec![0; out.len()];
+        for voice in lock(&self.voices).values_mut() {
+            voice.playing.pull(&mut one);
+            if one.iter().any(|s| s.unsigned_abs() > SPEAKING) {
+                voice.spoke = Some(Instant::now());
+            }
+            for (sum, sample) in out.iter_mut().zip(&one) {
+                *sum = sum.saturating_add(*sample);
+            }
+        }
+    }
+
+    /// Who speaks right now.
+    pub(crate) fn speakers(&self) -> Vec<u32> {
+        let speaks = |v: &Voice| v.spoke.is_some_and(|at| at.elapsed() < SPEAKING_TAIL);
+        let voices = lock(&self.voices);
+        voices
+            .iter()
+            .filter(|(_, v)| speaks(v))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Changes the buffer of `from`, made on first use.
+    pub(crate) fn with_voice(&self, from: u32, change: impl FnOnce(&mut Playing)) {
+        let mut voices = lock(&self.voices);
+        let voice = match voices.entry(from) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => match Playing::new() {
+                Ok(playing) => new.insert(Voice {
+                    playing,
+                    spoke: None,
+                }),
+                Err(_) => return,
+            },
+        };
+        change(&mut voice.playing);
+    }
+
+    /// Forgets the voices of all but `present`.
+    pub(crate) fn keep_voices(&self, present: &[u32]) {
+        lock(&self.voices).retain(|id, _| present.contains(id));
     }
 
     pub(crate) fn set_muted(&self, muted: bool) {
         self.muted.store(muted, Ordering::Relaxed);
     }
 
-    /// One Opus packet from the peer.
-    pub(crate) fn receive(&self, index: u64, opus: Vec<u8>) {
-        lock(&self.playing).push(index, opus);
+    /// One Opus packet of `from`.
+    pub(crate) fn receive(&self, from: u32, index: u64, opus: Vec<u8>) {
+        self.with_voice(from, |playing| playing.push(index, opus));
     }
 
     /// The next 20 ms of microphone, or `None` when there is nothing by `deadline`.

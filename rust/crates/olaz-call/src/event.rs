@@ -34,14 +34,14 @@ impl std::fmt::Debug for CallEvent {
 }
 
 /// JSON kept in a string, `None` for ordinary text.
-fn embedded(text: &str) -> Option<Value> {
+pub fn embedded(text: &str) -> Option<Value> {
     let text = text.trim();
     text.starts_with(['{', '['])
         .then(|| serde_json::from_str(text).ok())?
 }
 
 /// First value named one of `keys` that `pick` takes; outer levels first, `keys` in order.
-fn find<T>(value: &Value, keys: &[&str], pick: &impl Fn(&Value) -> Option<T>) -> Option<T> {
+pub fn find<T>(value: &Value, keys: &[&str], pick: &impl Fn(&Value) -> Option<T>) -> Option<T> {
     match value {
         Value::Object(map) => keys
             .iter()
@@ -54,22 +54,22 @@ fn find<T>(value: &Value, keys: &[&str], pick: &impl Fn(&Value) -> Option<T>) ->
     }
 }
 
-fn text(value: &Value) -> Option<String> {
+pub fn text(value: &Value) -> Option<String> {
     Some(value.as_str()?.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
-fn number(value: &Value) -> Option<u64> {
+pub fn number(value: &Value) -> Option<u64> {
     value
         .as_u64()
         .or_else(|| value.as_str()?.trim().parse().ok())
 }
 
 /// Ids inside a call are 32-bit; the 19-digit account ids must not be cut into one.
-fn short_id(value: &Value) -> Option<u32> {
+pub fn short_id(value: &Value) -> Option<u32> {
     u32::try_from(number(value)?).ok().filter(|id| *id != 0)
 }
 
-fn media_key(value: &Value) -> Option<String> {
+pub fn media_key(value: &Value) -> Option<String> {
     text(value).filter(|k| k.len() >= KEY_LEN)
 }
 
@@ -193,7 +193,12 @@ impl CallEvent {
             Value::String(s) => embedded(s)?,
             other => other.clone(),
         };
-        let call_id = find(&data, &["callId"], &short_id)?;
+        let names: &[_] = if act.starts_with("group_") {
+            &["id", "callId"]
+        } else {
+            &["callId"]
+        };
+        let call_id = find(&data, names, &short_id)?;
         Some(Self {
             act: act.to_owned(),
             call_id,
@@ -205,8 +210,24 @@ impl CallEvent {
     pub fn is_end(&self) -> bool {
         matches!(
             self.act.as_str(),
-            "end_call" | "endcall" | "cancel" | "reject" | "busy"
+            "end_call"
+                | "endcall"
+                | "cancel"
+                | "reject"
+                | "busy"
+                | "group_cancel"
+                | "group_finish"
+                | "group_end"
         )
+    }
+
+    /// About a group call. `group_end_call` is no end by itself: it can be one member's.
+    pub fn is_group(&self) -> bool {
+        self.act.starts_with("group_")
+    }
+
+    pub fn data(&self) -> &Value {
+        &self.data
     }
 
     pub fn is_ring(&self) -> bool {

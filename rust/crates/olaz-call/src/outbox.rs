@@ -62,6 +62,10 @@ impl Outbox {
         out
     }
 
+    pub fn is_empty(&self) -> bool {
+        lock(&self.0).waiting.is_empty()
+    }
+
     /// A packet that went out, by its number.
     pub fn find(&self, seq: u16) -> Option<Packet> {
         lock(&self.0)

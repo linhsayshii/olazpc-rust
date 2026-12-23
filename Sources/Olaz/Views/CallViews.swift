@@ -40,7 +40,7 @@ struct CallOverlay: ViewModifier {
     func body(content: Content) -> some View {
         content
             .modifier(IncomingCallOverlay())
-            .sheet(item: Binding(get: { engine.appLock.isLocked ? nil : engine.call.picker }, set: { _ in })) { picker in
+            .sheet(item: Binding(get: { engine.appLock.isLocked || engine.rustCalls.picker != nil ? nil : engine.call.picker }, set: { _ in })) { picker in
                 GroupCallPickerSheet(picker: picker)
             }
             .alert(engine.call.notice?.title ?? "Cuộc gọi",
