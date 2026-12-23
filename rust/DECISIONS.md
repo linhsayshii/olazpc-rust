@@ -1095,4 +1095,4 @@ Decision:
 5. **It looks like the macOS Olaz.** The user chose this on 2026-12-23 over a Telegram Desktop and a GNOME look; both were removed.
 6. The Mac keeps JavaScript as the authority (ADR-015). It can move to this crate after the shadow evidence is in; `e2ee_signal`, `e2ee_deliver_reports`, `e2ee_connected` and `send_e2ee_*` are the calls to replace.
 
-Not checked yet: a login with a real account, an encrypted chat with a real phone, a real call, a real GPU.
+Checked by the user on 2026-12-23, Ubuntu on ARM: login with a real account, 1-1 calls with a phone. Not checked yet: an encrypted chat with a real phone, a real GPU; `linux/README.md` has the full list.

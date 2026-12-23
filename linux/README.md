@@ -1,7 +1,7 @@
 # Olaz for Linux
 
-A GTK 4 app over the same Rust core as the macOS app (`rust/crates/olaz-core`). First working version: it has not been
-tried with a real account yet.
+A GTK 4 app over the same Rust core as the macOS app (`rust/crates/olaz-core`). It has the features of the macOS app;
+"Not tried yet" lists what has only run against made-up data and tests.
 
 ## Build and run
 
@@ -24,46 +24,43 @@ cargo test
 
 Zalo allows one PC session per account: signing in here signs out Olaz on the Mac and Zalo PC.
 
-Data is in `~/.local/share/olaz`: `session.json` (only you can read it, not encrypted yet) and
-`accounts/<id>/history.sqlite3`, the same format as on the Mac.
+Data is in `~/.local/share/olaz`: the saved login (sealed with a key in the desktop's keyring when one runs, otherwise a
+file only you can read), `settings.json` and `accounts/<id>/history.sqlite3`, the same format as on the Mac.
 
 ## What works
 
-QR login and saved session, conversation list with its folders and search by name, live messages, older messages on
-scrolling up, 1-1 end-to-end encryption, typing notices, read receipts, notifications.
+- **Chats:** QR login, the folders of the list, labels, pinned and hidden chats (PIN), drafts, search over all chats and
+  inside one, quick switcher (Ctrl+K), "Nhắc bạn", strangers, read receipts, typing notices, 1-1 end-to-end encryption.
+- **Messages:** text with formats, mentions, link cards, emoji, stickers (moving ones too) and GIF, photos, videos, voice
+  messages, files, folders, contact and bank cards, calls, reminders, polls, notes. Reactions, reply, forward, copy,
+  recall, delete with undo, mark, pin, choosing several.
+- **Sending:** buttons, drag and drop, paste, quick messages, sticker suggestions; progress and cancel for uploads.
+- **Groups and communities:** create, members, roles, approval, links, invitations, settings, polls, notes, reminders,
+  sending to many at once.
+- **People:** friends, requests, suggestions, finding by phone number, profile cards, my profile and QR.
+- **The rest:** zCloud, phone sync, backup to the phone, export and import, storage, settings, notifications, app lock
+  (Ctrl+L), first start and tour. F1 lists the keys.
+- **Calls:** 1-1 voice and video, group calls, through `olaz-call` and `olaz-call-devices`, with the system's default
+  microphone, loudspeaker and first camera. In a voice call the camera button is locked, as in Zalo PC. When a call
+  fails, start `olaz` in a terminal: it prints why, without names or contents.
 
-Sending text, photos, files and folders (button, drag and drop, paste), in encrypted chats too. A click saves a received
-file to Downloads, the next click shows it in the file manager; a photo opens large and can be saved; videos and voice
-messages open in the desktop's player.
+Programs and libraries it uses when they are there (the `.deb` recommends them): a WebP loader, GStreamer for GTK
+(videos and voice messages play in the window, otherwise in the desktop's player), `ffmpeg` (the picture of a sent
+video), `pw-play` and the freedesktop sound theme (sounds).
 
-A right click on a message (long press on a touch screen) opens its menu: six reactions, reply, copy, recall, delete for
-me. Ctrl+F searches the open chat; a click on a quote goes to the message it answers. The smile button opens the
-stickers, with search. Stickers and photos in WebP need the system's WebP loader (`webp-pixbuf-loader`), which most
-desktops install.
+## Not tried yet
 
-The panel beside the chat (Ctrl+Alt+I) has mute, pin, self-deleting messages, block, the members of a group with what
-the owner and deputies may do, rename, add members, leave or disband, and every photo, file and link ever shared.
+Tried by a person: login and 1-1 calls with a phone (sound both ways, the phone's picture). Not yet, for want of a real
+account or a second person: sending videos, encrypted photos and GIFs, forwarding, bank and contact cards, hidden chats,
+labels, zCloud deletion, phone sync into an empty store, backup, settings against the server, group calls, our own
+camera, Wayland with a graphics card, other distributions.
 
-1-1 voice and video calls, from the two buttons above a chat, and calls that come in, through `olaz-call` and
-`olaz-call-devices`. Tried with a phone, both ways: sound and the phone's picture; our own camera is untried, the only
-machine so far has one that gives no picture. In a voice call the camera button is locked, as in Zalo PC. The system's
-default microphone, loudspeaker and first camera are used; the ring sounds need `pw-play` (PipeWire) and the freedesktop
-sound theme. When a call fails, start `olaz` in a terminal: it prints why, without names or contents. `--demo-call`
-shows the window without an account.
+## Different from the Mac
 
-## What does not yet
-
-| Missing | Where it will come from |
-|---|---|
-| Videos sent as videos (they go as files), upload progress and cancel | `src/upload.rs` |
-| Polls, notes, group links and settings, creating a group, contacts, profile, settings, search over all chats | the core has them; the window does not show the controls |
-| Moving stickers, sticker suggestions while typing, undo after deleting, formatted text | `src/ui/` |
-| Phone sync | being moved into the core |
-| Group calls, choosing the microphone or camera | `olaz-call` has no media for groups |
-| OpenH264 from Cisco's own binary, whose patent licence covers it, before a public release (ADR-039) | `openh264`'s `libloading` feature |
-| Session key in the Secret Service, Flatpak | not started |
-
-Buttons for missing parts say so when pressed.
+- "Trả lời" on a notification opens the chat; there is no text field in it. No swiping on rows.
+- WebM and Matroska videos go as files. Videos in zCloud show an icon, not a picture.
+- An export over 4 GB is refused.
+- Before a public release: OpenH264 from Cisco's own binary, whose patent licence covers it (ADR-039), and a Flatpak.
 
 ## Layout
 
@@ -71,10 +68,13 @@ Buttons for missing parts say so when pressed.
 - `src/engine.rs`: starts the core on its own threads.
 - `src/watchdog.rs`: logs where the main thread stands when the window does not answer for four seconds.
 - `src/call.rs`: from the threads of a call to the window, and what the call window shows.
-- `src/upload.rs`, `src/download.rs`: photos and files on their way out and in.
+- `src/upload.rs`, `src/download.rs`, `src/picture.rs`, `src/video.rs`: photos, videos and files on their way out and in.
+- `src/secret.rs`: the saved login. `src/prefs.rs`: the settings of this computer. `src/data.rs`: storage, export, import.
 - `src/model.rs`: the core's changes as list rows. No GTK.
 - `src/ui/`: the window. It follows the macOS app: colours in `style.rs`, sizes in `style.css`.
-- `src/demo.rs`: the data of `--demo`.
+  `lists/`, `cards/`, `compose/`, `groups/`, `people/` and `app/` each start with what they hold. All of them extend
+  `Ui`, and share one style sheet: a class name used by two of them collides.
+- `src/demo/`: the data of `--demo`, and what its buttons do.
 
 Typing Vietnamese with fcitx5 and ibus is easy to break: after a change to the composer, type a word and press Enter at
 once with both.
