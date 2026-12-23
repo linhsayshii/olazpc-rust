@@ -7,7 +7,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use olaz_media::{DataRequest, FileRequest, HeadersRequest, MediaConfig, MediaCore, MediaOptions};
+use olaz_media::{
+    DataRequest, FileRequest, HeadersRequest, MediaConfig, MediaCore, MediaError, MediaOptions,
+    NetKind,
+};
 use olaz_net::{RequestOptions, ReqwestTransport, send_raw};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use tokio::net::TcpListener;
@@ -91,6 +94,19 @@ async fn server() -> (
                             .collect(),
                     ))
                     .unwrap();
+                    if encoding == "cut" {
+                        let response = http::Response::builder()
+                            .header("content-length", 1000)
+                            .body(())
+                            .unwrap();
+                        let mut stream = respond.send_response(response, false).unwrap();
+                        tokio::spawn(async move {
+                            // Give the response head time to leave first.
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            stream.send_reset(h2::Reason::NO_ERROR);
+                        });
+                        continue;
+                    }
                     let response = http::Response::builder()
                         .status(200)
                         .header("content-encoding", encoding)
@@ -253,4 +269,46 @@ async fn api_and_media_negotiate_h2_and_decode_all_advertised_encodings() {
     })
     .await
     .unwrap();
+}
+
+/// hyper ends the body without an error when the server resets the stream with NO_ERROR, so the length must be checked
+/// here (a photo cached as 0 bytes, seen on 2026-12-23).
+#[tokio::test]
+async fn a_body_the_server_cut_short_is_an_error() {
+    let (base, _rx, server) = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let media = MediaCore::new(
+        MediaConfig {
+            extra_root_pem: vec![ROOT.to_vec()],
+            ..MediaConfig::default()
+        },
+        MediaOptions::new(dir.path().join("files")),
+        None,
+    );
+    let url = format!("{base}/image/cut");
+    let lost = MediaError::Net(NetKind::ConnectionLost);
+    let image = media
+        .data(DataRequest {
+            url: url.clone(),
+            fallback_url: None,
+            secure: None,
+            key_seed: url.clone(),
+            deadline: Duration::from_secs(5),
+        })
+        .await;
+    assert_eq!(image, Err(lost.clone()));
+    let file = media
+        .local_file(
+            FileRequest {
+                url: url.clone(),
+                fallback_url: None,
+                file_name: "cut".to_owned(),
+                secure: None,
+                origin_url: url,
+            },
+            None,
+        )
+        .await;
+    assert_eq!(file, Err(lost));
+    server.abort();
 }

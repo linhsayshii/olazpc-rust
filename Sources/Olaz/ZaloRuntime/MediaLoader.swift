@@ -262,10 +262,31 @@ actor MediaLoader {
         failures[key] = Date().addingTimeInterval(Self.failureBackoff)
     }
 
-    /// Drops the short failure backoff for `url` (an explicit retry must really try again).
+    /// Drops the short failure backoff and the cached body of `url`: an explicit retry must really download again, as the
+    /// cached body may be what cannot be decoded.
     func forgetFailures(for url: URL) {
         let prefix = url.absoluteString + "#"
         for key in failures.keys where key.hasPrefix(prefix) { failures[key] = nil }
+        guard let media = ZaloMediaURL.parse(url, allowPlainHTTP: allowPlainHTTP) else { return }
+        for source in [media, media.jxlTranscodedURL.flatMap { ZaloMediaURL.parse($0, allowPlainHTTP: allowPlainHTTP) }] {
+            guard let source else { continue }
+            let cacheURL = Self.cacheURL(for: source)
+            // Overwritten: `removeCachedResponse` leaves the entry readable for seconds (seen on macOS 27.3).
+            if cachedBody(for: cacheURL) != nil { store(Data(), for: cacheURL, contentType: nil) }
+        }
+    }
+
+    /// The cached body of `url`. An empty one counts as absent: it is no photo, but a dropped entry or an empty answer.
+    private func cachedBody(for url: URL) -> Data? {
+        guard let data = urlCache.cachedResponse(for: URLRequest(url: url))?.data, !data.isEmpty else { return nil }
+        return data
+    }
+
+    /// The `urlCache` key of a body: decrypted ones are kept apart from what the CDN serves.
+    private nonisolated static func cacheURL(for media: ZaloMediaURL) -> URL {
+        guard case .stream = media.encryption else { return media.networkURL }
+        let sep = media.networkURL.query == nil ? "?" : "&"
+        return URL(string: media.networkURL.absoluteString + sep + "_olaz_dec=" + stableHash(media.originalURL.absoluteString)) ?? media.networkURL
     }
 
     nonisolated static func decodeAnimated(_ data: Data) -> NSImage? {
@@ -371,9 +392,8 @@ actor MediaLoader {
         case .invalid:
             throw LoadError.undecodable
         case .stream:
-            let sep = media.networkURL.query == nil ? "?" : "&"
-            let cacheURL = URL(string: media.networkURL.absoluteString + sep + "_olaz_dec=" + Self.stableHash(media.originalURL.absoluteString)) ?? media.networkURL
-            if let cached = urlCache.cachedResponse(for: URLRequest(url: cacheURL)) { return cached.data }
+            let cacheURL = Self.cacheURL(for: media)
+            if let cached = cachedBody(for: cacheURL) { return cached }
             return try await join(key: "d:dec:" + media.originalURL.absoluteString) { [self] in
                 let plain = try await Self.rustData(self.rustMedia, media: media, deadline: deadline)
                 await self.store(plain, for: cacheURL, contentType: nil)
@@ -381,7 +401,7 @@ actor MediaLoader {
             }
         case .none:
             let cleanURL = media.networkURL
-            if let cached = urlCache.cachedResponse(for: URLRequest(url: cleanURL)) { return cached.data }
+            if let cached = cachedBody(for: cleanURL) { return cached }
             return try await join(key: "d:" + cleanURL.absoluteString) { [self] in
                 let data = try await Self.rustData(self.rustMedia, media: media, deadline: deadline)
                 await self.store(data, for: cleanURL, contentType: nil)
