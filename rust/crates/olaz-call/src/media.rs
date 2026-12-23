@@ -96,6 +96,8 @@ pub struct Media {
     sending: Mutex<Packetizer>,
     receiving: Mutex<Receiving>,
     audio_packets: AtomicU32,
+    /// Whole pictures of the peer since the last status.
+    pub pictures: AtomicU32,
     /// For the log at the end of the call: audio and video packets taken, and those refused.
     totals: [AtomicU32; 3],
     /// The peer asked for a key frame of our video.
@@ -141,6 +143,7 @@ impl Media {
                 last_key_frame_request: None,
             }),
             audio_packets: AtomicU32::new(0),
+            pictures: AtomicU32::new(0),
             totals: Default::default(),
             key_frame_wanted: AtomicBool::new(false),
         })

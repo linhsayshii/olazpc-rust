@@ -123,6 +123,7 @@ fn receive(
                 Some(Received::Video(packet, roc)) => {
                     let (frames, mut lost) = assembler.push(packet, roc);
                     for f in frames {
+                        media.pictures.fetch_add(1, Ordering::Relaxed);
                         lost |= !frame(f);
                     }
                     if lost {
@@ -189,7 +190,8 @@ fn upkeep(media: &Media, flags: &Flags, session: &str) {
             }
         }
         if tick % 10 == 0 {
-            link.forward_status(media.take_audio_packets());
+            let pictures = media.pictures.swap(0, Ordering::Relaxed);
+            link.forward_status(pictures, media.take_audio_packets());
             media.send_audio_report();
         }
         if tick % 20 == 0 {

@@ -179,7 +179,8 @@ pub fn end_call(own_id: u32, stream_id: StreamId, call_id: u32) -> Vec<u8> {
 pub const FORWARD_CAMERA_ON: u8 = 7;
 pub const FORWARD_CAMERA_OFF: u8 = 8;
 pub const FORWARD_STATUS: u8 = 10;
-pub const FORWARD_PING: u8 = 15;
+/// VNG's ZaloCall pings with 11, zalux-r knows 15.
+pub const FORWARD_PING: [u8; 2] = [11, 15];
 pub const FORWARD_PONG: u8 = 16;
 
 /// A message the relay passes on to the peer.
@@ -192,10 +193,12 @@ pub fn forward(own_id: u32, stream_id: StreamId, seq: u32, kind: u8, body: &[u8]
 /// Body of the camera messages.
 pub const FORWARD_CAMERA_BODY: [u8; 8] = [4, 0, 0, 0, 0, 0, 0, 0];
 
-/// Body of the once-a-second status: how many audio packets arrived in that second. Without it a
-/// phone reports a weak network and hangs up.
-pub fn forward_status_body(audio_packets: u32) -> Vec<u8> {
-    [20, 0, 1, 1, audio_packets, 0]
+/// Body of the once-a-second status: how many pictures and audio packets of the peer arrived in
+/// that second. Without it a phone reports a weak network and hangs up.
+///
+/// Its length, then as ZaloCall reads them: pictures, HEVC, network type, audio, unknown.
+pub fn forward_status_body(pictures: u32, audio_packets: u32) -> Vec<u8> {
+    [20, pictures, 1, 1, audio_packets, 0]
         .iter()
         .flat_map(|v: &u32| v.to_le_bytes())
         .collect()
@@ -478,10 +481,11 @@ mod tests {
             Some(FromRelay::CallEnded(1_830_001_234))
         );
 
-        let status = forward(100, ID, 7, FORWARD_STATUS, &forward_status_body(50));
+        let status = forward(100, ID, 7, FORWARD_STATUS, &forward_status_body(15, 50));
         assert_eq!(status.len(), 45);
         assert_eq!(status[6..10], 7u32.to_le_bytes());
         assert_eq!(status[18..21], [0x20, 0, 0x0a]);
+        assert_eq!(status[25..29], 15u32.to_le_bytes());
         assert_eq!(status[37..41], 50u32.to_le_bytes());
         assert!(matches!(
             parse_relay(&status),
