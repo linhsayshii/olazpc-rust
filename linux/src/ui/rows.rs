@@ -445,7 +445,7 @@ pub fn message(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     if let Some(left) = lifetime(m) {
         stack.append(&Hug::new(&remark("alarm-symbolic", &left, &["status", "dim"]), at));
     }
-    if r.shows_status {
+    if r.shows_status || (m.is_mine && m.status == Status::Failed) {
         let status: gtk::Widget = if r.extra.seen.is_empty() {
             let failed = m.status == Status::Failed && !r.extra.cancelled;
             let status = label(status_text(r), &["status", if failed { "error" } else { "dim" }]);

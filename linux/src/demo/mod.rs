@@ -17,7 +17,7 @@ use olaz_core::typing::TypingStatus;
 use olaz_core::{Command, MentionCandidate, Phase, Profile, STICKER_TAB_RECENT_ID, StickerEntry, StickerTab};
 use olaz_wire::{ChatMessage, DeleteMode, Kind, Mention, MessageMenu, Quote, Reaction, ReactionIcon, Status};
 
-pub use cards::{frames, page};
+pub use cards::{bank_card, frames, reminder};
 
 use crate::model::Model;
 
@@ -131,19 +131,6 @@ pub fn stickers(command: &Command) -> Vec<StickerEntry> {
         .into_iter()
         .map(|n| StickerEntry { cate_id: 1, sticker_id: 1, url: format!("demo:{n}"), animation: None })
         .collect()
-}
-
-/// Adds my reaction, or takes it back.
-pub fn react(m: &mut ChatMessage, emoji: &str) {
-    match m.reactions.iter().position(|r| r.icon.emoji == emoji) {
-        Some(at) => {
-            let r = &mut m.reactions[at];
-            r.count += if r.includes_me { -1 } else { 1 };
-            r.includes_me = !r.includes_me;
-            m.reactions.retain(|r| r.count > 0);
-        }
-        None => m.reactions.push(reaction("", emoji, emoji, 1, true)),
-    }
 }
 
 /// What the core would do for the panel beside the chat.
@@ -434,21 +421,4 @@ pub fn model(bulk: usize) -> Model {
     lists::fill(&mut model);
     app::fill(&mut model);
     model
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_reaction_is_added_and_taken_back() {
-        let mut m = message("1", "a", ("2", "Lan"), 0, "hi");
-        m.reactions = vec![reaction("3", "/-strong", "👍", 2, false)];
-        react(&mut m, "👍");
-        react(&mut m, "❤️");
-        assert_eq!(m.reactions.iter().map(|r| (r.count, r.includes_me)).collect::<Vec<_>>(), [(3, true), (1, true)]);
-        react(&mut m, "❤️");
-        react(&mut m, "👍");
-        assert_eq!(m.reactions.iter().map(|r| (r.count, r.includes_me)).collect::<Vec<_>>(), [(2, false)]);
-    }
 }

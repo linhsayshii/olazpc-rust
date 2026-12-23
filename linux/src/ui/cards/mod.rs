@@ -271,7 +271,10 @@ pub(super) fn body(r: &MessageRow, paint: &Paint) -> gtk::Widget {
 /// The middle of the chat: system lines, greeting cards, reminders.
 pub(super) fn centre(r: &MessageRow, paint: &Paint) -> gtk::Widget {
     let m = &r.message;
-    let text = olaz_core::conversations::message_preview_label(m);
+    let text = match &m.kind {
+        Kind::Notice { text, .. } if !text.is_empty() => text,
+        _ => &m.text,
+    };
     match &m.kind {
         Kind::Ecard(card) => Hug::new(&kinds::ecard(r, card, paint), 0.5).upcast(),
         _ => {
@@ -279,10 +282,10 @@ pub(super) fn centre(r: &MessageRow, paint: &Paint) -> gtk::Widget {
             let button = m.card_buttons.iter().find(|b| b.enabled);
             match button {
                 Some(b) => kinds::notice(
-                    &text,
+                    text,
                     Some((&b.label, "win.card-button", (m.id.as_str(), b.r#ref.as_str()).to_variant())),
                 ),
-                None => kinds::notice(&text, None),
+                None => kinds::notice(text, None),
             }
         }
     }

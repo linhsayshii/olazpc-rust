@@ -318,7 +318,8 @@ impl Ui {
     /// "1 tin nhắn đã xóa · Khôi phục (4s)" while the core still waits.
     pub(super) fn refresh_undo(self: &Rc<Self>) {
         let undo = self.model.borrow().delete_undo.clone();
-        let undo = undo.filter(|u| Some(&u.conv_id) == self.selected.borrow().as_ref());
+        let open = self.selected.borrow().clone();
+        let undo = undo.filter(|u| Some(&u.conv_id) == open.as_ref() && u.deadline_ms > crate::now_ms());
         let s = &self.cards.selection;
         let was = s.undo.reveals_child();
         s.undo.set_reveal_child(undo.is_some());

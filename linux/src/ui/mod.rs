@@ -823,6 +823,7 @@ impl Ui {
         self.keep_lifetimes(id.to_owned());
         self.refresh_list();
         self.refresh_chat();
+        self.refresh_cards();
         self.ask_about_chat();
         self.composer.grab_focus();
     }

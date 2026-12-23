@@ -350,13 +350,16 @@ fn fill_bank(out: &gtk::Overlay, url: &str, paint: &Paint) {
     out.add_overlay(&wait);
     let (weak, url, paint) = (out.downgrade(), url.to_owned(), paint.clone());
     glib::spawn_future_local(async move {
-        let page = match url.strip_prefix("demo:") {
-            Some(name) => crate::demo::page(name),
-            None => paint.images.bytes(&url).await.map(|b| String::from_utf8_lossy(&b).into_owned()),
+        let face = match url.strip_prefix("demo:") {
+            Some(name) => crate::demo::bank_card(name),
+            None => {
+                let page = paint.images.bytes(&url).await;
+                page.and_then(|page| parse_bank_card_html(&String::from_utf8_lossy(&page)))
+            }
         };
         let Some(out) = weak.upgrade() else { return };
         out.remove_overlay(&wait);
-        let Some(face) = page.as_deref().and_then(parse_bank_card_html) else {
+        let Some(face) = face else {
             let lost = column(8);
             lost.set_halign(gtk::Align::Center);
             lost.set_valign(gtk::Align::Center);
@@ -425,16 +428,19 @@ pub(super) fn ecard(r: &MessageRow, card: &ECard, paint: &Paint) -> gtk::Widget 
     let head = cover(card.image.as_deref(), 300, if banner { 170 } else { 150 }, paint);
     head.add_css_class("greeting");
     let over = column(8);
-    over.set_valign(if banner { gtk::Align::Fill } else { gtk::Align::Center });
     over.add_css_class(if banner { "banner-face" } else { "greeting-face" });
     let faces = gtk::Box::builder().halign(gtk::Align::Center).css_classes(["faces"]).build();
+    if !banner {
+        faces.set_vexpand(true);
+        faces.set_valign(gtk::Align::End);
+    }
     for url in if banner { card.thumb.as_slice() } else { &card.avatars[..card.avatars.len().min(4)] } {
         faces.append(&rows::avatar(Some(url), "", if banner { 67 } else { 52 }, &paint.images));
     }
     over.append(&faces);
     let lines = column(2);
-    lines.set_vexpand(banner);
-    lines.set_valign(gtk::Align::End);
+    lines.set_vexpand(true);
+    lines.set_valign(if banner { gtk::Align::End } else { gtk::Align::Start });
     for (value, class) in [(&card.title, "name"), (&card.description, "small")] {
         if !value.is_empty() && (banner || class == "name") {
             let line = words(value, &[class], 2);
@@ -804,10 +810,19 @@ impl Ui {
 
     /// Follows the state of a reminder card while its chat is open.
     fn watch_reminder(self: &Rc<Self>, m: &ChatMessage) {
-        let Some(engine) = &self.engine else { return };
         if self.cards.reminders.borrow().contains_key(&m.id) {
             return;
         }
+        let Some(engine) = &self.engine else {
+            self.cards.reminders.borrow_mut().insert(m.id.clone(), crate::demo::reminder(&m.id));
+            let weak = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.refresh_chat();
+                }
+            });
+            return;
+        };
         self.cards.reminders.borrow_mut().insert(m.id.clone(), None);
         let (core, weak) = (std::sync::Arc::clone(&engine.core), Rc::downgrade(self));
         let (conv_id, msg_id) = (m.conversation_id.clone(), m.id.clone());

@@ -43,6 +43,8 @@ impl Ui {
         let bar = &self.cards.pins.root;
         bar.add_css_class("pin-bar");
         bar.set_visible(false);
+        // The marks inside grow to its height, not beyond.
+        bar.set_vexpand(false);
         if let Some(over) = self.find.root.parent().and_downcast::<gtk::Box>() {
             over.insert_child_after(bar, Some(&self.find.root));
         }
@@ -93,7 +95,9 @@ impl Ui {
             content.append(&super::icon("view-pin-symbolic", 15, &["accent-text"]));
         }
         if pin.thumbnail.is_some() {
-            content.append(&cover(pin.thumbnail.as_deref(), 32, 32, &self.paint()));
+            let picture = cover(pin.thumbnail.as_deref(), 32, 32, &self.paint());
+            picture.set_valign(gtk::Align::Center);
+            content.append(&picture);
         }
         let lines = column(0);
         lines.set_hexpand(true);
