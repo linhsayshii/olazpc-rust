@@ -387,6 +387,11 @@ impl Ui {
         }
         let popover =
             gtk::Popover::builder().child(&bar).css_classes(["olaz"]).position(gtk::PositionType::Top).build();
+        let composer = self.composer.clone();
+        // Enter sends again, instead of opening the bar a second time.
+        popover.connect_closed(move |_| {
+            composer.grab_focus();
+        });
         let tip = "Định dạng tin nhắn";
         let button = gtk::MenuButton::builder()
             .icon_name("format-text-rich-symbolic")

@@ -83,6 +83,7 @@ impl Ui {
         self.connect_rich();
         self.connect_mentions();
         self.connect_compose_actions();
+        self.connect_suggest_setting();
         if let Some(field) = self.smile.parent().and_downcast::<gtk::Box>() {
             let gif = gtk::Button::builder().label("GIF").tooltip_text("Gửi GIF").valign(gtk::Align::End).build();
             gif.add_css_class("gif");
@@ -143,6 +144,7 @@ impl Ui {
     pub(super) fn refresh_compose(self: &Rc<Self>) {
         self.refresh_confirm();
         self.refresh_uploads();
+        self.refresh_suggest_setting();
         let Some(id) = self.selected.borrow().clone() else { return };
         let blocked = !is_group_id(&id) && self.model.borrow().is_blocked(&id) == Some(true);
         if self.compose.blocked.is_visible() != blocked {
@@ -205,6 +207,13 @@ impl Ui {
     pub(super) fn compose_key(self: &Rc<Self>, key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
         if self.member_key(key) || self.format_key(key, modifiers) {
             return true;
+        }
+        // Into the quick messages, past their title.
+        if key == gdk::Key::Tab
+            && self.compose.quick.root.is_visible()
+            && let Some(first) = self.compose.quick.root.first_child().and_then(|title| title.next_sibling())
+        {
+            return first.grab_focus();
         }
         if key == gdk::Key::Escape && self.compose.suggestions.is_open() {
             self.hide_suggestions();

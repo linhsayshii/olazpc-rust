@@ -205,7 +205,10 @@ impl Ui {
         let Some(engine) = &self.engine else {
             item.ours.set(false);
             let id = self.demo_sent(id, |sent| {
-                sent.kind = demo::attachment(&item.path, item.photo);
+                sent.kind = match crate::video::read(&item.path).filter(|_| item.media) {
+                    Some(v) => Kind::Video { thumbnail: None, duration: v.duration_ms / 1000, url: None },
+                    None => demo::attachment(&item.path, item.photo),
+                };
                 sent.text = caption;
             });
             return self.demo_upload(&id);

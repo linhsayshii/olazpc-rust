@@ -1008,6 +1008,8 @@ fn composer_row(
         // No scrollbar: it would force the field to be 46 px high. The wheel and the caret still scroll it.
         .vscrollbar_policy(gtk::PolicyType::External)
         .propagate_natural_height(true)
+        // One line. Squeezed below it for a moment, the field would keep its text scrolled out of sight.
+        .min_content_height(36)
         .max_content_height(140)
         .child(composer)
         .hexpand(true)

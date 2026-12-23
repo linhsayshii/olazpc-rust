@@ -39,3 +39,8 @@
 .olaz .mine .upload progressbar progress { background: white; }
 .olaz .upload button { min-width: 28px; min-height: 28px; padding: 0 6px; border-radius: 99px; background: transparent; color: inherit; box-shadow: none; border: none; }
 .olaz .upload button:hover { background: alpha(currentColor,0.15); }
+.olaz .field button { background: transparent; box-shadow: none; }
+.olaz .field button:hover, .olaz .field menubutton > button:checked { background: alpha(@o_text,0.08); }
+.olaz .above button { font-weight: 400; }
+.olaz .quick .keyword { color: @o_accent; font-weight: 600; }
+.caption-line { background: rgba(0, 0, 0, 0.5); color: white; font-size: 11px; padding: 1px 4px; }

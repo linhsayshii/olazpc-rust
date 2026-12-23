@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 use olaz_core::{Command, StickerEntry, StickerSource, StickerSuggestSetting};
 
 use super::super::{Ui, icon_button};
@@ -13,6 +13,8 @@ use super::Draft;
 
 /// The shortest pause after the last letter.
 const PAUSE: Duration = Duration::from_millis(120);
+
+const SETTING: &str = "suggest-stickers";
 
 #[derive(Default)]
 pub struct Suggestions {
@@ -75,7 +77,39 @@ impl Ui {
         });
     }
 
-    async fn suggest_setting(&self) -> Option<StickerSuggestSetting> {
+    /// `win.suggest-stickers`: the account's setting, for a switch anywhere in the window. Grey until it is known.
+    pub(super) fn connect_suggest_setting(self: &Rc<Self>) {
+        let action = gio::SimpleAction::new_stateful(SETTING, None, &true.to_variant());
+        action.set_enabled(false);
+        let weak = Rc::downgrade(self);
+        action.connect_change_state(move |_, on| {
+            let (Some(ui), Some(enabled)) = (weak.upgrade(), on.and_then(glib::Variant::get::<bool>)) else { return };
+            glib::spawn_future_local(async move {
+                let command = Command::SetStickerSuggest { enabled };
+                let now = match &ui.engine {
+                    Some(engine) => engine.core.request_sticker_suggest_setting(command).await.map(|s| s.enabled),
+                    None => {
+                        crate::demo::act(&mut ui.model.borrow_mut(), command);
+                        ui.refresh();
+                        Some(enabled)
+                    }
+                };
+                if now != Some(enabled) {
+                    ui.show_toast("Không thể đổi cài đặt này lúc này. Hãy thử lại sau.");
+                }
+            });
+        });
+        self.window.add_action(&action);
+    }
+
+    pub(super) fn refresh_suggest_setting(&self) {
+        let known = self.model.borrow().sticker_suggest;
+        let Some(action) = self.window.lookup_action(SETTING).and_downcast::<gio::SimpleAction>() else { return };
+        action.set_enabled(known.is_some());
+        action.set_state(&known.is_none_or(|s| s.enabled).to_variant());
+    }
+
+    pub(in crate::ui) async fn suggest_setting(&self) -> Option<StickerSuggestSetting> {
         let known = self.model.borrow().sticker_suggest;
         match &self.engine {
             Some(engine) if known.is_none() => {

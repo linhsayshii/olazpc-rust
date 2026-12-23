@@ -172,8 +172,9 @@ impl Tray {
         let picture = gtk::Overlay::builder().css_classes(["waiting"]).overflow(gtk::Overflow::Hidden).build();
         picture.set_size_request(72, 72);
         if item.media {
+            // Laid over a square: a wide picture would make its tile wide.
+            picture.set_child(Some(&gtk::Box::builder().width_request(72).height_request(72).build()));
             let view = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
-            view.set_size_request(72, 72);
             show(&view, item);
             if item.photo {
                 let button = gtk::Button::builder().child(&view).css_classes(["bare"]).build();
@@ -185,9 +186,9 @@ impl Tray {
                         open(&path);
                     }
                 });
-                picture.set_child(Some(&button));
+                picture.add_overlay(&button);
             } else {
-                picture.set_child(Some(&view));
+                picture.add_overlay(&view);
                 let play = gtk::Image::from_icon_name("media-playback-start-symbolic");
                 play.add_css_class("play");
                 play.set_halign(gtk::Align::Center);
@@ -204,16 +205,15 @@ impl Tray {
             view.set_pixel_size(40);
             picture.set_child(Some(&view));
         }
-        if !item.caption.borrow().is_empty() {
-            let text = rows::label(&item.caption.borrow().replace('\n', " "), &["caption-line"]);
-            text.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            text.set_valign(gtk::Align::End);
-            text.set_can_target(false);
-            picture.add_overlay(&text);
-        }
+        let text = rows::label("", &["caption-line"]);
+        text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        text.set_valign(gtk::Align::End);
+        text.set_can_target(false);
+        show_caption(&text, &item.caption.borrow());
+        picture.add_overlay(&text);
         let corner = gtk::Box::builder().halign(gtk::Align::End).valign(gtk::Align::Start).build();
         if item.photo {
-            corner.append(&self.caption_button(item));
+            corner.append(&caption_button(item, &text));
         }
         let remove = icon_button("window-close-symbolic", if item.photo { "Xoá ảnh" } else { "Xoá file" });
         remove.add_css_class("remove");
@@ -281,49 +281,54 @@ impl Tray {
         });
         tile.add_controller(keys);
     }
+}
 
-    /// Official "Nhập mô tả" editor for one photo.
-    fn caption_button(self: &Rc<Self>, item: &Rc<Waiting>) -> gtk::MenuButton {
-        let form = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-        form.add_css_class("caption-form");
-        form.append(&rows::label("Nhập mô tả", &["name"]));
-        let field = gtk::Entry::builder().placeholder_text("Nhập mô tả cho ảnh").width_chars(32).build();
-        form.append(&field);
-        let (cancel, save) = (gtk::Button::with_label("Huỷ"), gtk::Button::with_label("Lưu"));
-        save.add_css_class("suggested-action");
-        let foot = gtk::Box::builder().spacing(8).halign(gtk::Align::End).build();
-        foot.append(&cancel);
-        foot.append(&save);
-        form.append(&foot);
-        let popover =
-            gtk::Popover::builder().child(&form).css_classes(["olaz"]).position(gtk::PositionType::Top).build();
-        let tip = "Chỉnh sửa mô tả ảnh";
-        let button = gtk::MenuButton::builder().icon_name("document-edit-symbolic").popover(&popover).tooltip_text(tip);
-        let button = button.css_classes(["remove"]).build();
-        button.update_property(&[gtk::accessible::Property::Label(tip)]);
-        let (item, entry) = (Rc::clone(item), field.clone());
-        let old = Rc::clone(&item);
-        popover.connect_show(move |_| {
-            entry.set_text(&old.caption.borrow());
-            entry.grab_focus();
-        });
-        let menu = popover.downgrade();
-        cancel.connect_clicked(move |_| {
-            if let Some(menu) = menu.upgrade() {
-                menu.popdown();
-            }
-        });
-        let yes = save.clone();
-        field.connect_activate(move |_| yes.emit_clicked());
-        let (tray, menu, item) = (Rc::downgrade(self), popover.downgrade(), Rc::downgrade(&item));
-        save.connect_clicked(move |_| {
-            let (Some(tray), Some(menu), Some(item)) = (tray.upgrade(), menu.upgrade(), item.upgrade()) else { return };
-            item.caption.replace(field.text().trim().to_owned());
+fn show_caption(line: &gtk::Label, caption: &str) {
+    line.set_text(&caption.replace('\n', " "));
+    line.set_visible(!caption.is_empty());
+}
+
+/// Official "Nhập mô tả" editor for one photo.
+fn caption_button(item: &Rc<Waiting>, line: &gtk::Label) -> gtk::MenuButton {
+    let form = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+    form.add_css_class("caption-form");
+    form.append(&rows::label("Nhập mô tả", &["name"]));
+    let field = gtk::Entry::builder().placeholder_text("Nhập mô tả cho ảnh").width_chars(32).build();
+    form.append(&field);
+    let (cancel, save) = (gtk::Button::with_label("Huỷ"), gtk::Button::with_label("Lưu"));
+    save.add_css_class("suggested-action");
+    let foot = gtk::Box::builder().spacing(8).halign(gtk::Align::End).build();
+    foot.append(&cancel);
+    foot.append(&save);
+    form.append(&foot);
+    let popover = gtk::Popover::builder().child(&form).css_classes(["olaz"]).position(gtk::PositionType::Top).build();
+    let tip = "Chỉnh sửa mô tả ảnh";
+    let button = gtk::MenuButton::builder().icon_name("document-edit-symbolic").popover(&popover).tooltip_text(tip);
+    let button = button.css_classes(["remove"]).build();
+    button.update_property(&[gtk::accessible::Property::Label(tip)]);
+    let (item, entry) = (Rc::clone(item), field.clone());
+    let old = Rc::clone(&item);
+    popover.connect_show(move |_| {
+        entry.set_text(&old.caption.borrow());
+        entry.grab_focus();
+    });
+    let menu = popover.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(menu) = menu.upgrade() {
             menu.popdown();
-            glib::idle_add_local_once(move || tray.refresh());
-        });
-        button
-    }
+        }
+    });
+    let yes = save.clone();
+    field.connect_activate(move |_| yes.emit_clicked());
+    let (line, menu, item) = (line.clone(), popover.downgrade(), Rc::downgrade(&item));
+    save.connect_clicked(move |_| {
+        let (Some(menu), Some(item)) = (menu.upgrade(), item.upgrade()) else { return };
+        item.caption.replace(field.text().trim().to_owned());
+        // Not a new tray: GTK crashes when a popover's button goes away while it closes.
+        show_caption(&line, &item.caption.borrow());
+        menu.popdown();
+    });
+    button
 }
 
 /// Reads the photo, or a picture of the video, off the main thread: a camera's takes a tenth of a second.

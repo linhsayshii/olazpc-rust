@@ -972,21 +972,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("f");
         std::fs::write(&path, [7_u8; 2500]).unwrap();
-        let (up, seen) = uploader("", |_, _, _| ok(json!({})));
+        let (up, seen) = uploader("", |_, _, _| ok(json!({"fileId": "31", "finished": 1})));
         let (stop, stopped) = watch::channel(false);
         let told = Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = Arc::clone(&told);
         let mut f = file(path, 2500, None);
-        // Stopped by the user after the second piece.
+        // Stopped by the user after the first piece; the server never tells the link.
         let tell = move |part: f64| {
             log.lock().unwrap().push(part);
-            if part > 0.5 {
+            if part > 0.3 {
                 stop.send_replace(true);
             }
         };
         f.row = Some(Row { stop: stopped, tell: Box::new(tell) });
         assert_eq!(up.file(f, None).await.unwrap_err(), UploadFileError::Cancelled);
-        assert_eq!(told.lock().unwrap()[..2], [0.0, 0.4]);
+        assert_eq!(*told.lock().unwrap(), [0.0, 0.4]);
         assert!(!seen.lock().unwrap().iter().any(|s| s.0.ends_with("/msg")));
     }
 

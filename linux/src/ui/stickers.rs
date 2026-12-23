@@ -88,6 +88,14 @@ impl Picker {
         all.append(&pages);
         all.append(&error);
         all.append(&strip);
+        let suggest = gtk::CheckButton::builder()
+            .label("Gợi ý Sticker")
+            .tooltip_text("Hiện gợi ý Sticker phù hợp với nội dung tin nhắn đang soạn")
+            .action_name("win.suggest-stickers")
+            .margin_start(10)
+            .margin_bottom(6)
+            .build();
+        all.append(&suggest);
         let popover = gtk::Popover::builder().child(&all).css_classes(["sticker-picker"]).build();
         Rc::new(Self {
             popover,
@@ -157,6 +165,9 @@ impl Ui {
         self.drop_when_closed(popover, Rc::clone(&picker));
         popover.popup();
         self.load_sticker_tabs(&picker);
+        // The core tells the answer to everyone who shows it.
+        let ui = Rc::clone(self);
+        glib::spawn_future_local(async move { ui.suggest_setting().await });
     }
 
     fn load_sticker_tabs(self: &Rc<Self>, picker: &Rc<Picker>) {
