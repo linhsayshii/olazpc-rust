@@ -38,6 +38,7 @@ impl Ui {
     /// My picture and name; it opens the account menu.
     pub(in crate::ui) fn account_button(&self, profile: &Profile) -> gtk::MenuButton {
         let name = &profile.display_name;
+        let status = self.account_status();
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 9);
         content.append(&rows::avatar(profile.avatar.as_deref(), name, 30, &self.images));
         let text = column(1);
@@ -48,13 +49,14 @@ impl Ui {
         text.append(&title);
         let state = gtk::Box::new(gtk::Orientation::Horizontal, 5);
         state.append(&gtk::Box::builder().css_classes(["connected"]).valign(gtk::Align::Center).build());
-        state.append(&rows::label("Đã kết nối", &["small", "dim"]));
+        state.append(&rows::label(&status, &["small", "dim"]));
         text.append(&state);
         content.append(&text);
         content.append(&gtk::Image::from_icon_name("pan-up-symbolic"));
         let menu = gio::Menu::new();
         for part in [
             &[("Cập nhật thông tin", "win.my-profile"), ("Mã QR của tôi", "win.my-qr")][..],
+            &[("Đồng bộ tin nhắn từ điện thoại…", "win.phone-sync")],
             &[("Khóa màn hình", "win.lock"), ("Cài đặt…", "win.settings")],
             &[("Đăng xuất", "win.sign-out")],
         ] {
@@ -69,7 +71,7 @@ impl Ui {
             .tooltip_text("Tài khoản và đồng bộ")
             .hexpand(true)
             .build();
-        button.update_property(&[gtk::accessible::Property::Label(&format!("Tài khoản {name}, Đã kết nối"))]);
+        button.update_property(&[gtk::accessible::Property::Label(&format!("Tài khoản {name}, {status}"))]);
         button
     }
 

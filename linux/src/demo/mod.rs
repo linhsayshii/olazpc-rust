@@ -1,6 +1,6 @@
 //! Made-up people and messages for `olaz --demo`: to compare looks and to test without an account. Nothing here is real.
 
-mod app;
+pub mod app;
 mod cards;
 mod compose;
 pub mod groups;
@@ -39,6 +39,7 @@ pub fn picture(name: &str) -> Option<gdk::Texture> {
             "wallpaper-lotus" => asset!("wallpaper-lotus.jpg"),
             "wallpaper-night" => asset!("wallpaper-night.jpg"),
             "icon" => asset!("AppIcon-c.png"),
+            "illo-sync" => asset!("illo-sync.png"),
             // A photo attached in the demo.
             path if path.starts_with('/') => return gdk::Texture::from_filename(path).ok(),
             _ => return None,

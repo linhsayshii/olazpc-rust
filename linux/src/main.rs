@@ -1,6 +1,7 @@
 //! Olaz for Linux: a GTK4 window over `olaz-core`. See `README.md` for what works and how to run it.
 
 mod call;
+mod data;
 mod demo;
 mod download;
 mod engine;
@@ -8,6 +9,7 @@ mod host;
 mod model;
 mod picture;
 mod prefs;
+mod secret;
 mod ui;
 mod upload;
 mod watchdog;
@@ -76,7 +78,8 @@ fn main() -> gtk::glib::ExitCode {
     let flags = if options.demo { gtk::gio::ApplicationFlags::NON_UNIQUE } else { gtk::gio::ApplicationFlags::empty() };
     let app = adw::Application::builder().application_id("app.olaz.linux").flags(flags).build();
     app.connect_activate(move |app| {
-        if let Some(window) = app.active_window() {
+        // Closed windows live on for the notifications; the main one is the only `ApplicationWindow`.
+        if let Some(window) = app.windows().into_iter().find(|w| w.is::<adw::ApplicationWindow>()) {
             return window.present();
         }
         ui::open(app, &options);

@@ -10,7 +10,9 @@ use olaz_call_devices::{CallDevices, V4lCamera};
 use olaz_core::composer::ComposerOutcome;
 use olaz_core::media::FileResolution;
 use olaz_core::runner::SharedStoreSlot;
-use olaz_core::{Command, CoreChanges, CoreHandle, EffectRunner, SessionEffectRunner, StickerEntry, StickerSource};
+use olaz_core::{
+    Command, CoreChanges, CoreHandle, EffectRunner, SessionEffectRunner, StickerEntry, StickerSource, WsDriver,
+};
 use olaz_e2ee::LiveServer;
 use olaz_media::{MediaConfig, MediaCore, MediaOptions};
 use olaz_net::{ReqwestTransport, SessionClient};
@@ -18,7 +20,8 @@ use tokio::runtime::{Handle, Runtime};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::call::{CallNews, Faces, Film, Screen};
-use crate::host::{HostEvent, LinuxHost};
+use crate::host::{HostEvent, LinuxHost, PhoneSync};
+use crate::secret::Vault;
 use crate::upload::Uploader;
 
 pub enum Event {
@@ -39,6 +42,10 @@ pub struct Engine {
     /// The account's open store, empty before the login.
     pub store: SharedStoreSlot,
     pub client: Arc<SessionClient<ReqwestTransport>>,
+    pub sync: Arc<PhoneSync>,
+    /// Asks the server about the backup, and carries it there.
+    pub ws: Arc<dyn WsDriver>,
+    pub vault: Arc<Vault>,
     runtime: Runtime,
 }
 
@@ -65,7 +72,7 @@ impl Engine {
         let devices = Arc::new(CallDevices::new(Arc::new(screen), V4lCamera));
         let calls = CallEngine::new(Arc::clone(runner.api()) as _, devices, runtime.handle().clone());
         host.attach_calls(calls.clone());
-        let (changes, changes_tx) = (Arc::clone(&core), tx.clone());
+        let (changes, changes_tx, sync_tx) = (Arc::clone(&core), tx.clone(), tx.clone());
         runtime.spawn(async move {
             while let Some(batch) = changes.next_changes().await {
                 if changes_tx.send(Event::Changes(Box::new(batch))).is_err() {
@@ -80,9 +87,28 @@ impl Engine {
                 }
             }
         });
+        let sync = PhoneSync::new(
+            Arc::clone(runner.api()),
+            Arc::clone(runner.ws_driver()),
+            runner.shared_store_slot(),
+            Arc::clone(&core),
+            runtime.handle().clone(),
+            |line| eprintln!("olaz: {line}"),
+        );
+        host.attach_sync(Arc::downgrade(&sync));
+        let mut states = sync.watch();
+        runtime.spawn(async move {
+            while states.changed().await.is_ok() {
+                let state = states.borrow_and_update().clone();
+                if sync_tx.send(Event::Host(HostEvent::Sync(state))).is_err() {
+                    break;
+                }
+            }
+        });
         core.send(Command::Start);
+        let (ws, vault) = (Arc::clone(runner.ws_driver()), Arc::clone(&host.vault));
         let (api, store) = (Arc::clone(runner.api()), runner.shared_store_slot());
-        Ok((Self { core, media, calls, films, faces, api, store, client, runtime }, rx))
+        Ok((Self { core, media, calls, films, faces, api, store, client, sync, ws, vault, runtime }, rx))
     }
 
     pub fn handle(&self) -> Handle {

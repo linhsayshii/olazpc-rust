@@ -15,6 +15,7 @@ aes-gcm = "0.11.1"
 base64 = "0.23.1"
 ctr = "0.10.1"
 crc32fast = "1.5"
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 ghash = "0.6.0"
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
@@ -33,7 +34,6 @@ olaz-net = { path = "../olaz-net" }
 bytes = "1"
 http = "1"
 h2 = "0.4"
-flate2 = "1"
 brotli = "9"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tempfile = "3"

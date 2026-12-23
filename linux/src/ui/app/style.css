@@ -1,0 +1,56 @@
+/* Settings, setup, lock, tour, phone sync. */
+.olaz .error-text, .olaz .destructive-text { color: #E5342B; }
+.olaz .accent-text { color: @o_accent; font-weight: 600; }
+.olaz .page-title { font-size: 15pt; font-weight: 700; }
+.olaz .code { font-size: 20pt; letter-spacing: 10px; min-height: 44px; border-radius: 12px; }
+.olaz.code-sheet, .olaz .code-sheet { padding: 26px 22px; }
+.olaz.sync-card { padding: 28px 22px 24px 22px; }
+.olaz .warning-box { background: alpha(#F5801A,0.14); border-radius: 12px; padding: 9px 12px; }
+
+.olaz .setup-card { background: @o_list; border-radius: 24px; border: 1px solid @o_line; margin: 20px; box-shadow: 0 8px 30px alpha(black,0.10); }
+.olaz .setup-side { background: @o_side; border-radius: 23px 0 0 23px; padding: 28px 22px 22px 22px; }
+.olaz .setup-body { padding: 24px; }
+.olaz .step { padding: 7px 0; }
+.olaz .step .name { font-weight: 600; }
+.olaz .step.later .name { color: @o_dim; }
+.olaz .step .dot { min-width: 24px; min-height: 24px; border-radius: 99px; background: alpha(@o_text,0.10); color: @o_dim; font-size: 8.6pt; font-weight: 700; }
+.olaz .step.now .dot, .olaz .step.done .dot { background: @o_accent; color: white; }
+.olaz .fact image { color: @o_accent; }
+.olaz .topics { background: alpha(@o_text,0.05); border-radius: 14px; padding: 12px 18px; }
+.olaz .on-white { background: white; border-radius: 18px; }
+.olaz .busy { color: @o_dim; }
+.olaz .big-sign { -gtk-icon-size: 34px; min-width: 72px; min-height: 72px; border-radius: 99px; color: white; }
+.olaz .big-sign.ok { background: #29A854; }
+.olaz .big-sign.warn { background: #F5801A; }
+.olaz .route .device { -gtk-icon-size: 40px; color: @o_accent; }
+.olaz .route .arrow { color: @o_dim; }
+@keyframes olaz-moving { from { opacity: 0.25; } to { opacity: 1; } }
+.olaz .route .arrow.moving { color: @o_accent; animation: olaz-moving 0.9s ease-in-out infinite alternate; }
+
+.tour-balloon > contents { padding: 14px; border-radius: 14px; background: @o_list; color: @o_text; }
+.tour-balloon > arrow { background: @o_list; }
+.olaz .tour .name { font-size: 11.5pt; font-weight: 700; }
+
+.prefs-window { background: @o_chat; color: @o_text; }
+.prefs-window headerbar { background: transparent; box-shadow: none; }
+.prefs-window .prefs-tabs { margin: 0 12px 8px 12px; }
+.olaz .prefs .section, .olaz.prefs .section { padding: 10px 4px 2px 4px; font-size: 9pt; font-weight: 600; }
+.olaz .setting { padding: 9px 12px; min-height: 26px; }
+.olaz .setting button { min-height: 26px; padding: 2px 12px; border-radius: 99px; }
+.olaz .setting dropdown > button { border-radius: 10px; }
+.olaz .foot { padding: 0 4px; }
+.olaz .number { font-feature-settings: "tnum"; }
+.olaz .setting button.swatch { min-width: 24px; min-height: 24px; padding: 0; border-radius: 99px; color: white; border: 1px solid alpha(black,0.12); -gtk-icon-size: 13px; }
+.olaz button.swatch:focus-visible { outline: 2px solid @o_text; outline-offset: 2px; }
+.olaz .sizes { margin: 10px 12px; }
+.olaz .group-list > .wallpaper { margin: 0 12px 12px 12px; border-top: none; }
+.olaz .wallpaper { border-radius: 12px; background: alpha(@o_text,0.07); }
+.olaz .wallpaper.on { box-shadow: 0 0 0 3px @o_accent; }
+.olaz .wallpapers { padding: 12px; }
+.olaz .samples { padding: 12px; }
+.olaz .sample { padding: 7px 12px; border-radius: 16px; background: @o_field; }
+.olaz .sample.mine { background: @o_accent; color: white; }
+
+.prefs-window button { font-weight: 500; }
+.olaz .sizes button { font-weight: 400; }
+.olaz .sizes button:checked { background: @o_accent; color: white; }

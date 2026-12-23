@@ -436,13 +436,13 @@ impl Ui {
             };
             clear(&content);
             match found {
-                Some(people) => ui.draw_blocked(&content, group_id, people),
+                Some(people) => ui.draw_group_blocked(&content, group_id, people),
                 None => content.append(&wrapped(COMMUNITY_ERROR_TEXT, &["dim"])),
             }
         });
     }
 
-    fn draw_blocked(self: &Rc<Self>, content: &gtk::Box, group_id: String, people: Vec<GroupPendingMember>) {
+    fn draw_group_blocked(self: &Rc<Self>, content: &gtk::Box, group_id: String, people: Vec<GroupPendingMember>) {
         let empty = wrapped("Chưa có thành viên nào bị chặn", &["dim"]);
         empty.set_visible(people.is_empty());
         content.append(&empty);

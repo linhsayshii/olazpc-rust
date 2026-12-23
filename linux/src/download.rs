@@ -73,7 +73,7 @@ pub async fn fetch(media: &Arc<MediaCore>, url: &str, force: bool) -> FileFetchO
     }
 }
 
-fn cache_name(url: &str) -> String {
+pub fn cache_name(url: &str) -> String {
     let path = url.split('?').next().unwrap_or_default();
     let last = path.rsplit('/').next().unwrap_or_default();
     cached_file_name(url, last.rsplit_once('.').map_or("", |(_, ext)| ext))
