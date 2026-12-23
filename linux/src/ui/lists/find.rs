@@ -21,9 +21,11 @@ use crate::model::{Mailbox, Model};
 /// Messages asked for at a time ("Xem thêm" asks for as many again).
 const PAGE: usize = 100;
 
+/// The text it is for, the messages, whether there are more.
+type Answer = (String, Vec<Rc<Hit>>, bool);
+
 pub(super) struct Found {
-    /// The answer: the text it is for, the messages, whether there are more.
-    hits: RefCell<Option<(String, Vec<Rc<Hit>>, bool)>>,
+    hits: RefCell<Option<Answer>>,
     limit: Cell<usize>,
     /// Goes up with each change of the text: a slower answer to an older one is dropped.
     turn: Arc<AtomicU64>,

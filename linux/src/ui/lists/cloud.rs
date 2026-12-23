@@ -179,7 +179,6 @@ fn pair(title: &gtk::Label, value: &gtk::Label) -> gtk::Box {
     title.set_hexpand(true);
     value.set_xalign(1.0);
     value.set_wrap(true);
-    value.set_width_chars(8);
     value.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
     out.append(title);
     out.append(value);

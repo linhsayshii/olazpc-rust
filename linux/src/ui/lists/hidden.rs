@@ -418,6 +418,9 @@ impl Ui {
         let dialog = Self::sheet("", 400, -1, &body);
         let flow = RefCell::new(Flow::new(kind, self.model.borrow().flags.has_hidden_pin));
         let sheet = Rc::new(Sheet { flow, dialog, body });
+        // The widgets know the sheet weakly: it lives as long as its dialog is open.
+        let hold = Cell::new(Some(Rc::clone(&sheet)));
+        sheet.dialog.connect_closed(move |_| drop(hold.take()));
         self.draw_sheet(&sheet);
         sheet.dialog.present(Some(&self.window));
         focus_field(&sheet.body);

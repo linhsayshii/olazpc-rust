@@ -320,7 +320,7 @@ fn cloud_items() -> Vec<CloudItem> {
         let (conversation_id, conversation_name) = chats[i % 3];
         let n = i64::try_from(i).unwrap_or(0);
         let (kind, mb, duration) = match i % 5 {
-            3 if i % 2 == 0 => (CloudItemKind::Voice, 1, 12.0),
+            3 if i.is_multiple_of(2) => (CloudItemKind::Voice, 1, 12.0),
             3 => (CloudItemKind::Video, 180 + n % 900, 95.0),
             4 => (CloudItemKind::File, 14 + n % 70, 0.0),
             _ => (CloudItemKind::Photo, 2 + n % 6, 0.0),
