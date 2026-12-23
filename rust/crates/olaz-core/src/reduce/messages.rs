@@ -13,9 +13,7 @@ use olaz_wire::{
 use serde_json::{Map, Value};
 
 use crate::changes::DirtyKey;
-use crate::conversations::{
-    BatchApplyDelta, CachedProfile, ConvMessageDelta, ConvPreviewOverride, MessagePreviewInput,
-};
+use crate::conversations::{BatchApplyDelta, CachedProfile, ConvMessageDelta, MessagePreviewInput};
 use crate::effect::{Effect, HostCall, OpResult, StoreOp};
 use crate::input::{Command, Input};
 use crate::messages::{
@@ -700,11 +698,10 @@ fn reduce_message_command(
         }
 
         Command::WriteThroughReplaceWindow { conv_id, messages } => {
-            let snap = state.identity_snapshot();
             if matches!(
                 state
                     .messages
-                    .write_through_replace_window(&conv_id, messages, &snap),
+                    .write_through_replace_window(&conv_id, messages),
                 WindowChange::Changed(_)
             ) {
                 out.dirty.insert(DirtyKey::Messages);
@@ -1310,7 +1307,6 @@ fn ingest_parsed_events_with_now(
 
     let self_conv_id = state.session.self_conversation_id.clone();
     let snap = state.identity_snapshot();
-    let my_uid = snap.my_uid.clone();
 
     let mut stored_rows = Vec::new();
     let mut e2ee_conv_ids = Vec::new();
@@ -1412,7 +1408,7 @@ fn ingest_parsed_events_with_now(
     }
 
     // Pass 2: chronological reactions, recalls, deletes, typing.
-    let preview_overrides = emit_pass2_events(
+    emit_pass2_events(
         state,
         events,
         Pass2Options {
@@ -1456,7 +1452,7 @@ fn ingest_parsed_events_with_now(
     let delta = BatchApplyDelta {
         applied_count,
         updates,
-        preview_overrides,
+        preview_overrides: Vec::new(),
         persist_conversations,
     };
     conversations::apply_batch_delta(state, delta, out);
@@ -1468,7 +1464,6 @@ fn ingest_parsed_events_with_now(
             }));
     }
 
-    let _ = my_uid;
     applied_count
 }
 
@@ -1484,7 +1479,7 @@ pub(crate) fn emit_pass2_events(
     events: &[ParsedWireEvent],
     opts: Pass2Options,
     out: &mut ReduceOutput,
-) -> Vec<ConvPreviewOverride> {
+) {
     let has_messages = events
         .iter()
         .any(|e| matches!(e, ParsedWireEvent::Message(..)));
@@ -1525,7 +1520,6 @@ pub(crate) fn emit_pass2_events(
         .as_ref()
         .map_or("", |p| p.user_id.as_str())
         .to_owned();
-    let preview_overrides = Vec::new();
     for ev in events {
         match ev {
             ParsedWireEvent::Undo {
@@ -1568,7 +1562,6 @@ pub(crate) fn emit_pass2_events(
             _ => {}
         }
     }
-    preview_overrides
 }
 
 /// Remembers the names and avatars of fetched profile rows. `false`: there was none.

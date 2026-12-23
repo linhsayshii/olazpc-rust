@@ -133,6 +133,51 @@ fn normalize_reminder_in_state(
     )
 }
 
+/// The notice a waiter hoped for did not come in time: ask the server for the reminder instead.
+fn fetch_for_timed_out_waiter(state: &mut CoreState, waiter_id: u64, out: &mut ReduceOutput) {
+    let waiters = &mut state.notify.reminder_waiters;
+    let Some((key, pos)) = waiters.iter().find_map(|(key, list)| {
+        let pos = list.iter().position(|w| w.waiter_id == waiter_id)?;
+        Some((key.clone(), pos))
+    }) else {
+        return;
+    };
+    let Some(list) = waiters.get_mut(&key) else {
+        return;
+    };
+    let w = list.remove(pos);
+    if list.is_empty() {
+        waiters.remove(&key);
+    }
+    out.effects.push(Effect::FetchReminderDetailApi {
+        op_id: w.op_id,
+        conv_id: w.conv_id,
+        msg_id: w.msg_id,
+        event_id: w.event_id,
+    });
+}
+
+/// Adds the names and avatars of a profile reply to `cached_profiles`; whether there were any.
+fn cache_fetched_profiles(state: &mut CoreState, profiles: &Map<String, Value>) -> bool {
+    let mut updated_any = false;
+    for (uid, val) in profiles {
+        let Some(row) = val.as_object() else {
+            continue;
+        };
+        let clean = strip_user_prefix(uid);
+        let name = preferred_profile_name(row);
+        let avatar = string(row.get("avatar").or_else(|| row.get("avt")));
+        if !clean.is_empty() && (!name.is_empty() || !avatar.is_empty()) {
+            state
+                .contacts
+                .cached_profiles
+                .insert(clean, CachedProfile { name, avatar });
+            updated_any = true;
+        }
+    }
+    updated_any
+}
+
 fn wake_reminder_waiters_for_key(state: &mut CoreState, key: &str, out: &mut ReduceOutput) {
     let Some(waiters) = state.notify.reminder_waiters.remove(key) else {
         return;
@@ -613,23 +658,7 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
             let Some(flight) = state.notify.incoming_in_flight.remove(&batch_id) else {
                 return;
             };
-            let mut updated_any = false;
-            for (uid, val) in profiles {
-                let Some(row) = val.as_object() else {
-                    continue;
-                };
-                let clean = strip_user_prefix(&uid);
-                let name = preferred_profile_name(row);
-                let avatar = string(row.get("avatar").or_else(|| row.get("avt")));
-                if !clean.is_empty() && (!name.is_empty() || !avatar.is_empty()) {
-                    state
-                        .contacts
-                        .cached_profiles
-                        .insert(clean, CachedProfile { name, avatar });
-                    updated_any = true;
-                }
-            }
-            if updated_any {
+            if cache_fetched_profiles(state, &profiles) {
                 out.dirty.insert(DirtyKey::CachedProfiles);
                 out.refresh_identity_snapshot = true;
                 if let Ok(bytes) = serde_json::to_vec(&state.contacts.cached_profiles) {
@@ -752,28 +781,7 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
         }
 
         Input::ReminderWatchTimeout { waiter_id } => {
-            let mut found: Option<ReminderWatchWaiter> = None;
-            let mut empty_key: Option<String> = None;
-            for (key, list) in &mut state.notify.reminder_waiters {
-                if let Some(pos) = list.iter().position(|w| w.waiter_id == waiter_id) {
-                    found = Some(list.remove(pos));
-                    if list.is_empty() {
-                        empty_key = Some(key.clone());
-                    }
-                    break;
-                }
-            }
-            if let Some(k) = empty_key {
-                state.notify.reminder_waiters.remove(&k);
-            }
-            if let Some(w) = found {
-                out.effects.push(Effect::FetchReminderDetailApi {
-                    op_id: w.op_id,
-                    conv_id: w.conv_id,
-                    msg_id: w.msg_id,
-                    event_id: w.event_id,
-                });
-            }
+            fetch_for_timed_out_waiter(state, waiter_id, out);
         }
 
         Input::ReminderDetailFetched {
@@ -901,23 +909,7 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
             buckets,
             profiles,
         } => {
-            let mut updated_any = false;
-            for (uid, val) in profiles {
-                let Some(row) = val.as_object() else {
-                    continue;
-                };
-                let clean = strip_user_prefix(&uid);
-                let name = preferred_profile_name(row);
-                let avatar = string(row.get("avatar").or_else(|| row.get("avt")));
-                if !clean.is_empty() && (!name.is_empty() || !avatar.is_empty()) {
-                    state
-                        .contacts
-                        .cached_profiles
-                        .insert(clean, CachedProfile { name, avatar });
-                    updated_any = true;
-                }
-            }
-            if updated_any {
+            if cache_fetched_profiles(state, &profiles) {
                 // Quirk preserved as recorded: updates in-memory `cachedProfiles` without persisting SQLite.
                 out.dirty.insert(DirtyKey::CachedProfiles);
                 out.refresh_identity_snapshot = true;
@@ -1434,28 +1426,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
         }
 
         Command::FireReminderWatchTimer { waiter_id } => {
-            let mut found: Option<ReminderWatchWaiter> = None;
-            let mut empty_key: Option<String> = None;
-            for (key, list) in &mut state.notify.reminder_waiters {
-                if let Some(pos) = list.iter().position(|w| w.waiter_id == waiter_id) {
-                    found = Some(list.remove(pos));
-                    if list.is_empty() {
-                        empty_key = Some(key.clone());
-                    }
-                    break;
-                }
-            }
-            if let Some(k) = empty_key {
-                state.notify.reminder_waiters.remove(&k);
-            }
-            if let Some(w) = found {
-                out.effects.push(Effect::FetchReminderDetailApi {
-                    op_id: w.op_id,
-                    conv_id: w.conv_id,
-                    msg_id: w.msg_id,
-                    event_id: w.event_id,
-                });
-            }
+            fetch_for_timed_out_waiter(state, waiter_id, out);
             complete_unit(op_id, true, out);
         }
 

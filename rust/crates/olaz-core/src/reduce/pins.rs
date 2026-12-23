@@ -6,6 +6,7 @@ use olaz_api::{JsonObject, pin_topic_params};
 use olaz_wire::{ChatMessage, is_group_id, sanitize_profile_uid, strip_user_prefix};
 use serde_json::Value;
 
+use crate::IdentitySnapshot;
 use crate::actions::{MessageConfirmAction, MessageConfirmState, PendingIdResolution};
 use crate::changes::DirtyKey;
 use crate::composer::ComposerOutcome;
@@ -583,7 +584,9 @@ fn handle_board_pins_fetched(
     let group = is_group_id(&conv_id);
     match result {
         Ok(box_obj) => {
-            let parsed = parse_board_topics(&box_obj, |uid| lookup_person_name(state, uid));
+            let snapshot = state.identity_snapshot();
+            let parsed =
+                parse_board_topics(&box_obj, |uid| lookup_person_name_in(state, &snapshot, uid));
             out.effects.push(Effect::EngineLog(format!(
                 "pins: list ok group={group} rows={} items={}",
                 parsed.raw_rows_count,
@@ -821,7 +824,16 @@ fn preview_label_for_message(msg: &ChatMessage) -> String {
 /// checking `IdentitySnapshot` (self, aliases, identity friends, conversations, cached profiles)
 /// and falling back to `state.contacts.friends`.
 pub(super) fn lookup_person_name(state: &CoreState, uid: &str) -> Option<String> {
-    if let Some(found) = state.identity_snapshot().lookup_person(uid)
+    lookup_person_name_in(state, &state.identity_snapshot(), uid)
+}
+
+/// [`lookup_person_name`] for many rows: the snapshot copies every contact, so build it once.
+fn lookup_person_name_in(
+    state: &CoreState,
+    snapshot: &IdentitySnapshot,
+    uid: &str,
+) -> Option<String> {
+    if let Some(found) = snapshot.lookup_person(uid)
         && !found.name.is_empty()
     {
         return Some(found.name);

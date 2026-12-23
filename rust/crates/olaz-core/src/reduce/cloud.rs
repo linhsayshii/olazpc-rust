@@ -606,22 +606,14 @@ fn handle_cloud_lookup_message_done(
         let resolved =
             message.or_else(|| find_message_across_windows(state, &del.current_msg_id).cloned());
         if let Some(msg) = resolved {
-            let cli_msg_id = if msg.client_id.is_empty() {
-                del.current_msg_id.clone()
-            } else {
-                msg.client_id.clone()
-            };
-            if let Some(entry) = state.cloud.pending_deletes.get_mut(&op_id) {
-                entry.current_cli_msg_id = cli_msg_id.clone();
-            }
-            out.effects.push(Effect::CloudDeleteMessageApi {
+            delete_cloud_message(
+                state,
                 op_id,
-                conv_id: del.current_conv_id,
-                msg_id: del.current_msg_id,
-                cli_msg_id,
-                sender_id: msg.sender_id,
-                is_e2ee: msg.is_e2ee,
-            });
+                del.current_conv_id,
+                del.current_msg_id,
+                msg,
+                out,
+            );
         } else {
             if let Some(entry) = state.cloud.pending_deletes.get_mut(&op_id) {
                 entry.index += 1;
@@ -711,6 +703,32 @@ fn handle_cloud_resolve_file_done(
     });
 }
 
+fn delete_cloud_message(
+    state: &mut CoreState,
+    op_id: u64,
+    conv_id: String,
+    msg_id: String,
+    msg: ChatMessage,
+    out: &mut ReduceOutput,
+) {
+    let cli_msg_id = if msg.client_id.is_empty() {
+        msg_id.clone()
+    } else {
+        msg.client_id
+    };
+    if let Some(del) = state.cloud.pending_deletes.get_mut(&op_id) {
+        del.current_cli_msg_id = cli_msg_id.clone();
+    }
+    out.effects.push(Effect::CloudDeleteMessageApi {
+        op_id,
+        conv_id,
+        msg_id,
+        cli_msg_id,
+        sender_id: msg.sender_id,
+        is_e2ee: msg.is_e2ee,
+    });
+}
+
 fn advance_cloud_delete(state: &mut CoreState, op_id: u64, out: &mut ReduceOutput) {
     loop {
         let next_key = {
@@ -744,22 +762,7 @@ fn advance_cloud_delete(state: &mut CoreState, op_id: u64, out: &mut ReduceOutpu
         }
 
         if let Some(msg) = find_message_in_conv(state, &cid, &mid).cloned() {
-            let cli_msg_id = if msg.client_id.is_empty() {
-                mid.clone()
-            } else {
-                msg.client_id.clone()
-            };
-            if let Some(del) = state.cloud.pending_deletes.get_mut(&op_id) {
-                del.current_cli_msg_id = cli_msg_id.clone();
-            }
-            out.effects.push(Effect::CloudDeleteMessageApi {
-                op_id,
-                conv_id: cid,
-                msg_id: mid,
-                cli_msg_id,
-                sender_id: msg.sender_id,
-                is_e2ee: msg.is_e2ee,
-            });
+            delete_cloud_message(state, op_id, cid, mid, msg, out);
             return;
         }
         if !cid.is_empty() {
@@ -771,22 +774,7 @@ fn advance_cloud_delete(state: &mut CoreState, op_id: u64, out: &mut ReduceOutpu
             return;
         }
         if let Some(msg) = find_message_across_windows(state, &mid).cloned() {
-            let cli_msg_id = if msg.client_id.is_empty() {
-                mid.clone()
-            } else {
-                msg.client_id.clone()
-            };
-            if let Some(del) = state.cloud.pending_deletes.get_mut(&op_id) {
-                del.current_cli_msg_id = cli_msg_id.clone();
-            }
-            out.effects.push(Effect::CloudDeleteMessageApi {
-                op_id,
-                conv_id: cid,
-                msg_id: mid,
-                cli_msg_id,
-                sender_id: msg.sender_id,
-                is_e2ee: msg.is_e2ee,
-            });
+            delete_cloud_message(state, op_id, cid, mid, msg, out);
             return;
         }
         if let Some(del) = state.cloud.pending_deletes.get_mut(&op_id) {

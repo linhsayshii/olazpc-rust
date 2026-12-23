@@ -756,13 +756,6 @@ fn clip_chars(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
-fn clamped_int64(val: f64) -> i64 {
-    if !val.is_finite() {
-        return 0;
-    }
-    val.clamp(-9e15, 9e15) as i64
-}
-
 /// Official GROUP_PREVIEW error texts of `getGroupInfoByLink`; no code (no network) keeps the default.
 #[must_use]
 pub(crate) fn group_invite_preview_error(err: &ApiError) -> GroupInvitePreviewResult {
@@ -842,7 +835,7 @@ pub fn parse_group_invite_preview(
     let raw_avt = string(d.get("avt"));
     let avatar = web_link_sanitized(Some(raw_avt));
     let total_member = int64(d.get("totalMember"))
-        .or_else(|| float64(d.get("totalMember")).map(clamped_int64))
+        .or_else(|| float64(d.get("totalMember")).map(crate::polls::clamped_int64))
         .unwrap_or(0);
     GroupInvitePreviewResult {
         state: "preview".to_owned(),

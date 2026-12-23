@@ -126,6 +126,16 @@ pub(crate) fn insert(payload: &mut Value, key: &str, value: Value) {
     }
 }
 
+/// Text styles and the urgency mark, each only when the message has one.
+pub(crate) fn insert_text_style(payload: &mut Value, text_properties: Option<&str>, urgency: i64) {
+    if let Some(tp) = text_properties.filter(|t| !t.is_empty()) {
+        insert(payload, "textProperties", Value::from(tp));
+    }
+    if urgency > 0 {
+        insert(payload, "metaData", json!({"urgency": urgency}));
+    }
+}
+
 /// The server's `msgId` of a send answer; the client id stands in until the echo brings it.
 pub(crate) fn sent_result(
     resp: &Map<String, Value>,
@@ -399,12 +409,7 @@ impl<T: Transport> ZaloApi<T> {
                 "zsource": 101,
                 "imei": imei,
             });
-            if let Some(tp) = a.text_properties.filter(|t| !t.is_empty()) {
-                insert(&mut payload, "textProperties", Value::from(tp));
-            }
-            if a.urgency > 0 {
-                insert(&mut payload, "metaData", json!({"urgency": a.urgency}));
-            }
+            insert_text_style(&mut payload, a.text_properties, a.urgency);
             if is_group {
                 insert(&mut payload, "grid", Value::from(clean_id.clone()));
                 insert(&mut payload, "visibility", Value::from(0));
@@ -447,21 +452,16 @@ impl<T: Transport> ZaloApi<T> {
                         // Official `sendMentionMessage` (cmd 11198):
                         // {grid, message, clientId, mentionInfo, language, visibility}
                         // + buildParams (textProperties, metaData) + w.f (ttl).
-                        let mut payload = Map::new();
-                        payload.insert("grid".to_owned(), Value::from(clean_id));
-                        payload.insert("message".to_owned(), Value::from(a.text));
-                        payload.insert("clientId".to_owned(), Value::from(cli_int));
-                        payload.insert("mentionInfo".to_owned(), m);
-                        payload.insert("language".to_owned(), Value::from("vi"));
-                        payload.insert("visibility".to_owned(), Value::from(0));
-                        if let Some(tp) = a.text_properties.filter(|t| !t.is_empty()) {
-                            payload.insert("textProperties".to_owned(), Value::from(tp));
-                        }
-                        if a.urgency > 0 {
-                            payload.insert("metaData".to_owned(), json!({"urgency": a.urgency}));
-                        }
-                        payload.insert("ttl".to_owned(), Value::from(a.ttl));
-                        ("/api/group/mention", Value::Object(payload))
+                        let mut payload = json!({});
+                        insert(&mut payload, "grid", Value::from(clean_id));
+                        insert(&mut payload, "message", Value::from(a.text));
+                        insert(&mut payload, "clientId", Value::from(cli_int));
+                        insert(&mut payload, "mentionInfo", m);
+                        insert(&mut payload, "language", Value::from("vi"));
+                        insert(&mut payload, "visibility", Value::from(0));
+                        insert_text_style(&mut payload, a.text_properties, a.urgency);
+                        insert(&mut payload, "ttl", Value::from(a.ttl));
+                        ("/api/group/mention", payload)
                     } else {
                         let mut payload = json!({
                             "message": a.text,
@@ -471,12 +471,7 @@ impl<T: Transport> ZaloApi<T> {
                             "grid": clean_id,
                             "visibility": 0,
                         });
-                        if let Some(tp) = a.text_properties.filter(|t| !t.is_empty()) {
-                            insert(&mut payload, "textProperties", Value::from(tp));
-                        }
-                        if a.urgency > 0 {
-                            insert(&mut payload, "metaData", json!({"urgency": a.urgency}));
-                        }
+                        insert_text_style(&mut payload, a.text_properties, a.urgency);
                         ("/api/group/sendmsg", payload)
                     }
                 } else {
@@ -487,12 +482,7 @@ impl<T: Transport> ZaloApi<T> {
                         "ttl": a.ttl,
                         "toid": clean_id,
                     });
-                    if let Some(tp) = a.text_properties.filter(|t| !t.is_empty()) {
-                        insert(&mut payload, "textProperties", Value::from(tp));
-                    }
-                    if a.urgency > 0 {
-                        insert(&mut payload, "metaData", json!({"urgency": a.urgency}));
-                    }
+                    insert_text_style(&mut payload, a.text_properties, a.urgency);
                     ("/api/message/sms", payload)
                 };
                 self.post(ApiRequest::new(service, path).payload(payload))

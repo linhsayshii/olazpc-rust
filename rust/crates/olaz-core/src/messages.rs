@@ -1571,7 +1571,6 @@ impl MessagesState {
         &mut self,
         conv_id: &str,
         mut list: Vec<ChatMessage>,
-        _snap: &IdentitySnapshot,
     ) -> WindowChange {
         list.sort_by(cmp_msg_page);
         if self.windows.get(conv_id) == Some(&list) {

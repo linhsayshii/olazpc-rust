@@ -7,7 +7,7 @@ use olaz_wire::{clean_group_id, is_group_id};
 use serde_json::{Map, Value};
 
 use crate::changes::DirtyKey;
-use crate::effect::{Effect, OpResult, PollBoardContinuation, PollDetailPurpose, StoreOp};
+use crate::effect::{Effect, OpResult, PollBoardContinuation, PollDetailPurpose};
 use crate::groups::merge_fetched_group_metadata;
 use crate::input::{Command, Input};
 use crate::polls::{
@@ -15,18 +15,12 @@ use crate::polls::{
     build_pin_limit_confirm, build_poll_voters, normalize_poll_detail,
     poll_detail_shape_anomaly_log_line, refresh_poll_pin_state, resolve_poll_group_id,
 };
+use crate::reduce::groups::{emit_persistence, mark_group_metadata_dirty, my_profile_info};
 use crate::reduce::{ReduceOutput, complete_op};
 use crate::state::CoreState;
 
 /// Default board pin limit when `PinnedList(json:)` receives no positive `limit` (`ZaloWireParser.defaultPinLimit`).
 pub const DEFAULT_BOARD_PIN_LIMIT: i64 = 3;
-
-fn my_profile_info(state: &CoreState) -> (&str, Option<&str>) {
-    match state.session.profile.as_ref() {
-        Some(p) => (p.user_id.as_str(), p.avatar.as_deref()),
-        None => ("", None),
-    }
-}
 
 fn finish_poll_refresh(
     state: &mut CoreState,
@@ -305,24 +299,8 @@ pub fn reduce_polls(state: &mut CoreState, input: Input, out: &mut ReduceOutput)
                     now_ms,
                 )
             {
-                out.dirty.insert(DirtyKey::Groups);
-                out.dirty.insert(DirtyKey::Contacts);
-                out.dirty.insert(DirtyKey::Conversations);
-                out.dirty.insert(DirtyKey::ConversationFlags);
-                out.dirty.insert(DirtyKey::ConversationExtras);
-                out.dirty.insert(DirtyKey::CachedGroups);
-                if let Some(bytes) = persisted.cached_groups_json {
-                    out.effects.push(Effect::Store(StoreOp::SetPreferenceData {
-                        key: "cachedGroups".to_owned(),
-                        data: bytes,
-                    }));
-                    had_store = true;
-                }
-                if let Some(row) = persisted.stored_conversation {
-                    out.effects
-                        .push(Effect::Store(StoreOp::SaveConversations(vec![row])));
-                    had_store = true;
-                }
+                mark_group_metadata_dirty(out);
+                had_store = emit_persistence(persisted, out);
             }
             finish_poll_refresh(
                 state, &poll_id, &data_node, &group_id, op_id, had_store, out,

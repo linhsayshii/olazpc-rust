@@ -20,7 +20,7 @@ use crate::groups::{
     MergedGroupMetadataPersistence, UNKNOWN_GROUP_MEMBER_NAME, admin_error_text,
     apply_group_metadata_update, community_text, contact_name_for_group_notice,
     create_group_error_text, filter_mention_candidates, group_member_ids, mention_member_fetch_ids,
-    merge_fetched_group_metadata, not_added_text, preferred_profile_name,
+    merge_fetched_group_metadata, not_added_text,
 };
 use crate::input::{Command, Input};
 use crate::messages::{is_valid_url_str, serialize_cached_groups_json, to_db_stored};
@@ -31,21 +31,14 @@ use crate::state::CoreState;
 
 const MENTION_PROFILE_FETCH_LIMIT: usize = 50;
 
-fn my_profile_info(state: &CoreState) -> (&str, Option<&str>) {
-    let uid = state
-        .session
-        .profile
-        .as_ref()
-        .map_or("", |p| p.user_id.as_str());
-    let avatar = state
-        .session
-        .profile
-        .as_ref()
-        .and_then(|p| p.avatar.as_deref());
-    (uid, avatar)
+pub(super) fn my_profile_info(state: &CoreState) -> (&str, Option<&str>) {
+    match state.session.profile.as_ref() {
+        Some(p) => (p.user_id.as_str(), p.avatar.as_deref()),
+        None => ("", None),
+    }
 }
 
-fn mark_group_metadata_dirty(out: &mut ReduceOutput) {
+pub(super) fn mark_group_metadata_dirty(out: &mut ReduceOutput) {
     out.dirty.insert(DirtyKey::Groups);
     out.dirty.insert(DirtyKey::Contacts);
     out.dirty.insert(DirtyKey::Conversations);
@@ -55,7 +48,10 @@ fn mark_group_metadata_dirty(out: &mut ReduceOutput) {
     out.refresh_identity_snapshot = true;
 }
 
-fn emit_persistence(persisted: MergedGroupMetadataPersistence, out: &mut ReduceOutput) -> bool {
+pub(super) fn emit_persistence(
+    persisted: MergedGroupMetadataPersistence,
+    out: &mut ReduceOutput,
+) -> bool {
     let mut had_store = false;
     if let Some(bytes) = persisted.cached_groups_json {
         out.effects.push(Effect::Store(StoreOp::SetPreferenceData {
@@ -1003,7 +999,7 @@ pub fn reduce_groups(state: &mut CoreState, input: Input, out: &mut ReduceOutput
                     let Some(row) = map.get(uid).and_then(Value::as_object) else {
                         continue;
                     };
-                    let name = preferred_profile_name(row);
+                    let name = crate::conversations::preferred_profile_name(row);
                     if name.is_empty() {
                         continue;
                     }

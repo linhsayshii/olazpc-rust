@@ -517,26 +517,6 @@ pub fn admin_error_text(code: Option<i64>, default_fail: &str) -> String {
     }
 }
 
-/// Port of `ZaloWireParser.preferredName(_:)`.
-#[must_use]
-pub fn preferred_profile_name(row: &Map<String, Value>) -> String {
-    for key in [
-        "zaloName",
-        "zalo_name",
-        "displayName",
-        "display_name",
-        "dName",
-        "name",
-    ] {
-        let value = lossless::string(row.get(key));
-        let trimmed = value.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    String::new()
-}
-
 /// Port of `ZaloEngine.contactName(_:)` (friends lookup with `Người dùng Zalo` fallback).
 #[must_use]
 pub fn contact_name_for_group_notice(uid: &str, contacts: &ContactsState) -> String {
