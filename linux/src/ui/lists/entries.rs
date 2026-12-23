@@ -12,6 +12,7 @@ use olaz_wire::ChatMessage;
 
 use super::super::compose::emoticon;
 use super::super::kept::{Kept, column, row, set_class};
+use super::super::parts::clear;
 use super::super::places::Place;
 use super::super::{Ui, rows};
 use super::mentions::{self, Mention};
@@ -320,9 +321,7 @@ impl ChatLine {
 
     fn mark(&self, (pinned, label, stranger, muted): &Marks) {
         let marks = &self.frame.marks;
-        while let Some(old) = marks.first_child() {
-            marks.remove(&old);
-        }
+        clear(marks);
         let icon = |name: &str, tip: &str| {
             let icon = gtk::Image::builder().icon_name(name).pixel_size(12).css_classes(["dim"]).build();
             icon.set_tooltip_text(Some(tip));

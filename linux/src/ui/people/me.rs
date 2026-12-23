@@ -182,15 +182,18 @@ impl Ui {
             }
         });
         let form = {
-            let (name, woman, day) = (name.clone(), woman.clone(), day.clone());
-            move || -> Form { (name.text().trim().to_owned(), i64::from(woman.is_active()), sent_day(&day.text())) }
+            let (name, woman, day) = (name.downgrade(), woman.downgrade(), day.downgrade());
+            move || -> Option<Form> {
+                let (name, woman, day) = (name.upgrade()?, woman.upgrade()?, day.upgrade()?);
+                Some((name.text().trim().to_owned(), i64::from(woman.is_active()), sent_day(&day.text())))
+            }
         };
         let busy = Rc::new(Cell::new(false));
         let check = {
             let (form, yes, busy) = (form.clone(), yes.downgrade(), Rc::clone(&busy));
             Rc::new(move || {
                 if let Some(yes) = yes.upgrade() {
-                    yes.set_sensitive(!busy.get() && form() != old);
+                    yes.set_sensitive(!busy.get() && form().is_some_and(|form| form != old));
                 }
             })
         };
@@ -216,8 +219,9 @@ impl Ui {
 
         let (weak, tell) = (dialog.downgrade(), say.clone());
         self.on_click(&yes, move |ui| {
+            let Some(form) = form() else { return };
             tell(true, true, "");
-            let (ui, form, tell, weak) = (Rc::clone(ui), form(), tell.clone(), weak.clone());
+            let (ui, tell, weak) = (Rc::clone(ui), tell.clone(), weak.clone());
             glib::spawn_future_local(async move {
                 let told = ui.send_my_form(form).await;
                 ui.keep_account(&told);

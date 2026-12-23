@@ -50,9 +50,8 @@ fn why_not(info: &ReminderComposeInfo, title: &str, start_ms: i64, now_ms: i64) 
 }
 
 fn long_time(ms: i64) -> String {
-    const DAYS: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"];
     let Some(d) = rows::local(ms) else { return String::new() };
-    let day = usize::try_from(d.day_of_week() - 1).ok().and_then(|d| DAYS.get(d)).unwrap_or(&"");
+    let day = rows::weekday(&d).1;
     format!("{day}, {} tháng {:02}, {:02}:{:02}", d.day_of_month(), d.month(), d.hour(), d.minute())
 }
 

@@ -14,7 +14,6 @@ mod hug;
 pub(crate) mod images;
 mod info;
 mod kept;
-
 mod lists;
 mod paragraph;
 mod parts;
@@ -48,6 +47,7 @@ use app::qr_texture;
 use call::CallWindow;
 use images::Images;
 use info::Info;
+use parts::clear;
 use places::{Place, Places};
 use rows::Paint;
 use search::Find;
@@ -106,6 +106,8 @@ struct Ui {
     newest: gtk::Button,
     toast: gtk::Revealer,
     toast_text: gtk::Label,
+    /// Counts the toasts: only the last one hides the line.
+    toast_turn: Rc<Cell<u32>>,
     /// The core's last toast that was shown.
     toast_seen: Cell<i64>,
     info: Info,
@@ -444,6 +446,7 @@ impl Ui {
             newest,
             toast,
             toast_text,
+            toast_turn: Rc::default(),
             toast_seen: Cell::new(0),
             info,
             call: RefCell::default(),
@@ -749,9 +752,7 @@ impl Ui {
             return;
         }
         self.account.set_widget_name(&key);
-        while let Some(child) = self.account.first_child() {
-            self.account.remove(&child);
-        }
+        clear(&self.account);
         self.account.append(&self.account_button(profile));
     }
 
@@ -888,9 +889,7 @@ impl Ui {
             return;
         }
         self.header.set_widget_name(&key);
-        while let Some(child) = self.header.first_child() {
-            self.header.remove(&child);
-        }
+        clear(&self.header);
         let myself = self.model.borrow().self_chat() == Some(c.id.as_str());
         let face = gtk::Button::builder()
             .child(&if myself {
@@ -961,8 +960,14 @@ impl Ui {
         // Under a dialog, which hides what is behind it; else above the text field.
         self.toast.set_margin_bottom(if self.window.visible_dialog().is_some() { 14 } else { 76 });
         self.toast.set_reveal_child(true);
-        let toast = self.toast.clone();
-        glib::timeout_add_seconds_local_once(4, move || toast.set_reveal_child(false));
+        let (toast, turn) = (self.toast.clone(), Rc::clone(&self.toast_turn));
+        let mine = turn.get().wrapping_add(1);
+        turn.set(mine);
+        glib::timeout_add_seconds_local_once(4, move || {
+            if turn.get() == mine {
+                toast.set_reveal_child(false);
+            }
+        });
     }
 }
 

@@ -16,7 +16,7 @@ use super::{button, clear, column, foot, page, wrapped};
 use crate::model::MessageRow;
 use crate::ui::hug::Hug;
 use crate::ui::parts::{item, waiting};
-use crate::ui::rows::{self, Paint};
+use crate::ui::rows;
 use crate::ui::{Ui, icon_button};
 
 /// Polls of one chat that are kept up to date.
@@ -120,7 +120,7 @@ fn acts(button: &gtk::Button, action: &str, id: &str) {
 }
 
 /// The inside of the bubble of a poll. `r.poll` is `None` until the core has read it (`Command::WatchPoll`).
-pub(in crate::ui) fn poll_card(r: &MessageRow, _paint: &Paint) -> gtk::Widget {
+pub(in crate::ui) fn poll_card(r: &MessageRow) -> gtk::Widget {
     let Kind::Poll(poll) = &r.message.kind else { return rows::plain(&r.message) };
     let (id, look) = (poll.poll_id.as_str(), r.poll_look);
     let out = column(7);

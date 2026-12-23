@@ -13,7 +13,7 @@ use olaz_wire::{ChatMessage, Kind};
 use super::media::cover;
 use crate::model::{Model, fold};
 use crate::ui::Ui;
-use crate::ui::parts::{Choice, column, nothing};
+use crate::ui::parts::{Choice, clear, column, escape_closes, nothing};
 use crate::ui::rows::{avatar, label};
 
 /// The picture beside the text of what is shared. Not for an encrypted photo.
@@ -81,6 +81,7 @@ impl Ui {
         content.append(&shared);
 
         let search = gtk::SearchEntry::builder().placeholder_text("Tìm kiếm hội thoại cần chia sẻ").build();
+        escape_closes(&search);
         content.append(&search);
         let list = column(0);
         let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&list);
@@ -106,9 +107,7 @@ impl Ui {
         let fill = {
             let (images, picked, send) = (Rc::clone(&self.images), Rc::clone(&picked), send.clone());
             move |query: &str| {
-                while let Some(child) = list.first_child() {
-                    list.remove(&child);
-                }
+                clear(&list);
                 let query = fold(query);
                 let mut found = choices.iter().filter(|c| fold(&c.name).contains(&query)).peekable();
                 if found.peek().is_none() {

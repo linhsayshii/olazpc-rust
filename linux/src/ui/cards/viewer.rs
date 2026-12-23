@@ -135,8 +135,8 @@ impl Ui {
         viewer.shots.replace(shots);
         self.cards.viewer.replace(Some(Rc::clone(&viewer)));
         viewer.dialog.present(Some(&self.window));
+        // Shows it too.
         viewer.choose(at);
-        viewer.show();
         viewer.load_more();
     }
 

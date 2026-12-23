@@ -848,7 +848,6 @@ impl Host for LinuxHost {
         NotifAuthorization::Authorized
     }
 
-    // Phone sync is being moved into the core; nothing to do here until then.
     async fn mobile_sync(&self, events: Vec<MobileSyncEvent>) {
         let Some(sync) = self.sync() else { return };
         let fresh = events.iter().any(|e| matches!(e, MobileSyncEvent::TransferAfterLogin { .. }));

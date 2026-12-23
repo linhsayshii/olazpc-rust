@@ -20,6 +20,8 @@ const WITH_FILES: &str = "olaz.exportIncludeMedia";
 
 #[derive(Default)]
 pub(super) struct DataTab {
+    /// Goes up when the tab shows something else. Its own: each percent would draw the other tabs again too.
+    pub(super) rev: Cell<u32>,
     usage: RefCell<Option<Usage>>,
     /// Percent of the measuring that runs.
     measuring: Cell<Option<i64>>,
@@ -53,8 +55,15 @@ fn when(ms: i64, format: &str) -> String {
 }
 
 impl Ui {
+    /// As the account's folder is named, so not `Model::my_uid`, which takes a prefix off.
     fn my_uid(&self) -> String {
         self.model.borrow().session.profile.as_ref().map(|p| p.user_id.clone()).unwrap_or_default()
+    }
+
+    fn data_changed(self: &Rc<Self>) {
+        let rev = &self.app.settings.data.rev;
+        rev.set(rev.get().wrapping_add(1));
+        self.refresh_settings();
     }
 
     fn measure(self: &Rc<Self>) {
@@ -62,7 +71,7 @@ impl Ui {
         if tab.measuring.replace(Some(0)).is_some() {
             return;
         }
-        self.settings_changed();
+        self.data_changed();
         let chats = {
             let model = self.model.borrow();
             let shown = model.conversations.iter().filter(|c| !model.flags.is_hidden(&c.id));
@@ -79,7 +88,7 @@ impl Ui {
                         while let (Some(percent), Some(ui)) = (told.recv().await, weak.upgrade()) {
                             if tab_of(&ui).measuring.get().is_some() {
                                 tab_of(&ui).measuring.set(Some(percent));
-                                ui.settings_changed();
+                                ui.data_changed();
                             }
                         }
                     });
@@ -97,7 +106,7 @@ impl Ui {
             };
             tab_of(&ui).measuring.set(None);
             tab_of(&ui).usage.replace(usage);
-            ui.settings_changed();
+            ui.data_changed();
         });
     }
 
@@ -175,11 +184,11 @@ impl Ui {
             gone(usage);
         }
         tab_of(self).note.replace(note.to_owned());
-        self.settings_changed();
+        self.data_changed();
         let ui = Rc::clone(self);
         glib::spawn_future_local(async move {
             if let Some(engine) = &ui.engine {
-                engine.ask(async move { delete() }).await;
+                engine.ask(async move { tokio::task::block_in_place(delete) }).await;
                 ui.measure();
             }
         });
@@ -226,9 +235,8 @@ impl Ui {
         let page = parts::column(10);
         page.add_css_class("prefs");
         page.add_css_class("picker");
-        for (side, set) in [(14, gtk::Box::set_margin_start as fn(&gtk::Box, i32)), (14, gtk::Box::set_margin_end)] {
-            set(&page, side);
-        }
+        page.set_margin_start(14);
+        page.set_margin_end(14);
         page.set_margin_bottom(14);
         page.append(&wrapped(
             "Dọn dẹp tin nhắn ảnh, video, file hoặc tệp ghi âm của trò chuyện để giải phóng dung lượng trên máy. \
@@ -238,6 +246,7 @@ impl Ui {
         let filter = gtk::DropDown::from_strings(&["Tất cả trò chuyện", "Cá nhân", "Nhóm"]);
         filter.update_property(&[gtk::accessible::Property::Label("Loại trò chuyện")]);
         let search = gtk::SearchEntry::builder().placeholder_text("Nhập tên trò chuyện").hexpand(true).build();
+        parts::escape_closes(&search);
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         top.append(&filter);
         top.append(&search);
@@ -268,9 +277,7 @@ impl Ui {
             let (delete, list) = (delete.downgrade(), list.downgrade());
             move |kind: u32, query: &str| {
                 let Some(list) = list.upgrade() else { return };
-                while let Some(child) = list.first_child() {
-                    list.remove(&child);
-                }
+                parts::clear(&list);
                 let query = fold(query);
                 let fits = |c: &&ChatData| {
                     (kind == 0 || c.chat.is_group == (kind == 2)) && fold(&c.chat.name).contains(&query)
@@ -346,7 +353,7 @@ impl Ui {
             let Some(engine) = &ui.engine else { return };
             let known = engine.ask(async move { backup_status(&*ws).await }).await;
             tab_of(&ui).backup.replace(Some(known.and_then(Result::ok).flatten()));
-            ui.settings_changed();
+            ui.data_changed();
         });
     }
 
@@ -420,7 +427,7 @@ impl Ui {
         }
         let show = |ratio: f64, text: &str| {
             tab.backing_up.replace(Some((ratio, text.to_owned())));
-            self.settings_changed();
+            self.data_changed();
         };
         tab.backup_note.take();
         show(0.0, "Đang sao lưu tin nhắn...");
@@ -465,7 +472,7 @@ impl Ui {
         });
         tab.backing_up.take();
         self.ask_backup();
-        self.settings_changed();
+        self.data_changed();
     }
 
     // MARK: - Xuất dữ liệu / Nhập dữ liệu
@@ -515,7 +522,7 @@ impl Ui {
                 return;
             }
             tab.moved.replace(if export { "Đang xuất dữ liệu..." } else { "Đang nhập dữ liệu..." }.to_owned());
-            ui.settings_changed();
+            ui.data_changed();
             let (dir, uid, with_files) = (crate::data_dir(), ui.my_uid(), ui.prefs.bool(WITH_FILES, true));
             let place = path.display().to_string();
             let done = match &ui.engine {
@@ -524,7 +531,8 @@ impl Ui {
                     Some(Ok(0))
                 }
                 Some(engine) if export => {
-                    engine.ask(async move { data::export(&dir, &uid, &path, with_files).map(|_| 0) }).await
+                    let work = move || data::export(&dir, &uid, &path, with_files).map(|_| 0);
+                    engine.ask(async move { tokio::task::block_in_place(work) }).await
                 }
                 Some(engine) => {
                     let (core, store) = (Arc::clone(&engine.core), Arc::clone(&engine.store));
@@ -542,7 +550,7 @@ impl Ui {
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("Đã xảy ra lỗi khi {} dữ liệu", if export { "xuất" } else { "nhập" })),
             });
-            ui.settings_changed();
+            ui.data_changed();
             if !export {
                 ui.measure();
             }

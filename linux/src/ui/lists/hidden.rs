@@ -9,7 +9,7 @@ use gtk::{gio, glib};
 use olaz_core::Command;
 
 use super::super::Ui;
-use super::super::parts::{column, link_button};
+use super::super::parts::{clear, column, link_button};
 use super::super::places::Place;
 use super::Instead;
 use super::entries::{Entry, chat_row, mailbox_entries};
@@ -430,9 +430,7 @@ impl Ui {
 
     fn draw_sheet(self: &Rc<Self>, sheet: &Rc<Sheet>) {
         let body = &sheet.body;
-        while let Some(child) = body.first_child() {
-            body.remove(&child);
-        }
+        clear(body);
         let flow = sheet.flow.borrow();
         sheet.dialog.set_title(flow.title());
         let name = flow.chat().map(|id| {

@@ -61,9 +61,9 @@ impl Ui {
         phone.connect_activate(move |_| {
             press.emit_clicked();
         });
-        let field = phone.clone();
+        let field = phone.downgrade();
         self.on_click(&find, move |ui| {
-            let phone = field.text().trim().to_owned();
+            let phone = field.upgrade().map(|f| f.text().trim().to_owned()).unwrap_or_default();
             if !phone.is_empty() {
                 ui.act(Command::FindFriendByPhone { phone });
             }

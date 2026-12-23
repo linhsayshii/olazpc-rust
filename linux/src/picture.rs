@@ -11,7 +11,6 @@ use olaz_core::GroupAvatarUpload;
 const THUMB: i32 = 360;
 
 /// Whether a file goes out as a photo. Other kinds, HEIC among them, go as files: nothing here can decode them.
-// shortcut: videos go as files too; they need a poster frame and the video endpoints (`ZaloMediaUpload+Video.swift`).
 pub fn is_photo(path: &Path) -> bool {
     let name = path.to_string_lossy();
     matches!(crate::upload::extension(&name).as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp")
@@ -141,7 +140,6 @@ mod tests {
         assert!(width > 0 && height > 0);
         assert!(converted(&path, "jpeg").unwrap().starts_with(&[0xff, 0xd8]));
         assert!(jxl(&PHOTO[..20]).is_none() && jxl(b"\xff\xd8 a jpeg").is_none());
-        println!("{width}x{height}");
     }
 
     #[test]

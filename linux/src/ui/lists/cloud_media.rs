@@ -12,7 +12,7 @@ use olaz_core::cloud::{CloudFetch, CloudFile, CloudItem, CloudItemKind, CloudPag
 use olaz_core::media::sanitized_file_name;
 use olaz_core::{Command, MediaResolutionOutcome};
 
-use super::super::parts::column;
+use super::super::parts::{clear, column};
 use super::super::received::is_media;
 use super::super::{Ui, rows};
 use super::cloud::{bytes_of, date, head, kind_title, notice, size, wait};
@@ -624,7 +624,7 @@ impl Browser {
                 });
             }
             let (Some(frame), Some(inside)) = (frame.upgrade(), inside.upgrade()) else { return };
-            super::cloud::clear(&inside);
+            clear(&inside);
             if let Some(texture) = texture {
                 return show(&frame, &texture);
             }
@@ -646,7 +646,7 @@ impl Browser {
             let (Some(this), Some(frame), Some(inside)) = (this.upgrade(), frame.upgrade(), inside.upgrade()) else {
                 return;
             };
-            super::cloud::clear(&inside);
+            clear(&inside);
             if let Some(ui) = this.ui.upgrade() {
                 this.thumbnail(&ui, &item, &frame, &inside, false);
             }
@@ -904,7 +904,7 @@ impl Preview {
             let read = path.clone();
             let picture = gio::spawn_blocking(move || crate::picture::texture_of(&read)).await.ok().flatten();
             if let Some(picture) = picture {
-                super::cloud::clear(&self.content);
+                clear(&self.content);
                 self.content.set_valign(gtk::Align::Fill);
                 let picture = gtk::Picture::builder().paintable(&picture).content_fit(gtk::ContentFit::ScaleDown);
                 let picture = picture.can_shrink(true).vexpand(true).alternative_text(title(item)).build();

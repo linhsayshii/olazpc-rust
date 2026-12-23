@@ -23,6 +23,7 @@ use super::{Ui, style};
 use crate::host::HostEvent;
 pub(super) use login::Login;
 pub(super) use login::qr_texture;
+pub(super) use settings::TYPING;
 
 #[derive(Default)]
 pub(super) struct App {

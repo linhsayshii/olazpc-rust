@@ -1,4 +1,4 @@
-//! 1-1 calls: the media and the signals are `olaz-call`, the devices `olaz-call-devices`. This file carries what they
+//! Calls, 1-1 and in groups: the media and the signals are `olaz-call`, the devices `olaz-call-devices`. This file carries what they
 //! report to the GTK thread, and keeps what the call window shows.
 
 use std::collections::BTreeMap;
@@ -230,8 +230,7 @@ mod tests {
     #[test]
     fn an_old_call_request_is_told_from_a_new_one() {
         let now = 1_797_998_295_000;
-        let sent = |ts: Value| age(Map::from_iter([("ts".to_owned(), ts)]).borrow(), now);
-        use std::borrow::Borrow;
+        let sent = |ts: Value| age(&Map::from_iter([("ts".to_owned(), ts)]), now);
         assert_eq!(sent(Value::from(now - 90_000)), Duration::from_secs(90));
         assert_eq!(sent(Value::from("1797998205")), Duration::from_secs(90));
         // The server's clock is ahead of ours.

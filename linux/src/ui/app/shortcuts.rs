@@ -82,7 +82,6 @@ impl Ui {
         let last = self.shown_messages.borrow().iter().rev().map(|r| &r.message).find(|m| can_answer(m)).cloned();
         if last.is_some() {
             self.set_reply(last);
-            self.composer.grab_focus();
         }
     }
 

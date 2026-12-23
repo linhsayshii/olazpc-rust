@@ -35,7 +35,6 @@
 .olaz .bubble.mine button.poll-link { color: inherit; }
 .olaz button.poll-button { background: alpha(currentColor,0.11); color: inherit; border: none; box-shadow: none; border-radius: 99px; min-height: 30px; padding: 0 14px; font-weight: 600; }
 .olaz button.poll-button:hover { background: alpha(currentColor,0.17); }
-.olaz .bubble.poll-warn { color: #E5342B; }
 .olaz button.poll-choice { background: transparent; border: none; box-shadow: none; padding: 0; border-radius: 8px; font-weight: 400; color: @o_text; }
 .olaz button.poll-choice:checked > box > image, .olaz button.poll-choice:checked > image { color: @o_accent; }
 .olaz button.poll-choice:checked .poll-option { color: @o_accent; }
@@ -45,4 +44,3 @@
 .olaz .calendar-leaf { background: @o_field; border: 1px solid @o_line; border-radius: 12px; min-width: 62px; }
 .olaz .calendar-leaf .month { background: #E5342B; color: white; border-radius: 11px 11px 0 0; font-size: 8.3pt; font-weight: 600; padding: 2px 6px; }
 .olaz .calendar-leaf .number { font-size: 19pt; font-weight: 700; padding: 2px 6px 5px 6px; }
-.olaz .struck { text-decoration: line-through; }

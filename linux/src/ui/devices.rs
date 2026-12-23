@@ -10,7 +10,7 @@ use gtk::{gio, glib, pango};
 use olaz_call_devices::{CallDevices, Device, DeviceKind};
 
 use super::call::CallWindow;
-use super::parts::column;
+use super::parts::{clear, column};
 use super::{Ui, rows};
 use crate::prefs::Prefs;
 
@@ -116,9 +116,7 @@ impl Ui {
     }
 
     fn show_devices(self: &Rc<Self>, call: &Rc<CallWindow>, kind: DeviceKind, list: &gtk::Box, popover: &gtk::Popover) {
-        while let Some(child) = list.first_child() {
-            list.remove(&child);
-        }
+        clear(list);
         let found = self.devices_known.borrow()[kind as usize].clone().unwrap_or_default();
         // One that is unplugged does not count: the call uses the default then.
         let now = chosen(&self.prefs, kind).filter(|id| found.iter().any(|d| d.id == *id));

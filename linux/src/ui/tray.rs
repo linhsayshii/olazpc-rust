@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
+use super::parts::clear;
 use super::{icon_button, rows};
 use crate::picture;
 
@@ -34,9 +35,8 @@ impl Waiting {
 
     /// Goes as a file whatever it is.
     pub fn file(path: PathBuf) -> Self {
-        let mut out = Self::new(path, false);
-        (out.media, out.photo) = (false, false);
-        out
+        let (caption, small) = Default::default();
+        Self { photo: false, media: false, path, ours: Cell::new(false), caption, small }
     }
 
     pub fn caption(&self) -> String {
@@ -133,9 +133,7 @@ impl Tray {
     }
 
     fn refresh(self: &Rc<Self>) {
-        while let Some(child) = self.tiles.first_child() {
-            self.tiles.remove(&child);
-        }
+        clear(&self.tiles);
         let items = self.items.borrow().clone();
         for item in &items {
             self.tiles.append(&self.tile(item));
@@ -306,11 +304,12 @@ fn caption_button(item: &Rc<Waiting>, line: &gtk::Label) -> gtk::MenuButton {
     let button = gtk::MenuButton::builder().icon_name("document-edit-symbolic").popover(&popover).tooltip_text(tip);
     let button = button.css_classes(["remove"]).build();
     button.update_property(&[gtk::accessible::Property::Label(tip)]);
-    let (item, entry) = (Rc::clone(item), field.clone());
-    let old = Rc::clone(&item);
+    let (entry, old) = (field.downgrade(), Rc::downgrade(item));
     popover.connect_show(move |_| {
-        entry.set_text(&old.caption.borrow());
-        entry.grab_focus();
+        if let (Some(entry), Some(old)) = (entry.upgrade(), old.upgrade()) {
+            entry.set_text(&old.caption.borrow());
+            entry.grab_focus();
+        }
     });
     let menu = popover.downgrade();
     cancel.connect_clicked(move |_| {
@@ -318,9 +317,13 @@ fn caption_button(item: &Rc<Waiting>, line: &gtk::Label) -> gtk::MenuButton {
             menu.popdown();
         }
     });
-    let yes = save.clone();
-    field.connect_activate(move |_| yes.emit_clicked());
-    let (line, menu, item) = (line.clone(), popover.downgrade(), Rc::downgrade(&item));
+    let yes = save.downgrade();
+    field.connect_activate(move |_| {
+        if let Some(yes) = yes.upgrade() {
+            yes.emit_clicked();
+        }
+    });
+    let (line, menu, item) = (line.clone(), popover.downgrade(), Rc::downgrade(item));
     save.connect_clicked(move |_| {
         let (Some(menu), Some(item)) = (menu.upgrade(), item.upgrade()) else { return };
         item.caption.replace(field.text().trim().to_owned());

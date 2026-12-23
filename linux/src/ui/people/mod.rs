@@ -15,7 +15,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
-use super::parts::{Item, column};
+use super::parts::{Item, clear, column};
 use super::{Ui, rows};
 
 pub(super) struct People {
@@ -90,12 +90,6 @@ fn ago(at_ms: i64, now_ms: i64) -> String {
         _ => (seconds / (365 * DAY), "năm"),
     };
     format!("{count} {unit} trước")
-}
-
-fn clear(list: &gtk::Box) {
-    while let Some(child) = list.first_child() {
-        list.remove(&child);
-    }
 }
 
 /// Words that may be long, in the middle.

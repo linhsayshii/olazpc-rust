@@ -17,7 +17,7 @@ use super::lock;
 use super::login::ATTEST;
 use crate::ui::{Ui, parts, rows, style};
 
-pub(super) const TYPING: &str = "olaz.sendTyping";
+pub(in crate::ui) const TYPING: &str = "olaz.sendTyping";
 pub(super) const PREVIEW: &str = "olaz.notifications.showsPreview";
 const REFUSED: &str = "Không thể đổi cài đặt này lúc này. Hãy thử lại sau.";
 
@@ -295,9 +295,7 @@ impl Ui {
                 focused = widget.parent().filter(|p| *p != *content.upcast_ref::<gtk::Widget>());
             }
             let place = focused.map(|w| w.widget_name());
-            while let Some(child) = content.first_child() {
-                content.remove(&child);
-            }
+            parts::clear(&content);
             match *name {
                 "general" => self.draw_general(&content),
                 "look" => self.draw_look(&content),
@@ -333,6 +331,7 @@ impl Ui {
                 let me = model.session.profile.as_ref().map(|p| (&p.display_name, &p.avatar, &p.phone));
                 format!("{rev} {me:?} {:?} {}", self.sync_line(), model.session.attest_enforced)
             }
+            "data" => format!("{rev} {}", self.app.settings.data.rev.get()),
             _ => rev.to_string(),
         }
     }
