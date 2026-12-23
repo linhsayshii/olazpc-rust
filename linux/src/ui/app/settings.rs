@@ -755,6 +755,7 @@ impl Ui {
                 Some(left) => drop(ui.app.settings.quick.replace(Some(left))),
                 None => ui.settings_say("Không xóa được tin nhắn nhanh."),
             }
+            ui.forget_quick_messages();
             ui.settings_changed();
         });
     }
@@ -824,6 +825,7 @@ impl Ui {
                 Some(all) => drop(ui.app.settings.quick.replace(Some(all))),
                 None => ui.settings_say("Không lưu được tin nhắn nhanh."),
             }
+            ui.forget_quick_messages();
             ui.settings_changed();
         });
     }

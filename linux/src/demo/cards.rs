@@ -18,8 +18,8 @@ use super::{HUY, LAN, MAI, ME, ME_NAME, message, person, picture, quote, reactio
 use crate::model::Model;
 use crate::ui::images::Frame;
 
-const KINDS: &str = "g500";
-const MEDIA: &str = "g600";
+const KINDS: &str = "g910";
+const MEDIA: &str = "g920";
 const REMINDER: &str = "500040";
 
 thread_local! {
@@ -478,12 +478,6 @@ pub fn act(model: &mut Model, command: Command) -> Option<Command> {
                 }
             }
             model.selections_ended += 1;
-        }
-        Command::ResendCancelledUpload { conv_id, cli_id, .. } => {
-            for m in model.windows.get_mut(&conv_id)?.iter_mut().filter(|m| m.client_id == cli_id) {
-                m.status = Status::Sent;
-            }
-            model.cancelled_uploads.retain(|id| *id != cli_id);
         }
         command => return Some(command),
     }

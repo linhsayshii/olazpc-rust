@@ -85,6 +85,7 @@ impl Ui {
             HostEvent::Banner(banner) => self.notify(&banner),
             HostEvent::OfferSync => self.offer_sync(),
             HostEvent::Sync(state) => self.sync_changed(state),
+            HostEvent::Upload(id, part) => self.upload_went(&id, part),
             HostEvent::Typing { chat, sender } => {
                 let name = self.person_name(&sender);
                 let state = serde_json::json!({ "typing": { "convId": chat, "name": name, "isPC": false } });

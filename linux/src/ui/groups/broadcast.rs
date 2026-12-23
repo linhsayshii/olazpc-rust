@@ -12,6 +12,7 @@ use olaz_core::broadcast::{MAX_RECIPIENTS, Period, Quota, SEND_DELAY_MS, over_li
 
 use super::picker::{Picker, Refusal};
 use super::{button, foot, page, wrapped};
+use crate::engine::Outgoing;
 use crate::ui::parts::Choice;
 use crate::ui::{Ui, rows};
 
@@ -130,7 +131,10 @@ impl Ui {
         let mut failed = 0;
         for id in &to {
             let sent = match &self.engine {
-                Some(engine) => engine.send_text(id.clone(), text.trim().to_owned(), None).await,
+                Some(engine) => {
+                    let message = Outgoing { text: text.trim().to_owned(), ..Outgoing::default() };
+                    engine.send_text(id.clone(), message).await
+                }
                 None => {
                     self.run(Command::SendText {
                         conv_id: id.clone(),

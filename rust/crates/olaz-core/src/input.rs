@@ -800,6 +800,16 @@ pub enum Command {
         now_ms: i64,
         is_e2ee: Option<bool>,
     },
+    /// Send the card of another person, e.g. a friend (plain or E2EE 1-1, like `SendMyCard`).
+    SendContactCard {
+        conv_id: String,
+        contact_uid: String,
+        name: String,
+        avatar: Option<String>,
+        client_id: Option<i64>,
+        now_ms: i64,
+        is_e2ee: Option<bool>,
+    },
     /// Query reminder compose capabilities & limits for `conv_id`.
     ReminderComposeInfo {
         conv_id: String,
@@ -850,6 +860,14 @@ pub enum Command {
     ResendCancelledUpload {
         conv_id: String,
         cli_id: String,
+        now_ms: i64,
+    },
+    /// Shows and stores an encrypted GIF the host has sent: its echo cannot be read on this device.
+    RecordSentGif {
+        conv_id: String,
+        msg_id: String,
+        cli_id: String,
+        url: String,
         now_ms: i64,
     },
     /// Resolve a message's photo, video, or video thumbnail (`ZaloEngine.resolveMedia`).
@@ -1599,6 +1617,10 @@ impl fmt::Debug for Command {
                 .field("with_phone", with_phone)
                 .field("is_e2ee", is_e2ee)
                 .finish(),
+            Self::SendContactCard { is_e2ee, .. } => f
+                .debug_struct("SendContactCard")
+                .field("is_e2ee", is_e2ee)
+                .finish(),
             Self::ReminderComposeInfo { .. } => f.write_str("ReminderComposeInfo"),
             Self::CreateReminder {
                 repeat_mode, pin, ..
@@ -1632,6 +1654,7 @@ impl fmt::Debug for Command {
                 .field("paths", &paths.len())
                 .finish(),
             Self::ResendCancelledUpload { .. } => f.write_str("ResendCancelledUpload"),
+            Self::RecordSentGif { .. } => f.write_str("RecordSentGif"),
             Self::ResolveMedia { kind, force, .. } => f
                 .debug_struct("ResolveMedia")
                 .field("kind", kind)

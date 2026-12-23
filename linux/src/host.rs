@@ -17,7 +17,7 @@ use olaz_core::forward::ComposerSendOutcome;
 use olaz_core::input::E2eeQuoteArg;
 use olaz_core::media::{
     FileFetchOutcome, FileLoadError, FileResolution, MediaFetchOutcome, MediaKind, MediaResolution, OutgoingFileMode,
-    OutgoingFileProbe, UploadFileError, UploadedFileResult, UploadedPhotoResult,
+    OutgoingFileProbe, UploadFileError, UploadedFileResult, UploadedPhotoResult, UploadedVideoResult, VideoMetadata,
 };
 use olaz_core::notify::{CardActionOutcomeData, NotifAuthorization, NotifyBannerPayload};
 use olaz_core::phone_sync::{PhoneSyncRunner, TransferState};
@@ -35,6 +35,7 @@ use olaz_wire::{ChatMessage, Kind};
 use olaz_ws::transport::CursorMap;
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::watch;
 
 use crate::secret::{Loaded, Vault};
 use crate::upload::{self, Uploader};
@@ -59,6 +60,8 @@ pub enum HostEvent {
     },
     /// The saved login waits for the keyring's password.
     KeyringLocked(bool),
+    /// How far the file with this client id is (0 to 1), once per percent; `None` when its upload ended.
+    Upload(String, Option<f64>),
 }
 
 pub type PhoneSync = PhoneSyncRunner<ReqwestTransport>;
@@ -77,6 +80,8 @@ pub struct LinuxHost {
     calls: OnceLock<CallEngine>,
     /// The files of the sends in progress, by operation.
     outgoing: Mutex<HashMap<u64, PathBuf>>,
+    /// The files on their way, by client id, each with its "stop".
+    uploads: Mutex<HashMap<String, watch::Sender<bool>>>,
 }
 
 type SendResult = Result<olaz_api::SendMessageResult, String>;
@@ -99,6 +104,7 @@ impl LinuxHost {
             media: OnceLock::new(),
             calls: OnceLock::new(),
             outgoing: Mutex::default(),
+            uploads: Mutex::default(),
         })
     }
 
@@ -142,7 +148,7 @@ impl LinuxHost {
 
     /// The chat's "Tin nhắn tự xóa" time, which an encrypted message must carry itself.
     // shortcut: copies the core's whole state for one number; pass it in the host call when the Mac host changes too.
-    async fn ttl(&self, conv_id: &str) -> i64 {
+    pub async fn ttl(&self, conv_id: &str) -> i64 {
         let Some(core) = self.core() else { return 0 };
         core.full_snapshot().await.and_then(|s| s.send_auto_delete.get(conv_id).copied()).unwrap_or(0)
     }
@@ -151,6 +157,48 @@ impl LinuxHost {
     fn upload_of(&self, op_id: u64) -> Result<(&Uploader<ReqwestTransport>, PathBuf), UploadFileError> {
         let path = self.outgoing.lock().unwrap_or_else(PoisonError::into_inner).get(&op_id).cloned();
         self.uploader.get().zip(path).ok_or_else(|| UploadFileError::Other("no outgoing file".to_owned()))
+    }
+
+    /// Stops a file on its way; its row then says so (`Model::cancelled_uploads`).
+    pub fn cancel_upload(&self, client_id: &str) {
+        if let Some(stop) = self.uploads.lock().unwrap_or_else(PoisonError::into_inner).get(client_id) {
+            stop.send_replace(true);
+        }
+    }
+
+    /// Joins the row of a file to its upload.
+    fn follow(&self, client_id: &str) -> upload::Row {
+        let (stop, stopped) = watch::channel(false);
+        self.uploads.lock().unwrap_or_else(PoisonError::into_inner).insert(client_id.to_owned(), stop);
+        let (events, id, last) = (self.events.clone(), client_id.to_owned(), Mutex::new(-1.0));
+        let tell = move |part: f64| {
+            let percent = (part.clamp(0.0, 1.0) * 100.0).floor();
+            if std::mem::replace(&mut *last.lock().unwrap_or_else(PoisonError::into_inner), percent) != percent {
+                let _ = events.send(HostEvent::Upload(id.clone(), Some(part)));
+            }
+        };
+        upload::Row { stop: stopped, tell: Box::new(tell) }
+    }
+
+    /// A GIF in an encrypted chat, by its link; false in any other chat. An encrypted chat never gets a plain one.
+    pub async fn send_secret_gif(&self, conv_id: &str, gif: &olaz_api::GifRow) -> Result<bool, String> {
+        // Without a store the encrypted chats are not known.
+        self.store().ok_or_else(String::new)?;
+        let (e2ee, uid, _) = self.e2ee().ok_or_else(String::new)?;
+        if !e2ee.threads().contains(conv_id) {
+            return Ok(false);
+        }
+        let core = self.core().ok_or_else(String::new)?;
+        let client_id = self.uploader.get().ok_or_else(String::new)?.api.client().next_client_id().to_string();
+        let sent = e2ee.send_gif(&uid, conv_id, &client_id, self.ttl(conv_id).await, gif).await?;
+        core.send(Command::RecordSentGif {
+            conv_id: conv_id.to_owned(),
+            msg_id: if sent.msg_id.is_empty() { client_id.clone() } else { sent.msg_id },
+            cli_id: client_id,
+            url: gif.url.clone(),
+            now_ms: crate::now_ms(),
+        });
+        Ok(true)
     }
 
     async fn save_session(&self, json: String) {
@@ -219,6 +267,19 @@ impl Drop for Zip {
     }
 }
 
+/// Forgets an upload when it ends either way.
+struct Following<'a> {
+    host: &'a LinuxHost,
+    id: String,
+}
+
+impl Drop for Following<'_> {
+    fn drop(&mut self) {
+        self.host.uploads.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.id);
+        let _ = self.host.events.send(HostEvent::Upload(std::mem::take(&mut self.id), None));
+    }
+}
+
 /// Gives a file of the cache the name it is sent or shown under, in a folder of its own.
 fn stage(from: &Path, dir: &Path, stem: &str, ext: Option<&str>) -> io::Result<PathBuf> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -249,7 +310,12 @@ fn probe(path: &Path, mode: OutgoingFileMode) -> OutgoingFileProbe {
     out.exists = true;
     out.is_dir = meta.is_dir();
     if mode == OutgoingFileMode::Media {
-        out.media_type = Some(if crate::picture::is_photo(path) { "image" } else { "file" }.to_owned());
+        let kind = match () {
+            () if crate::picture::is_photo(path) => "image",
+            () if crate::video::read(path).is_some() => "video",
+            () => "file",
+        };
+        out.media_type = Some(kind.to_owned());
     } else if out.is_dir {
         if let Ok(info) = olaz_media::folder_info(path) {
             (out.readable, out.size) = (true, i64::try_from(info.size).unwrap_or(i64::MAX));
@@ -536,6 +602,34 @@ impl Host for LinuxHost {
         uploader.photo(photo, account.as_ref().map(|(e, uid)| (*e, uid.as_str()))).await
     }
 
+    async fn media_video_metadata(&self, _op_id: u64, path: String, _name: String, _size: i64) -> VideoMetadata {
+        let read = move || crate::video::read(Path::new(&path));
+        let Some(v) = tokio::task::spawn_blocking(read).await.ok().flatten() else { return VideoMetadata::default() };
+        // The picture is made by the upload.
+        VideoMetadata { duration_ms: v.duration_ms, width: v.width, height: v.height, has_thumb: false }
+    }
+
+    async fn media_upload_video(
+        &self,
+        op_id: u64,
+        conv_id: String,
+        file_name: String,
+        size: i64,
+        duration_ms: i64,
+        width: i64,
+        height: i64,
+        _has_thumb: bool,
+        is_e2ee: bool,
+    ) -> Result<UploadedVideoResult, UploadFileError> {
+        let (uploader, path) = self.upload_of(op_id)?;
+        let account = self.secret(is_e2ee)?;
+        let film = path.clone();
+        let poster = tokio::task::spawn_blocking(move || crate::video::poster(&film)).await.ok().flatten();
+        let (ttl, size) = (self.ttl(&conv_id).await, u64::try_from(size).unwrap_or(0));
+        let video = upload::Video { conv_id, path, file_name, size, poster, duration_ms, width, height, ttl };
+        uploader.video(video, account.as_ref().map(|(e, uid)| (*e, uid.as_str()))).await
+    }
+
     async fn media_upload_file(
         &self,
         op_id: u64,
@@ -548,6 +642,8 @@ impl Host for LinuxHost {
     ) -> Result<UploadedFileResult, UploadFileError> {
         let (uploader, path) = self.upload_of(op_id)?;
         let account = self.secret(is_e2ee)?;
+        let row = client_id.as_deref().map(|id| (self.follow(id), Following { host: self, id: id.to_owned() }));
+        let (row, _following) = row.unzip();
         let mut file = upload::File {
             ttl: self.ttl(&conv_id).await,
             conv_id,
@@ -557,16 +653,23 @@ impl Host for LinuxHost {
             folder: None,
             client_id: client_id.and_then(|id| id.parse().ok()),
             chunk_size: u64::try_from(chunk_size).unwrap_or(0),
+            row,
         };
         let zip = Zip(outgoing_dir(&self.dir).join(format!("{op_id}.zip")));
         if file.path.is_dir() {
             let (from, to) = (std::mem::replace(&mut file.path, zip.0.clone()), zip.0.clone());
-            // shortcut: a folder being zipped cannot be cancelled; pass a flag when the row gets its ✕.
+            let stop = file.row.as_ref().map(|r| r.stop.clone());
+            let stopped = move || stop.as_ref().is_some_and(|s| *s.borrow());
+            let asked = stopped.clone();
             let made = tokio::task::spawn_blocking(move || {
                 let offset = gtk::glib::DateTime::now_local().map_or(0, |t| t.utc_offset().as_seconds());
-                olaz_media::zip_folder(&from, &to, offset, &|| false)
-            });
-            let Ok(Ok((info, size))) = made.await else {
+                olaz_media::zip_folder(&from, &to, offset, &asked)
+            })
+            .await;
+            if stopped() {
+                return Err(UploadFileError::Cancelled);
+            }
+            let Ok(Ok((info, size))) = made else {
                 let message = "Không nén được thư mục.".to_owned();
                 return Err(UploadFileError::Session { code: -1, message });
             };

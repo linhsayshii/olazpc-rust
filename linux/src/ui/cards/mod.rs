@@ -22,6 +22,7 @@ use olaz_core::notify::{ContactCardStateResult, ReminderSnapshotData};
 use olaz_wire::{ChatMessage, Kind, Status};
 
 use super::bubble::{Bubble, OVERHANG, Shape};
+use super::compose::uploads;
 use super::hug::Hug;
 use super::rows::{self, Paint};
 use super::{Ui, icon_button, style};
@@ -298,30 +299,21 @@ fn folder<'a>(m: &'a ChatMessage, name: &str) -> Option<&'a str> {
     m.text.strip_prefix(FOLDER).filter(|t| !t.is_empty() && name.to_lowercase().ends_with(".zip"))
 }
 
-fn file(r: &MessageRow, name: &str, size: i64, _: &Paint) -> gtk::Widget {
+fn file(r: &MessageRow, name: &str, size: i64, paint: &Paint) -> gtk::Widget {
     let m = &r.message;
     let folder = folder(m, name);
-    let (card, tip) = rows::file_card(folder.unwrap_or(name), size, r.received.as_ref());
-    if folder.is_some()
-        && let Some(tile) = card.first_child().and_downcast::<gtk::Image>()
-    {
-        tile.set_icon_name(Some("folder-symbolic"));
-    }
+    let (name, sign) = folder.map_or((name, "text-x-generic-symbolic"), |f| (f, "folder-symbolic"));
+    let card = uploads::card(m, name, sign, size, paint).unwrap_or_else(|| {
+        let (card, tip) = rows::file_card(name, size, r.received.as_ref());
+        if folder.is_some()
+            && let Some(tile) = card.first_child().and_downcast::<gtk::Image>()
+        {
+            tile.set_icon_name(Some(sign));
+        }
+        rows::opens(m, &card, tip).upcast()
+    });
     let out = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card", "file"]).build();
-    if !r.extra.cancelled {
-        out.append(&rows::opens(m, &card, tip));
-        return out.upcast();
-    }
     out.append(&card);
-    let line = gtk::Box::builder().spacing(8).margin_top(6).build();
-    let state = rows::label("Đã hủy", &["small", "dim"]);
-    state.set_hexpand(true);
-    line.append(&state);
-    let again = super::parts::link_button("Gửi lại");
-    again.set_action_target_value(Some(&m.id.to_variant()));
-    again.set_action_name(Some("win.resend"));
-    line.append(&again);
-    out.append(&line);
     out.upcast()
 }
 

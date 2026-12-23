@@ -23,10 +23,6 @@ impl Prefs {
         self.values.borrow().get(key).and_then(Value::as_bool).unwrap_or(default)
     }
 
-    pub fn int(&self, key: &str, default: i64) -> i64 {
-        self.values.borrow().get(key).and_then(Value::as_i64).unwrap_or(default)
-    }
-
     pub fn text(&self, key: &str) -> Option<String> {
         self.values.borrow().get(key).and_then(Value::as_str).map(str::to_owned)
     }
@@ -62,7 +58,7 @@ mod tests {
         assert!(prefs.set("olaz.sendTyping", false) && prefs.set("olaz.textSize", 3) && prefs.set("name", "ô"));
         let prefs = Prefs::open(Some(file.clone()));
         assert!(!prefs.bool("olaz.sendTyping", true));
-        assert_eq!((prefs.int("olaz.textSize", 0), prefs.text("name").as_deref()), (3, Some("ô")));
+        assert_eq!((prefs.get("olaz.textSize"), prefs.text("name").as_deref()), (Some(3.into()), Some("ô")));
         prefs.set("name", serde_json::Value::Null);
         assert_eq!(Prefs::open(Some(file.clone())).text("name"), None);
         // A damaged file means the defaults, not a crash.

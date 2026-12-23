@@ -1,11 +1,12 @@
 //! The text of a bubble as Pango markup: styles, lists, links, mentions, emoticons.
-//! The rules are the Mac's `RichText`, `SelectableMessageText` and `Emoticon`.
+//! The rules are the Mac's `RichText` and `SelectableMessageText`.
 
 use gtk::{glib, pango, prelude::*};
 use olaz_core::conversations::renaming_mentions;
 use olaz_wire::{ChatMessage, UNKNOWN_NAME};
 
 use super::seen::person;
+use crate::ui::compose::emoticon;
 use crate::ui::rows::Paint;
 use crate::ui::style;
 
@@ -123,7 +124,7 @@ fn markup(m: &ChatMessage, me: &str, dark: bool) -> String {
         }
     }
     // From the end, so the places before stay right.
-    let mut changes: Vec<(std::ops::Range<usize>, String)> = emoticons(&plain)
+    let mut changes: Vec<(std::ops::Range<usize>, String)> = emoticon::matches(&plain)
         .into_iter()
         .filter(|(range, _)| text[range.clone()].iter().all(|(_, look)| look.link.is_none()))
         .map(|(range, emoji)| (range, emoji.to_owned()))
@@ -297,57 +298,6 @@ fn bare(address: &str) -> Option<String> {
     let known = DOMAINS.contains(&last.as_str()) || host.to_ascii_lowercase().starts_with("www.");
     (host.split('.').all(label) && known).then(|| format!("{}{address}", if mail { "mailto:" } else { "http://" }))
 }
-
-/// Shortcuts that stand alone, with the emoji Zalo shows for them. Same rules as the Mac's `Emoticon.matches`.
-fn emoticons(text: &[char]) -> Vec<(std::ops::Range<usize>, &'static str)> {
-    let mut found: Vec<(std::ops::Range<usize>, &'static str)> = Vec::new();
-    let mut at = 0;
-    while at < text.len() {
-        // All of them are ASCII and at most 11 long.
-        let same = |key: &str| {
-            key.len() <= text.len() - at && key.chars().zip(&text[at..]).all(|(a, b)| a == b.to_ascii_lowercase())
-        };
-        let hit = if "$&-/18:;>_bpx|".contains(text[at].to_ascii_lowercase()) {
-            EMOTICONS.iter().filter(|(key, _)| same(key)).max_by_key(|(key, _)| key.len())
-        } else {
-            None
-        };
-        match hit {
-            Some((key, emoji)) => {
-                found.push((at..at + key.len(), emoji));
-                at += key.len();
-            }
-            None => at += 1,
-        }
-    }
-    let space = |i: usize| text.get(i).is_none_or(|c| *c == ' ' || *c == '\n');
-    let alone = |i: usize| {
-        let range = &found[i].0;
-        (range.start == 0 || space(range.start - 1) || (i > 0 && found[i - 1].0.end == range.start))
-            && (space(range.end) || found.get(i + 1).is_some_and(|next| next.0.start == range.end))
-    };
-    (0..found.len()).filter(|i| alone(*i)).map(|i| found[i].clone()).collect()
-}
-
-/// Shortcut in lower case, emoji.
-#[rustfmt::skip]
-const EMOTICONS: &[(&str, &str)] = &[
-    (":d", "😁"), ("b-)", "😄"), (":')", "😂"), (":>", "🤣"), (":))", "😎"), (":-bye", "👋"),
-    ("$-)", "🤑"), (":)", "🙂"), (":$", "😊"), (";p", "🤭"), ("/-showlove", "🤗"), (";-d", "😌"),
-    (":b", "😍"), (":-*", "😘"), (":*", "😚"), (":3", "😊"), (":p", "😜"), (";g", "😋"),
-    ("8-)", "😎"), (":;", "😎"), (";-)", "😉"), ("x-)", "😏"), (":v", "😮"), (";f", "🤔"),
-    (";d", "🤔"), (":-l", "😒"), (":-<", "😑"), (":|", "😤"), (":l", "😓"), (":-r", "😣"),
-    (";-x", "🤫"), (":handclap", "🙏"), (":-dig", "🤧"), (">-|", "😡"), (":(", "🙁"), (";o", "😕"),
-    ("p-(", "🥺"), (":--|", "😢"), (":((", "😭"), ("8*", "🥹"), (";!", "😵"), (":!", "😳"),
-    (":-((", "😭"), (":-h", "😡"), (";-s", "😠"), (":q", "😫"), (";8", "😫"), (";xx", "🔨"),
-    (";-/", "🤕"), (";?", "😵‍💫"), (":o", "😮"), (";-a", "🤧"), ("8*)", "😳"), (":x", "🤐"),
-    ("--b", "😓"), (":wipe", "😅"), ("&-(", "😥"), (":~", "😖"), (":-f", "😵"), (":t", "🤮"),
-    ("|-)", "🥱"), (":-o", "🥱"), (":z", "😴"), (";-!", "😴"), ("/-beer", "🍺"), ("/-coffee", "☕"),
-    ("/-rose", "🌹"), ("/-fade", "🥀"), ("/-bd", "🔪"), ("/-bome", "💣"), ("/-cake", "🎂"), ("/-heart", "❤️"),
-    ("/-break", "💔"), ("/-shit", "💩"), ("/-li", "⚡"), ("/-strong", "👍"), ("/-weak", "👎"), ("/-ok", "👌"),
-    ("/-v", "✌️"), ("/-thanks", "🙏"), ("/-punch", "✊"), ("/-share", "🤝"), ("_()_", "🙏"), ("/-no", "☝️"),
-    ("/-bad", "✋"), ("/-loveu", "🤟"), ("/-flag", "🇻🇳"), (":-|", "🥵"), (":+", "😤"),
-];
 
 #[cfg(test)]
 mod tests {

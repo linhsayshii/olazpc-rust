@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use olaz_core::{CardActionOutcome, Command, STICKER_TAB_RECENT_ID, StickerEntry, StickerSource, StickerTab};
-use olaz_wire::Kind;
+use olaz_core::{Command, STICKER_TAB_RECENT_ID, StickerEntry, StickerSource, StickerTab};
 
 use super::{Ui, rows};
 use crate::demo;
@@ -89,6 +88,14 @@ impl Picker {
         all.append(&pages);
         all.append(&error);
         all.append(&strip);
+        let suggest = gtk::CheckButton::builder()
+            .label("Gợi ý Sticker")
+            .tooltip_text("Hiện gợi ý Sticker phù hợp với nội dung tin nhắn đang soạn")
+            .action_name("win.suggest-stickers")
+            .margin_start(10)
+            .margin_bottom(6)
+            .build();
+        all.append(&suggest);
         let popover = gtk::Popover::builder().child(&all).css_classes(["sticker-picker"]).build();
         Rc::new(Self {
             popover,
@@ -116,12 +123,10 @@ impl Picker {
         self.pages.set_visible_child_name("text");
     }
 
-    fn fill(&self, ui: &Ui, entries: Vec<StickerEntry>, source: StickerSource) {
+    fn fill(&self, ui: &Rc<Ui>, entries: Vec<StickerEntry>, source: StickerSource) {
         self.grid.remove_all();
         for sticker in &entries {
-            // shortcut: still pictures, as in the chat; play `sticker.animation` under the pointer as the Mac does.
-            let view = gtk::Image::builder().pixel_size(64).build();
-            load(ui, &view, &sticker.url);
+            let view = ui.sticker_view(sticker, 64);
             let child = gtk::FlowBoxChild::builder().child(&view).tooltip_text("Gửi sticker này").build();
             child.update_property(&[gtk::accessible::Property::Label("Sticker")]);
             self.grid.append(&child);
@@ -144,18 +149,7 @@ impl Ui {
     pub(super) fn pick_sticker(self: &Rc<Self>, button: &gtk::Button) {
         let picker = Picker::new();
         let popover = &picker.popover;
-        // Not inside the button, whose look its children would take over.
-        popover.set_parent(&self.canvas);
-        popover.set_position(gtk::PositionType::Top);
-        popover.set_has_arrow(false);
-        // Its right edge over the button, so that it stays in the window.
-        popover.set_halign(gtk::Align::End);
-        #[expect(clippy::cast_possible_truncation, reason = "a place on the screen")]
-        if let Some(b) = button.compute_bounds(&self.canvas) {
-            let at = gdk::Rectangle::new(b.x() as i32, b.y() as i32, b.width() as i32, b.height() as i32);
-            popover.set_pointing_to(Some(&at));
-        }
-
+        self.place_over_field(popover, button);
         let (ui, weak) = (Rc::downgrade(self), Rc::downgrade(&picker));
         picker.search.connect_search_changed(move |_| {
             if let (Some(ui), Some(picker)) = (ui.upgrade(), weak.upgrade()) {
@@ -168,19 +162,12 @@ impl Ui {
                 ui.send_sticker(&picker, child.index());
             }
         });
-        let composer = self.composer.clone();
-        // The popover owns the picker until it is closed.
-        let owned = RefCell::new(Some(Rc::clone(&picker)));
-        popover.connect_closed(move |popover| {
-            drop(owned.take());
-            let (popover, composer) = (popover.clone(), composer.clone());
-            glib::idle_add_local_once(move || {
-                popover.unparent();
-                composer.grab_focus();
-            });
-        });
+        self.drop_when_closed(popover, Rc::clone(&picker));
         popover.popup();
         self.load_sticker_tabs(&picker);
+        // The core tells the answer to everyone who shows it.
+        let ui = Rc::clone(self);
+        glib::spawn_future_local(async move { ui.suggest_setting().await });
     }
 
     fn load_sticker_tabs(self: &Rc<Self>, picker: &Rc<Picker>) {
@@ -302,37 +289,21 @@ impl Ui {
             (usize::try_from(index).ok().and_then(|i| shown.0.get(i)).cloned(), shown.1)
         };
         let (Some(sticker), Some(id)) = (entry, self.selected.borrow().clone()) else { return };
-        let Some(engine) = &self.engine else {
-            let now = crate::now_ms();
-            let mut sent = demo::message(&id, &format!("sent{now}"), ("1", "Tôi"), now, "");
-            sent.kind = Kind::Sticker { url: Some(sticker.url) };
-            self.model.borrow_mut().windows.entry(id).or_default().push(sent);
-            picker.popover.popdown();
-            return self.refresh_chat();
-        };
         picker.grid.set_sensitive(false);
         picker.error.set_visible(false);
-        let command = engine.sticker_command(id, sticker, source);
         let (ui, weak) = (Rc::clone(self), Rc::downgrade(picker));
         glib::spawn_future_local(async move {
-            let Some(engine) = &ui.engine else { return };
-            let why = match engine.core.request_card_action(command).await {
-                CardActionOutcome::Locked(t)
-                | CardActionOutcome::Failed(t)
-                | CardActionOutcome::Unsupported(t)
-                | CardActionOutcome::Pending(t) => Some(t),
-                _ => None,
-            };
-            match (weak.upgrade(), why) {
-                (Some(picker), None) => picker.popover.popdown(),
-                (Some(picker), Some(why)) => {
+            let sent = ui.deliver_sticker(&id, sticker, source).await;
+            match (weak.upgrade(), sent) {
+                (Some(picker), Ok(())) => picker.popover.popdown(),
+                (Some(picker), Err((why, _))) => {
                     picker.grid.set_sensitive(true);
                     picker.error.set_label(&why);
                     picker.error.set_visible(true);
                 }
                 // Closed before the answer came.
-                (None, Some(why)) => ui.show_toast(&why),
-                (None, None) => {}
+                (None, Err((why, _))) => ui.show_toast(&why),
+                (None, Ok(())) => {}
             }
         });
     }

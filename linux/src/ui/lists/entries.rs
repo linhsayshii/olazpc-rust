@@ -9,6 +9,7 @@ use olaz_core::messages::{ContactSearchState, ContactSearchStatus};
 use olaz_core::{MentionCandidate, message_preview_label};
 use olaz_wire::ChatMessage;
 
+use super::super::compose::emoticon;
 use super::super::parts::column;
 use super::super::places::Place;
 use super::super::{Ui, rows};
@@ -519,7 +520,9 @@ fn unread_sign(row: &ChatRow) -> Option<gtk::Widget> {
 fn subtitle(row: &ChatRow) -> String {
     let c = &row.chat;
     match &c.preview {
-        Some(p) if !p.text.is_empty() => format!("{}{}", if p.from_me { "Bạn: " } else { "" }, p.text),
+        Some(p) if !p.text.is_empty() => {
+            format!("{}{}", if p.from_me { "Bạn: " } else { "" }, emoticon::replacing(&p.text))
+        }
         _ if c.is_group && c.members > 0 => format!("{} thành viên", c.members),
         _ if row.myself => "Lưu trữ và truy cập nhanh những nội dung quan trọng".to_owned(),
         _ if c.is_group => "Nhóm".to_owned(),

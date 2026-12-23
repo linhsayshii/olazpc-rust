@@ -98,7 +98,7 @@ fn clock(ms: i64) -> String {
 pub(super) struct Lock {
     pub(super) locked: Cell<bool>,
     /// The chat that was open, with what was typed in it.
-    reopen: RefCell<Option<(String, String)>>,
+    reopen: RefCell<Option<String>>,
     /// The user chose "Đăng xuất": the code goes once the session is really gone.
     leaving: Cell<bool>,
     /// The window's actions that worked before.
@@ -140,9 +140,7 @@ impl Ui {
             return;
         }
         // The core neither counts nor announces the messages of an open chat.
-        let open = self.selected.borrow().clone();
-        lock.reopen.replace(open.map(|id| (id, self.draft())));
-        self.composer.buffer().set_text("");
+        lock.reopen.replace(self.selected.borrow().clone());
         self.leave_chat();
         self.core_leaves_chat();
         self.end_tour();
@@ -176,7 +174,7 @@ impl Ui {
             action.set_enabled(true);
         }
         self.refresh();
-        let Some((id, draft)) = lock.reopen.take() else { return };
+        let Some(id) = lock.reopen.take() else { return };
         // Hidden chats must be known first, or one could come up by itself.
         let may = {
             let model = self.model.borrow();
@@ -192,9 +190,6 @@ impl Ui {
                     ui.scroll_to_end();
                 }
             });
-            if !draft.is_empty() {
-                self.composer.buffer().set_text(&draft);
-            }
         }
     }
 

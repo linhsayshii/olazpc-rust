@@ -150,9 +150,6 @@ impl Ui {
                 self.open_my_cloud();
             }
             Place::Page(name) => {
-                if self.places.body.child_by_name(name).is_none() {
-                    return self.show_toast(super::SOON);
-                }
                 self.places.body.set_visible_child_name(name);
                 let opened = self.places.opened.borrow().get(name).cloned();
                 if let Some(opened) = opened {

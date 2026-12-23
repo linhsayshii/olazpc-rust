@@ -103,7 +103,6 @@ impl Ui {
         });
         self.on_message("reactions", one, |ui, m, _| ui.show_reactions(&m));
         self.on_message("voice", one, |ui, m, _| ui.toggle_voice(&m));
-        self.on_message("resend", one, |ui, m, _| ui.resend(&m));
         self.on_message("remove-reactions", one, |ui, m, _| ui.react(&m, "", true));
         if let Ok(pair) = glib::VariantTy::new("(ss)") {
             self.on_message("react", pair, |ui, m, emoji| ui.react(&m, emoji, false));
@@ -136,20 +135,6 @@ impl Ui {
             emoji: emoji.to_owned(),
             remove_all,
             now_ms: crate::now_ms(),
-        });
-    }
-
-    /// Sends a file again whose upload was cancelled.
-    fn resend(self: &Rc<Self>, m: &ChatMessage) {
-        let (conv_id, cli_id) = (m.conversation_id.clone(), m.id.clone());
-        let command = Command::ResendCancelledUpload { conv_id, cli_id, now_ms: crate::now_ms() };
-        let Some(engine) = &self.engine else { return self.tell(command) };
-        let (core, weak) = (std::sync::Arc::clone(&engine.core), Rc::downgrade(self));
-        glib::spawn_future_local(async move {
-            let answer = core.request_composer_outcome(command).await;
-            if let (olaz_core::composer::ComposerOutcome::Failed(why), Some(ui)) = (answer, weak.upgrade()) {
-                ui.show_toast(&why);
-            }
         });
     }
 

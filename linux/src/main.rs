@@ -12,6 +12,7 @@ mod prefs;
 mod secret;
 mod ui;
 mod upload;
+mod video;
 mod watchdog;
 
 use std::path::PathBuf;

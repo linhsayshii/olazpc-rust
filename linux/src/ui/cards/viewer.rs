@@ -93,17 +93,6 @@ fn saved_link(url: &str) -> String {
 }
 
 impl Ui {
-    /// A profile picture. For a message use [`Ui::open_message`].
-    pub(in crate::ui) fn show_picture(self: &Rc<Self>, url: &str, title: &str) {
-        let shot = Shot {
-            url: Some(url.to_owned()),
-            title: title.to_owned(),
-            detail: "Ảnh đại diện".to_owned(),
-            message: None,
-        };
-        self.open_viewer(vec![shot], 0, None, Vec::new());
-    }
-
     pub(in crate::ui) fn view_media(self: &Rc<Self>, m: &ChatMessage) {
         let stored = vec![m.clone()];
         let shots = self.shots(&m.conversation_id, &stored);

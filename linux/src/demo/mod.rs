@@ -21,6 +21,7 @@ pub use cards::{bank_card, frames, reminder};
 pub use lists::{cloud_action, cloud_file, cloud_page, cloud_picture, hidden_action, hidden_search};
 
 use crate::model::Model;
+pub use compose::{bank_cards, banks, gifs, my_card, quick_messages};
 
 const ME: &str = "1";
 
@@ -124,6 +125,9 @@ pub fn sticker_tabs() -> Vec<StickerTab> {
 
 /// The recent tab holds one sticker, set 1 holds many, and a search finds them by name.
 pub fn stickers(command: &Command) -> Vec<StickerEntry> {
+    if let Command::TypingStickerSuggestions { text, .. } = command {
+        return compose::typing_stickers(text);
+    }
     let names: Vec<&str> = match command {
         Command::StickersInTab { id: STICKER_TAB_RECENT_ID } => vec!["icon"],
         Command::StickersInTab { id: 1 } => STICKERS.into_iter().cycle().take(28).collect(),

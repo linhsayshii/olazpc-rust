@@ -1,4 +1,4 @@
-//! Uploads and sends a photo or a file, plain or encrypted (Mac: `ZaloMediaUpload.swift`). No GTK here.
+//! Uploads and sends a photo, a video or a file, plain or encrypted (Mac: `ZaloMediaUpload*.swift`). No GTK here.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -6,15 +6,16 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use olaz_api::{NetworkWait, UploadError, UploadIo, UploadPlan, UploadTarget, ZaloApi, upload_file_chunked};
-use olaz_core::media::{UploadFileError, UploadedFileResult, UploadedPhotoResult};
+use olaz_core::media::{UploadFileError, UploadedFileResult, UploadedPhotoResult, UploadedVideoResult};
 use olaz_core::runner::WsDriver;
 use olaz_core::upload_settings::PART_SIZE;
 use olaz_e2ee::E2ee;
-use olaz_e2ee::media::{SealedFile, SealedPhoto, with_session};
+use olaz_e2ee::media::{SealedFile, SealedPhoto, SealedVideo, with_session};
 use olaz_json::string;
 use olaz_media::OutgoingFile;
-use olaz_net::{ApiRequest, MultipartPart, NetError, Transport};
+use olaz_net::{ApiRequest, MultipartPart, NetError, NetworkErrorKind, Transport};
 use serde_json::{Map, Value, json};
+use tokio::sync::watch;
 use tokio::time::sleep;
 
 type Data = Map<String, Value>;
@@ -25,6 +26,9 @@ const PHOTO_CHUNK: usize = 1024 * 1024;
 const RETRY_CHUNK: u64 = 512_000;
 const PHOTO_URLS: [&str; 4] = ["normalUrl", "hdUrl", "rawUrl", "oriUrl"];
 const THUMB_URLS: [&str; 5] = ["rawUrl", "oriUrl", "hdUrl", "normalUrl", "thumbUrl"];
+/// A video goes up in pieces of 1 MiB, one after the other.
+const VIDEO_CHUNK: u64 = 1024 * 1024;
+const POSTER_URLS: [&str; 6] = ["thumbUrl", "url", "normalUrl", "hdUrl", "fileUrl", "oriUrl"];
 
 pub struct Photo {
     pub conv_id: String,
@@ -47,6 +51,26 @@ pub struct File {
     pub folder: Option<(String, u64)>,
     pub client_id: Option<i64>,
     pub chunk_size: u64,
+    pub ttl: i64,
+    pub row: Option<Row>,
+}
+
+/// The row of a file on its way: asked whether the user stopped it, and told how far it is (0 to 1).
+pub struct Row {
+    pub stop: watch::Receiver<bool>,
+    pub tell: Box<dyn Fn(f64) + Send + Sync>,
+}
+
+pub struct Video {
+    pub conv_id: String,
+    pub path: PathBuf,
+    pub file_name: String,
+    pub size: u64,
+    /// A JPEG of its start.
+    pub poster: Option<Vec<u8>>,
+    pub duration_ms: i64,
+    pub width: i64,
+    pub height: i64,
     pub ttl: i64,
 }
 
@@ -82,6 +106,16 @@ fn id_value(id: &str) -> Value {
 /// Lowercase, without the dot; empty when there is none.
 pub fn extension(name: &str) -> String {
     std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+fn video_mime(name: &str) -> &'static str {
+    match extension(name).as_str() {
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "m4v" => "video/x-m4v",
+        "3gp" => "video/3gpp",
+        _ => "application/octet-stream",
+    }
 }
 
 fn image_mime(name: &str) -> &'static str {
@@ -328,11 +362,19 @@ impl<T: Transport + 'static> Uploader<T> {
         }
         let client_id = f.client_id.unwrap_or_else(|| self.client_id());
         let cli_msg_id = client_id.to_string();
-        let mut up = self.file_chunks(&f, client_id, secret.is_some(), f.chunk_size).await;
-        if matches!(up, Err(UploadError::Server { code: 112 })) && f.size > f.chunk_size && f.chunk_size != RETRY_CHUNK
-        {
-            up = self.file_chunks(&f, client_id, secret.is_some(), RETRY_CHUNK).await;
-        }
+        let bytes = async {
+            let up = self.file_chunks(&f, client_id, secret.is_some(), f.chunk_size).await;
+            let refused = matches!(up, Err(UploadError::Server { code: 112 }));
+            if refused && f.size > f.chunk_size && f.chunk_size != RETRY_CHUNK {
+                return self.file_chunks(&f, client_id, secret.is_some(), RETRY_CHUNK).await;
+            }
+            up
+        };
+        // Only the bytes can be stopped; what follows posts the message.
+        let up = tokio::select! {
+            up = bytes => up,
+            () = stopped(f.row.as_ref()) => return Err(UploadFileError::Cancelled),
+        };
         let (file_id, url, md5_hex, token) = up.map_err(|e| match e {
             UploadError::Network(e) => failed(e),
             UploadError::Server { code } => UploadFileError::Session { code, message: String::new() },
@@ -380,11 +422,210 @@ impl<T: Transport + 'static> Uploader<T> {
             is_e2ee: sealed,
         };
         let plan = UploadPlan::official(f.size, chunk_size, u64::try_from(PART_SIZE).unwrap_or(0));
-        let mut source = Source { up: self, path: &f.path, total: f.size, sealed, reader: None };
+        let row = f.row.as_ref();
+        let mut source = Source { up: self, path: &f.path, total: f.size, sealed, reader: None, row };
         let done = upload_file_chunked(&mut source, &target, &self.api.client().imei(), &plan).await?;
         let (md5, token) = source.reader.as_ref().and_then(OutgoingFile::finished).ok_or(UploadError::Read)?;
         Ok((done.file_id, done.url, md5, token))
     }
+
+    /// Sends a video that phones play in the chat. One the server does not take that way goes as a file, encrypted
+    /// again in an encrypted chat.
+    // shortcut: no progress and no cancel, the core has no row for it before it is sent (as on the Mac).
+    pub async fn video(&self, v: Video, secret: Secret<'_>) -> Result<UploadedVideoResult, UploadFileError> {
+        if let Some((e2ee, uid)) = secret
+            && (olaz_wire::is_group_id(&v.conv_id) || !e2ee.ready(uid, &v.conv_id).await)
+        {
+            return Err(not_ready());
+        }
+        let client_id = self.client_id();
+        let mut sent = UploadedVideoResult {
+            url: String::new(),
+            thumb_url: String::new(),
+            msg_id: String::new(),
+            cli_msg_id: client_id.to_string(),
+            width: v.width,
+            height: v.height,
+            duration_ms: v.duration_ms,
+        };
+        match self.video_bytes(&v, client_id, secret.is_some()).await {
+            Err(e) if is_auth(&e) => return Err(failed(e)),
+            Err(e) => eprintln!("olaz: video refused, sending a file ({})", kind_of(&e)),
+            Ok(None) => eprintln!("olaz: video without a link, sending a file"),
+            Ok(Some(sealed)) => {
+                sent.url = with_session(&sealed.url, &sealed.key);
+                sent.thumb_url = with_session(&sealed.thumb_url, &sealed.thumb_key);
+                let posted = match secret {
+                    Some((e2ee, uid)) => {
+                        let id = client_id.to_string();
+                        let answer = e2ee.send_video(uid, &v.conv_id, &id, v.ttl, &sealed).await;
+                        Some(answer.map_err(refused)?.msg_id)
+                    }
+                    None => match self.plain_video(&v, &sealed, client_id).await {
+                        Ok(id) => Some(id),
+                        // The server may have posted it: a second try could show the video twice.
+                        Err(e) if is_auth(&e) || !e.is_safe_to_resend() => return Err(failed(e)),
+                        Err(e) => {
+                            eprintln!("olaz: video send refused, sending a file ({})", kind_of(&e));
+                            None
+                        }
+                    },
+                };
+                if let Some(id) = posted {
+                    sent.msg_id = or(id, &sent.cli_msg_id);
+                    return Ok(sent);
+                }
+            }
+        }
+        let file = File {
+            conv_id: v.conv_id,
+            path: v.path,
+            file_name: v.file_name,
+            size: v.size,
+            folder: None,
+            client_id: None,
+            chunk_size: RETRY_CHUNK,
+            ttl: v.ttl,
+            row: None,
+        };
+        let file = self.file(file, secret).await?;
+        (sent.url, sent.msg_id, sent.cli_msg_id) = (file.url, file.msg_id, file.cli_msg_id);
+        Ok(sent)
+    }
+
+    /// The video and its picture on the server. The keys are empty for a plain chat; `None` when no link came.
+    async fn video_bytes(&self, v: &Video, client_id: i64, sealed: bool) -> Result<Option<SealedVideo>, NetError> {
+        let unreadable = || NetError::network(NetworkErrorKind::Other, "read");
+        let mut source = Source { up: self, path: &v.path, total: v.size, sealed, reader: None, row: None };
+        source.begin().await.map_err(|_| unreadable())?;
+        let chunks = v.size.div_ceil(VIDEO_CHUNK).max(1);
+        let mut found = Data::new();
+        for n in 1..=chunks {
+            let part =
+                source.read_chunks(1, VIDEO_CHUNK).await.ok().and_then(|mut c| c.pop()).ok_or_else(unreadable)?;
+            let piece = Piece { kind: "file", name: &v.file_name, total: v.size, n, chunks, client_id, sealed };
+            let answer = self.video_piece(&v.conv_id, &piece, part).await?;
+            if !first_url(&answer, &["fileId", "clientFileId", "fileUrl", "videoUrl", "url"]).is_empty() {
+                found = answer;
+            }
+        }
+        let token = source.reader.as_ref().and_then(OutgoingFile::finished).ok_or_else(unreadable)?.1;
+        let mut url = first_url(&found, &["fileUrl", "videoUrl", "url"]);
+        let id = first_url(&found, &["fileId", "clientFileId"]);
+        if url.is_empty() && !id.is_empty() {
+            url = self.file_done(&id, Duration::from_secs(15)).await.unwrap_or_default();
+        }
+        if url.is_empty() {
+            return Ok(None);
+        }
+        let mut out = SealedVideo {
+            url,
+            key: token.map(|t| olaz_media::session_text(&t)).unwrap_or_default(),
+            duration_ms: v.duration_ms,
+            width: v.width,
+            height: v.height,
+            size: i64::try_from(v.size).unwrap_or(0),
+            ..SealedVideo::default()
+        };
+        // A video without a picture is still a video.
+        if let Some(poster) = &v.poster {
+            let (data, key) = match sealed {
+                true => seal(poster).map_err(|_| unreadable())?,
+                false => (poster.clone(), String::new()),
+            };
+            let (total, client_id) = (data.len() as u64, self.client_id());
+            let piece = Piece { kind: "thumb", name: "thumb.jpg", total, n: 1, chunks: 1, client_id, sealed };
+            let url = self.video_piece(&v.conv_id, &piece, data).await.map(|d| first_url(&d, &POSTER_URLS));
+            if let Some(url) = url.ok().filter(|u| !u.is_empty()) {
+                (out.thumb_url, out.thumb_key) = (url, key);
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// One piece of a video or its picture. A refusal of 112 is tried again after 10 s, a lost connection after 20 s,
+    /// each once.
+    async fn video_piece(&self, conv_id: &str, p: &Piece<'_>, data: Vec<u8>) -> Result<Data, NetError> {
+        let (id, group) = thread(conv_id);
+        let (side, kind, to) = if group { ("group", "11", "grid") } else { ("message", "2", "toid") };
+        let payload = json!({
+            "totalChunk": p.chunks, "fileName": p.name, "clientId": p.client_id, "totalSize": p.total,
+            "imei": self.api.client().imei(), "isE2EE": i32::from(p.sealed), "chunkId": p.n, to: id,
+        });
+        let request = ApiRequest::new("file", format!("/api/{side}/video/{}/upload", p.kind))
+            .query("type", kind)
+            .payload(payload);
+        let part = MultipartPart {
+            field_name: "chunkContent".to_owned(),
+            file_name: p.name.to_owned(),
+            mime_type: if p.kind == "thumb" { "image/jpeg" } else { video_mime(p.name) }.to_owned(),
+            data,
+        };
+        let (mut refused, mut lost) = (false, false);
+        loop {
+            let pause = match self.api.client().post_multipart(&request, &part).await {
+                Ok(mut answer) => {
+                    return Ok(match answer.remove("data") {
+                        Some(Value::Object(d)) => d,
+                        _ => Data::new(),
+                    });
+                }
+                Err(NetError::Session(s)) if s.code == 112 && !refused => {
+                    refused = true;
+                    10
+                }
+                Err(NetError::Network { kind, .. }) if kind != NetworkErrorKind::Timeout && !lost => {
+                    lost = true;
+                    20
+                }
+                Err(e) => return Err(e),
+            };
+            sleep(Duration::from_secs(pause)).await;
+        }
+    }
+
+    async fn plain_video(&self, v: &Video, up: &SealedVideo, client_id: i64) -> Result<String, NetError> {
+        let (id, group) = thread(&v.conv_id);
+        let info = json!({
+            "videoUrl": up.url, "thumbUrl": up.thumb_url, "duration": v.duration_ms, "width": v.width,
+            "height": v.height, "fileSize": v.size, "title": "",
+        });
+        let mut body = json!({
+            "msgType": 5, "msgInfo": info.to_string(), "clientId": client_id, "ttl": v.ttl,
+            "imei": self.api.client().imei(),
+        });
+        if group {
+            body["grid"] = id.into();
+            body["visibility"] = 0.into();
+        } else {
+            body["toId"] = id.into();
+        }
+        let path = if group { "/api/group/forward" } else { "/api/message/forward" };
+        let answer = self.api.client().post(&ApiRequest::new("file", path).payload(body)).await?;
+        Ok(message_id(&answer, client_id))
+    }
+}
+
+struct Piece<'a> {
+    /// "file" or "thumb".
+    kind: &'static str,
+    name: &'a str,
+    total: u64,
+    /// From 1.
+    n: u64,
+    chunks: u64,
+    client_id: i64,
+    sealed: bool,
+}
+
+/// Comes back when the user stopped the upload, never otherwise.
+async fn stopped(row: Option<&Row>) {
+    if let Some(row) = row
+        && row.stop.clone().wait_for(|stop| *stop).await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
 }
 
 /// The kind of failure for the log, never the server's text.
@@ -403,6 +644,7 @@ struct Source<'a, T: Transport> {
     total: u64,
     sealed: bool,
     reader: Option<OutgoingFile>,
+    row: Option<&'a Row>,
 }
 
 #[async_trait]
@@ -458,8 +700,11 @@ impl<T: Transport + 'static> UploadIo for Source<'_, T> {
         NetworkWait::TimedOut
     }
 
-    // shortcut: no progress bar; draw one in the "đang gửi" row before large files matter.
-    fn progress(&self, _sent: u64, _total: u64) {}
+    fn progress(&self, sent: u64, total: u64) {
+        if let Some(row) = self.row {
+            (row.tell)(sent as f64 / total.max(1) as f64);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -662,7 +907,87 @@ mod tests {
             client_id: Some(42),
             chunk_size: 1000,
             ttl: 0,
+            row: None,
         }
+    }
+
+    fn video(path: PathBuf, size: u64) -> Video {
+        let (conv_id, file_name) = ("g55".to_owned(), "Biển.MP4".to_owned());
+        let poster = Some(b"poster".to_vec());
+        Video { conv_id, path, file_name, size, poster, duration_ms: 1500, width: 40, height: 30, ttl: 7 }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_video_is_sent_once_and_as_a_file_when_the_server_refuses_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v");
+        let size = VIDEO_CHUNK + 5;
+        std::fs::write(&path, vec![7_u8; usize::try_from(size).unwrap()]).unwrap();
+        let refuse =
+            |code: i64| Err(NetError::Session(ZaloSessionError { code, message: String::new(), url: String::new() }));
+        let (up, seen) = uploader("https://late", move |path, n, _| match path {
+            // The first piece is refused once.
+            "/api/group/video/file/upload" if n == 0 => refuse(112),
+            "/api/group/video/file/upload" => ok(json!({"fileId": 77})),
+            "/api/group/video/thumb/upload" => ok(json!({"url": "https://t"})),
+            _ => ok(json!({"msgId": 9})),
+        });
+        let sent = up.video(video(path.clone(), size), None).await.unwrap();
+        assert_eq!(
+            (sent.url.as_str(), sent.thumb_url.as_str(), sent.msg_id.as_str()),
+            ("https://late", "https://t", "9")
+        );
+        {
+            let seen = seen.lock().unwrap();
+            let sizes: Vec<usize> = seen.iter().map(|s| s.2.len()).collect();
+            assert_eq!(sizes[..4], [1024 * 1024, 1024 * 1024, 5, 6]);
+            assert_eq!((&seen[2].1["chunkId"], &seen[2].1["totalChunk"]), (&json!(2), &json!(2)));
+            let (path, body, _) = seen.last().unwrap();
+            assert_eq!((path.as_str(), &body["msgType"], &body["ttl"]), ("/api/group/forward", &json!(5), &json!(7)));
+            let info: Value = serde_json::from_str(body["msgInfo"].as_str().unwrap()).unwrap();
+            assert_eq!((&info["duration"], &info["thumbUrl"]), (&json!(1500), &json!("https://t")));
+        }
+
+        let (up, seen) = uploader("", move |path, _, _| match path {
+            "/api/group/video/file/upload" => refuse(114),
+            "/api/group/asyncfile/msg" => ok(json!({"msgId": "5"})),
+            _ => ok(json!({"fileId": "31", "finished": 1, "url": "https://f/31"})),
+        });
+        let sent = up.video(video(path.clone(), size), None).await.unwrap();
+        assert_eq!((sent.url.as_str(), sent.msg_id.as_str()), ("https://f/31", "5"));
+        // The first refused piece ends the video upload.
+        assert_eq!(seen.lock().unwrap().iter().filter(|s| s.0.contains("/video/")).count(), 1);
+
+        // Repeating a send the server may have taken would show the video twice.
+        let (up, seen) = uploader("", move |path, _, _| match path {
+            "/api/group/forward" => Err(NetError::network(NetworkErrorKind::Timeout, "")),
+            _ => ok(json!({"fileId": 1, "fileUrl": "https://v"})),
+        });
+        assert_eq!(up.video(video(path, size), None).await.unwrap_err(), UploadFileError::Network);
+        assert!(!seen.lock().unwrap().iter().any(|s| s.0.contains("asyncfile")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stopped_file_is_not_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        std::fs::write(&path, [7_u8; 2500]).unwrap();
+        let (up, seen) = uploader("", |_, _, _| ok(json!({"fileId": "31", "finished": 1})));
+        let (stop, stopped) = watch::channel(false);
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&told);
+        let mut f = file(path, 2500, None);
+        // Stopped by the user after the first piece; the server never tells the link.
+        let tell = move |part: f64| {
+            log.lock().unwrap().push(part);
+            if part > 0.3 {
+                stop.send_replace(true);
+            }
+        };
+        f.row = Some(Row { stop: stopped, tell: Box::new(tell) });
+        assert_eq!(up.file(f, None).await.unwrap_err(), UploadFileError::Cancelled);
+        assert_eq!(*told.lock().unwrap(), [0.0, 0.4]);
+        assert!(!seen.lock().unwrap().iter().any(|s| s.0.ends_with("/msg")));
     }
 
     #[tokio::test(start_paused = true)]

@@ -135,7 +135,7 @@ mod tests {
         assert!(stack.iter().any(|name| name.contains("stuck_here")), "{stack:?}");
         go.send(()).unwrap();
         stuck.join().unwrap();
-        assert!(place(gtk::ffi::gtk_get_major_version as usize).starts_with("libgtk-4.so"));
+        assert!(place(gtk::ffi::gtk_get_major_version as *const () as usize).starts_with("libgtk-4.so"));
         assert_eq!(place(0), "0x0");
     }
 }
