@@ -17,7 +17,7 @@ use olaz_net::{ReqwestTransport, SessionClient};
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use crate::call::{CallNews, Film, Screen};
+use crate::call::{CallNews, Faces, Film, Screen};
 use crate::host::{HostEvent, LinuxHost};
 use crate::upload::Uploader;
 
@@ -33,6 +33,7 @@ pub struct Engine {
     pub calls: CallEngine,
     /// The peer's camera and our own.
     pub films: [Film; 2],
+    pub faces: Faces,
     /// The server, for what the core does not keep in its state (`olaz_core::features` and friends). Use [`Self::ask`].
     pub api: Arc<ZaloApi<ReqwestTransport>>,
     /// The account's open store, empty before the login.
@@ -60,7 +61,7 @@ impl Engine {
         host.attach(runner.shared_store_slot(), Arc::downgrade(&core), Arc::new(server));
 
         let (tx, rx) = unbounded_channel();
-        let (screen, films) = Screen::new(tx.clone());
+        let (screen, films, faces) = Screen::new(tx.clone());
         let devices = Arc::new(CallDevices::new(Arc::new(screen), V4lCamera));
         let calls = CallEngine::new(Arc::clone(runner.api()) as _, devices, runtime.handle().clone());
         host.attach_calls(calls.clone());
@@ -81,7 +82,7 @@ impl Engine {
         });
         core.send(Command::Start);
         let (api, store) = (Arc::clone(runner.api()), runner.shared_store_slot());
-        Ok((Self { core, media, calls, films, api, store, client, runtime }, rx))
+        Ok((Self { core, media, calls, films, faces, api, store, client, runtime }, rx))
     }
 
     pub fn handle(&self) -> Handle {

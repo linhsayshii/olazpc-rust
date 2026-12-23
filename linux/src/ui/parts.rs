@@ -182,6 +182,16 @@ impl Ui {
 
     /// Lets the user tick people or chats. `None` when they leave without the button.
     pub(super) async fn pick(&self, ask: Pick<'_>, choices: Vec<Choice>) -> Option<Vec<String>> {
+        self.pick_over(&self.window, ask, choices).await
+    }
+
+    /// [`Self::pick`] over another window.
+    pub(super) async fn pick_over(
+        &self,
+        parent: &impl IsA<gtk::Widget>,
+        ask: Pick<'_>,
+        choices: Vec<Choice>,
+    ) -> Option<Vec<String>> {
         let mut choices: Vec<(String, Choice)> = choices.into_iter().map(|c| (fold(&c.name), c)).collect();
         choices.sort_by(|a, b| a.0.cmp(&b.0));
         let picked: Rc<RefCell<BTreeSet<String>>> = Rc::default();
@@ -233,7 +243,8 @@ impl Ui {
                 check.connect_toggled(move |check| {
                     let full = check.is_active() && chosen.borrow().len() >= limit;
                     if full {
-                        return check.set_active(false);
+                        check.set_active(false);
+                        return count.set_label(&format!("Chỉ chọn được tối đa {limit}"));
                     }
                     let mut chosen = chosen.borrow_mut();
                     if check.is_active() {
@@ -263,7 +274,7 @@ impl Ui {
         dialog.connect_closed(move |_| {
             let _ = done.send(None);
         });
-        dialog.present(Some(&self.window));
+        dialog.present(Some(parent));
         search.grab_focus();
         answer.recv().await.flatten()
     }

@@ -111,6 +111,8 @@ struct Ui {
     toast_seen: Cell<i64>,
     info: Info,
     call: RefCell<Option<Rc<CallWindow>>>,
+    /// Who is in a group call whose window is not open yet.
+    call_members: RefCell<(u32, Vec<olaz_call::GroupMember>)>,
     prefs: Prefs,
 
     // One part of the app each; what a part keeps is its own business.
@@ -183,6 +185,18 @@ pub fn open(app: &adw::Application, options: &Options) {
                 let Some(ui) = ui.upgrade() else { return };
                 if let Some(call) = &*ui.call.borrow() {
                     call.show_picture(own == 1, picture.as_ref());
+                }
+            }
+        });
+    }
+    if let Some(mut faces) = ui.engine.as_ref().map(|e| e.faces.clone()) {
+        let ui = Rc::downgrade(&ui);
+        glib::spawn_future_local(async move {
+            while faces.changed().await.is_ok() {
+                let pictures = faces.borrow_and_update().clone();
+                let Some(ui) = ui.upgrade() else { return };
+                if let Some(call) = &*ui.call.borrow() {
+                    call.show_faces(pictures);
                 }
             }
         });
@@ -452,6 +466,7 @@ impl Ui {
             toast_seen: Cell::new(0),
             info,
             call: RefCell::default(),
+            call_members: RefCell::default(),
             prefs,
             people: people::People::default(),
             groups: groups::Groups::default(),
@@ -935,7 +950,13 @@ impl Ui {
         ] {
             let button = icon_button(icon, tip);
             button.set_action_name(Some(action));
-            button.set_visible(can_call || !action.ends_with("call"));
+            // As on the Mac: a group is called with video only, and not a large one.
+            let group_call = c.is_group && action == "win.video-call";
+            button.set_visible(can_call || group_call || !action.ends_with("call"));
+            if group_call && c.members > 100 {
+                button.set_action_name(None);
+                button.set_sensitive(false);
+            }
             self.header.append(&button);
         }
         // They belong to the corner of the window, which the panel takes while it is open.

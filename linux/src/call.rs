@@ -1,12 +1,13 @@
 //! 1-1 calls: the media and the signals are `olaz-call`, the devices `olaz-call-devices`. This file carries what they
 //! report to the GTK thread, and keeps what the call window shows.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use gtk::gdk;
 use gtk::glib::Bytes;
 use gtk::prelude::*;
-use olaz_call::{CallPhase, CallUpdate, EndReason};
+use olaz_call::{CallPhase, CallUpdate, EndReason, GroupMember};
 use olaz_call_devices::{CallScreen, Picture};
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
@@ -17,24 +18,36 @@ use crate::engine::Event;
 pub enum CallNews {
     Changed(CallUpdate),
     CameraLost,
+    /// Everybody of a group call, after each change.
+    Members(u32, Vec<GroupMember>),
+    Speaking {
+        call_id: u32,
+        member: u32,
+        on: bool,
+    },
 }
 
 /// The newest picture of one side. An older one that nobody drew yet is dropped.
 pub type Film = watch::Receiver<Option<gdk::Texture>>;
+
+/// The newest picture of every member of a group call, by the member's id in the call.
+pub type Faces = watch::Receiver<BTreeMap<u32, gdk::Texture>>;
 
 /// Called from the call's threads.
 pub struct Screen {
     events: UnboundedSender<Event>,
     peer: watch::Sender<Option<gdk::Texture>>,
     own: watch::Sender<Option<gdk::Texture>>,
+    faces: watch::Sender<BTreeMap<u32, gdk::Texture>>,
 }
 
 impl Screen {
-    /// Also returns the peer's pictures and our own.
-    pub fn new(events: UnboundedSender<Event>) -> (Self, [Film; 2]) {
+    /// Also returns the peer's pictures and our own, and those of a group.
+    pub fn new(events: UnboundedSender<Event>) -> (Self, [Film; 2], Faces) {
         let (peer, peer_film) = watch::channel(None);
         let (own, own_film) = watch::channel(None);
-        (Self { events, peer, own }, [peer_film, own_film])
+        let (faces, group_film) = watch::channel(BTreeMap::new());
+        (Self { events, peer, own, faces }, [peer_film, own_film], group_film)
     }
 }
 
@@ -50,6 +63,27 @@ impl CallScreen for Screen {
     }
     fn camera_lost(&self) {
         let _ = self.events.send(Event::Call(CallNews::CameraLost));
+    }
+    fn group_calls(&self) -> bool {
+        true
+    }
+    fn members(&self, call_id: u32, members: Vec<GroupMember>) {
+        // Nobody of the call before this one, nor who left.
+        self.faces.send_if_modified(|faces| {
+            let before = faces.len();
+            faces.retain(|id, _| members.iter().any(|m| m.id == *id && m.camera));
+            faces.len() != before
+        });
+        let _ = self.events.send(Event::Call(CallNews::Members(call_id, members)));
+    }
+    fn speaking(&self, call_id: u32, member: u32, on: bool) {
+        let _ = self.events.send(Event::Call(CallNews::Speaking { call_id, member, on }));
+    }
+    fn member_picture(&self, member: u32, picture: Picture) {
+        let picture = texture(&picture, false);
+        self.faces.send_modify(|faces| {
+            faces.insert(member, picture);
+        });
     }
 }
 
@@ -203,6 +237,29 @@ mod tests {
         // The server's clock is ahead of ours.
         assert_eq!(sent(Value::from(now + 5000)), Duration::ZERO);
         assert_eq!(age(&Map::new(), now), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_member_who_leaves_takes_the_picture_along() {
+        let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (screen, _, faces) = Screen::new(events);
+        let member = |id, camera| GroupMember {
+            id,
+            user_id: String::new(),
+            name: String::new(),
+            avatar: String::new(),
+            state: olaz_call::MemberState::Joined,
+            muted: false,
+            camera,
+            host: false,
+            own: false,
+        };
+        let picture = || Picture::from_yuyv(&[16, 128, 16, 128].repeat(2), 2, 2, 4).unwrap();
+        for id in 1..=3 {
+            screen.member_picture(id, picture());
+        }
+        screen.members(1, vec![member(1, true), member(2, false)]);
+        assert_eq!(faces.borrow().keys().copied().collect::<Vec<_>>(), [1]);
     }
 
     #[test]
