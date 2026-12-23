@@ -378,7 +378,9 @@ impl Link {
                 self.log_forward(kind, body);
                 match kind {
                     packet::FORWARD_CAMERA_ON => return Incoming::PeerCamera(true),
-                    packet::FORWARD_CAMERA_OFF => return Incoming::PeerCamera(false),
+                    packet::FORWARD_CAMERA_OFF | packet::FORWARD_CAMERA_PAUSED => {
+                        return Incoming::PeerCamera(false);
+                    }
                     _ => {}
                 }
                 if packet::FORWARD_PING.contains(&kind) {

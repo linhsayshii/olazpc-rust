@@ -230,6 +230,9 @@ async fn a_video_call_with_the_servers_key() {
     let (server, mut a, mut b) = phones(relay.addr, Some("the-media-key-the-server-gives-out"));
     connect(&mut a, &mut b, true).await;
     b.hears(true).await;
+    // It is off until it runs.
+    b.until(CallPhase::PeerCamera(false)).await;
+    b.until(CallPhase::PeerCamera(true)).await;
     let camera = lock(&a.app.camera).clone().unwrap();
     let mut frame = vec![0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65];
     frame.extend([7; 20_000]);
@@ -243,13 +246,17 @@ async fn a_video_call_with_the_servers_key() {
         assert_eq!(frames.len(), 5);
         assert!(frames.iter().all(|f| f.key && !f.hevc && f.annexb == frame));
     }
+    // Pictures say more than a camera state that came late or never.
+    server.deliver(1, "onoff_camera", &json!(a.id()), &json!({"type": 0}));
+    b.until(CallPhase::PeerCamera(false)).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    camera.send(&frame, 280_000);
+    b.until(CallPhase::PeerCamera(true)).await;
+    eventually(|| lock(&b.app.frames).len() == 6).await;
     // B has sent no picture, so A asks for one.
     let own = lock(&b.app.camera).clone().unwrap();
     eventually(|| own.take_key_frame_wanted()).await;
 
-    // It is off until it runs.
-    b.until(CallPhase::PeerCamera(false)).await;
-    b.until(CallPhase::PeerCamera(true)).await;
     a.engine.set_camera(a.id(), false);
     b.until(CallPhase::PeerCamera(false)).await;
     assert!(lock(&a.app.camera).is_none());
@@ -259,7 +266,7 @@ async fn a_video_call_with_the_servers_key() {
     b.until(CallPhase::Ended(EndReason::PeerHungUp)).await;
     assert_eq!(
         lock(&b.app.frames).len(),
-        5,
+        6,
         "nothing after the camera is off"
     );
 }

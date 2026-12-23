@@ -1019,10 +1019,14 @@ impl Talking {
         let mut second = tokio::time::interval(Duration::from_secs(1));
         // Ticks made up at once would read as silence.
         second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let (mut heard, mut silent) = (0, 0);
+        let (mut heard, mut silent, mut seconds) = (0, 0, 0u32);
         loop {
             tokio::select! {
                 _ = second.tick() => {
+                    seconds += 1;
+                    if seconds.is_multiple_of(10) {
+                        self.talk.media.log_totals(self.call.id);
+                    }
                     let now = self.talk.media.link.heard_from_peer();
                     silent = if now == heard { silent + 1 } else { 0 };
                     heard = now;
@@ -1156,7 +1160,8 @@ impl Talking {
             }
             "onoff_camera" | "mute_video" => {
                 if let Some(state) = event.number(&["type", "status", "isOnCam", "videoState"]) {
-                    self.set_peer_camera(state != 0);
+                    // 2 is a pause.
+                    self.set_peer_camera(state == 1);
                 }
             }
             "share_screen" => {

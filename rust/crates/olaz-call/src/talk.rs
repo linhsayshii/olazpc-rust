@@ -14,6 +14,8 @@ use crate::media::{Media, Received};
 const TICK: Duration = Duration::from_millis(100);
 /// Without video for this long, ask for a key frame again.
 const VIDEO_STALLED: Duration = Duration::from_millis(2500);
+/// Pictures still on their way when the peer says that its camera is off.
+const CAMERA_OFF_TAIL: Duration = Duration::from_millis(500);
 
 /// What the peer tells through the media path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,9 +115,15 @@ fn receive(
 ) {
     let mut assembler = FrameAssembler::default();
     let mut buf = [0; 4096];
+    let mut camera_off = None;
     while !flags.stop.load(Ordering::Relaxed) {
         if flags.reset_video.swap(false, Ordering::Relaxed) {
             assembler.reset();
+        }
+        if flags.peer_camera.load(Ordering::Relaxed) {
+            camera_off = None;
+        } else {
+            camera_off.get_or_insert_with(Instant::now);
         }
         match media.link.receive(&mut buf) {
             Incoming::Media(srtp, direct) => match media.receive(srtp, direct) {
@@ -124,6 +132,12 @@ fn receive(
                     let (frames, mut lost) = assembler.push(packet, roc);
                     for f in frames {
                         media.pictures.fetch_add(1, Ordering::Relaxed);
+                        // A phone that calls says "off" first and may never say "on".
+                        if camera_off.is_some_and(|at| at.elapsed() > CAMERA_OFF_TAIL)
+                            && !flags.peer_camera.swap(true, Ordering::Relaxed)
+                        {
+                            news(PeerNews::Camera(true));
+                        }
                         lost |= !frame(f);
                     }
                     if lost {

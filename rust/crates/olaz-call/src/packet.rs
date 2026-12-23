@@ -178,6 +178,8 @@ pub fn end_call(own_id: u32, stream_id: StreamId, call_id: u32) -> Vec<u8> {
 
 pub const FORWARD_CAMERA_ON: u8 = 7;
 pub const FORWARD_CAMERA_OFF: u8 = 8;
+/// A third state in ZaloCall, probably the phone's app in the background.
+pub const FORWARD_CAMERA_PAUSED: u8 = 9;
 pub const FORWARD_STATUS: u8 = 10;
 /// VNG's ZaloCall pings with 11, zalux-r knows 15.
 pub const FORWARD_PING: [u8; 2] = [11, 15];
