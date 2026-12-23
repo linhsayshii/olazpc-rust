@@ -123,6 +123,7 @@ On `main` for 0.1.0-beta.13, not in a published release yet. Most of it follows 
 - App lock (`⌘L`); "Đăng xuất" no longer has the `⇧⌘L` shortcut
 - Bank card drawn like Zalo PC, with the bank's QR code
 - Reconnect after sleep, a network change or a silent disconnect
+- History sync from the phone needs nothing installed any more (it needed Homebrew's zstd), and a lost part ends the sync with an error instead of going unnoticed
 - Fixed:
   - "Xóa ở phía bạn" and "Xóa hội thoại" (Cloud của tôi included) not reaching the phone
   - An old copy of a recalled message bringing its content back
