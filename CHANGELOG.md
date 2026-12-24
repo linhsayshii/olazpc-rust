@@ -29,7 +29,7 @@ Claude, Codex, Antigravity, Hermes Agent và các agent dùng MCP đọc và nh�
 
 - Bật ở **Cài đặt ▸ Agent**, rồi sao chép lệnh có sẵn cho agent bạn dùng. Tính năng này tắt sẵn.
 - Agent chỉ thấy những cuộc trò chuyện bạn chọn. Trò chuyện ẩn không bao giờ lộ ra, và khi Olaz khóa màn hình thì agent không làm được gì.
-- Agent chỉ gửi được tệp trong một thư mục bạn chọn. Chưa chọn thì agent không gửi được tệp nào.
+- Agent gửi được mọi tệp trên máy, trừ tệp ẩn và dữ liệu của Olaz.
 - Agent gửi tối đa 5 tin mỗi phút, tính cả tệp. Bạn đổi được sang 10, 20, 30 hoặc chỉ cho đọc.
 - **Agent vừa làm** cho bạn xem lại 10 việc mới nhất, bấm **Xem tất cả** để xem đủ 50.
 

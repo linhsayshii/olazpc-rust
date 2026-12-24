@@ -18824,10 +18824,6 @@ public struct AgentAccessRecord: Equatable, Hashable {
      * The chats the user picked, without the hidden ones.
      */
     public var chats: [ConversationSummaryRecord]
-    /**
-     * Files may be sent out of this folder only; none until the user picks one.
-     */
-    public var folder: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -18840,15 +18836,11 @@ public struct AgentAccessRecord: Equatable, Hashable {
          */perMinute: UInt32, 
         /**
          * The chats the user picked, without the hidden ones.
-         */chats: [ConversationSummaryRecord], 
-        /**
-         * Files may be sent out of this folder only; none until the user picks one.
-         */folder: String?) {
+         */chats: [ConversationSummaryRecord]) {
         self.store = store
         self.locked = locked
         self.perMinute = perMinute
         self.chats = chats
-        self.folder = folder
     }
 
     
@@ -18870,8 +18862,7 @@ public struct FfiConverterTypeAgentAccessRecord: FfiConverterRustBuffer {
                 store: FfiConverterOptionString.read(from: &buf), 
                 locked: FfiConverterBool.read(from: &buf), 
                 perMinute: FfiConverterUInt32.read(from: &buf), 
-                chats: FfiConverterSequenceTypeConversationSummaryRecord.read(from: &buf), 
-                folder: FfiConverterOptionString.read(from: &buf)
+                chats: FfiConverterSequenceTypeConversationSummaryRecord.read(from: &buf)
         )
     }
 
@@ -18880,7 +18871,6 @@ public struct FfiConverterTypeAgentAccessRecord: FfiConverterRustBuffer {
         FfiConverterBool.write(value.locked, into: &buf)
         FfiConverterUInt32.write(value.perMinute, into: &buf)
         FfiConverterSequenceTypeConversationSummaryRecord.write(value.chats, into: &buf)
-        FfiConverterOptionString.write(value.folder, into: &buf)
     }
 }
 

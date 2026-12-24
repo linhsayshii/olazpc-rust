@@ -26,13 +26,12 @@ struct AgentSettings: View {
             }
         } footer: {
             if agents.isOn {
-                Text("Tin nhắn agent đọc, kể cả tin mã hóa đầu cuối, được gửi tới dịch vụ AI của agent đó. Người nhắn cho bạn có thể viết tin để lừa agent làm theo ý họ.")
+                Text("Tin nhắn agent đọc, kể cả tin mã hóa đầu cuối, được gửi tới dịch vụ AI của agent đó. Người nhắn cho bạn có thể viết tin để lừa agent làm theo ý họ.\n\nAgent gửi được mọi tệp trên máy này, trừ tệp ẩn và dữ liệu của \(AppBrand.name).")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         if agents.isOn {
             chats
-            files
             connection
             doings
         }
@@ -62,40 +61,6 @@ struct AgentSettings: View {
         .sheet(isPresented: $picking) {
             AgentChatPicker { ids in change { $0.formUnion(ids) } }
         }
-    }
-
-    private var files: some View {
-        Section {
-            if let folder = engine.agents.folder {
-                HStack(spacing: 10) {
-                    Text((folder as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle).help(folder)
-                    Spacer()
-                    Button("Bỏ") { engine.agents.folder = nil }
-                        .accessibilityLabel("Bỏ thư mục")
-                }
-            } else {
-                Text("Chưa chọn thư mục nào, agent không gửi được tệp").foregroundStyle(.secondary)
-            }
-        } header: {
-            HStack {
-                Text("Thư mục agent được lấy tệp để gửi")
-                Spacer()
-                Button(engine.agents.folder == nil ? "Chọn thư mục" : "Đổi", action: pickFolder)
-            }
-        } footer: {
-            Text("Agent gửi được mọi tệp trong thư mục này và các thư mục con, trừ tệp ẩn. Nên chọn một thư mục riêng, chỉ để những tệp bạn muốn gửi.")
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func pickFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.message = "Thư mục agent được lấy tệp để gửi"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        engine.agents.folder = url.path
     }
 
     private var connection: some View {

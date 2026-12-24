@@ -24,8 +24,6 @@ pub struct AgentAccessRecord {
     pub per_minute: u32,
     /// The chats the user picked, without the hidden ones.
     pub chats: Vec<ConversationSummaryRecord>,
-    /// Files may be sent out of this folder only; none until the user picks one.
-    pub folder: Option<String>,
 }
 
 impl From<AgentAccessRecord> for Access {
@@ -35,7 +33,6 @@ impl From<AgentAccessRecord> for Access {
             locked: a.locked,
             per_minute: a.per_minute as usize,
             chats: a.chats.into_iter().map(Into::into).collect(),
-            folder: a.folder.map(Into::into),
         }
     }
 }

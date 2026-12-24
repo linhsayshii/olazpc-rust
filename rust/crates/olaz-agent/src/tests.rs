@@ -92,7 +92,6 @@ async fn access(world: &World, dir: &Path) -> Access {
         locked: false,
         per_minute: 5,
         chats,
-        folder: None,
     }
 }
 
@@ -367,75 +366,61 @@ async fn sends_no_more_than_the_limit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn sends_files_of_the_picked_folder_only() {
+async fn sends_any_file_but_hidden_ones_and_its_own() {
     let mut s = start().await;
     let now = access(&s.world, s.dir.path()).await;
-    let send = |path: &str| json!({"chat_id": "2000", "path": path});
-    let home = tempfile::tempdir().unwrap();
-    let folder = home.path().join("Gửi");
-    std::fs::create_dir_all(folder.join("con")).unwrap();
-    std::fs::create_dir(home.path().join("Gửi nữa")).unwrap();
+    let send = |path: &Path| json!({"chat_id": "2000", "path": path.to_str().unwrap()});
+    // `tempdir` makes hidden folders.
+    let home = tempfile::Builder::new().prefix("nha").tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    std::fs::create_dir_all(home.join("con/.ssh")).unwrap();
     for file in [
-        "khoa.txt",
-        "Gửi nữa/a.pdf",
-        "Gửi/a.pdf",
-        "Gửi/hong.pdf",
-        "Gửi/phim.mp4",
-        "Gửi/.env",
-        "Gửi/con/b.png",
-    ] {
-        std::fs::write(home.path().join(file), "x").unwrap();
-    }
-    std::os::unix::fs::symlink(home.path().join("khoa.txt"), folder.join("lien-ket.txt")).unwrap();
-    std::os::unix::fs::symlink(home.path(), folder.join("ra")).unwrap();
-
-    let why = s.refused("send_file", send("a.pdf")).await;
-    assert!(why.contains("chưa chọn thư mục"), "{why}");
-    let picked = Access {
-        folder: Some(folder.clone()),
-        ..now.clone()
-    };
-    s.agents.allow(Some(picked.clone()));
-    let outside = home.path().join("khoa.txt");
-    for path in [
-        "../khoa.txt",
-        "../Gửi nữa/a.pdf",
-        outside.to_str().unwrap(),
-        "lien-ket.txt",
-        "ra/khoa.txt",
+        "a.pdf",
+        "hong.pdf",
+        "phim.mp4",
+        "con/b.png",
         ".env",
-        "con",
-        "",
-        "khong-co.pdf",
+        "con/.ssh/khoa",
     ] {
-        let why = s.refused("send_file", send(path)).await;
-        assert!(why.contains("Không có tệp này"), "{path}: {why}");
+        std::fs::write(home.join(file), "x").unwrap();
     }
-    let other = json!({"chat_id": "g3000", "path": "a.pdf"});
+    let link = |to: PathBuf, name: &str| std::os::unix::fs::symlink(to, home.join(name)).unwrap();
+    link(home.join("con/.ssh"), "chia-khoa");
+    link(s.dir.path().to_owned(), "olaz");
+    link(home.join("a.pdf"), "tat.pdf");
+
+    for path in [".env", "con/.ssh/khoa", "chia-khoa/khoa", "con/../.env"] {
+        let why = s.refused("send_file", send(&home.join(path))).await;
+        assert!(why.contains("tệp ẩn"), "{path}: {why}");
+    }
+    for path in [
+        home.join("con"),
+        home.join("khong-co.pdf"),
+        "a.pdf".into(),
+        "".into(),
+    ] {
+        let why = s.refused("send_file", send(&path)).await;
+        assert!(why.contains("Không có tệp này"), "{path:?}: {why}");
+    }
+    let other = json!({"chat_id": "g3000", "path": home.join("a.pdf")});
     s.refused("send_file", other).await;
     assert!(s.files.lock().unwrap().is_empty());
 
-    let real = folder.canonicalize().unwrap();
-    let full = folder.join("con/b.png");
     // What was refused did not count: exactly three are left of this minute.
     s.agents.allow(Some(Access {
         per_minute: 3,
-        ..picked.clone()
+        ..now.clone()
     }));
-    assert_eq!(s.ok("send_file", send("a.pdf")).await["sent"], true);
-    s.ok("send_file", send(full.to_str().unwrap())).await;
-    assert_eq!(s.refused("send_file", send("hong.pdf")).await, "Mất mạng.");
-    let why = s.refused("send_file", send("a.pdf")).await;
+    let sent = s.ok("send_file", send(&home.join("tat.pdf"))).await;
+    assert_eq!(sent["sent"], true);
+    s.ok("send_file", send(&home.join("con/b.png"))).await;
+    let why = s.refused("send_file", send(&home.join("hong.pdf"))).await;
+    assert_eq!(why, "Mất mạng.");
+    let why = s.refused("send_file", send(&home.join("a.pdf"))).await;
     assert!(why.contains("Đã đủ 3 tin"), "{why}");
-    let sent = |path: &str| {
-        let path = real.join(path).to_str().unwrap().to_owned();
-        ("2000".to_owned(), path)
-    };
-    assert_eq!(*s.files.lock().unwrap(), [sent("a.pdf"), sent("con/b.png")]);
-
     // Still on its way when the agent would stop waiting.
-    s.agents.allow(Some(picked.clone()));
-    let slow = s.ok("send_file", send("phim.mp4")).await;
+    s.agents.allow(Some(now.clone()));
+    let slow = s.ok("send_file", send(&home.join("phim.mp4"))).await;
     assert_eq!(
         (&slow["sent"], &slow["uploading"]),
         (&json!(false), &json!(true))
@@ -444,25 +429,23 @@ async fn sends_files_of_the_picked_folder_only() {
     for none in [
         Access {
             per_minute: 0,
-            ..picked.clone()
+            ..now.clone()
         },
         Access {
             locked: true,
-            ..picked
-        },
-        // Olaz's own data, which holds the hidden chats too.
-        Access {
-            folder: Some(s.dir.path().to_owned()),
-            per_minute: 30,
             ..now
         },
     ] {
         s.agents.allow(Some(none));
-        for path in [full.clone(), s.dir.path().join(STORE)] {
-            s.refused("send_file", send(path.to_str().unwrap())).await;
-        }
+        s.refused("send_file", send(&home.join("a.pdf"))).await;
     }
-    assert_eq!(s.files.lock().unwrap().len(), 2);
+    let real = |path: &str| {
+        (
+            "2000".to_owned(),
+            home.join(path).to_str().unwrap().to_owned(),
+        )
+    };
+    assert_eq!(*s.files.lock().unwrap(), [real("a.pdf"), real("con/b.png")]);
 
     let mut told = Vec::new();
     while let Ok(news) = s.news.try_recv() {
@@ -478,6 +461,21 @@ async fn sends_files_of_the_picked_folder_only() {
         "Gửi tệp “phim.mp4”",
     ];
     assert_eq!(told, shown);
+}
+
+#[test]
+fn olaz_own_data_stays() {
+    let home = tempfile::Builder::new().prefix("nha").tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let own = home.join("Olaz");
+    std::fs::create_dir_all(own.join("accounts")).unwrap();
+    std::fs::write(own.join("accounts/tin.db"), "x").unwrap();
+    std::fs::write(home.join("a.pdf"), "x").unwrap();
+    std::os::unix::fs::symlink(&own, home.join("vong")).unwrap();
+    let ask = |path: &str| sendable(&own, home.join(path).to_str().unwrap());
+    assert_eq!(ask("Olaz/accounts/tin.db"), Err(PRIVATE));
+    assert_eq!(ask("vong/accounts/tin.db"), Err(PRIVATE));
+    assert!(ask("a.pdf").is_ok());
 }
 
 #[test]

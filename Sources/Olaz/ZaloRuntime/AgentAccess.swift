@@ -20,8 +20,6 @@ final class AgentAccess {
 
     var isOn: Bool { didSet { defaults.set(isOn, forKey: OlazPrefs.agent) } }
     var perMinute: Int { didSet { defaults.set(perMinute, forKey: OlazPrefs.agentPerMinute) } }
-    /// Agents may send files out of this folder only; none until the user picks one.
-    var folder: String? { didSet { defaults.set(folder, forKey: OlazPrefs.agentFolder) } }
     /// The agents connected now, by the number of their connection.
     private(set) var here: [UInt64: String] = [:]
     /// The last things agents did, newest first. Kept in memory only.
@@ -37,7 +35,6 @@ final class AgentAccess {
     init(defaults: UserDefaults) {
         self.defaults = defaults
         isOn = defaults.bool(forKey: OlazPrefs.agent)
-        folder = defaults.string(forKey: OlazPrefs.agentFolder)
         let kept = defaults.object(forKey: OlazPrefs.agentPerMinute) as? Int
         perMinute = kept.flatMap { Self.limits.contains($0) ? $0 : nil } ?? 5
     }
@@ -136,8 +133,7 @@ extension ZaloEngine {
         guard agents.isOn else { return nil }
         let me = phase == .ready && conversationActions.hiddenKnown ? profile?.userId : nil
         return AgentAccessRecord(store: me.map { storeURL(of: $0).path }, locked: appLock.isLocked,
-                                 perMinute: UInt32(agents.perMinute), chats: me == nil ? [] : agentChats.map(\.coreRecord),
-                                 folder: agents.folder)
+                                 perMinute: UInt32(agents.perMinute), chats: me == nil ? [] : agentChats.map(\.coreRecord))
     }
 
     /// Once, when the core runs.
