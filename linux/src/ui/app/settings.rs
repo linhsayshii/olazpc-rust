@@ -318,7 +318,11 @@ impl Ui {
                 _ => self.draw_account(&content),
             }
             if let Some(widget) = place.and_then(|name| find(content.upcast_ref(), &name)) {
+                // Focus alone would scroll to it, away from what the user looks at.
+                let view = content.parent().and_downcast::<gtk::Viewport>();
+                view.iter().for_each(|v| v.set_scroll_to_focus(false));
                 widget.grab_focus();
+                view.iter().for_each(|v| v.set_scroll_to_focus(true));
             }
         }
     }

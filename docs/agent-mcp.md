@@ -58,7 +58,7 @@ Agent chỉ đọc được tin Olaz đã lưu trên máy này. Agent chưa gử
 - **Người nhắn cho bạn có thể viết tin để lừa agent** làm theo ý họ. Việc chọn ít cuộc trò chuyện và đặt giới hạn thấp chỉ giảm thiệt hại, không ngăn được hẳn.
 - Trò chuyện ẩn không bao giờ lộ ra cho agent. Khi Olaz khóa màn hình, agent không làm được gì.
 - Chỉ chương trình chạy bằng tài khoản máy tính của bạn mới nối vào được.
-- **Agent vừa làm** ghi 50 việc gần nhất. Tắt **Cho agent dùng Olaz** là ngắt mọi agent ngay.
+- **Agent vừa làm** hiện 10 việc mới nhất, bấm **Xem tất cả** để xem đủ 50. Thoát Olaz là danh sách này mất. Tắt **Cho agent dùng Olaz** là ngắt mọi agent ngay.
 
 ## Khi không được
 
