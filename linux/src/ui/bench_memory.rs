@@ -123,7 +123,8 @@ impl Ui {
             ui.select(&first.unwrap_or_default());
             wait(6.0).await;
             report("a chat without pictures");
-            ui.window.close();
+            // What closing it does, but a demo that is closed ends soon.
+            ui.window.set_visible(false);
             // The decoders outside the program end after 30 seconds without work.
             wait(40.0).await;
             report("the window closed");
