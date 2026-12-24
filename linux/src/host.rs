@@ -843,6 +843,13 @@ impl Host for LinuxHost {
         }
     }
 
+    /// New messages of chats that are not open: the core leaves out the muted ones and words the rest.
+    async fn notify_incoming_messages(&self, messages: Vec<ChatMessage>) {
+        if let Some(core) = self.core() {
+            core.send(Command::NotifyIncomingBatch { messages, now_ms: crate::now_ms() });
+        }
+    }
+
     async fn notify_banner(&self, banner: NotifyBannerPayload) {
         let _ = self.events.send(HostEvent::Banner(banner));
     }
@@ -1025,6 +1032,28 @@ mod tests {
         assert_eq!(host.media_load_persisted_e2ee_threads("1".into()).await, None);
         host.prepare_store("1".into(), LoginAccount::default()).await;
         assert!(host.send_e2ee_text("7".into(), "xin chào".into(), "1".into(), None, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_new_message_is_announced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let host = Arc::new(LinuxHost::new(tmp.path().join("olaz"), tx).unwrap());
+        let transport = ReqwestTransport::with_preferred_languages(Vec::new()).unwrap();
+        let client = Arc::new(olaz_net::SessionClient::new(transport, String::new(), String::new()));
+        let runtime = tokio::runtime::Handle::current();
+        let runner = olaz_core::SessionEffectRunner::new(client, Arc::clone(&host) as _, runtime.clone());
+        let slot = runner.shared_store_slot();
+        let core = Arc::new(CoreHandle::start(Arc::new(runner), runtime));
+        host.attach(slot, Arc::downgrade(&core), Arc::new(Offline));
+
+        let mut message = crate::demo::message("7", "m1", ("7", "Lan"), crate::now_ms(), "Chào!");
+        // With a picture at hand the core does not ask the server for one.
+        message.sender_avatar = Some("https://example.org/lan.jpg".to_owned());
+        host.notify_incoming_messages(vec![message]).await;
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
+        let Ok(Some(HostEvent::Banner(banner))) = event else { panic!("no notification") };
+        assert_eq!((banner.conv_id.as_str(), banner.title.as_str(), banner.body.as_str()), ("7", "Lan", "Chào!"));
     }
 
     #[tokio::test]
