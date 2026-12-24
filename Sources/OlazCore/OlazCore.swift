@@ -35140,6 +35140,11 @@ public enum CallPhaseRecord: Equatable, Hashable {
     case video
     case ownCamera(on: Bool
     )
+    /**
+     * Our microphone delivers sound. Said only when it does not, and when it does again.
+     */
+    case ownMicrophone(on: Bool
+    )
     case peerMuted(muted: Bool
     )
     case peerCamera(on: Bool
@@ -35184,13 +35189,16 @@ public struct FfiConverterTypeCallPhaseRecord: FfiConverterRustBuffer {
         case 7: return .ownCamera(on: try FfiConverterBool.read(from: &buf)
         )
         
-        case 8: return .peerMuted(muted: try FfiConverterBool.read(from: &buf)
+        case 8: return .ownMicrophone(on: try FfiConverterBool.read(from: &buf)
         )
         
-        case 9: return .peerCamera(on: try FfiConverterBool.read(from: &buf)
+        case 9: return .peerMuted(muted: try FfiConverterBool.read(from: &buf)
         )
         
-        case 10: return .ended
+        case 10: return .peerCamera(on: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 11: return .ended
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -35234,18 +35242,23 @@ public struct FfiConverterTypeCallPhaseRecord: FfiConverterRustBuffer {
             FfiConverterBool.write(on, into: &buf)
             
         
-        case let .peerMuted(muted):
+        case let .ownMicrophone(on):
             writeInt(&buf, Int32(8))
+            FfiConverterBool.write(on, into: &buf)
+            
+        
+        case let .peerMuted(muted):
+            writeInt(&buf, Int32(9))
             FfiConverterBool.write(muted, into: &buf)
             
         
         case let .peerCamera(on):
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(10))
             FfiConverterBool.write(on, into: &buf)
             
         
         case .ended:
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(11))
         
         }
     }
