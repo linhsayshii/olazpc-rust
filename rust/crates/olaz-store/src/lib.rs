@@ -23,7 +23,7 @@ pub use search_text::{
     SearchQuery, fold_search_text, folded_contains, is_swift_whitespace_or_newline,
     message_search_fields, search_snippet, search_text_contains_folded, trim_search_query,
 };
-pub use store::{ReadOnlyStore, Store, export_archive};
+pub use store::{Arrivals, ReadOnlyStore, Store, export_archive};
 
 #[cfg(test)]
 mod tests;
