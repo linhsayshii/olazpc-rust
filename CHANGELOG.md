@@ -1,32 +1,85 @@
-# Thay đổi theo phiên bản
+# Có gì mới trong Olaz
 
-Các bản trước beta 13: xem [Releases](https://github.com/linhsayshii/olazpc-rust/releases).
+Mỗi bản phát hành có một mục ở đây, và trang [Releases](https://github.com/linhsayshii/olazpc-rust/releases) hiện đúng mục đó. Các bản trước beta 13 chỉ có ở trang Releases.
 
 ## 0.1.0-beta.13
 
-Gọi điện, đồng bộ từ điện thoại, nhắc hẹn 1-1 và agent AI đã được thử với tài khoản thật. Phần lớn các mục còn lại mới qua kiểm thử tự động.
+Olaz nay có bản cho Linux, gọi điện ngay trong ứng dụng, tìm được tin nhắn trên mọi cuộc trò chuyện và cho agent AI nhắn tin giúp bạn. Mục không ghi hệ máy là có trên cả Mac và Linux.
 
-**Mới**
+### Olaz cho Linux
 
-- Bản cho Linux: gói `.deb` (Ubuntu, Debian) và gói Arch.
-- Gọi thoại và video, 1-1 và nhóm, chạy ngay trong Olaz. Chọn được micro, loa và camera trong lúc gọi. Có chuông và tiếng báo kết thúc.
-- Agent AI (Claude, Codex, Antigravity, Hermes Agent…) đọc và nhắn tin trong những cuộc trò chuyện bạn chọn, tắt sẵn ([hướng dẫn](docs/agent-mcp.md)).
-- Tìm tin nhắn trên mọi cuộc trò chuyện, gõ không dấu cũng được.
-- Khóa màn hình bằng mã 4 số (`⌘L`). "Đăng xuất" không còn phím tắt `⇧⌘L`.
-- Gửi thư mục không cần tự nén, xem trước ảnh đang chờ gửi, thẻ xem trước link, thẻ ngân hàng kèm mã QR.
-- Bấm link nhóm thì tham gia ngay trong Olaz. Xóa bạn.
-- Đồng bộ từ điện thoại không cần cài thêm zstd, và báo lỗi khi mất một phần dữ liệu.
-- Tự nối lại sau khi máy ngủ, đổi mạng hoặc mất kết nối ngầm.
+Olaz lần đầu có trên Linux, với giao diện và các tính năng của bản Mac: trò chuyện, nhóm và cộng đồng, gọi điện, sticker, bình chọn, nhắc hẹn, trò chuyện ẩn, zCloud, đồng bộ từ điện thoại, sao lưu và khóa màn hình.
 
-**Sửa lỗi**
+- Cài bằng gói `.deb` trên Ubuntu 24.04 trở lên (máy x86-64 và ARM), hoặc gói cho Arch Linux.
+- Gõ tiếng Việt được với cả fcitx5 và ibus.
+- Bật **Nền trong suốt** ở Cài đặt ▸ Giao diện để thấy hình nền máy phía sau cửa sổ. Chữ và ảnh vẫn rõ.
 
-- Xóa tin và xóa hội thoại không đồng bộ sang điện thoại; tin đã thu hồi hiện lại nội dung.
-- Gửi trùng tin khi mạng chậm; cuộn lên không tải tin cũ; ảnh kẹt ở "Không tải được ảnh".
-- GIF trong trò chuyện mã hóa gửi không mã hóa; tin mã hóa đang đọc được bị khóa lại sau khi mở app.
-- Ảnh, tệp, sticker và GIF không mang thời gian tự xóa; trả lời ảnh hoặc tệp bị mất ảnh thu nhỏ.
-- Không tạo được nhắc hẹn 1-1; "Báo xấu" và đánh dấu chưa đọc gọi sai cách.
-- Nhóm mất tên hoặc hiện lại dòng không tên sau khi rời; link mời mới không hiện trong đoạn chat.
-- Nhắn trước cho người lạ thì đoạn chat mang tên của chính mình; ảnh đồng bộ từ Android hiện đường dẫn `content://…`.
-- Bản sao lưu cho điện thoại chỉ có 500 tin mới nhất mỗi cuộc trò chuyện. **Bản sao lưu tạo trước beta 13 bị thiếu tin, bạn cần tạo lại.**
+### Gọi thoại và video trong Olaz
 
-**Đã bỏ**: menu "Nhà phát triển".
+- Gọi 1-1 hoặc gọi nhóm ngay trong Olaz. Cuộc gọi nhóm chia ô cho từng người, và bạn thêm được người khi đang gọi, tối đa 10 người khác.
+- Đổi micro, loa và camera ngay trong cuộc gọi, bằng mũi tên cạnh các nút.
+- Có chuông khi có người gọi đến và tiếng báo khi cuộc gọi kết thúc. Bạn nghe ở máy khác thì Olaz ngừng đổ chuông.
+- Trên Mac, nếu cuộc gọi hay lỗi, tắt **Cài đặt ▸ Chung ▸ Gọi điện bằng Olaz** để dùng trình gọi của Zalo.
+
+Olaz chưa vào được cuộc gọi nhóm đang diễn ra và chưa chia sẻ được màn hình. Cuộc gọi thoại không chuyển thành gọi video được, giống Zalo PC.
+
+### Cho agent AI dùng Olaz
+
+Claude, Codex, Antigravity, Hermes Agent và các agent dùng MCP đọc và nhắn tin được qua Olaz đang mở. Bạn có thể nhờ agent tóm tắt tin chưa đọc, tìm lại một tin, xem ảnh, trả lời, thả cảm xúc hoặc thu hồi tin.
+
+- Bật ở **Cài đặt ▸ Agent**, rồi sao chép lệnh có sẵn cho agent bạn dùng. Tính năng này tắt sẵn.
+- Agent chỉ thấy những cuộc trò chuyện bạn chọn. Trò chuyện ẩn không bao giờ lộ ra, và khi Olaz khóa màn hình thì agent không làm được gì.
+- Agent gửi tối đa 5 tin mỗi phút. Bạn đổi được sang 10, 20, 30 hoặc chỉ cho đọc.
+- **Agent vừa làm** cho bạn xem lại 10 việc mới nhất, bấm **Xem tất cả** để xem đủ 50.
+
+Olaz không hỏi lại trước khi agent gửi, và tin agent đọc được gửi tới dịch vụ AI của nó. Đọc [hướng dẫn](https://github.com/linhsayshii/olazpc-rust/blob/main/docs/agent-mcp.md) trước khi bật.
+
+### Tìm tin nhắn ở mọi nơi
+
+- Ô tìm kiếm ở đầu danh sách nay tìm cả tin nhắn trong mọi cuộc trò chuyện. Bấm vào kết quả để tới đúng tin đó.
+- Gõ không dấu cũng ra, các từ theo thứ tự nào cũng được: "hop nhom" tìm thấy "Họp nhóm". Tìm trong một cuộc trò chuyện cũng vậy.
+- Trò chuyện ẩn không hiện trong kết quả tìm chung.
+
+### Khóa màn hình
+
+- Đặt mã 4 số ở Cài đặt ▸ Quyền riêng tư, rồi bấm `⌘L` (Linux: `Ctrl+L`) khi rời máy. Olaz cũng hỏi mã mỗi lần mở.
+- Khi đang khóa, thông báo không hiện tên người gửi và nội dung.
+- Mã chỉ che ứng dụng, không mã hóa dữ liệu trên máy. Quên mã thì đăng xuất rồi đăng nhập lại.
+
+### Gửi tin tiện hơn
+
+- Gửi cả thư mục, không cần tự nén.
+- Bấm vào ảnh đang chờ gửi để xem lại trước khi gửi.
+- Dán link thì thấy ngay thẻ có tiêu đề, mô tả và ảnh.
+- Gửi số tài khoản kèm tên ngân hàng thì có thẻ ngân hàng với mã QR để chuyển khoản, giống Zalo PC.
+
+### Bạn bè và nhóm
+
+- Xóa bạn từ menu cuộc trò chuyện, danh sách bạn bè hoặc bảng thông tin.
+- Bấm link mời nhóm thì tham gia ngay trong Olaz, không mở trình duyệt.
+- Khi bạn bị xóa khỏi nhóm hoặc rời nhóm từ máy khác, Olaz vẫn giữ tin nhắn cũ để bạn xem lại.
+
+### Đồng bộ và kết nối ổn định hơn
+
+- Đồng bộ tin nhắn từ điện thoại không cần cài thêm phần mềm nào. Nếu có phần tải lỗi, Olaz thử lại và báo cho bạn.
+- Olaz tự nối lại sau khi máy ngủ hoặc đổi mạng.
+
+### Đã sửa
+
+- Tin, ảnh hoặc GIF bị gửi trùng khi mạng chậm.
+- Xóa tin hoặc xóa hội thoại trong Olaz mà điện thoại vẫn còn. Tin đã thu hồi hiện lại nội dung.
+- Cuộn lên đầu thì không tải thêm tin cũ.
+- Ảnh kẹt ở "Không tải được ảnh" dù bấm "Thử lại".
+- Không tạo được nhắc hẹn trong trò chuyện 1-1.
+- Ảnh, tệp, sticker và GIF không tự xóa theo thời gian đã đặt.
+- GIF trong trò chuyện mã hóa đầu cuối được gửi không mã hóa. Tin mã hóa đang đọc được bị khóa lại sau khi mở lại Olaz.
+- Tin mới của cuộc trò chuyện đang mở không được báo khi Olaz nằm sau cửa sổ khác.
+- Nhắn trước cho người chưa kết bạn thì cuộc trò chuyện mang tên của chính bạn. Rời nhóm xong hiện lại một dòng không tên.
+- Đăng nhập tài khoản khác vẫn thấy nhóm và tin nhắn nhanh của tài khoản trước.
+- Bản sao lưu cho điện thoại chỉ có 500 tin mới nhất của mỗi cuộc trò chuyện.
+
+### Cần biết khi cập nhật
+
+- **Bản sao lưu cho điện thoại tạo trước beta 13 bị thiếu tin, bạn cần tạo lại.**
+- "Đăng xuất" không còn phím tắt `⇧⌘L`, và menu "Nhà phát triển" đã bỏ.
+- Đây là bản beta. Gọi điện, đồng bộ từ điện thoại, nhắc hẹn 1-1 và agent AI đã được dùng thử với tài khoản thật; nhiều mục khác mới qua kiểm thử tự động.

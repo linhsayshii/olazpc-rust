@@ -4,7 +4,7 @@
 
 - [Hướng dẫn sử dụng](user-guide.md): cài đặt, đăng nhập, nhắn tin, gọi điện, riêng tư, phím tắt, xử lý lỗi
 - [Cho agent AI dùng Olaz (MCP)](agent-mcp.md): nối Claude, Codex, Antigravity, Hermes Agent
-- [Thay đổi theo phiên bản](../CHANGELOG.md)
+- [Có gì mới trong từng bản](../CHANGELOG.md)
 
 **Developers**
 

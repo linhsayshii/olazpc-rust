@@ -12,6 +12,8 @@ Releases are built by GitHub Actions: the Mac app on a `macos-26` runner, the Li
 
 ## Cutting a release
 
+First write `## <version>` in [CHANGELOG.md](../CHANGELOG.md): in Vietnamese, for the people who use Olaz, what each new feature lets them do and what to know when updating, not a list of code changes. The workflow puts that section on the release page, and stops before building when there is none.
+
 ```bash
 git tag v1.2.0
 git push origin v1.2.0

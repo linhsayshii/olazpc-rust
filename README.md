@@ -9,7 +9,7 @@ Olaz is a SwiftUI app on macOS and a GTK 4 app on Linux, over one protocol core 
 > This is an interoperability and reverse-engineering research project. Using an unofficial client may
 > conflict with Zalo's terms of service, so use it at your own risk with your own account.
 
-**Documentation:** [user guide (Vietnamese)](docs/user-guide.md) · [architecture](docs/architecture.md) · [changelog (Vietnamese)](CHANGELOG.md) · [everything else](docs/README.md)
+**Documentation:** [user guide (Vietnamese)](docs/user-guide.md) · [architecture](docs/architecture.md) · [release notes (Vietnamese)](CHANGELOG.md) · [everything else](docs/README.md)
 
 ## Tiếng Việt
 
@@ -18,7 +18,7 @@ Olaz là ứng dụng Zalo không chính thức cho macOS và Linux. Dự án ng
 - Cần macOS 26 trở lên (Apple Silicon hoặc Intel), Ubuntu 24.04 trở lên, hoặc Arch Linux.
 - Có chat, nhóm và cộng đồng, mã hóa đầu cuối 1-1, gọi thoại và video, sticker, bình chọn, nhắc hẹn, trò chuyện ẩn, zCloud, đồng bộ tin nhắn từ điện thoại.
 - Zalo chỉ cho một phiên PC trên mỗi tài khoản: đăng nhập Olaz sẽ đăng xuất Zalo PC.
-- Tải ở [Releases](https://github.com/linhsayshii/olazpc-rust/releases), cài đặt và cách dùng ở [Hướng dẫn sử dụng](docs/user-guide.md), điểm mới ở [Thay đổi theo phiên bản](CHANGELOG.md).
+- Tải ở [Releases](https://github.com/linhsayshii/olazpc-rust/releases), cài đặt và cách dùng ở [Hướng dẫn sử dụng](docs/user-guide.md), điểm mới ở [Có gì mới](CHANGELOG.md).
 
 ## Install
 

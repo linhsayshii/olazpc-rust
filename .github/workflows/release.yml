@@ -62,6 +62,13 @@ jobs:
             echo "::warning::Signing secrets not set: publishing an ad-hoc signed, non-notarized build."
           fi
 
+      - name: Take the release notes of this version from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > "$RUNNER_TEMP/changelog.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/changelog.md" || { echo "CHANGELOG.md has no \"## $VERSION\"" >&2; exit 1; }
+
       - name: Cache cargo
         uses: actions/cache@v4
         with:
@@ -161,11 +168,14 @@ jobs:
             echo "Linux: \`sudo apt install ./Olaz-$VERSION-linux-amd64.deb\` on Ubuntu 24.04 or later (or \`-arm64\`), \`sudo pacman -U Olaz-$VERSION-arch-x86_64.pkg.tar.zst\` on Arch."
             echo
             echo "Verify downloads with \`SHA256SUMS.txt\`."
+            echo
+            echo "## Có gì mới"
+            cat "$RUNNER_TEMP/changelog.md"
           } > "$NOTES"
           PRERELEASE=()
           [[ "$VERSION" == *-* ]] && PRERELEASE=(--prerelease)
           gh release create "$TAG" dist/*.dmg dist/*.zip dist/*.deb dist/*.pkg.tar.zst dist/SHA256SUMS.txt \
-            --title "Olaz $VERSION" --notes-file "$NOTES" --generate-notes \
+            --title "Olaz $VERSION" --notes-file "$NOTES" \
             --target "$GITHUB_SHA" "${PRERELEASE[@]}"
 
       - name: Remove signing keychain
