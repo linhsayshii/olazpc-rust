@@ -92,6 +92,12 @@ struct CallWindowView: View {
                 VStack(spacing: 0) {
                     if call.showsPeerPicture || call.showsMembers { caption(call) }
                     Spacer()
+                    if call.stage == .talking, call.noMicrophone {
+                        Label("Không có micro, bạn chỉ nghe được", systemImage: "mic.slash.fill")
+                            .font(.system(size: 13))
+                            .shadow(radius: 3)
+                            .padding(.bottom, 14)
+                    }
                     CallControls(calls: calls, call: call)
                         .padding(.bottom, 28)
                 }

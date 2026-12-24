@@ -78,6 +78,7 @@ Tin có hình ổ khóa được mã hóa đầu cuối. Trong Olaz, chỉ trò 
 
 Bấm nút gọi thoại hoặc gọi video ở đầu cuộc trò chuyện, cả 1-1 và nhóm (thêm tối đa 10 người). Mũi tên cạnh các nút trong cuộc gọi để đổi micro, loa và camera.
 
+- Máy không có micro vẫn gọi và nghe được. Cắm micro khi đang gọi thì chọn nó bằng mũi tên cạnh nút micro.
 - Cuộc gọi thoại không chuyển thành gọi video được, giống Zalo PC.
 - Chưa vào được một cuộc gọi nhóm đang diễn ra, và chưa chia sẻ được màn hình.
 - Trên Mac, nếu cuộc gọi hay lỗi, tắt **Cài đặt ▸ Chung ▸ Gọi điện bằng Olaz** để dùng trình gọi của Zalo.

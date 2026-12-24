@@ -23,6 +23,8 @@ struct RustCall: Equatable {
     var connectedAt: Date?
     var isMuted = false
     var cameraOn = false
+    /// Nothing comes from our microphone: there is none, or it went away.
+    var noMicrophone = false
     var peerMuted = false
     var peerCameraOn = false
     /// Who is in a group call or whose phone rings, this account last.
@@ -63,6 +65,7 @@ struct RustCall: Equatable {
             peerCameraOn = video
         case .video: video = true
         case .ownCamera(let on): cameraOn = on
+        case .ownMicrophone(let on): noMicrophone = !on
         case .peerMuted(let muted): peerMuted = muted
         case .peerCamera(let on): peerCameraOn = on
         case .ended:
@@ -497,11 +500,15 @@ final class RustCalls {
         if let call { window.show(call) } else { window.close() }
     }
 
-    /// Asks for the microphone, and for the camera of a video call. A call goes on without a camera, not without a microphone.
+    /// Asks for the microphone, and for the camera of a video call. A call goes on without a camera, and on a Mac that
+    /// has no microphone; one that may not be used ends it, because the other side would hear nothing.
     private func allowed(video: Bool) async -> Bool {
-        guard await mayUse(.audio) else {
-            engine?.showCallNotice("Chưa dùng được micro", Self.permissionText("Micro"))
-            return false
+        if !(await mayUse(.audio)) {
+            await findDevices()
+            guard devices[.microphone]?.isEmpty == true else {
+                engine?.showCallNotice("Chưa dùng được micro", Self.permissionText("Micro"))
+                return false
+            }
         }
         if video { _ = await mayUse(.video) }
         return true

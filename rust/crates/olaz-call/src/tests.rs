@@ -30,6 +30,7 @@ struct FakeApp {
     camera: Mutex<Option<Arc<CallCamera>>>,
     frames: Mutex<Vec<VideoFrame>>,
     no_devices: AtomicBool,
+    no_microphone: Arc<AtomicBool>,
     no_camera: AtomicBool,
     group: group::Seen,
 }
@@ -46,6 +47,7 @@ impl CallHost for FakeApp {
         }
         self.audio_on.store(true, Ordering::Relaxed);
         let (on, heard) = (Arc::clone(&self.audio_on), Arc::clone(&self.heard));
+        let no_microphone = Arc::clone(&self.no_microphone);
         std::thread::spawn(move || {
             let mut phase = 0.0f32;
             let mut out = [0; FRAME_SAMPLES];
@@ -59,7 +61,9 @@ impl CallHost for FakeApp {
                         sample
                     })
                     .collect();
-                audio.capture(&hum);
+                if !no_microphone.load(Ordering::Relaxed) {
+                    audio.capture(&hum);
+                }
                 audio.playback(&mut out);
                 *lock(&heard) = out.to_vec();
                 next += Duration::from_millis(20);
@@ -177,6 +181,7 @@ fn phone(signals: Arc<dyn Signals>) -> Phone {
         camera: Mutex::default(),
         frames: Mutex::default(),
         no_devices: AtomicBool::new(false),
+        no_microphone: Arc::default(),
         no_camera: AtomicBool::new(false),
         group: group::Seen::default(),
     });
@@ -418,6 +423,24 @@ async fn no_sound_devices_end_the_call_on_both_sides() {
     b.until(CallPhase::Ended(EndReason::Failed)).await;
     a.until(CallPhase::Ended(EndReason::PeerHungUp)).await;
     eventually(|| server.sent(1).contains(&409)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_without_a_microphone_still_hears() {
+    let relay = FakeRelay::start();
+    let (_server, mut a, mut b) = phones(relay.addr, None);
+    b.app.no_microphone.store(true, Ordering::Relaxed);
+    connect(&mut a, &mut b, false).await;
+    b.until(CallPhase::OwnMicrophone(false)).await;
+    b.hears(true).await;
+    a.hears(false).await;
+    // One is plugged in.
+    b.app.no_microphone.store(false, Ordering::Relaxed);
+    b.until(CallPhase::OwnMicrophone(true)).await;
+    a.hears(true).await;
+    while let Ok(phase) = a.updates.try_recv() {
+        assert!(!matches!(phase, CallPhase::OwnMicrophone(_)), "{phase:?}");
+    }
 }
 
 /// The clock runs by itself whenever everyone waits.

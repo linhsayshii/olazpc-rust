@@ -40,6 +40,10 @@ pub enum CallPhaseRecord {
     OwnCamera {
         on: bool,
     },
+    /// Our microphone delivers sound. Said only when it does not, and when it does again.
+    OwnMicrophone {
+        on: bool,
+    },
     PeerMuted {
         muted: bool,
     },
@@ -79,6 +83,7 @@ impl From<CallUpdate> for CallUpdateRecord {
             CallPhase::Connected { video } => CallPhaseRecord::Connected { video },
             CallPhase::Video => CallPhaseRecord::Video,
             CallPhase::OwnCamera(on) => CallPhaseRecord::OwnCamera { on },
+            CallPhase::OwnMicrophone(on) => CallPhaseRecord::OwnMicrophone { on },
             CallPhase::PeerMuted(muted) => CallPhaseRecord::PeerMuted { muted },
             CallPhase::PeerCamera(on) => CallPhaseRecord::PeerCamera { on },
             CallPhase::Ended(_) => CallPhaseRecord::Ended,
