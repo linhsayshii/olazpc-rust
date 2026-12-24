@@ -224,6 +224,10 @@ macro_rules! with_format {
                 type $t = i16;
                 $body
             }
+            SampleFormat::I24 => {
+                type $t = cpal::I24;
+                $body
+            }
             SampleFormat::I32 => {
                 type $t = i32;
                 $body
@@ -294,4 +298,25 @@ fn play<T: SizedSample + FromSample<f32>>(
             None,
         )
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The device's own format is asked for, and a refused one ends the call.
+    #[test]
+    fn every_format_of_pulseaudio_is_taken() {
+        let size =
+            |format| -> Result<usize, String> { with_format!(format, T => Ok(size_of::<T>())) };
+        for format in [
+            SampleFormat::U8,
+            SampleFormat::I16,
+            SampleFormat::I24,
+            SampleFormat::I32,
+            SampleFormat::F32,
+        ] {
+            assert_eq!(size(format), Ok(format.sample_size()), "{format}");
+        }
+    }
 }
