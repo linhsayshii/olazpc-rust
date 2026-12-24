@@ -75,7 +75,7 @@ hermes mcp add olaz --command olaz --args --mcp          # Hermes Agent, which c
 
 The page has a button to copy each, and the JSON for the Claude app (`claude_desktop_config.json`). Any other agent:
 command `olaz`, argument `--mcp`. Claude Code, Codex 0.180 and Hermes Agent 0.19 were tried against the running app;
-Antigravity's command and the Claude app's file are from their documentation.
+Antigravity's command (1.5.26) only as far as the file it writes, the Claude app's JSON is from its documentation.
 
 An agent lists, reads and searches the chats picked there, looks at photos, waits for new messages, sends text, reacts
 and recalls. Olaz does not ask before a message goes out; it counts: at most 5 messages and reactions a minute for all

@@ -217,7 +217,7 @@ impl Ui {
         let names: Vec<_> = here.values().map(String::as_str).collect();
         let names = if names.is_empty() { "Chưa có agent nào".to_owned() } else { names.join(", ") };
         setting(&list, "Đang kết nối", &names, None);
-        let how = "Dán lệnh vào Terminal và chạy một lần, trong lúc Olaz đang mở.";
+        let how = "Với các lệnh: dán vào Terminal và chạy một lần, trong lúc Olaz đang mở.";
         page.append(&wrapped(how, &["small", "dim", "foot"]));
 
         // The name of a hidden chat is not told.

@@ -85,7 +85,7 @@ struct AgentSettings: View {
         } header: {
             Text("Kết nối")
         } footer: {
-            Text("Dán lệnh vào Terminal và chạy một lần, trong lúc \(AppBrand.name) đang mở.")
+            Text("Với các lệnh: dán vào Terminal và chạy một lần, trong lúc \(AppBrand.name) đang mở.")
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
