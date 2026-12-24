@@ -35,6 +35,9 @@ import Testing
         let access = try #require(engine.agentAccess)
         #expect(access.chats.map(\.id) == ["1"] && access.perMinute == 5 && !access.locked)
         #expect(access.store == engine.storeURL(of: "me").path)
+        #expect(access.folder == nil, "no folder until the user picks one")
+        engine.agents.folder = "/tmp/gui"
+        #expect(engine.agentAccess?.folder == "/tmp/gui")
 
         try engine.appLock.setCode("1234", uid: "me")
         engine.lockApp()
@@ -50,8 +53,12 @@ import Testing
         first.isOn = true
         first.perMinute = 0
         first.pick(["7"], for: "me")
+        first.folder = "/tmp/gui"
         let second = AgentAccess(defaults: defaults)
         #expect(second.isOn && second.perMinute == 0 && second.picked(by: "me") == ["7"] && second.picked(by: "other").isEmpty)
+        #expect(second.folder == "/tmp/gui")
+        second.folder = nil
+        #expect(AgentAccess(defaults: defaults).folder == nil)
         defaults.set(1000, forKey: OlazPrefs.agentPerMinute)
         #expect(AgentAccess(defaults: defaults).perMinute == 5, "not one of the choices")
     }

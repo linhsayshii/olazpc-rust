@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -14,6 +15,8 @@ use super::settings::{setting, wrapped};
 use crate::ui::{Ui, parts, rows};
 
 const ON: &str = "olaz.agent";
+/// Agents may send files out of this folder.
+const FOLDER: &str = "olaz.agentFolder";
 const PER_MINUTE: &str = "olaz.agentPerMinute";
 const LIMITS: [(usize, &str); 5] = [
     (0, "Chỉ đọc, không gửi"),
@@ -76,6 +79,10 @@ impl Ui {
         kept.filter(|n| LIMITS.iter().any(|l| l.0 == *n)).unwrap_or(USUAL)
     }
 
+    fn agent_folder(&self) -> Option<PathBuf> {
+        self.prefs.text(FOLDER).map(Into::into)
+    }
+
     fn agent_chat_ids(&self, account: &str) -> BTreeSet<String> {
         let kept = self.prefs.get(&chats_key(account));
         let ids = kept.as_ref().and_then(|v| v.as_array()).into_iter().flatten();
@@ -104,6 +111,7 @@ impl Ui {
                 store: ready.and_then(|me| crate::host::store_path(&crate::data_dir(), &me)),
                 locked: self.is_locked(),
                 per_minute: self.agent_limit(),
+                folder: self.agent_folder(),
             }
         });
         let told = &self.app.settings.agents.told;
@@ -173,7 +181,7 @@ impl Ui {
         self.choice(
             &list,
             "Agent được gửi",
-            "Olaz không hỏi lại trước khi gửi. Tính chung tin nhắn và cảm xúc của mọi agent.",
+            "Olaz không hỏi lại trước khi gửi. Tính chung tin nhắn, tệp và cảm xúc của mọi agent.",
             &LIMITS.map(|l| l.1),
             LIMITS.iter().position(|l| l.0 == limit),
             |ui, i| {
@@ -207,6 +215,21 @@ impl Ui {
             out.update_property(&[gtk::accessible::Property::Label(&format!("Bỏ {}", chat.name))]);
             row.prepend(&rows::avatar(chat.avatar.as_deref(), &chat.name, 30, &self.images));
         }
+
+        let folder = self.agent_folder();
+        let pick = parts::link_button(if folder.is_some() { "Đổi" } else { "Chọn thư mục" });
+        self.on_click(&pick, |ui| ui.pick_agent_folder());
+        let list = parts::section(page, "Thư mục agent được lấy tệp để gửi", Some(pick));
+        if let Some(folder) = folder {
+            let out = self.press("Bỏ", |ui| ui.set_agent_folder(None));
+            out.update_property(&[gtk::accessible::Property::Label("Bỏ thư mục")]);
+            setting(&list, &folder.to_string_lossy(), "", Some(out.upcast_ref()));
+        } else {
+            setting(&list, "", "Chưa chọn thư mục nào, agent không gửi được tệp", None);
+        }
+        let note = "Agent gửi được mọi tệp trong thư mục này và các thư mục con, trừ tệp ẩn. Nên chọn một thư mục riêng, \
+                    chỉ để những tệp bạn muốn gửi.";
+        page.append(&wrapped(note, &["small", "dim", "foot"]));
 
         let list = parts::section(page, "Kết nối", None);
         for (agent, text, note) in SETUPS {
@@ -286,6 +309,26 @@ impl Ui {
                 ui.change_agent_chats(|picked| picked.extend(ids));
             }
         });
+    }
+
+    fn pick_agent_folder(self: &Rc<Self>) {
+        let ui = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            let Some(over) = ui.settings_over() else { return };
+            let dialog = gtk::FileDialog::builder().title("Thư mục agent được lấy tệp để gửi").modal(true).build();
+            // An error is the user closing the dialog.
+            let Ok(picked) = dialog.select_folder_future(Some(&over)).await else { return };
+            match picked.path().and_then(|p| p.into_os_string().into_string().ok()) {
+                Some(folder) => ui.set_agent_folder(Some(folder)),
+                None => ui.settings_say("Không dùng được thư mục này"),
+            }
+        });
+    }
+
+    fn set_agent_folder(self: &Rc<Self>, folder: Option<String>) {
+        self.keep(FOLDER, folder);
+        self.share_agents();
+        self.settings_changed();
     }
 
     fn change_agent_chats(self: &Rc<Self>, change: impl FnOnce(&mut BTreeSet<String>)) {

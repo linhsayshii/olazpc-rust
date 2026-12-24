@@ -19,6 +19,7 @@ struct Scene {
     agents: Agents,
     agent: RunningService<RoleClient, ()>,
     news: UnboundedReceiver<News>,
+    files: Arc<Mutex<Vec<(String, String)>>>,
     dir: tempfile::TempDir,
 }
 
@@ -51,6 +52,8 @@ const STORE: &str = "history.sqlite3";
 struct App(
     Arc<olaz_net::SessionClient<world::Server>>,
     tokio::sync::mpsc::UnboundedSender<News>,
+    /// The files sent.
+    Arc<Mutex<Vec<(String, String)>>>,
 );
 
 #[async_trait]
@@ -63,6 +66,16 @@ impl Host for App {
     }
     async fn photo(&self, url: String) -> Option<Vec<u8>> {
         (url == "demo:lotus").then(|| b"jpeg".to_vec())
+    }
+    async fn send_file(&self, chat: String, path: String) -> ComposerOutcome {
+        if path.ends_with("hong.pdf") {
+            return ComposerOutcome::Failed("Mất mạng.".to_owned());
+        }
+        if path.ends_with("phim.mp4") {
+            std::future::pending::<()>().await;
+        }
+        self.2.lock().unwrap().push((chat, path));
+        ComposerOutcome::Done
     }
 }
 
@@ -79,6 +92,7 @@ async fn access(world: &World, dir: &Path) -> Access {
         locked: false,
         per_minute: 5,
         chats,
+        folder: None,
     }
 }
 
@@ -86,7 +100,8 @@ async fn start() -> Scene {
     let dir = tempfile::tempdir().unwrap();
     let world = World::new(&dir.path().join(STORE));
     let (tx, news) = unbounded_channel();
-    let host = Arc::new(App(Arc::clone(&world.client), tx));
+    let files = Arc::default();
+    let host = Arc::new(App(Arc::clone(&world.client), tx, Arc::clone(&files)));
     let home = dir.path().to_owned();
     let agents = Agents::new(
         home.clone(),
@@ -111,6 +126,7 @@ async fn start() -> Scene {
         agents,
         agent,
         news,
+        files,
         dir,
     }
 }
@@ -348,6 +364,120 @@ async fn sends_no_more_than_the_limit() {
         .await;
     assert!(why.contains("Đã đủ 2 tin"), "{why}");
     assert_eq!(s.world.requests().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sends_files_of_the_picked_folder_only() {
+    let mut s = start().await;
+    let now = access(&s.world, s.dir.path()).await;
+    let send = |path: &str| json!({"chat_id": "2000", "path": path});
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("Gửi");
+    std::fs::create_dir_all(folder.join("con")).unwrap();
+    std::fs::create_dir(home.path().join("Gửi nữa")).unwrap();
+    for file in [
+        "khoa.txt",
+        "Gửi nữa/a.pdf",
+        "Gửi/a.pdf",
+        "Gửi/hong.pdf",
+        "Gửi/phim.mp4",
+        "Gửi/.env",
+        "Gửi/con/b.png",
+    ] {
+        std::fs::write(home.path().join(file), "x").unwrap();
+    }
+    std::os::unix::fs::symlink(home.path().join("khoa.txt"), folder.join("lien-ket.txt")).unwrap();
+    std::os::unix::fs::symlink(home.path(), folder.join("ra")).unwrap();
+
+    let why = s.refused("send_file", send("a.pdf")).await;
+    assert!(why.contains("chưa chọn thư mục"), "{why}");
+    let picked = Access {
+        folder: Some(folder.clone()),
+        ..now.clone()
+    };
+    s.agents.allow(Some(picked.clone()));
+    let outside = home.path().join("khoa.txt");
+    for path in [
+        "../khoa.txt",
+        "../Gửi nữa/a.pdf",
+        outside.to_str().unwrap(),
+        "lien-ket.txt",
+        "ra/khoa.txt",
+        ".env",
+        "con",
+        "",
+        "khong-co.pdf",
+    ] {
+        let why = s.refused("send_file", send(path)).await;
+        assert!(why.contains("Không có tệp này"), "{path}: {why}");
+    }
+    let other = json!({"chat_id": "g3000", "path": "a.pdf"});
+    s.refused("send_file", other).await;
+    assert!(s.files.lock().unwrap().is_empty());
+
+    let real = folder.canonicalize().unwrap();
+    let full = folder.join("con/b.png");
+    // What was refused did not count: exactly three are left of this minute.
+    s.agents.allow(Some(Access {
+        per_minute: 3,
+        ..picked.clone()
+    }));
+    assert_eq!(s.ok("send_file", send("a.pdf")).await["sent"], true);
+    s.ok("send_file", send(full.to_str().unwrap())).await;
+    assert_eq!(s.refused("send_file", send("hong.pdf")).await, "Mất mạng.");
+    let why = s.refused("send_file", send("a.pdf")).await;
+    assert!(why.contains("Đã đủ 3 tin"), "{why}");
+    let sent = |path: &str| {
+        let path = real.join(path).to_str().unwrap().to_owned();
+        ("2000".to_owned(), path)
+    };
+    assert_eq!(*s.files.lock().unwrap(), [sent("a.pdf"), sent("con/b.png")]);
+
+    // Still on its way when the agent would stop waiting.
+    s.agents.allow(Some(picked.clone()));
+    let slow = s.ok("send_file", send("phim.mp4")).await;
+    assert_eq!(
+        (&slow["sent"], &slow["uploading"]),
+        (&json!(false), &json!(true))
+    );
+
+    for none in [
+        Access {
+            per_minute: 0,
+            ..picked.clone()
+        },
+        Access {
+            locked: true,
+            ..picked
+        },
+        // Olaz's own data, which holds the hidden chats too.
+        Access {
+            folder: Some(s.dir.path().to_owned()),
+            per_minute: 30,
+            ..now
+        },
+    ] {
+        s.agents.allow(Some(none));
+        for path in [full.clone(), s.dir.path().join(STORE)] {
+            s.refused("send_file", send(path.to_str().unwrap())).await;
+        }
+    }
+    assert_eq!(s.files.lock().unwrap().len(), 2);
+
+    let mut told = Vec::new();
+    while let Ok(news) = s.news.try_recv() {
+        if let News::Did { what, .. } = news {
+            told.push(what);
+        }
+    }
+    let shown = [
+        "Gửi tệp “a.pdf”",
+        "Gửi tệp “b.png”",
+        "Gửi tệp “hong.pdf”",
+        "Không gửi được tệp “hong.pdf”: Mất mạng.",
+        "Gửi tệp “phim.mp4”",
+    ];
+    assert_eq!(told, shown);
 }
 
 #[test]

@@ -70,7 +70,7 @@ It is off at first. How to connect each, what they can do, the limit and the ris
 [docs/agent-mcp.md](../docs/agent-mcp.md).
 
 Claude Code, Codex 0.180 and Hermes Agent 0.19 were tried against the running Linux app; Antigravity's command (1.5.26)
-only as far as the file it writes. The tools were tried on a real account in the Mac app only.
+only as far as the file it writes. The tools were tried on a real account in the Mac app only, `send_file` not yet.
 
 ## Not tried yet
 

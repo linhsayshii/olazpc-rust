@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use olaz_agent::{Access, Agents, Host, News, PHOTO_SIDE};
+use olaz_core::composer::ComposerOutcome;
 use olaz_net::{ReqwestTransport, SessionClient};
 
 use crate::conversations::ConversationSummaryRecord;
-use crate::core::CoreEngine;
+use crate::core::{ComposerOutcomeRecord, CoreEngine};
 use crate::error::CoreError;
 use crate::runtime::runtime;
 
@@ -23,6 +24,8 @@ pub struct AgentAccessRecord {
     pub per_minute: u32,
     /// The chats the user picked, without the hidden ones.
     pub chats: Vec<ConversationSummaryRecord>,
+    /// Files may be sent out of this folder only; none until the user picks one.
+    pub folder: Option<String>,
 }
 
 impl From<AgentAccessRecord> for Access {
@@ -32,6 +35,7 @@ impl From<AgentAccessRecord> for Access {
             locked: a.locked,
             per_minute: a.per_minute as usize,
             chats: a.chats.into_iter().map(Into::into).collect(),
+            folder: a.folder.map(Into::into),
         }
     }
 }
@@ -87,6 +91,8 @@ pub trait AgentScreenHost: Send + Sync {
     fn agent_news(&self, news: AgentNewsRecord);
     /// The photo behind the address in a message, as a JPEG with at most `side` pixels on a side.
     async fn agent_photo(&self, url: String, side: u32) -> Option<Vec<u8>>;
+    /// Sends the file as the window would: a photo or a video as one, anything else as a file.
+    async fn agent_file(&self, chat: String, path: String) -> ComposerOutcomeRecord;
 }
 
 struct Bridge {
@@ -106,6 +112,10 @@ impl Host for Bridge {
 
     async fn photo(&self, url: String) -> Option<Vec<u8>> {
         self.screen.agent_photo(url, PHOTO_SIDE).await
+    }
+
+    async fn send_file(&self, chat: String, path: String) -> ComposerOutcome {
+        self.screen.agent_file(chat, path).await.into()
     }
 }
 

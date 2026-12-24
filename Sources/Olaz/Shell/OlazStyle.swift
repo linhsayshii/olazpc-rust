@@ -38,6 +38,8 @@ enum OlazPrefs {
     static let agentPerMinute = "olaz.agentPerMinute"
     /// Followed by the account's id: the ids of the chats agents may use.
     static let agentChats = "olaz.agentChats."
+    /// The path of the folder agents may send files out of; unset at first.
+    static let agentFolder = "olaz.agentFolder"
 }
 
 /// Accent color picked in Settings ▸ Giao diện; applied with `.tint` at the window root, so views use `.tint` /
