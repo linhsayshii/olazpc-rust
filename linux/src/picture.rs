@@ -79,10 +79,10 @@ pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// A photo as a JPEG that AI models take.
-pub fn for_agent(bytes: &[u8]) -> Option<Vec<u8>> {
+pub fn for_agent(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
     let stream = gtk::gio::MemoryInputStream::from_bytes(&glib::Bytes::from(bytes));
     let picture = Pixbuf::from_stream(&stream, gtk::gio::Cancellable::NONE).ok().or_else(|| jxl(bytes))?;
-    shrunk(&picture.apply_embedded_orientation().unwrap_or(picture), olaz_agent::PHOTO_SIDE as i32)
+    shrunk(&picture.apply_embedded_orientation().unwrap_or(picture), side as i32)
 }
 
 /// On white where the photo is transparent.
@@ -147,7 +147,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.jxl");
         std::fs::write(&path, PHOTO).unwrap();
-        assert!(for_agent(&PHOTO).unwrap().starts_with(&[0xff, 0xd8]) && for_agent(b"hong").is_none());
+        assert!(for_agent(&PHOTO, 100).unwrap().starts_with(&[0xff, 0xd8]) && for_agent(b"hong", 100).is_none());
+        let kept = crate::download::keep(&path, "Zalo_1", true, dir.path()).unwrap();
+        assert_eq!(kept, dir.path().join("Zalo_1.jpg"));
+        let file = crate::download::keep(&path, "a", false, dir.path()).unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), PHOTO, "a file stays as it was sent");
         let (width, height) = size(&path).unwrap();
         assert!(width > 0 && height > 0);
         assert!(converted(&path, "jpeg").unwrap().starts_with(&[0xff, 0xd8]));

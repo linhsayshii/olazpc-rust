@@ -399,7 +399,7 @@ impl Store {
         before_ts_ms: Option<i64>,
         limit: i64,
     ) -> Result<Vec<StoredMessage>> {
-        query_messages(self.db()?, conv_id, before_ts_ms, limit)
+        query_messages(self.db()?, conv_id, before_ts_ms.map(|ms| (ms, "")), limit)
     }
 
     /// Loads every row in `messages` ordered by `(conv_id ASC, ts_ms ASC, id ASC)`.
@@ -1304,7 +1304,8 @@ ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json;",
         before_ts_ms: Option<i64>,
         limit: i64,
     ) -> Option<Vec<StoredMessage>> {
-        query_messages(self.read_conn.as_ref()?, conv_id, before_ts_ms, limit).ok()
+        let before = before_ts_ms.map(|ms| (ms, ""));
+        query_messages(self.read_conn.as_ref()?, conv_id, before, limit).ok()
     }
 }
 
@@ -1325,6 +1326,20 @@ CREATE TABLE main.messages AS SELECT * FROM source.messages;
 COMMIT;",
     )?;
     Ok(conn.query_row("SELECT COUNT(*) FROM main.messages;", [], |r| r.get(0))?)
+}
+
+/// How far apart messages may be out of order when they come after a lost connection.
+const LATE_MS: i64 = 10 * 60_000;
+
+/// Up to where a reader has been told of new messages. Holds across a restart of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrivals {
+    /// The newest row then.
+    pub row: i64,
+    /// No row up to there was dated later.
+    pub seen_ms: i64,
+    /// Where new messages begin; older ones are history.
+    pub since_ms: i64,
 }
 
 /// A standalone read-only connection (WAL snapshot reads) for callers that must not wait on the writer's lock, e.g. the
@@ -1380,19 +1395,78 @@ FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?;",
         Ok((out, next))
     }
 
-    /// Where [`Self::messages_after`] starts to give only messages saved from now on.
-    pub fn newest_rowid(&self) -> Result<i64> {
-        let sql = "SELECT COALESCE(MAX(rowid), 0) FROM messages;";
-        Ok(self.conn.query_row(sql, [], |r| r.get(0))?)
+    /// The mark of now, for [`Self::received_after`].
+    pub fn arrivals_now(&self, now_ms: i64) -> Result<Arrivals> {
+        let sql =
+            "SELECT COALESCE(MAX(rowid), 0), (SELECT MAX(ts_ms) FROM messages) FROM messages;";
+        let (row, newest): (i64, Option<i64>) = self
+            .conn
+            .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let seen_ms = newest.unwrap_or(now_ms);
+        Ok(Arrivals {
+            row,
+            seen_ms,
+            since_ms: seen_ms.min(now_ms) - LATE_MS,
+        })
     }
 
-    /// Date of the newest message of others that `conv_id` held at `rowid`.
-    pub fn newest_received_ms(&self, conv_id: &str, rowid: i64) -> Result<Option<i64>> {
-        let sql =
-            "SELECT MAX(ts_ms) FROM messages WHERE conv_id = ? AND is_mine = 0 AND rowid <= ?;";
-        Ok(self
-            .conn
-            .query_row(sql, params![conv_id, rowid], |r| r.get(0))?)
+    /// Messages of others saved in `chats` after `at`, about `limit` at most, and the mark for the next call.
+    ///
+    /// History is saved late too (the user scrolls up, the phone syncs): what is older than `since_ms` is left out. What
+    /// a lost connection held back comes late as well, but is dated after it.
+    pub fn received_after(
+        &self,
+        at: Arrivals,
+        chats: &[String],
+        limit: i64,
+    ) -> Result<(Vec<StoredMessage>, Arrivals)> {
+        // One snapshot: a message saved between two questions would be passed over.
+        let tx = self.conn.unchecked_transaction()?;
+        let chats = json!(chats).to_string();
+        // SQLite gives the number of a deleted newest row to the next one. Nothing seen is dated after `seen_ms`.
+        // shortcut: one that takes such a number and is not dated after that is missed; AUTOINCREMENT when that is seen.
+        let mut messages = tx
+            .prepare_cached(&format!(
+                "SELECT {MESSAGE_COLS} FROM messages
+WHERE conv_id IN (SELECT value FROM json_each(?1)) AND ts_ms > ?2 AND ts_ms >= ?3
+  AND rowid <= ?4 AND is_mine = 0 ORDER BY rowid;"
+            ))?
+            .query_map(
+                params![chats, at.seen_ms, at.since_ms, at.row],
+                read_stored_message,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // `+`: by row, there are few new ones; the index by chat and date would go through all since `since_ms`.
+        let newer = tx
+            .prepare_cached(&format!(
+                "SELECT {MESSAGE_COLS}, rowid FROM messages
+WHERE rowid > ?1 AND +conv_id IN (SELECT value FROM json_each(?2)) AND +ts_ms >= ?3 AND is_mine = 0
+ORDER BY rowid LIMIT ?4;"
+            ))?
+            .query_map(params![at.row, chats, at.since_ms, limit], |r| {
+                Ok((read_stored_message(r)?, r.get(12)?))
+            })?
+            .collect::<rusqlite::Result<Vec<(_, i64)>>>()?;
+        let full = i64::try_from(newer.len()).is_ok_and(|n| n >= limit);
+        let row = match newer.last() {
+            Some((_, last)) if full => *last,
+            _ => tx.query_row("SELECT COALESCE(MAX(rowid), 0) FROM messages;", [], |r| {
+                r.get(0)
+            })?,
+        };
+        let passed: Option<i64> = tx.query_row(
+            "SELECT MAX(ts_ms) FROM messages WHERE rowid > ?1 AND rowid <= ?2;",
+            [at.row, row],
+            |r| r.get(0),
+        )?;
+        messages.extend(newer.into_iter().map(|(m, _)| m));
+        let dates = messages.iter().map(|m| m.ts_ms).chain(passed);
+        let next = Arrivals {
+            row,
+            seen_ms: dates.fold(at.seen_ms, i64::max),
+            ..at
+        };
+        Ok((messages, next))
     }
 
     /// Same row as [`Store::message`].
@@ -1402,13 +1476,14 @@ FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?;",
 
     /// Same query as [`Store::read_messages_now`].
     #[must_use]
+    /// `before` is the date and id of the oldest message there already is.
     pub fn messages_now(
         &self,
         conv_id: &str,
-        before_ts_ms: Option<i64>,
+        before: Option<(i64, &str)>,
         limit: i64,
     ) -> Option<Vec<StoredMessage>> {
-        query_messages(&self.conn, conv_id, before_ts_ms, limit).ok()
+        query_messages(&self.conn, conv_id, before, limit).ok()
     }
 
     /// Same rows as [`Store::search_messages_page`], read from this connection's WAL snapshot (the
@@ -1537,19 +1612,22 @@ fn search_messages_page_in(
 fn query_messages(
     conn: &Connection,
     conv_id: &str,
-    before_ts_ms: Option<i64>,
+    before: Option<(i64, &str)>,
     limit: i64,
 ) -> Result<Vec<StoredMessage>> {
     let clamped = limit.clamp(1, 500);
-    let mut desc = if let Some(before) = before_ts_ms {
+    let mut desc = if let Some((before_ts, before_id)) = before {
         let mut stmt = conn.prepare_cached(&format!(
             "SELECT {MESSAGE_COLS}
 FROM messages
-WHERE conv_id = ?1 AND ts_ms < ?2
+WHERE conv_id = ?1 AND ts_ms <= ?2 AND (ts_ms < ?2 OR id < ?3)
 ORDER BY ts_ms DESC, id DESC
-LIMIT ?3;"
+LIMIT ?4;"
         ))?;
-        let rows = stmt.query_map(params![conv_id, before, clamped], read_stored_message)?;
+        let rows = stmt.query_map(
+            params![conv_id, before_ts, before_id, clamped],
+            read_stored_message,
+        )?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     } else {
         let mut stmt = conn.prepare_cached(&format!(

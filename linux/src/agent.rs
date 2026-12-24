@@ -30,9 +30,16 @@ impl Host for AgentHost {
         self.client.next_client_id()
     }
 
-    async fn photo(&self, url: String) -> Option<Vec<u8>> {
+    async fn photo(&self, url: String, side: Option<u32>) -> Option<Vec<u8>> {
         let bytes = self.media.data(crate::ui::images::request(url)?).await.ok()?;
-        tokio::task::spawn_blocking(move || crate::picture::for_agent(&bytes)).await.ok()?
+        let Some(side) = side else { return Some(bytes.to_vec()) };
+        tokio::task::spawn_blocking(move || crate::picture::for_agent(&bytes, side)).await.ok()?
+    }
+
+    async fn keep(&self, path: String, name: String, photo: bool) -> Option<String> {
+        let copy = move || crate::download::keep(path.as_ref(), &name, photo, &crate::download::folder());
+        let kept = tokio::task::spawn_blocking(copy).await.ok()?.ok()?;
+        kept.into_os_string().into_string().ok()
     }
 
     async fn send_file(&self, chat: String, path: String) -> ComposerOutcome {

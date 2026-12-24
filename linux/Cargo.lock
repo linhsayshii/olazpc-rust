@@ -2603,6 +2603,7 @@ dependencies = [
  "base64 0.22.1",
  "jiff",
  "olaz-core",
+ "olaz-media",
  "olaz-store",
  "olaz-wire",
  "rmcp",
