@@ -27,6 +27,7 @@ Olaz là ứng dụng Zalo không chính thức, viết native cho macOS (giao d
   - Đồng bộ tin nhắn từ điện thoại không cần cài thêm gì (trước đây cần zstd của Homebrew). Nếu mất một phần dữ liệu, Olaz báo lỗi thay vì lặng lẽ bỏ qua.
   - Bản Linux (GTK 4) với các tính năng của bản Mac. Chưa có bản tải về, bạn tự build theo [linux/README.md](linux/README.md) (Ubuntu, Debian, Arch, Fedora).
   - Tìm tin nhắn trên mọi cuộc trò chuyện, gõ không dấu cũng được. Tìm trong một đoạn chat cũng vậy. Cả hai dùng chung một chỉ mục cho cả tài khoản, không lập riêng cho từng đoạn chat nên không tốn thêm dung lượng.
+  - Agent AI (Claude, Codex, Antigravity, Hermes Agent…) đọc và nhắn tin được trong những cuộc trò chuyện bạn chọn, tắt sẵn. Cách dùng và rủi ro: [docs/agent-mcp.md](docs/agent-mcp.md).
   - Bấm link nhóm thì hiện bảng tham gia nhóm ngay trong Olaz, không mở trình duyệt.
   - Gửi thư mục không cần tự nén.
   - Xem trước ảnh đang chờ gửi.
@@ -111,7 +112,7 @@ Releases list SHA-256 sums for every artifact.
 - Native notifications with inline reply, mute per conversation
 
 **Privacy and data**
-- AI agents (Claude, Codex, Antigravity, Hermes Agent and others that speak MCP) can read and send in the chats you pick, off at first (Settings ▸ Agent). Olaz does not ask before each message; it keeps to a limit per minute. What an agent reads goes to its AI service, end-to-end encrypted messages too, and a message can be written to trick it
+- AI agents (Claude, Codex, Antigravity, Hermes Agent and others that speak MCP) can read and send in the chats you pick, off at first (Settings ▸ Agent). Olaz does not ask before each message; it keeps to a limit per minute. What an agent reads goes to its AI service, end-to-end encrypted messages too, and a message can be written to trick it. Guide (Vietnamese): [docs/agent-mcp.md](docs/agent-mcp.md)
 - App lock (`⌘L`): a 4-digit code covers the window and is asked for at every launch. It hides the app; it does not encrypt the local database
 - QR login with the session sealed on disk, Zalo's privacy settings, blocked list
 - History sync from the phone, text backup for the phone to restore, export and import
@@ -128,6 +129,7 @@ On `main` for 0.1.0-beta.13, not in a published release yet. Calls, the phone sy
 - A ring for incoming calls and a beep when a call ends
 - A version for Linux, in source only
 - Search messages across every conversation; the search inside a chat now also works without accents
+- AI agents can read and send in the chats you pick, over MCP, off at first ([guide](docs/agent-mcp.md))
 - A group invite link opens the group sheet with "Tham gia" in Olaz, not the browser
 - Send a folder without zipping it first
 - Preview a waiting photo before sending

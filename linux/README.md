@@ -64,29 +64,12 @@ video), `pw-play` and the freedesktop sound theme (sounds).
 
 ## AI agents
 
-Cài đặt ▸ Agent lets agents that speak MCP (Claude, Codex, Antigravity, Hermes Agent…) use the account while Olaz runs. It is off at first.
+Cài đặt ▸ Agent lets agents that speak MCP (Claude, Codex, Antigravity, Hermes Agent…) use the account while Olaz runs.
+It is off at first. How to connect each, what they can do, the limit and the risks (in Vietnamese):
+[docs/agent-mcp.md](../docs/agent-mcp.md).
 
-```
-claude mcp add --scope user olaz -- olaz --mcp           # Claude Code
-codex mcp add olaz -- olaz --mcp                         # Codex
-agy mcp add olaz -- olaz --mcp                           # Antigravity
-hermes mcp add olaz --command olaz --args --mcp          # Hermes Agent, which connects at once: Olaz has to be open
-```
-
-The page has a button to copy each, and the JSON for the Claude app (`claude_desktop_config.json`). Any other agent:
-command `olaz`, argument `--mcp`. Claude Code, Codex 0.180 and Hermes Agent 0.19 were tried against the running app;
-Antigravity's command (1.5.26) only as far as the file it writes, the Claude app's JSON is from its documentation.
-
-An agent lists, reads and searches the chats picked there, looks at photos, waits for new messages, sends text, reacts
-and recalls. Olaz does not ask before a message goes out; it counts: at most 5 messages and reactions a minute for all
-agents together, or another number chosen there, or none ("Chỉ đọc"). Hidden chats are never told, and nothing works
-while the app lock is on. Reading does not mark a chat as read. The page shows who is connected and the last 50 things
-done; the switch cuts everybody off.
-
-What an agent reads goes to the AI service behind it, messages of encrypted chats too. A message can also be written to
-trick an agent: the picked chats and the limit bound the harm, they do not prevent it.
-
-An agent that was started before Olaz has to connect again. Not tried with a real account or an AI model yet.
+Claude Code, Codex 0.180 and Hermes Agent 0.19 were tried against the running Linux app; Antigravity's command (1.5.26)
+only as far as the file it writes. The tools were tried on a real account in the Mac app only.
 
 ## Not tried yet
 
