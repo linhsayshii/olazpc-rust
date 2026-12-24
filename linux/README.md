@@ -6,7 +6,8 @@ A GTK 4 app over the same Rust core as the macOS app (`rust/crates/olaz-core`). 
 ## Build and run
 
 Needs GTK 4.14 and libadwaita 1.5 or newer and Rust 1.92 or newer. CI builds and tests it on Ubuntu 24.04 (x86-64 and
-ARM) and builds a package on Arch Linux. No package is published.
+ARM) and builds a package on Arch Linux. Packages to install are on the
+[Releases](https://github.com/linhsayshii/olazpc-rust/releases) page; what follows builds them yourself.
 
 ```bash
 # Ubuntu, Debian
@@ -84,7 +85,7 @@ camera, Wayland with a graphics card, other distributions.
 - "Trả lời" on a notification opens the chat; there is no text field in it. No swiping on rows.
 - WebM and Matroska videos go as files. Videos in zCloud show an icon, not a picture.
 - An export over 4 GB is refused.
-- Before a public release: OpenH264 from Cisco's own binary, whose patent licence covers it (ADR-039), and a Flatpak.
+- Still to do: OpenH264 from Cisco's own binary, whose patent licence covers it (ADR-039), and a Flatpak.
 
 ## Layout
 
