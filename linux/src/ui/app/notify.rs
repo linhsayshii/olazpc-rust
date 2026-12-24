@@ -26,6 +26,7 @@ pub(super) struct Notes {
     /// Whether the open chat was in front of the user when the core was last told.
     front: Cell<bool>,
     unread: Cell<usize>,
+    sound: RefCell<Option<gio::Subprocess>>,
 }
 
 /// Title and text as on the Mac, `None` when neither the name nor the text may be seen.
@@ -130,8 +131,10 @@ impl Ui {
         if self.chats_in_front() && self.selected.borrow().as_deref() == Some(&banner.conv_id) {
             return;
         }
-        if !banner.silent {
-            play_sound();
+        // Messages that come together ring once; a player that ended has no id.
+        let ringing = self.app.notes.sound.borrow().as_ref().is_some_and(|s| s.identifier().is_some());
+        if !banner.silent && !ringing {
+            self.app.notes.sound.replace(play_sound());
         }
         let secret = {
             let model = self.model.borrow();
@@ -224,9 +227,9 @@ impl Ui {
 }
 
 /// The desktop's own sound for a message, as the ring of a call.
-fn play_sound() {
+fn play_sound() -> Option<gio::Subprocess> {
     let path = "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga";
-    crate::ui::call::play(path.as_ref());
+    crate::ui::call::play(path.as_ref())
 }
 
 #[cfg(test)]
