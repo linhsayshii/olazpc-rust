@@ -85,4 +85,11 @@ import Testing
             #expect(await pollUntil { FileManager.default.fileExists(atPath: socket) == on })
         }
     }
+
+    @Test func claudeAppGetsReadableJSON() throws {
+        let text = try #require(AgentPipe.setups.first { $0.note != nil }?.text)
+        let config = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: [String: [String: Any]]])
+        #expect(config["mcpServers"]?["olaz"]?["command"] as? String == AgentPipe.program)
+        #expect(config["mcpServers"]?["olaz"]?["args"] as? [String] == ["--mcp"])
+    }
 }

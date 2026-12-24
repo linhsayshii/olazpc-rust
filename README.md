@@ -111,7 +111,7 @@ Releases list SHA-256 sums for every artifact.
 - Native notifications with inline reply, mute per conversation
 
 **Privacy and data**
-- AI agents (Claude Code, Codex and others that speak MCP) can read and send in the chats you pick, off at first (Settings ▸ Agent). Olaz does not ask before each message; it keeps to a limit per minute. What an agent reads goes to its AI service, end-to-end encrypted messages too, and a message can be written to trick it
+- AI agents (Claude, Codex, Antigravity, Hermes Agent and others that speak MCP) can read and send in the chats you pick, off at first (Settings ▸ Agent). Olaz does not ask before each message; it keeps to a limit per minute. What an agent reads goes to its AI service, end-to-end encrypted messages too, and a message can be written to trick it
 - App lock (`⌘L`): a 4-digit code covers the window and is asked for at every launch. It hides the app; it does not encrypt the local database
 - QR login with the session sealed on disk, Zalo's privacy settings, blocked list
 - History sync from the phone, text backup for the phone to restore, export and import

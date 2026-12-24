@@ -4,14 +4,14 @@ import SwiftUI
 struct AgentSettings: View {
     @Environment(ZaloEngine.self) private var engine
     @State private var picking = false
-    @State private var copied = false
+    @State private var copied: String?
 
     var body: some View {
         @Bindable var agents = engine.agents
         Section {
             Toggle(isOn: $agents.isOn) {
                 Text("Cho agent dùng \(AppBrand.name)")
-                Text("Claude Code, Codex và các agent hỗ trợ MCP trên máy này nhắn tin được bằng tài khoản của bạn, trong những cuộc trò chuyện bạn chọn.")
+                Text("Claude, Codex, Antigravity, Hermes Agent và các agent hỗ trợ MCP trên máy này nhắn tin được bằng tài khoản của bạn, trong những cuộc trò chuyện bạn chọn.")
             }
             if agents.isOn {
                 Picker(selection: $agents.perMinute) {
@@ -61,15 +61,18 @@ struct AgentSettings: View {
     }
 
     private var connection: some View {
-        Section("Kết nối") {
-            LabeledContent {
-                Button(copied ? "Đã sao chép" : "Sao chép") {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(AgentPipe.claudeCommand, forType: .string)
+        Section {
+            ForEach(AgentPipe.setups, id: \.agent) { setup in
+                LabeledContent {
+                    Button(copied == setup.agent ? "Đã sao chép" : "Sao chép") {
+                        NSPasteboard.general.clearContents()
+                        copied = NSPasteboard.general.setString(setup.text, forType: .string) ? setup.agent : nil
+                    }
+                    .accessibilityLabel("Sao chép cho \(setup.agent)")
+                } label: {
+                    Text(setup.agent)
+                    Text(setup.note ?? setup.text).textSelection(.enabled)
                 }
-            } label: {
-                Text("Claude Code")
-                Text(AgentPipe.claudeCommand).textSelection(.enabled)
             }
             LabeledContent {} label: {
                 Text("Agent khác")
@@ -79,6 +82,11 @@ struct AgentSettings: View {
                 let names = engine.agents.here.sorted { $0.key < $1.key }.map(\.value)
                 Text(names.isEmpty ? "Chưa có agent nào" : names.joined(separator: ", "))
             }
+        } header: {
+            Text("Kết nối")
+        } footer: {
+            Text("Dán lệnh vào Terminal và chạy một lần, trong lúc \(AppBrand.name) đang mở.")
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

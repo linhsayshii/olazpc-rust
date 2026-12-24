@@ -64,11 +64,18 @@ video), `pw-play` and the freedesktop sound theme (sounds).
 
 ## AI agents
 
-Cài đặt ▸ Agent lets agents that speak MCP (Claude Code, Codex…) use the account while Olaz runs. It is off at first.
+Cài đặt ▸ Agent lets agents that speak MCP (Claude, Codex, Antigravity, Hermes Agent…) use the account while Olaz runs. It is off at first.
 
 ```
-claude mcp add --scope user olaz -- olaz --mcp      # other agents: command `olaz`, argument `--mcp`
+claude mcp add --scope user olaz -- olaz --mcp           # Claude Code
+codex mcp add olaz -- olaz --mcp                         # Codex
+agy mcp add olaz -- olaz --mcp                           # Antigravity
+hermes mcp add olaz --command olaz --args --mcp          # Hermes Agent, which connects at once: Olaz has to be open
 ```
+
+The page has a button to copy each, and the JSON for the Claude app (`claude_desktop_config.json`). Any other agent:
+command `olaz`, argument `--mcp`. Claude Code, Codex 0.180 and Hermes Agent 0.19 were tried against the running app;
+Antigravity's command and the Claude app's file are from their documentation.
 
 An agent lists, reads and searches the chats picked there, looks at photos, waits for new messages, sends text, reacts
 and recalls. Olaz does not ask before a message goes out; it counts: at most 5 messages and reactions a minute for all

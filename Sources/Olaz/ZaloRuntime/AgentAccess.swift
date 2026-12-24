@@ -142,7 +142,30 @@ extension ZaloEngine {
 enum AgentPipe {
     /// The program an agent starts: this app's own binary.
     static var program: String { Bundle.main.executablePath ?? CommandLine.arguments[0] }
-    static var claudeCommand: String { "claude mcp add --scope user olaz -- \"\(program)\" --mcp" }
+
+    /// How an agent is told to start it: `text` is copied, `note` says what to do with it where it is not a command.
+    struct Setup {
+        let agent: String, text: String
+        var note: String?
+    }
+
+    static var setups: [Setup] {
+        let run = "\"\(program)\""
+        let path = program.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"")
+        return [
+            Setup(agent: "Claude Code", text: "claude mcp add --scope user olaz -- \(run) --mcp"),
+            Setup(agent: "Claude (ứng dụng)", text: """
+            {
+              "mcpServers": {
+                "olaz": { "command": "\(path)", "args": ["--mcp"] }
+              }
+            }
+            """, note: "Trong Claude, mở Settings ▸ Developer ▸ Edit Config, dán đoạn JSON vào tệp, lưu rồi mở lại Claude. Tệp đã có nội dung thì chỉ thêm phần còn thiếu."),
+            Setup(agent: "Codex", text: "codex mcp add olaz -- \(run) --mcp"),
+            Setup(agent: "Antigravity", text: "agy mcp add olaz -- \(run) --mcp"),
+            Setup(agent: "Hermes Agent", text: "hermes mcp add olaz --command \(run) --args --mcp"),
+        ]
+    }
 
     /// `Olaz --mcp`: joins an agent to the running app. No window, no login and no data of its own.
     static func run() -> Never {

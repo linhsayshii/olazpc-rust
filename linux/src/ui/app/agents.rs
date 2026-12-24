@@ -23,7 +23,25 @@ const LIMITS: [(usize, &str); 5] = [
     (30, "30 tin mỗi phút"),
 ];
 const USUAL: usize = 5;
-const COMMAND: &str = "claude mcp add --scope user olaz -- olaz --mcp";
+/// How each agent is told to start Olaz: its name, what is copied, and what to do with that where it is not a command.
+const SETUPS: [(&str, &str, Option<&str>); 5] = [
+    ("Claude Code", "claude mcp add --scope user olaz -- olaz --mcp", None),
+    (
+        "Claude (ứng dụng)",
+        r#"{
+  "mcpServers": {
+    "olaz": { "command": "olaz", "args": ["--mcp"] }
+  }
+}"#,
+        Some(
+            "Trong Claude, mở Settings ▸ Developer ▸ Edit Config, dán đoạn JSON vào tệp, lưu rồi mở lại Claude. \
+             Tệp đã có nội dung thì chỉ thêm phần còn thiếu.",
+        ),
+    ),
+    ("Codex", "codex mcp add olaz -- olaz --mcp", None),
+    ("Antigravity", "agy mcp add olaz -- olaz --mcp", None),
+    ("Hermes Agent", "hermes mcp add olaz --command olaz --args --mcp", None),
+];
 
 struct Done {
     at_ms: i64,
@@ -132,7 +150,7 @@ impl Ui {
         self.switch(
             &list,
             "Cho agent dùng Olaz",
-            "Claude Code, Codex và các agent hỗ trợ MCP trên máy này nhắn tin được bằng tài khoản của bạn, trong những \
+            "Claude, Codex, Antigravity, Hermes Agent và các agent hỗ trợ MCP trên máy này nhắn tin được bằng tài khoản của bạn, trong những \
              cuộc trò chuyện bạn chọn.",
             Some(on),
             |ui, on| {
@@ -187,16 +205,20 @@ impl Ui {
         }
 
         let list = parts::section(page, "Kết nối", None);
-        let copy = self.press("Sao chép", |ui| {
-            ui.window.clipboard().set_text(COMMAND);
-            ui.settings_say("Đã sao chép");
-        });
-        setting(&list, "Claude Code", COMMAND, Some(copy.upcast_ref()));
+        for (agent, text, note) in SETUPS {
+            let copy = self.press("Sao chép", move |ui| {
+                ui.window.clipboard().set_text(text);
+                ui.settings_say("Đã sao chép");
+            });
+            setting(&list, agent, note.unwrap_or(text), Some(copy.upcast_ref()));
+        }
         setting(&list, "Agent khác", "Thêm một máy chủ MCP với lệnh olaz và tham số --mcp", None);
         let here = self.app.settings.agents.here.borrow();
         let names: Vec<_> = here.values().map(String::as_str).collect();
         let names = if names.is_empty() { "Chưa có agent nào".to_owned() } else { names.join(", ") };
         setting(&list, "Đang kết nối", &names, None);
+        let how = "Dán lệnh vào Terminal và chạy một lần, trong lúc Olaz đang mở.";
+        page.append(&wrapped(how, &["small", "dim", "foot"]));
 
         // The name of a hidden chat is not told.
         let done: Vec<(String, String)> = {
