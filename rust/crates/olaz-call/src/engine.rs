@@ -42,6 +42,9 @@ const MAX_OFFER_AGE: Duration = Duration::from_secs(60);
 /// Nothing from the peer for this long ends the call; a little longer before the first packet.
 const SILENCE: u32 = 12;
 const FIRST_SILENCE: u32 = 16;
+/// Without a sample from our microphone for this long there is none. A Bluetooth one takes a while
+/// to start.
+const NO_MICROPHONE: Duration = Duration::from_secs(3);
 /// The relay takes no shorter session.
 const MIN_SESSION: usize = 100;
 
@@ -168,6 +171,8 @@ pub enum CallPhase {
     Video,
     /// Our camera runs, or it stopped or could not start.
     OwnCamera(bool),
+    /// Our microphone delivers sound. Said only when it does not, and when it does again.
+    OwnMicrophone(bool),
     PeerMuted(bool),
     PeerCamera(bool),
     Ended(EndReason),
@@ -201,6 +206,7 @@ impl CallPhase {
             Self::Connected { .. }
             | Self::Video
             | Self::OwnCamera(_)
+            | Self::OwnMicrophone(_)
             | Self::PeerMuted(_)
             | Self::PeerCamera(_) => return None,
         })
@@ -1135,6 +1141,35 @@ impl OwnCamera {
     }
 }
 
+/// Notices that there is no microphone, or that it went away: the person must know that nobody
+/// hears them.
+struct OwnMicrophone {
+    heard: Instant,
+    works: bool,
+}
+
+impl OwnMicrophone {
+    fn new() -> Self {
+        Self {
+            heard: Instant::now(),
+            works: true,
+        }
+    }
+
+    /// To be called at least once a second.
+    fn check(&mut self, call: &Call, audio: &CallAudio) {
+        if audio.microphone_delivered() {
+            self.heard = Instant::now();
+        }
+        let works = self.heard.elapsed() < NO_MICROPHONE;
+        if works != self.works {
+            self.works = works;
+            tracing::info!(works, "call microphone");
+            call.update(CallPhase::OwnMicrophone(works));
+        }
+    }
+}
+
 impl Talking {
     async fn run(&mut self, mut inbox: Inbox, video: bool, camera: bool) -> End {
         if video {
@@ -1149,10 +1184,12 @@ impl Talking {
         // Ticks made up at once would read as silence.
         second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let (mut heard, mut silent, mut seconds) = (0, 0, 0u32);
+        let mut microphone = OwnMicrophone::new();
         loop {
             tokio::select! {
                 _ = second.tick() => {
                     seconds += 1;
+                    microphone.check(&self.call, &self.talk.audio);
                     if seconds.is_multiple_of(10) {
                         self.talk.media.log_totals(self.call.id);
                     }

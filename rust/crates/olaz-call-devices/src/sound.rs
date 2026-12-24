@@ -46,7 +46,8 @@ struct Running {
 }
 
 impl Sound {
-    /// Connects the chosen devices to the call, or the system's own choice.
+    /// Connects the chosen devices to the call, or the system's own choice. Fails without a
+    /// loudspeaker; without a microphone the person can still listen, and choose one later.
     pub fn start(&self, audio: Arc<CallAudio>) -> Result<(), String> {
         let mut running = lock(&self.0.running);
         *running = None;
@@ -57,7 +58,9 @@ impl Sound {
         };
         // The echo canceller should hear the loudspeaker from the first sample on.
         self.0.connect(&mut new, SoundKind::Speaker)?;
-        self.0.connect(&mut new, SoundKind::Microphone)?;
+        if let Err(error) = self.0.connect(&mut new, SoundKind::Microphone) {
+            tracing::warn!(error, "call without a microphone");
+        }
         *running = Some(new);
         Ok(())
     }
@@ -91,7 +94,7 @@ impl Sound {
     }
 }
 
-/// Microphones or loudspeakers. PulseAudio also offers what a loudspeaker plays as a microphone.
+/// Microphones or loudspeakers.
 fn devices(host: &Host, kind: SoundKind) -> impl Iterator<Item = cpal::Device> + use<> {
     let all = match kind {
         SoundKind::Microphone => host.input_devices(),
@@ -99,7 +102,13 @@ fn devices(host: &Host, kind: SoundKind) -> impl Iterator<Item = cpal::Device> +
     };
     all.into_iter()
         .flatten()
-        .filter(|device| !device.id().is_ok_and(|id| id.id().ends_with(".monitor")))
+        .filter(|device| !is_monitor(device))
+}
+
+/// PulseAudio also offers what a loudspeaker plays as a microphone, and takes it for the default
+/// on a machine without one.
+fn is_monitor(device: &cpal::Device) -> bool {
+    device.id().is_ok_and(|id| id.id().ends_with(".monitor"))
 }
 
 impl Inner {
@@ -131,6 +140,7 @@ impl Inner {
                         SoundKind::Microphone => host.default_input_device(),
                         SoundKind::Speaker => host.default_output_device(),
                     };
+                    let device = device.filter(|device| !is_monitor(device));
                     let device = device.ok_or(format!("no {kind:?}"))?;
                     stream(&device, kind, &running.voice, &watch)
                 },

@@ -18,6 +18,7 @@ Olaz lần đầu có trên Linux, với giao diện và các tính năng của 
 
 - Gọi 1-1 hoặc gọi nhóm ngay trong Olaz. Cuộc gọi nhóm chia ô cho từng người, và bạn thêm được người khi đang gọi, tối đa 10 người khác.
 - Đổi micro, loa và camera ngay trong cuộc gọi, bằng mũi tên cạnh các nút.
+- Máy không có micro vẫn gọi và nghe được, cả gọi 1-1 và gọi nhóm. Cửa sổ cuộc gọi báo **Không có micro, bạn chỉ nghe được**. Nếu cắm micro khi đang gọi, chọn nó bằng mũi tên cạnh nút micro.
 - Có chuông khi có người gọi đến và tiếng báo khi cuộc gọi kết thúc. Bạn nghe ở máy khác thì Olaz ngừng đổ chuông.
 - Trên Mac, nếu cuộc gọi hay lỗi, tắt **Cài đặt ▸ Chung ▸ Gọi điện bằng Olaz** để dùng trình gọi của Zalo.
 
