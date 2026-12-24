@@ -130,6 +130,8 @@ impl Ui {
         self.window.connect_visible_notify(move |window| {
             let Some(ui) = weak.upgrade() else { return };
             if !window.is_visible() {
+                // The shaders and textures in the graphics driver go with the surface. A window that opens gets a new one.
+                WidgetExt::unrealize(window);
                 ui.images.forget();
             }
             let open = ui.selected.borrow().clone();

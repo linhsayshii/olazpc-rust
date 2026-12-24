@@ -6,10 +6,11 @@
 //! memory of a card without its own; it only means something in a group of its own:
 //! `systemd-run --user --scope olaz --bench-memory`.
 
+use std::cell::Cell;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::glib;
@@ -130,6 +131,20 @@ impl Ui {
             // The decoders outside the program end after 30 seconds without work.
             wait(40.0).await;
             report("the window closed");
+            let (tell, told) = tokio::sync::oneshot::channel();
+            let (tell, begun) = (Cell::new(Some(tell)), Instant::now());
+            ui.window.present();
+            if let Some(clock) = ui.window.frame_clock() {
+                clock.connect_after_paint(move |_| {
+                    if let Some(tell) = tell.take() {
+                        let _ = tell.send(());
+                    }
+                });
+                let _ = told.await;
+            }
+            println!("opened again: drawn after {} ms", begun.elapsed().as_millis());
+            wait(4.0).await;
+            report("opened again");
             app.quit();
         });
     }
