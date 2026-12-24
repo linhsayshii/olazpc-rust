@@ -1,0 +1,186 @@
+//! An agent with only the two ends of `olaz --mcp`, against a real core with a made-up server.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod world;
+
+use std::os::unix::net::UnixStream as Pipe;
+
+use rmcp::ServiceExt;
+use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::service::{RoleClient, RunningService};
+use serde_json::{Value, json};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use world::{ME, World};
+
+use super::*;
+
+struct Scene {
+    world: World,
+    agents: Agents,
+    agent: RunningService<RoleClient, ()>,
+    news: UnboundedReceiver<News>,
+    _dir: tempfile::TempDir,
+}
+
+impl Scene {
+    async fn call(&self, tool: &'static str, args: Value) -> CallToolResult {
+        let Value::Object(args) = args else { panic!("arguments are an object") };
+        self.agent.call_tool(CallToolRequestParams::new(tool).with_arguments(args)).await.unwrap()
+    }
+
+    async fn ok(&self, tool: &'static str, args: Value) -> Value {
+        let result = self.call(tool, args).await;
+        assert_ne!(result.is_error, Some(true), "{tool}: {result:?}");
+        serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap()
+    }
+
+    async fn refused(&self, tool: &'static str, args: Value) -> String {
+        let result = self.call(tool, args).await;
+        assert_eq!(result.is_error, Some(true), "{tool}: {result:?}");
+        result.content[0].as_text().unwrap().text.clone()
+    }
+}
+
+/// The user picked Mai Anh (2000), not the group (g3000).
+async fn access(world: &World) -> Access {
+    let state = world.core.full_snapshot().await.unwrap().conversations;
+    let chats = state.conversations.into_iter().filter(|c| c.id == "2000").collect();
+    Access { account: ME.to_owned(), locked: false, per_minute: 5, chats }
+}
+
+async fn start() -> Scene {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::host::store_path(dir.path(), ME).unwrap();
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    let world = World::new(&store);
+    let media = MediaCore::new(Default::default(), olaz_media::MediaOptions::new(dir.path().join("files")), None);
+    let (tx, news) = unbounded_channel();
+    let ids = Arc::clone(&world.client);
+    let agents = Agents::new(
+        dir.path().to_owned(),
+        Arc::clone(&world.core),
+        media,
+        move || ids.next_client_id(),
+        Handle::current(),
+        move |news| drop(tx.send(news)),
+    );
+    agents.allow(Some(access(&world).await));
+    let path = socket(dir.path());
+    while !path.exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let ((client_in, pipe_in), (client_out, pipe_out)) = (Pipe::pair().unwrap(), Pipe::pair().unwrap());
+    std::thread::spawn(move || pipe(&path, pipe_in, pipe_out));
+    let stream = |s: Pipe| {
+        s.set_nonblocking(true).unwrap();
+        tokio::net::UnixStream::from_std(s).unwrap()
+    };
+    let agent = ().serve((stream(client_out), stream(client_in))).await.unwrap();
+    Scene { world, agents, agent, news, _dir: dir }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_sends_reacts_and_recalls() {
+    let mut s = start().await;
+    let chats = s.ok("list_chats", json!({})).await;
+    assert_eq!(chats.as_array().unwrap().len(), 1, "only what the user picked: {chats}");
+    let read = s.ok("read_messages", json!({"chat_id": "2000"})).await;
+    assert_eq!(read.as_array().unwrap().len(), 3);
+    assert_eq!(read[1]["photo"], true);
+    let found = s.ok("search_messages", json!({"chat_id": "2000", "query": "tối nay"})).await;
+    assert_eq!(found[0]["id"], "5001");
+    s.refused("view_photo", json!({"chat_id": "2000", "message_id": "5001"})).await;
+    assert!(s.world.requests().is_empty(), "reading asked the server: {:?}", s.world.requests());
+
+    let reacted = s.ok("react", json!({"chat_id": "2000", "message_id": "5001", "emoji": "❤️"})).await;
+    assert_eq!(reacted["reactions"][0]["mine"], true);
+    let sent = s.ok("send_message", json!({"chat_id": "2000", "text": "Phở nhé", "reply_to": "5001"})).await;
+    assert_eq!((&sent["text"], &sent["answers"]), (&json!("Phở nhé"), &json!("Tối nay ăn gì?")));
+    s.refused("recall_message", json!({"chat_id": "2000", "message_id": "5001"})).await;
+    s.ok("recall_message", json!({"chat_id": "2000", "message_id": sent["id"]})).await;
+    assert_eq!(s.world.requests(), ["/api/message/reaction", "/api/message/quote", "/api/message/undo"]);
+
+    let state = s.world.core.full_snapshot().await.unwrap().conversations;
+    assert_eq!(state.open_conversation_id, None, "the user's open chat moved");
+    assert_eq!(state.conversations.iter().find(|c| c.id == "2000").unwrap().unread, 2, "marked as read");
+
+    let mut told = Vec::new();
+    while let Ok(news) = s.news.try_recv() {
+        if let News::Did { what, .. } = news {
+            told.push(what);
+        }
+    }
+    assert!(told.contains(&"Gửi “Phở nhé”".to_owned()) && told.contains(&"Đọc tin nhắn".to_owned()), "{told:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn goes_only_where_the_user_allows() {
+    let s = start().await;
+    let now = access(&s.world).await;
+    for chat in ["g3000", "2002", "9"] {
+        s.refused("read_messages", json!({"chat_id": chat})).await;
+        s.refused("search_messages", json!({"chat_id": chat, "query": "a"})).await;
+        s.refused("send_message", json!({"chat_id": chat, "text": "?"})).await;
+        s.refused("react", json!({"chat_id": chat, "message_id": "5004", "emoji": "👍"})).await;
+    }
+    // A message of another chat, named through one that is allowed.
+    s.refused("view_photo", json!({"chat_id": "2000", "message_id": "5004"})).await;
+
+    s.agents.allow(Some(Access { per_minute: 0, ..now.clone() }));
+    s.ok("read_messages", json!({"chat_id": "2000"})).await;
+    s.refused("send_message", json!({"chat_id": "2000", "text": "?"})).await;
+    s.refused("react", json!({"chat_id": "2000", "message_id": "5001", "emoji": "👍"})).await;
+    s.refused("recall_message", json!({"chat_id": "2000", "message_id": "5003"})).await;
+
+    for none in [Access { locked: true, ..now.clone() }, Access { account: String::new(), ..now }] {
+        s.agents.allow(Some(none));
+        s.refused("list_chats", json!({})).await;
+        s.refused("read_messages", json!({"chat_id": "2000"})).await;
+        s.refused("wait_for_messages", json!({"seconds": 0})).await;
+        s.refused("send_message", json!({"chat_id": "2000", "text": "?"})).await;
+    }
+    assert!(s.world.requests().is_empty(), "{:?}", s.world.requests());
+
+    s.agents.allow(None);
+    let gone = s.agent.call_tool(CallToolRequestParams::new("list_chats"));
+    let gone = tokio::time::timeout(Duration::from_secs(5), gone).await.expect("cut off at once");
+    assert!(gone.is_err(), "{gone:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sends_no_more_than_the_limit() {
+    let s = start().await;
+    s.agents.allow(Some(Access { per_minute: 2, ..access(&s.world).await }));
+    s.ok("send_message", json!({"chat_id": "2000", "text": "một"})).await;
+    s.ok("react", json!({"chat_id": "2000", "message_id": "5001", "emoji": "👍"})).await;
+    let why = s.refused("send_message", json!({"chat_id": "2000", "text": "ba"})).await;
+    assert!(why.contains("Đã đủ 2 tin"), "{why}");
+    assert_eq!(s.world.requests().len(), 2);
+}
+
+#[test]
+fn the_limit_moves_with_the_clock() {
+    let (mut meter, start) = (Meter::default(), Instant::now());
+    let at = |s| start + Duration::from_secs(s);
+    assert!(meter.take(2, at(0)).is_ok() && meter.take(2, at(50)).is_ok());
+    assert!(meter.take(2, at(59)).unwrap_err().contains("sau 2 giây"));
+    assert!(meter.take(2, at(60)).is_ok(), "the first is a minute old");
+    assert!(meter.take(2, at(61)).unwrap_err().contains("sau 50 giây"));
+    // The user lowered the limit: both of the last minute count.
+    assert!(meter.take(1, at(61)).unwrap_err().contains("sau 60 giây"));
+    assert!(meter.take(1, at(120)).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hears_a_new_message() {
+    let s = start().await;
+    let from = s.ok("wait_for_messages", json!({"seconds": 0})).await;
+    let waiting = s.ok("wait_for_messages", json!({"cursor": from["cursor"], "seconds": 20}));
+    let (heard, ()) = tokio::join!(waiting, async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.world.receive("5101", ("2002", "Bí mật"), "Không cho agent").await;
+        s.world.receive("5100", ("2000", "Mai Anh"), "Đến nơi rồi").await;
+    });
+    let heard = heard["messages"].as_array().unwrap();
+    assert_eq!((heard.len(), &heard[0]["text"]), (1, &json!("Đến nơi rồi")));
+}

@@ -1,7 +1,6 @@
 //! A running Olaz with made-up people: the real core and store, a server that only says yes, no window, no account.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -12,7 +11,6 @@ use olaz_core::reduce::classify::MobileSyncEvent;
 use olaz_core::runner::{EffectRunner, Host, SessionEffectRunner};
 use olaz_core::state::{CoreState, Phase, Profile};
 use olaz_core::typed_chat::TypedChatEnvelope;
-use olaz_mcp::{Action, App};
 use olaz_net::http::{RawResponse, RequestSpec, url_path};
 use olaz_net::{LoginAccount, NetError, SessionClient, Transport, ZaloDomains};
 use olaz_store::Store;
@@ -20,8 +18,7 @@ use olaz_wire::{ChatMessage, Kind, MessageMenu, Status, encode_chat_message};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
-const ME: &str = "1000";
-const PHOTO: &[u8] = include_bytes!("../../../Sources/Olaz/Resources/Olaz/wallpaper-lotus.jpg");
+pub const ME: &str = "1000";
 
 /// Writes down where each request went and answers "done".
 #[derive(Default)]
@@ -77,29 +74,6 @@ impl Host for Quiet {
     async fn mute(&self, _: String, _: bool, _: i64, _: bool, _: i64) {}
 }
 
-pub struct DemoApp {
-    client: Arc<SessionClient<Server>>,
-    pub asked: Mutex<Vec<Action>>,
-    pub says_yes: AtomicBool,
-    pub locked: AtomicBool,
-}
-
-impl App for DemoApp {
-    async fn approve(&self, action: Action) -> bool {
-        self.asked.lock().unwrap().push(action);
-        self.says_yes.load(Ordering::Relaxed)
-    }
-    fn locked(&self) -> bool {
-        self.locked.load(Ordering::Relaxed)
-    }
-    fn next_client_id(&self) -> i64 {
-        self.client.next_client_id()
-    }
-    async fn photo(&self, url: String) -> Option<(Vec<u8>, String)> {
-        (url == "demo:lotus").then(|| (PHOTO.to_vec(), "image/jpeg".to_owned()))
-    }
-}
-
 fn message(id: &str, chat: &str, from: (&str, &str), date_ms: i64, text: &str, kind: Kind) -> ChatMessage {
     ChatMessage {
         id: id.to_owned(),
@@ -142,8 +116,7 @@ fn chat(id: &str, name: &str, is_group: bool, unread: i64) -> ConversationSummar
 
 pub struct World {
     pub core: Arc<CoreHandle>,
-    pub app: Arc<DemoApp>,
-    client: Arc<SessionClient<Server>>,
+    pub client: Arc<SessionClient<Server>>,
 }
 
 impl World {
@@ -152,7 +125,7 @@ impl World {
         let me = LoginAccount { user_id: ME.to_owned(), display_name: "Tôi".to_owned(), ..LoginAccount::default() };
         client.update_credentials(me, b"0123456789abcdef".to_vec(), "demo".to_owned(), Some(ZaloDomains::default()));
         let mut store = Store::open(store_path).unwrap();
-        let now = olaz_time();
+        let now = crate::now_ms();
         let photo = Kind::Photo { url: Some("demo:lotus".to_owned()), width: 1600, height: 1000 };
         let rows = [
             message("5001", "2000", ("2000", "Mai Anh"), now - 300_000, "Tối nay ăn gì?", Kind::Text),
@@ -189,13 +162,7 @@ impl World {
         state.conversations.actions.hidden_known = true;
         state.conversations.actions.hidden_ids.insert("2002".to_owned());
         let core = Arc::new(CoreHandle::start_with_state(state, runner as Arc<dyn EffectRunner>, Handle::current()));
-        let app = Arc::new(DemoApp {
-            client: Arc::clone(&client),
-            asked: Mutex::default(),
-            says_yes: AtomicBool::new(true),
-            locked: AtomicBool::new(false),
-        });
-        Self { core, app, client }
+        Self { core, client }
     }
 
     /// The paths the core asked the server for.
@@ -206,7 +173,7 @@ impl World {
     /// A message arrives as the socket brings it.
     pub async fn receive(&self, id: &str, from: (&str, &str), text: &str) {
         let payload = json!({"data": {"msgs": [{"msgId": id, "cliMsgId": format!("7{id}"), "uidFrom": from.0, "idTo": ME,
-            "msgType": "webchat", "content": text, "ts": olaz_time().to_string(), "dName": from.1}]}});
+            "msgType": "webchat", "content": text, "ts": crate::now_ms().to_string(), "dName": from.1}]}});
         let Value::Object(payload) = payload else { unreachable!() };
         self.core
             .request(Command::ApplyBatchDirect {
@@ -218,14 +185,10 @@ impl World {
                 notify_incoming: false,
                 persist_conversations: false,
                 probe_freshness: false,
-                now_ms: Some(olaz_time()),
+                now_ms: Some(crate::now_ms()),
             })
             .await;
     }
-}
-
-fn olaz_time() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
 }
 
 trait IntoDb {

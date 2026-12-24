@@ -1,5 +1,5 @@
 //! The settings window (the Mac's `SettingsWindow`, `SettingsAppearance`, `NotificationSettingsView`, `StickerSettings`,
-//! `ZaloEngine+Privacy`). The tab "Dữ liệu" is in `data.rs`.
+//! `ZaloEngine+Privacy`). The tab "Dữ liệu" is in `data.rs`, "Agent" in `agents.rs`.
 //!
 //! A tab is drawn again as a whole when something it shows changes; [`Settings::rev`] stands for what is not in the model.
 
@@ -22,12 +22,13 @@ pub(super) const PREVIEW: &str = "olaz.notifications.showsPreview";
 const REFUSED: &str = "Không thể đổi cài đặt này lúc này. Hãy thử lại sau.";
 
 /// Name, title, icon.
-const TABS: [(&str, &str, &str); 7] = [
+const TABS: [(&str, &str, &str); 8] = [
     ("general", "Chung", "emblem-system-symbolic"),
     ("look", "Giao diện", "applications-graphics-symbolic"),
     ("notify", "Thông báo", "preferences-system-notifications-symbolic"),
     ("privacy", "Quyền riêng tư", "changes-prevent-symbolic"),
     ("data", "Dữ liệu", "drive-harddisk-symbolic"),
+    ("agent", "Agent", "network-server-symbolic"),
     ("sticker", "Sticker", "face-smile-symbolic"),
     ("account", "Tài khoản", "avatar-default-symbolic"),
 ];
@@ -43,6 +44,7 @@ pub(super) struct Settings {
     /// What became of the last change of the app lock.
     lock_note: RefCell<String>,
     pub(super) data: super::data::DataTab,
+    pub(super) agents: super::agents::AgentTab,
 }
 
 struct Open {
@@ -302,6 +304,7 @@ impl Ui {
                 "notify" => self.draw_notify(&content),
                 "privacy" => self.draw_privacy(&content),
                 "data" => self.draw_data(&content),
+                "agent" => self.draw_agents(&content),
                 "sticker" => self.draw_sticker(&content),
                 _ => self.draw_account(&content),
             }
@@ -331,12 +334,13 @@ impl Ui {
                 let me = model.session.profile.as_ref().map(|p| (&p.display_name, &p.avatar, &p.phone));
                 format!("{rev} {me:?} {:?} {}", self.sync_line(), model.session.attest_enforced)
             }
+            "agent" => format!("{rev} {}", self.agents_key()),
             "data" => format!("{rev} {}", self.app.settings.data.rev.get()),
             _ => rev.to_string(),
         }
     }
 
-    fn switch(
+    pub(super) fn switch(
         self: &Rc<Self>,
         list: &gtk::Box,
         title: &str,
@@ -355,7 +359,7 @@ impl Ui {
     }
 
     /// A choice of one of `titles`; `chosen: None` is not known yet.
-    fn choice(
+    pub(super) fn choice(
         self: &Rc<Self>,
         list: &gtk::Box,
         title: &str,
@@ -383,7 +387,7 @@ impl Ui {
     }
 
     /// Keeps a setting of this computer.
-    fn keep(self: &Rc<Self>, key: &str, value: impl Into<Value>) {
+    pub(super) fn keep(self: &Rc<Self>, key: &str, value: impl Into<Value>) {
         if !self.prefs.set(key, value) {
             self.settings_say("Không lưu được cài đặt.");
         }

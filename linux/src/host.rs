@@ -304,6 +304,12 @@ pub fn make_outgoing_dir(dir: &Path) -> io::Result<PathBuf> {
     Ok(out)
 }
 
+/// The account's messages. `None` when the id, which names a folder, could leave `accounts/`.
+pub fn store_path(dir: &Path, account: &str) -> Option<PathBuf> {
+    let safe = !account.is_empty() && account.bytes().all(|b| b.is_ascii_alphanumeric());
+    safe.then(|| dir.join("accounts").join(account).join("history.sqlite3"))
+}
+
 fn probe(path: &Path, mode: OutgoingFileMode) -> OutgoingFileProbe {
     let mut out = OutgoingFileProbe { exists: false, is_dir: false, readable: false, size: 0, media_type: None };
     let Ok(meta) = std::fs::metadata(path) else { return out };
@@ -369,12 +375,10 @@ impl Host for LinuxHost {
     }
 
     async fn prepare_store(&self, user_id: String, account: LoginAccount) {
-        // The id names a folder: refuse anything that could leave `accounts/`.
-        if user_id.is_empty() || !user_id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        let Some(path) = store_path(&self.dir, &user_id) else {
             self.card("Mã tài khoản không hợp lệ, không mở được kho tin nhắn.".to_owned());
             return;
-        }
-        let path = self.dir.join("accounts").join(&user_id).join("history.sqlite3");
+        };
         let store = match tokio::task::spawn_blocking(move || Store::open(path)).await {
             Ok(Ok(store)) => store,
             Ok(Err(e)) => return self.card(format!("Không mở được kho tin nhắn: {e}")),

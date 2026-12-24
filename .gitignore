@@ -51,6 +51,5 @@ Sources/Olaz/Resources/sg_emo.json
 
 # Rust core
 rust/target/
-mcp/target/
 
 rust/build/

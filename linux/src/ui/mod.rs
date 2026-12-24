@@ -215,6 +215,7 @@ pub fn open(app: &adw::Application, options: &Options) {
                         }
                         Event::Host(event) => ui.on_host(event),
                         Event::Call(news) => ui.on_call(news),
+                        Event::Agent(news) => ui.on_agent(news),
                     }
                     next = events.try_recv().ok();
                 }
@@ -725,6 +726,7 @@ impl Ui {
     }
 
     fn refresh(self: &Rc<Self>) {
+        self.share_agents();
         let phase = self.model.borrow().session.phase.clone();
         if self.covered(&phase) {
             return;
