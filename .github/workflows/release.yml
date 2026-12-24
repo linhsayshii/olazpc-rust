@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag to publish a release:  git tag v1.2.0 && git push origin v1.2.0
-# Or run it from the Actions tab with a version (the tag v<version> is created on the chosen commit).
+# Makes a draft release, which a person publishes on GitHub. Run it from the Actions tab with a version (publishing
+# creates the tag v<version> on that commit), or push a tag:  git tag v1.2.0 && git push origin v1.2.0
 on:
   push:
     tags: ["v*"]
@@ -61,6 +61,13 @@ jobs:
             echo "mode=adhoc" >> "$GITHUB_OUTPUT"
             echo "::warning::Signing secrets not set: publishing an ad-hoc signed, non-notarized build."
           fi
+
+      - name: Take the release notes of this version from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > "$RUNNER_TEMP/changelog.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/changelog.md" || { echo "CHANGELOG.md has no \"## $VERSION\"" >&2; exit 1; }
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -133,7 +140,7 @@ jobs:
           cd dist
           shasum -a 256 -- *.dmg *.zip *.deb *.pkg.tar.zst | tee SHA256SUMS.txt
 
-      - name: Publish GitHub Release
+      - name: Draft the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
@@ -161,11 +168,14 @@ jobs:
             echo "Linux: \`sudo apt install ./Olaz-$VERSION-linux-amd64.deb\` on Ubuntu 24.04 or later (or \`-arm64\`), \`sudo pacman -U Olaz-$VERSION-arch-x86_64.pkg.tar.zst\` on Arch."
             echo
             echo "Verify downloads with \`SHA256SUMS.txt\`."
+            echo
+            echo "## Có gì mới"
+            cat "$RUNNER_TEMP/changelog.md"
           } > "$NOTES"
           PRERELEASE=()
           [[ "$VERSION" == *-* ]] && PRERELEASE=(--prerelease)
-          gh release create "$TAG" dist/*.dmg dist/*.zip dist/*.deb dist/*.pkg.tar.zst dist/SHA256SUMS.txt \
-            --title "Olaz $VERSION" --notes-file "$NOTES" --generate-notes \
+          gh release create "$TAG" --draft dist/*.dmg dist/*.zip dist/*.deb dist/*.pkg.tar.zst dist/SHA256SUMS.txt \
+            --title "Olaz $VERSION" --notes-file "$NOTES" \
             --target "$GITHUB_SHA" "${PRERELEASE[@]}"
 
       - name: Remove signing keychain

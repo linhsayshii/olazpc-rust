@@ -6,7 +6,8 @@ A GTK 4 app over the same Rust core as the macOS app (`rust/crates/olaz-core`). 
 ## Build and run
 
 Needs GTK 4.14 and libadwaita 1.5 or newer and Rust 1.92 or newer. CI builds and tests it on Ubuntu 24.04 (x86-64 and
-ARM) and builds a package on Arch Linux. No package is published.
+ARM) and builds a package on Arch Linux. Packages to install are on the
+[Releases](https://github.com/linhsayshii/olazpc-rust/releases) page; what follows builds them yourself.
 
 ```bash
 # Ubuntu, Debian
@@ -64,29 +65,12 @@ video), `pw-play` and the freedesktop sound theme (sounds).
 
 ## AI agents
 
-Cài đặt ▸ Agent lets agents that speak MCP (Claude, Codex, Antigravity, Hermes Agent…) use the account while Olaz runs. It is off at first.
+Cài đặt ▸ Agent lets agents that speak MCP (Claude, Codex, Antigravity, Hermes Agent…) use the account while Olaz runs.
+It is off at first. How to connect each, what they can do, the limit and the risks (in Vietnamese):
+[docs/agent-mcp.md](../docs/agent-mcp.md).
 
-```
-claude mcp add --scope user olaz -- olaz --mcp           # Claude Code
-codex mcp add olaz -- olaz --mcp                         # Codex
-agy mcp add olaz -- olaz --mcp                           # Antigravity
-hermes mcp add olaz --command olaz --args --mcp          # Hermes Agent, which connects at once: Olaz has to be open
-```
-
-The page has a button to copy each, and the JSON for the Claude app (`claude_desktop_config.json`). Any other agent:
-command `olaz`, argument `--mcp`. Claude Code, Codex 0.180 and Hermes Agent 0.19 were tried against the running app;
-Antigravity's command (1.5.26) only as far as the file it writes, the Claude app's JSON is from its documentation.
-
-An agent lists, reads and searches the chats picked there, looks at photos, waits for new messages, sends text, reacts
-and recalls. Olaz does not ask before a message goes out; it counts: at most 5 messages and reactions a minute for all
-agents together, or another number chosen there, or none ("Chỉ đọc"). Hidden chats are never told, and nothing works
-while the app lock is on. Reading does not mark a chat as read. The page shows who is connected and the last 50 things
-done; the switch cuts everybody off.
-
-What an agent reads goes to the AI service behind it, messages of encrypted chats too. A message can also be written to
-trick an agent: the picked chats and the limit bound the harm, they do not prevent it.
-
-An agent that was started before Olaz has to connect again. Not tried with a real account or an AI model yet.
+Claude Code, Codex 0.180 and Hermes Agent 0.19 were tried against the running Linux app; Antigravity's command (1.5.26)
+only as far as the file it writes. The tools were tried on a real account in the Mac app only.
 
 ## Not tried yet
 
@@ -101,7 +85,7 @@ camera, Wayland with a graphics card, other distributions.
 - "Trả lời" on a notification opens the chat; there is no text field in it. No swiping on rows.
 - WebM and Matroska videos go as files. Videos in zCloud show an icon, not a picture.
 - An export over 4 GB is refused.
-- Before a public release: OpenH264 from Cisco's own binary, whose patent licence covers it (ADR-039), and a Flatpak.
+- Still to do: OpenH264 from Cisco's own binary, whose patent licence covers it (ADR-039), and a Flatpak.
 
 ## Layout
 

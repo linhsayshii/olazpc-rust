@@ -5,6 +5,9 @@ struct AgentSettings: View {
     @Environment(ZaloEngine.self) private var engine
     @State private var picking = false
     @State private var copied: String?
+    @State private var showsAllDoings = false
+    /// How many of the last things agents did are shown before "Xem tất cả".
+    private static let fewDoings = 10
 
     var body: some View {
         @Bindable var agents = engine.agents
@@ -94,11 +97,19 @@ struct AgentSettings: View {
         // What was done in a hidden chat is not told.
         let done = engine.agents.done.filter { !($0.chat.map(engine.conversationActions.isHidden) ?? false) }
         if !done.isEmpty {
-            Section("Agent vừa làm") {
-                ForEach(done) { one in
+            Section {
+                ForEach(done.prefix(showsAllDoings ? done.count : Self.fewDoings)) { one in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(one.what).lineLimit(2)
                         Text(detail(one)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Agent vừa làm")
+                    Spacer()
+                    if done.count > Self.fewDoings {
+                        Button(showsAllDoings ? "Thu gọn" : "Xem tất cả") { showsAllDoings.toggle() }
                     }
                 }
             }

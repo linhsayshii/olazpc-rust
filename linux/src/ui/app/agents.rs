@@ -23,6 +23,8 @@ const LIMITS: [(usize, &str); 5] = [
     (30, "30 tin mỗi phút"),
 ];
 const USUAL: usize = 5;
+/// How many of the last things agents did are shown before "Xem tất cả".
+const FEW: usize = 10;
 /// How each agent is told to start Olaz: its name, what is copied, and what to do with that where it is not a command.
 const SETUPS: [(&str, &str, Option<&str>); 5] = [
     ("Claude Code", "claude mcp add --scope user olaz -- olaz --mcp", None),
@@ -59,6 +61,8 @@ pub(super) struct AgentTab {
     here: RefCell<BTreeMap<u64, String>>,
     /// The last things agents did, newest first. Kept in memory only.
     done: RefCell<VecDeque<Done>>,
+    /// "Xem tất cả" was pressed.
+    every: Cell<bool>,
 }
 
 /// The chats are the account's: another one that signs in here starts with none.
@@ -237,8 +241,20 @@ impl Ui {
             seen.collect()
         };
         if !done.is_empty() {
-            let list = parts::section(page, "Agent vừa làm", None);
-            done.iter().for_each(|(what, detail)| drop(setting(&list, what, detail, None)));
+            let every = self.app.settings.agents.every.get();
+            let more = (done.len() > FEW).then(|| {
+                let button = parts::link_button(if every { "Thu gọn" } else { "Xem tất cả" });
+                // Keeps the focus when the tab is drawn anew.
+                button.set_widget_name("every-doing");
+                self.on_click(&button, move |ui| {
+                    ui.app.settings.agents.every.set(!every);
+                    ui.settings_changed();
+                });
+                button
+            });
+            let list = parts::section(page, "Agent vừa làm", more);
+            let shown = done.iter().take(if every { usize::MAX } else { FEW });
+            shown.for_each(|(what, detail)| drop(setting(&list, what, detail, None)));
         }
     }
 

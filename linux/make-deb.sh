@@ -15,9 +15,10 @@ mkdir "$root/debian" && touch "$root/debian/control"
 depends=$(cd "$root" && dpkg-shlibdeps -O usr/bin/olaz | sed 's/^shlibs:Depends=//')
 rm -r "$root/debian"
 mkdir "$root/DEBIAN"
+# Version: the commit's time on one clock, or a newer build can get a lower version. +07, as most earlier packages used.
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: olaz
-Version: $version+$(git log -1 --format=%cd --date=format:%Y%m%d%H%M)
+Version: $version+$(TZ=UTC-7 git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)
 Architecture: $arch
 Maintainer: Olaz <noreply@github.com>
 Depends: $depends
