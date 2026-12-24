@@ -21,12 +21,12 @@ struct AgentSettings: View {
                     ForEach(AgentAccess.limits, id: \.self) { Text($0 == 0 ? "Chỉ đọc, không gửi" : "\($0) tin mỗi phút").tag($0) }
                 } label: {
                     Text("Agent được gửi")
-                    Text("\(AppBrand.name) không hỏi lại trước khi gửi. Tính chung tin nhắn và cảm xúc của mọi agent.")
+                    Text("\(AppBrand.name) không hỏi lại trước khi gửi. Tính chung tin nhắn, tệp và cảm xúc của mọi agent.")
                 }
             }
         } footer: {
             if agents.isOn {
-                Text("Tin nhắn agent đọc, kể cả tin mã hóa đầu cuối, được gửi tới dịch vụ AI của agent đó. Người nhắn cho bạn có thể viết tin để lừa agent làm theo ý họ.")
+                Text("Tin nhắn agent đọc, kể cả tin mã hóa đầu cuối, được gửi tới dịch vụ AI của agent đó. Người nhắn cho bạn có thể viết tin để lừa agent làm theo ý họ.\n\nAgent gửi được mọi tệp trên máy này, trừ tệp ẩn và dữ liệu của \(AppBrand.name).")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

@@ -702,6 +702,11 @@ public protocol AgentScreenHost: AnyObject, Sendable {
      */
     func agentPhoto(url: String, side: UInt32) async  -> Data?
     
+    /**
+     * Sends the file as the window would: a photo or a video as one, anything else as a file.
+     */
+    func agentFile(chat: String, path: String) async  -> ComposerOutcomeRecord
+    
 }
 /**
  * The app's side. Called from the runtime's threads, never the main one.
@@ -791,6 +796,26 @@ open func agentPhoto(url: String, side: UInt32)async  -> Data?  {
         )
 }
     
+    /**
+     * Sends the file as the window would: a photo or a video as one, anything else as a file.
+     */
+open func agentFile(chat: String, path: String)async  -> ComposerOutcomeRecord  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_agentscreenhost_agent_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chat),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeComposerOutcomeRecord_lift,
+            errorHandler: nil
+            
+        )
+}
+    
 
     
 }
@@ -867,6 +892,50 @@ fileprivate struct UniffiCallbackInterfaceAgentScreenHost {
                     uniffiCallbackData,
                     UniffiForeignFutureResultRustBuffer(
                         returnValue: FfiConverterOptionData.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        agentFile: { (
+            uniffiHandle: UInt64,
+            chat: RustBuffer,
+            path: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> ComposerOutcomeRecord in
+                guard let uniffiObj = try? FfiConverterTypeAgentScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.agentFile(
+                     chat: try FfiConverterString.lift(chat),
+                     path: try FfiConverterString.lift(path)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: ComposerOutcomeRecord) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterTypeComposerOutcomeRecord_lower(returnValue),
                         callStatus: RustCallStatus()
                     )
                 )
@@ -46320,6 +46389,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_agentscreenhost_agent_photo() != 64238) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_agentscreenhost_agent_file() != 50975) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreagents_allow() != 12526) {

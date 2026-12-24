@@ -68,6 +68,23 @@ pub struct Engine {
     runtime: Runtime,
 }
 
+pub async fn send_file(
+    core: &CoreHandle,
+    conv_id: String,
+    path: &Path,
+    media: bool,
+    caption: String,
+) -> ComposerOutcome {
+    // shortcut: the core takes paths as text, so a name that is not UTF-8 is reported as missing; rename it first.
+    let (paths, now_ms) = (vec![path.to_string_lossy().into_owned()], crate::now_ms());
+    core.request_composer_outcome(if media {
+        Command::SendMedia { conv_id, paths, caption, now_ms }
+    } else {
+        Command::SendFiles { conv_id, paths, now_ms }
+    })
+    .await
+}
+
 impl Engine {
     pub fn start(dir: std::path::PathBuf) -> io::Result<(Self, UnboundedReceiver<Event>)> {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
@@ -91,7 +108,12 @@ impl Engine {
         let devices = Arc::new(CallDevices::new(Arc::new(screen), V4lCamera));
         let calls = CallEngine::new(Arc::clone(runner.api()) as _, Arc::clone(&devices) as _, runtime.handle().clone());
         host.attach_calls(calls.clone());
-        let agent_host = AgentHost { client: Arc::clone(&client), media: Arc::clone(&media), events: tx.clone() };
+        let agent_host = AgentHost {
+            client: Arc::clone(&client),
+            core: Arc::clone(&core),
+            media: Arc::clone(&media),
+            events: tx.clone(),
+        };
         let agents = Agents::new(dir, Arc::clone(&core), Arc::new(agent_host), runtime.handle().clone());
         let (changes, changes_tx, sync_tx) = (Arc::clone(&core), tx.clone(), tx.clone());
         runtime.spawn(async move {
@@ -202,15 +224,7 @@ impl Engine {
     }
 
     pub async fn send_file(&self, conv_id: String, path: &Path, media: bool, caption: String) -> ComposerOutcome {
-        // shortcut: the core takes paths as text, so a name that is not UTF-8 is reported as missing; rename it first.
-        let (paths, now_ms) = (vec![path.to_string_lossy().into_owned()], crate::now_ms());
-        self.core
-            .request_composer_outcome(if media {
-                Command::SendMedia { conv_id, paths, caption, now_ms }
-            } else {
-                Command::SendFiles { conv_id, paths, now_ms }
-            })
-            .await
+        send_file(&self.core, conv_id, path, media, caption).await
     }
 
     /// Downloads the file of a message into the cache.

@@ -173,7 +173,7 @@ impl Ui {
         self.choice(
             &list,
             "Agent được gửi",
-            "Olaz không hỏi lại trước khi gửi. Tính chung tin nhắn và cảm xúc của mọi agent.",
+            "Olaz không hỏi lại trước khi gửi. Tính chung tin nhắn, tệp và cảm xúc của mọi agent.",
             &LIMITS.map(|l| l.1),
             LIMITS.iter().position(|l| l.0 == limit),
             |ui, i| {
@@ -183,7 +183,8 @@ impl Ui {
         );
         let note = wrapped(
             "Tin nhắn agent đọc, kể cả tin mã hóa đầu cuối, được gửi tới dịch vụ AI của agent đó. Người nhắn cho bạn có \
-             thể viết tin để lừa agent làm theo ý họ.",
+             thể viết tin để lừa agent làm theo ý họ.\n\nAgent gửi được mọi tệp trên máy này, trừ tệp ẩn và dữ liệu của \
+             Olaz.",
             &["small", "dim", "foot"],
         );
         page.append(&note);
