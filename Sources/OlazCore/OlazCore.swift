@@ -688,6 +688,285 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
+ * The app's side. Called from the runtime's threads, never the main one.
+ */
+public protocol AgentScreenHost: AnyObject, Sendable {
+    
+    /**
+     * Must return quickly.
+     */
+    func agentNews(news: AgentNewsRecord) 
+    
+    /**
+     * The photo behind the address in a message, as a JPEG with at most `side` pixels on a side.
+     */
+    func agentPhoto(url: String, side: UInt32) async  -> Data?
+    
+}
+/**
+ * The app's side. Called from the runtime's threads, never the main one.
+ */
+open class AgentScreenHostImpl: AgentScreenHost, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_olaz_ffi_fn_clone_agentscreenhost(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_olaz_ffi_fn_free_agentscreenhost(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Must return quickly.
+     */
+open func agentNews(news: AgentNewsRecord)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_agentscreenhost_agent_news(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeAgentNewsRecord_lower(news),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The photo behind the address in a message, as a JPEG with at most `side` pixels on a side.
+     */
+open func agentPhoto(url: String, side: UInt32)async  -> Data?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_agentscreenhost_agent_photo(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(url),FfiConverterUInt32.lower(side)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionData.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceAgentScreenHost {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceAgentScreenHost = UniffiVTableCallbackInterfaceAgentScreenHost(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeAgentScreenHost.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface AgentScreenHost: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeAgentScreenHost.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface AgentScreenHost: handle missing in uniffiClone")
+            }
+        },
+        agentNews: { (
+            uniffiHandle: UInt64,
+            news: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeAgentScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.agentNews(
+                     news: try FfiConverterTypeAgentNewsRecord_lift(news)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        agentPhoto: { (
+            uniffiHandle: UInt64,
+            url: RustBuffer,
+            side: UInt32,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> Data? in
+                guard let uniffiObj = try? FfiConverterTypeAgentScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.agentPhoto(
+                     url: try FfiConverterString.lift(url),
+                     side: try FfiConverterUInt32.lift(side)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: Data?) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterOptionData.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceAgentScreenHost> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceAgentScreenHost>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitAgentScreenHost() {
+    uniffi_olaz_ffi_fn_init_callback_vtable_agentscreenhost(UniffiCallbackInterfaceAgentScreenHost.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAgentScreenHost: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<AgentScreenHost>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = AgentScreenHost
+
+    public static func lift(_ handle: UInt64) throws -> AgentScreenHost {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return AgentScreenHostImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: AgentScreenHost) -> UInt64 {
+         if let rustImpl = value as? AgentScreenHostImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AgentScreenHost {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: AgentScreenHost, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentScreenHost_lift(_ handle: UInt64) throws -> AgentScreenHost {
+    return try FfiConverterTypeAgentScreenHost.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentScreenHost_lower(_ value: AgentScreenHost) -> UInt64 {
+    return FfiConverterTypeAgentScreenHost.lower(value)
+}
+
+
+
+
+
+
+/**
  * Takes the lines the call code logs: shapes and counts, no ids of people, keys or addresses.
  */
 public protocol CallLogSink: AnyObject, Sendable {
@@ -1354,6 +1633,149 @@ public func FfiConverterTypeCallScreenHost_lift(_ handle: UInt64) throws -> Call
 #endif
 public func FfiConverterTypeCallScreenHost_lower(_ value: CallScreenHost) -> UInt64 {
     return FfiConverterTypeCallScreenHost.lower(value)
+}
+
+
+
+
+
+
+/**
+ * The door agents come through. Shut until `allow`, and again when this is dropped.
+ */
+public protocol CoreAgentsProtocol: AnyObject, Sendable {
+    
+    /**
+     * Says what agents may do now; `None` cuts them all off.
+     */
+    func allow(access: AgentAccessRecord?) 
+    
+}
+/**
+ * The door agents come through. Shut until `allow`, and again when this is dropped.
+ */
+open class CoreAgents: CoreAgentsProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_olaz_ffi_fn_clone_coreagents(self.handle, $0) }
+    }
+    /**
+     * `dir` is the data folder, where the socket goes.
+     */
+public convenience init(core: CoreEngine, dir: String, screen: AgentScreenHost)throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_constructor_coreagents_new(
+        FfiConverterTypeCoreEngine_lower(core),
+        FfiConverterString.lower(dir),
+        FfiConverterTypeAgentScreenHost_lower(screen),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_olaz_ffi_fn_free_coreagents(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Says what agents may do now; `None` cuts them all off.
+     */
+open func allow(access: AgentAccessRecord?)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_method_coreagents_allow(
+            self.uniffiCloneHandle(),
+        FfiConverterOptionTypeAgentAccessRecord.lower(access),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCoreAgents: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = CoreAgents
+
+    public static func lift(_ handle: UInt64) throws -> CoreAgents {
+        return CoreAgents(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: CoreAgents) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreAgents {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: CoreAgents, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoreAgents_lift(_ handle: UInt64) throws -> CoreAgents {
+    return try FfiConverterTypeCoreAgents.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoreAgents_lower(_ value: CoreAgents) -> UInt64 {
+    return FfiConverterTypeCoreAgents.lower(value)
 }
 
 
@@ -18316,6 +18738,89 @@ public func FfiConverterTypeAddedPollOptionRecord_lower(_ value: AddedPollOption
 }
 
 
+/**
+ * What the user allows agents.
+ */
+public struct AgentAccessRecord: Equatable, Hashable {
+    /**
+     * The message store of the account, none before the login.
+     */
+    public var store: String?
+    public var locked: Bool
+    /**
+     * Messages and reactions in one minute, of all agents together; 0: they only read.
+     */
+    public var perMinute: UInt32
+    /**
+     * The chats the user picked, without the hidden ones.
+     */
+    public var chats: [ConversationSummaryRecord]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The message store of the account, none before the login.
+         */store: String?, locked: Bool, 
+        /**
+         * Messages and reactions in one minute, of all agents together; 0: they only read.
+         */perMinute: UInt32, 
+        /**
+         * The chats the user picked, without the hidden ones.
+         */chats: [ConversationSummaryRecord]) {
+        self.store = store
+        self.locked = locked
+        self.perMinute = perMinute
+        self.chats = chats
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AgentAccessRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAgentAccessRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AgentAccessRecord {
+        return
+            try AgentAccessRecord(
+                store: FfiConverterOptionString.read(from: &buf), 
+                locked: FfiConverterBool.read(from: &buf), 
+                perMinute: FfiConverterUInt32.read(from: &buf), 
+                chats: FfiConverterSequenceTypeConversationSummaryRecord.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AgentAccessRecord, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.store, into: &buf)
+        FfiConverterBool.write(value.locked, into: &buf)
+        FfiConverterUInt32.write(value.perMinute, into: &buf)
+        FfiConverterSequenceTypeConversationSummaryRecord.write(value.chats, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentAccessRecord_lift(_ buf: RustBuffer) throws -> AgentAccessRecord {
+    return try FfiConverterTypeAgentAccessRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentAccessRecord_lower(_ value: AgentAccessRecord) -> RustBuffer {
+    return FfiConverterTypeAgentAccessRecord.lower(value)
+}
+
+
 public struct AliasEntryRecord: Equatable, Hashable {
     public var uid: String
     public var alias: String
@@ -34374,6 +34879,108 @@ public func FfiConverterTypeWsEventRecord_lower(_ value: WsEventRecord) -> RustB
 }
 
 
+/**
+ * What the settings show of the agents. `guest` is the number of a connection.
+ */
+
+public enum AgentNewsRecord: Equatable, Hashable {
+    
+    case came(guest: UInt64, name: String
+    )
+    case went(guest: UInt64
+    )
+    case did(guest: UInt64, agent: String, chat: String?, what: String
+    )
+    /**
+     * The socket could not be opened.
+     */
+    case failed(text: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension AgentNewsRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAgentNewsRecord: FfiConverterRustBuffer {
+    typealias SwiftType = AgentNewsRecord
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AgentNewsRecord {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .came(guest: try FfiConverterUInt64.read(from: &buf), name: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 2: return .went(guest: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 3: return .did(guest: try FfiConverterUInt64.read(from: &buf), agent: try FfiConverterString.read(from: &buf), chat: try FfiConverterOptionString.read(from: &buf), what: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 4: return .failed(text: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: AgentNewsRecord, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .came(guest,name):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt64.write(guest, into: &buf)
+            FfiConverterString.write(name, into: &buf)
+            
+        
+        case let .went(guest):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt64.write(guest, into: &buf)
+            
+        
+        case let .did(guest,agent,chat,what):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt64.write(guest, into: &buf)
+            FfiConverterString.write(agent, into: &buf)
+            FfiConverterOptionString.write(chat, into: &buf)
+            FfiConverterString.write(what, into: &buf)
+            
+        
+        case let .failed(text):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(text, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentNewsRecord_lift(_ buf: RustBuffer) throws -> AgentNewsRecord {
+    return try FfiConverterTypeAgentNewsRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentNewsRecord_lower(_ value: AgentNewsRecord) -> RustBuffer {
+    return FfiConverterTypeAgentNewsRecord.lower(value)
+}
+
+
+
 
 public enum AvailabilityRecord: Equatable, Hashable {
     
@@ -39990,6 +40597,30 @@ fileprivate struct FfiConverterOptionTypeUploadWaiter: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeAgentAccessRecord: FfiConverterRustBuffer {
+    typealias SwiftType = AgentAccessRecord?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeAgentAccessRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeAgentAccessRecord.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeAutoDeleteUpdateRecord: FfiConverterRustBuffer {
     typealias SwiftType = AutoDeleteUpdateRecord?
 
@@ -44498,6 +45129,18 @@ public func coreVersion() -> String  {
 })
 }
 /**
+ * `Olaz --mcp`: joins an agent, on stdin and stdout, to the app running on the data folder `dir`. Returns when one side
+ * ends; the text of the error when the app does not answer.
+ */
+public func agentPipe(dir: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_olaz_ffi_fn_func_agent_pipe(
+        FfiConverterString.lower(dir),uniffiCallStatus
+    )
+})
+}
+/**
  * One `listParams` entry of an E2EE send (`olaz_api::build_e2ee_list_param_entry`) as lossless JSON.
  */
 public func e2eeListParamEntry(params: E2eeListParamRecord)throws  -> String  {
@@ -45418,6 +46061,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_core_version() != 33401) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_func_agent_pipe() != 37854) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_func_e2ee_list_param_entry() != 27639) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -45668,6 +46314,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_ws_start() != 19282) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_agentscreenhost_agent_news() != 37043) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_agentscreenhost_agent_photo() != 64238) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_coreagents_allow() != 12526) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreapi_archived_version() != 46719) {
@@ -47230,6 +47885,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_wssession_wait_for_file_done() != 56256) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_olaz_ffi_checksum_constructor_coreagents_new() != 62387) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_olaz_ffi_checksum_constructor_coreapi_new() != 49715) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -47273,6 +47931,7 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
 
+    uniffiCallbackInitAgentScreenHost()
     uniffiCallbackInitCallLogSink()
     uniffiCallbackInitCallScreenHost()
     uniffiCallbackInitCoreHost()

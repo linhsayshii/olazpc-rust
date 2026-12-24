@@ -73,11 +73,22 @@ pub fn size(path: &Path) -> Option<(i64, i64)> {
     read(path).map(|p| (p.width().into(), p.height().into()))
 }
 
-/// A JPEG of at most [`THUMB`] pixels a side, on white where the photo is transparent.
+/// A JPEG of at most [`THUMB`] pixels a side.
 pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
-    let picture = read(path)?;
+    shrunk(&read(path)?, THUMB)
+}
+
+/// A photo as a JPEG that AI models take.
+pub fn for_agent(bytes: &[u8]) -> Option<Vec<u8>> {
+    let stream = gtk::gio::MemoryInputStream::from_bytes(&glib::Bytes::from(bytes));
+    let picture = Pixbuf::from_stream(&stream, gtk::gio::Cancellable::NONE).ok().or_else(|| jxl(bytes))?;
+    shrunk(&picture.apply_embedded_orientation().unwrap_or(picture), olaz_agent::PHOTO_SIDE as i32)
+}
+
+/// On white where the photo is transparent.
+fn shrunk(picture: &Pixbuf, most: i32) -> Option<Vec<u8>> {
     let (w, h) = (picture.width(), picture.height());
-    let fit = |side: i32| if w.max(h) <= THUMB { side } else { (side * THUMB / w.max(h)).max(1) };
+    let fit = |side: i32| if w.max(h) <= most { side } else { (side * most / w.max(h)).max(1) };
     let small = picture.composite_color_simple(fit(w), fit(h), InterpType::Bilinear, 255, 8, 0xff_ffff, 0xff_ffff)?;
     small.save_to_bufferv("jpeg", &[("quality", "75")]).ok()
 }
@@ -136,6 +147,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.jxl");
         std::fs::write(&path, PHOTO).unwrap();
+        assert!(for_agent(&PHOTO).unwrap().starts_with(&[0xff, 0xd8]) && for_agent(b"hong").is_none());
         let (width, height) = size(&path).unwrap();
         assert!(width > 0 && height > 0);
         assert!(converted(&path, "jpeg").unwrap().starts_with(&[0xff, 0xd8]));

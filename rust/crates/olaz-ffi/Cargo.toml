@@ -15,6 +15,7 @@ crate-type = ["staticlib", "lib"]
 [dependencies]
 olaz-client = { path = "../olaz-client" }
 async-trait = "0.1"
+olaz-agent = { path = "../olaz-agent" }
 olaz-api = { path = "../olaz-api" }
 olaz-call = { path = "../olaz-call" }
 # Only the sound: macOS has its own camera and H.264, so OpenH264 is not in the app (ADR-039).

@@ -1380,6 +1380,17 @@ FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?;",
         Ok((out, next))
     }
 
+    /// Where [`Self::messages_after`] starts to give only messages saved from now on.
+    pub fn newest_rowid(&self) -> Result<i64> {
+        let sql = "SELECT COALESCE(MAX(rowid), 0) FROM messages;";
+        Ok(self.conn.query_row(sql, [], |r| r.get(0))?)
+    }
+
+    /// Same row as [`Store::message`].
+    pub fn message(&self, conv_id: &str, id_or_client_id: &str) -> Result<Option<StoredMessage>> {
+        message_in(&self.conn, conv_id, id_or_client_id)
+    }
+
     /// Same query as [`Store::read_messages_now`].
     #[must_use]
     pub fn messages_now(

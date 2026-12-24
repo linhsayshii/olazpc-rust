@@ -8,7 +8,7 @@ struct SettingsView: View {
     var body: some View {
         if engine.appLock.isLocked {
             ContentUnavailableView("\(AppBrand.name) đang khóa", systemImage: "lock.fill", description: Text("Mở khóa ở cửa sổ chính để xem cài đặt."))
-                .frame(width: 520, height: 300)
+                .frame(width: 580, height: 300)
         } else {
             tabs
         }
@@ -34,6 +34,9 @@ struct SettingsView: View {
             Tab("Sticker", systemImage: "face.smiling") {
                 SettingsPane(height: 160) { StickerSettingsSection() }
             }
+            Tab("Agent", systemImage: "sparkles") {
+                SettingsPane(height: engine.agents.isOn ? 640 : 160) { AgentSettings() }
+            }
             Tab("Tài khoản", systemImage: "person.crop.circle") {
                 SettingsPane(height: 480) { AccountSettings() }
             }
@@ -41,7 +44,8 @@ struct SettingsView: View {
     }
 }
 
-/// One tab's grouped form at the window's fixed width; a tall section list scrolls instead of resizing the window.
+/// One tab's grouped form at the window's fixed width, wide enough for all the tabs (one that does not fit hides
+/// behind »); a tall section list scrolls instead of resizing the window.
 private struct SettingsPane<Content: View>: View {
     let height: CGFloat
     @ViewBuilder var content: Content
@@ -49,7 +53,7 @@ private struct SettingsPane<Content: View>: View {
     var body: some View {
         Form { content }
             .formStyle(.grouped)
-            .frame(width: 520, height: height)
+            .frame(width: 580, height: height)
     }
 }
 

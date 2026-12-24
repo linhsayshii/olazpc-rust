@@ -62,6 +62,32 @@ Programs and libraries it uses when they are there (the `.deb` recommends them):
 (videos and voice messages play in the window, otherwise in the desktop's player), `ffmpeg` (the picture of a sent
 video), `pw-play` and the freedesktop sound theme (sounds).
 
+## AI agents
+
+Cài đặt ▸ Agent lets agents that speak MCP (Claude, Codex, Antigravity, Hermes Agent…) use the account while Olaz runs. It is off at first.
+
+```
+claude mcp add --scope user olaz -- olaz --mcp           # Claude Code
+codex mcp add olaz -- olaz --mcp                         # Codex
+agy mcp add olaz -- olaz --mcp                           # Antigravity
+hermes mcp add olaz --command olaz --args --mcp          # Hermes Agent, which connects at once: Olaz has to be open
+```
+
+The page has a button to copy each, and the JSON for the Claude app (`claude_desktop_config.json`). Any other agent:
+command `olaz`, argument `--mcp`. Claude Code, Codex 0.180 and Hermes Agent 0.19 were tried against the running app;
+Antigravity's command (1.5.26) only as far as the file it writes, the Claude app's JSON is from its documentation.
+
+An agent lists, reads and searches the chats picked there, looks at photos, waits for new messages, sends text, reacts
+and recalls. Olaz does not ask before a message goes out; it counts: at most 5 messages and reactions a minute for all
+agents together, or another number chosen there, or none ("Chỉ đọc"). Hidden chats are never told, and nothing works
+while the app lock is on. Reading does not mark a chat as read. The page shows who is connected and the last 50 things
+done; the switch cuts everybody off.
+
+What an agent reads goes to the AI service behind it, messages of encrypted chats too. A message can also be written to
+trick an agent: the picked chats and the limit bound the harm, they do not prevent it.
+
+An agent that was started before Olaz has to connect again. Not tried with a real account or an AI model yet.
+
 ## Not tried yet
 
 Tried by a person: login, 1-1 calls with a phone (sound both ways, the phone's picture), a group call with one other
@@ -81,6 +107,7 @@ camera, Wayland with a graphics card, other distributions.
 
 - `src/host.rs`: files, store and account; implements `olaz_core::runner::Host`. No GTK.
 - `src/engine.rs`: starts the core on its own threads.
+- `src/agent.rs`: what the MCP server for AI agents (`rust/crates/olaz-agent`) needs of this app.
 - `src/watchdog.rs`: logs where the main thread stands when the window does not answer for four seconds.
 - `src/call.rs`: from the threads of a call to the window, and what the call window shows.
 - `src/upload.rs`, `src/download.rs`, `src/picture.rs`, `src/video.rs`: photos, videos and files on their way out and in.
