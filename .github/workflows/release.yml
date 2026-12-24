@@ -174,10 +174,6 @@ jobs:
           } > "$NOTES"
           PRERELEASE=()
           [[ "$VERSION" == *-* ]] && PRERELEASE=(--prerelease)
-          # A new build takes the place of an earlier draft. A published release is never deleted.
-          if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]; then
-            gh release delete "$TAG" --yes
-          fi
           gh release create "$TAG" --draft dist/*.dmg dist/*.zip dist/*.deb dist/*.pkg.tar.zst dist/SHA256SUMS.txt \
             --title "Olaz $VERSION" --notes-file "$NOTES" \
             --target "$GITHUB_SHA" "${PRERELEASE[@]}"
