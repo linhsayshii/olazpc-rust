@@ -428,12 +428,9 @@ impl Ui {
         false
     }
 
-    /// Empties the chat side of the window, and the core stops reading there.
+    /// Empties the chat side of the window.
     fn close_chat(self: &Rc<Self>) {
         self.leave_chat();
-        if let Some(engine) = &self.engine {
-            engine.core.send(Command::CloseConversation);
-        }
         self.refresh_list();
     }
 

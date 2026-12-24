@@ -3831,7 +3831,8 @@ extension ZaloEngine {
             ]
         }
         if traceU4Host("apply_mutes", args: ["mutes": serializedMutes]) {
-            var map = notificationSettings.mutes
+            // The list is whole: a chat missing from it was unmuted on another device.
+            var map: [String: MuteInfo] = [:]
             for m in mutes {
                 map[m.convId] = MuteInfo(startTime: Double(m.start), duration: Double(m.duration))
             }

@@ -306,7 +306,8 @@ struct MessageRow: View {
                     showMentionProfile(String(url.absoluteString.dropFirst(ChatFormat.mentionScheme.count + 1)))
                     return .handled
                 }
-                return CardActionCenter.shared.openInvite(url, in: message.conversationId) ? .handled : .systemAction
+                if CardActionCenter.shared.openInvite(url, in: message.conversationId) { return .handled }
+                return WebLink.opensFromText(url) ? .systemAction : .discarded
             })
             .contextMenu { menu }
             .accessibilityElement(children: .combine)

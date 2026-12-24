@@ -19,7 +19,7 @@ struct BroadcastSheet: View {
 
     /// Official list: friends only (no groups, no official accounts, not "Cloud của tôi"), hidden chats left out, A–Z.
     private var friends: [ContactsState.Friend] {
-        let folded = query.trimmingCharacters(in: .whitespaces).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let folded = ZaloEngine.contactFold(query).trimmingCharacters(in: .whitespaces)
         let all = engine.visibleFriends.filter { $0.id != engine.selfConversationId }
         return folded.isEmpty ? all : all.filter { $0.sortKey.contains(folded) }
     }

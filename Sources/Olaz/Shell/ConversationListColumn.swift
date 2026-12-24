@@ -73,7 +73,9 @@ struct ConversationListColumn: View {
             // Hidden chats only show up when the query is the PIN (official sidebar search).
             let hidden = engine.conversationActions.hiddenIds
             let byPIN = pinMatches.compactMap { id in all.first { $0.id == id } }
-            let byName = all.filter { !hidden.contains($0.id) && $0.displayName.localizedCaseInsensitiveContains(query) }
+            // Without accents, as everywhere else: "duc" finds "Đức".
+            let needle = ZaloEngine.contactFold(query)
+            let byName = all.filter { !hidden.contains($0.id) && ZaloEngine.contactFold($0.displayName).contains(needle) }
             return (byPIN + byName).map(ListItem.conversation)
         }
         if destination == .hidden {

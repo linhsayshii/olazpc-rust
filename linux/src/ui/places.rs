@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use gtk::glib;
 
 use super::{Ui, rows};
 use crate::model::Mailbox;
@@ -157,5 +158,12 @@ impl Ui {
                 }
             }
         }
+        // Later: another chat may be opened right after this, and the one that was open is then not read.
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.follow_front();
+            }
+        });
     }
 }

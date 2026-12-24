@@ -129,10 +129,10 @@ private struct AgentChatPicker: View {
 
     private var rows: [ZaloEngine.ConversationSummary] {
         let taken = Set(engine.agentChats.map(\.id))
-        let needle = search.trimmingCharacters(in: .whitespaces)
+        let needle = ZaloEngine.contactFold(search).trimmingCharacters(in: .whitespaces)
         return engine.visibleConversations.filter {
             !taken.contains($0.id)
-                && (needle.isEmpty || $0.displayName.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil)
+                && (needle.isEmpty || ZaloEngine.contactFold($0.displayName).contains(needle))
         }
     }
 

@@ -109,7 +109,10 @@ pub fn build_chat_message(
     } else if let Some(attach) = attach {
         Value::Object(attach_content(attach, &msg_type, text))
     } else {
-        parse_object_text(text).map_or_else(|| json!(text), Value::Object)
+        // A text that is JSON itself stays a text.
+        parse_object_text(text)
+            .filter(|o| msg_type != "webchat" || o.contains_key("action"))
+            .map_or_else(|| json!(text), Value::Object)
     };
 
     let is_group = is_group_id(at.conv_id);

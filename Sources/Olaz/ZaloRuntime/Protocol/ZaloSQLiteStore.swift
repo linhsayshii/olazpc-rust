@@ -554,11 +554,17 @@ actor ZaloSQLiteStore {
         sqlite3_finalize(attach)
         guard rc == SQLITE_DONE else { throw ZaloSQLiteError.stepFailed(lastError) }
         defer { try? exec("DETACH DATABASE archive;") }
-        try inTransaction {
+        // Not `inTransaction`: its lock would refuse the messages that arrive while a long history is copied.
+        do {
             try exec("""
+            BEGIN;
             CREATE TABLE archive.conversations AS SELECT * FROM main.conversations;
             CREATE TABLE archive.messages AS SELECT * FROM main.messages;
+            COMMIT;
             """)
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
         }
     }
 

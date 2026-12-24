@@ -140,7 +140,7 @@ impl Ui {
         });
     }
 
-    fn core_leaves_chat(&self) {
+    pub(super) fn core_leaves_chat(&self) {
         if let Some(engine) = &self.engine {
             engine.core.send(Command::CloseConversation);
         }

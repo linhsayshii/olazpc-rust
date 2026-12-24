@@ -139,10 +139,8 @@ impl Ui {
         if lock.locked.replace(true) {
             return;
         }
-        // The core neither counts nor announces the messages of an open chat.
         lock.reopen.replace(self.selected.borrow().clone());
         self.leave_chat();
-        self.core_leaves_chat();
         self.end_tour();
         self.close_settings();
         self.put_dialogs_away();
@@ -202,6 +200,9 @@ impl Ui {
             Phase::Ready => uid.is_some_and(|uid| credential(&self.prefs).is_some_and(|c| c.0 != uid)),
             _ => false,
         };
+        if matches!(phase, Phase::Login(_)) {
+            self.app.settings.forget_account();
+        }
         if gone {
             forget(&self.prefs);
             self.app.lock.reopen.take();

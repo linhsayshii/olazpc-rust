@@ -613,6 +613,11 @@ enum WebLink {
         return url
     }
 
+    /// A link written in a message's text: a web page, or an e-mail address (which the text shows as a link too).
+    static func opensFromText(_ url: URL) -> Bool {
+        sanitized(url) != nil || url.scheme?.lowercased() == "mailto"
+    }
+
     @MainActor static func open(_ url: URL?) {
         if let safe = sanitized(url) { NSWorkspace.shared.open(safe) }
     }
