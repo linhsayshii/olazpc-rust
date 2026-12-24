@@ -3,6 +3,7 @@
 mod actions;
 mod app;
 mod bench;
+mod bench_memory;
 mod blank;
 mod bubble;
 mod call;
@@ -147,10 +148,18 @@ pub fn open(app: &adw::Application, options: &Options) {
     if let Some(engine) = &engine {
         devices::restore(&prefs, &engine.devices);
     }
-    let ui = Ui::build(app, engine, prefs);
+    let pictures = match &engine {
+        Some(engine) => Some((images::from_net(std::sync::Arc::clone(&engine.media)), engine.handle())),
+        None => options.bench_memory.then(bench_memory::pictures).flatten(),
+    };
+    let ui = Ui::build(app, engine, prefs, pictures);
     ui.read_all_devices();
     if options.demo {
-        ui.model.replace(demo::model(if options.bench { 5000 } else { 0 }));
+        ui.model.replace(match options {
+            Options { bench: true, .. } => demo::model(5000),
+            Options { bench_memory: true, .. } => demo::pictures::model(),
+            _ => demo::model(0),
+        });
         if options.login_preview {
             ui.model.borrow_mut().session.phase = Phase::Login(LoginState {
                 step: LoginStep::WaitingScan,
@@ -176,6 +185,9 @@ pub fn open(app: &adw::Application, options: &Options) {
     ui.window.present();
     if options.bench {
         ui.bench_scroll(app);
+    }
+    if options.bench_memory {
+        ui.bench_memory(app);
     }
     for (own, film) in ui.engine.iter().flat_map(|e| e.films.clone()).enumerate() {
         let (ui, mut film) = (Rc::downgrade(&ui), film);
@@ -234,7 +246,12 @@ fn icon_button(icon: &str, tip: &str) -> gtk::Button {
 }
 
 impl Ui {
-    fn build(app: &adw::Application, engine: Option<Engine>, prefs: Prefs) -> Rc<Self> {
+    fn build(
+        app: &adw::Application,
+        engine: Option<Engine>,
+        prefs: Prefs,
+        pictures: Option<(images::Fetch, tokio::runtime::Handle)>,
+    ) -> Rc<Self> {
         let (css, surfaces) = (gtk::CssProvider::new(), gtk::CssProvider::new());
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -405,7 +422,7 @@ impl Ui {
         everything.add_overlay(&toast);
         window.set_content(Some(&everything));
 
-        let images = Images::new(engine.as_ref().map(|e| (std::sync::Arc::clone(&e.media), e.handle())));
+        let images = Images::new(pictures);
         let ui = Rc::new(Self {
             window,
             css,

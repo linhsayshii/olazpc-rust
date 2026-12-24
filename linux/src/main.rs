@@ -36,11 +36,13 @@ olaz [--demo] [--dark|--light]
   --demo-call     demo with a video call coming in
   --mcp           joins an AI agent (Claude Code, Codex) to the running Olaz; the agent starts it itself
   --bench-scroll  demo with 5,000 messages: scrolls both lists and prints frame times
+  --bench-memory  demo with chats full of pictures: goes through them and prints how much memory is in use
 ";
 
 pub struct Options {
     pub demo: bool,
     pub bench: bool,
+    pub bench_memory: bool,
     pub login_preview: bool,
     pub call_preview: bool,
     pub scheme: adw::ColorScheme,
@@ -48,13 +50,15 @@ pub struct Options {
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
     let scheme = adw::ColorScheme::Default;
-    let mut out = Options { demo: false, bench: false, login_preview: false, call_preview: false, scheme };
+    let mut out =
+        Options { demo: false, bench: false, bench_memory: false, login_preview: false, call_preview: false, scheme };
     for arg in args {
         match arg.as_str() {
             "--demo" => out.demo = true,
             "--demo-login" => (out.demo, out.login_preview) = (true, true),
             "--demo-call" => (out.demo, out.call_preview) = (true, true),
             "--bench-scroll" => (out.demo, out.bench) = (true, true),
+            "--bench-memory" => (out.demo, out.bench_memory) = (true, true),
             "--dark" => out.scheme = adw::ColorScheme::ForceDark,
             "--light" => out.scheme = adw::ColorScheme::ForceLight,
             _ => return Err(HELP.to_owned()),
@@ -86,6 +90,10 @@ fn main() -> gtk::glib::ExitCode {
                 gtk::glib::ExitCode::FAILURE
             }
         };
+    }
+    if let (Some("--bench-pictures"), Some(dir)) = (std::env::args().nth(1).as_deref(), std::env::args().nth(2)) {
+        return demo::pictures::write(dir.as_ref())
+            .map_or(gtk::glib::ExitCode::FAILURE, |()| gtk::glib::ExitCode::SUCCESS);
     }
     const DISABLED: &str = "GDK_WAYLAND_DISABLE";
     let disabled = without_background_effect(std::env::var(DISABLED).ok());

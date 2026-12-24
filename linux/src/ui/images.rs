@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +11,16 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use olaz_media::{DataRequest, MediaCore, MediaLink, SecureChoice};
 use tokio::runtime::Handle;
+
+/// Gets the bytes behind a link, `None` when it cannot.
+pub type Fetch = Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<Arc<Vec<u8>>>> + Send>> + Send + Sync>;
+
+pub fn from_net(media: Arc<MediaCore>) -> Fetch {
+    Arc::new(move |link| {
+        let media = Arc::clone(&media);
+        Box::pin(async move { media.data(request(link)?).await.ok() })
+    })
+}
 
 /// `None`: the picture could not be fetched.
 type Waiter = Box<dyn FnOnce(Option<&gdk::Texture>)>;
@@ -37,12 +48,12 @@ pub struct Images {
     /// The moving pictures of the last chats.
     moving: RefCell<Vec<(String, Rc<[Frame]>)>>,
     turn: Cell<u64>,
-    live: Option<(Arc<MediaCore>, Handle)>,
+    live: Option<(Fetch, Handle)>,
 }
 
 impl Images {
     /// `live: None` (demo) only knows the `demo:` pictures built into the program.
-    pub fn new(live: Option<(Arc<MediaCore>, Handle)>) -> Rc<Self> {
+    pub fn new(live: Option<(Fetch, Handle)>) -> Rc<Self> {
         Rc::new(Self { slots: RefCell::default(), moving: RefCell::default(), turn: Cell::new(0), live })
     }
 
@@ -77,13 +88,13 @@ impl Images {
                 }
             }
         }
-        let Some((media, runtime)) = self.live.clone() else { return };
+        let Some((fetch, runtime)) = self.live.clone() else { return };
         let (this, key) = (Rc::clone(self), url.to_owned());
         glib::spawn_future_local(async move {
-            let seed = key.clone();
+            let bytes = fetch(key.clone());
             let texture = runtime
                 .spawn(async move {
-                    let bytes = media.data(request(seed)?).await.ok()?;
+                    let bytes = bytes.await?;
                     let decode = move || crate::picture::texture(&bytes);
                     tokio::task::spawn_blocking(decode).await.ok()?
                 })
@@ -104,9 +115,8 @@ impl Images {
 
     /// The bytes behind a link that is not a picture (the page of a bank card). At most 2 MB.
     pub async fn bytes(&self, url: &str) -> Option<Vec<u8>> {
-        let (media, runtime) = self.live.clone()?;
-        let request = request(url.to_owned())?;
-        let bytes = runtime.spawn(async move { media.data(request).await }).await.ok()?.ok()?;
+        let (fetch, runtime) = self.live.clone()?;
+        let bytes = runtime.spawn(fetch(url.to_owned())).await.ok()??;
         (bytes.len() <= 2 << 20).then(|| bytes.to_vec())
     }
 
@@ -116,17 +126,17 @@ impl Images {
         if let Some(frames) = known {
             return done(frames);
         }
-        let Some((media, runtime)) = self.live.clone() else {
+        let Some((fetch, runtime)) = self.live.clone() else {
             if let Some(frames) = url.strip_prefix("demo:").and_then(crate::demo::frames) {
                 done(frames.into());
             }
             return;
         };
-        let Some(request) = request(url.to_owned()) else { return };
         let (this, key) = (Rc::clone(self), url.to_owned());
         glib::spawn_future_local(async move {
+            let bytes = fetch(key.clone());
             let work = async move {
-                let bytes = media.data(request).await.ok()?;
+                let bytes = bytes.await?;
                 tokio::task::spawn_blocking(move || frames(&bytes)).await.ok()?
             };
             let Some(frames) = runtime.spawn(work).await.ok().flatten() else { return };

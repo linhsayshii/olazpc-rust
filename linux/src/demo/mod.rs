@@ -6,6 +6,7 @@ mod compose;
 pub mod groups;
 mod lists;
 pub mod people;
+pub mod pictures;
 
 use std::collections::BTreeMap;
 

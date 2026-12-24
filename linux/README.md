@@ -116,5 +116,11 @@ Run it before and after a change to the rows of the chat or of the list of chats
 - `ui/wheel.rs` spreads the step of a mouse wheel over the next frames; GTK itself jumps. A virtual machine sends the
   trackpad of its host as a wheel too. A new window needs its own `wheel::smooth`; popovers still jump.
 
+## Memory
+
+`--bench-memory` goes through chats full of photos and GIFs of the sizes phones send, the viewer among them, and prints
+after every step how much is in use (what the columns mean: `ui/bench_memory.rs`). It needs no account and takes about
+two minutes. `systemd-run --user --scope olaz --bench-memory` also counts the memory of the graphics card's driver.
+
 Typing Vietnamese with fcitx5 and ibus is easy to break: after a change to the composer, type a word and press Enter at
 once with both.
