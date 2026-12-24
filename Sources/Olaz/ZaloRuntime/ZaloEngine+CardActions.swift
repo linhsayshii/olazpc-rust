@@ -10,9 +10,6 @@ extension ZaloEngine {
         guard let core = await ensureCoreEngine() else {
             return .unsupported(CardActionOutcome.defaultUnsupported)
         }
-        if let existing = messages[conversationId], !existing.isEmpty {
-            core.writeThroughReplaceWindow(convId: conversationId, messages: existing.map(ChatMessageRecord.init(message:)))
-        }
         guard let rec = try? await core.performCardAction(
             convId: conversationId,
             msgId: messageId,
@@ -42,9 +39,6 @@ extension ZaloEngine {
 
     func suggestedStickers(in conversationId: String, message messageId: String) async -> [SuggestedSticker] {
         guard let core = await ensureCoreEngine() else { return [] }
-        if let existing = messages[conversationId], !existing.isEmpty {
-            core.writeThroughReplaceWindow(convId: conversationId, messages: existing.map(ChatMessageRecord.init(message:)))
-        }
         guard let rows = try? await core.suggestedStickers(convId: conversationId, msgId: messageId) else {
             return []
         }
@@ -252,9 +246,6 @@ extension ZaloEngine {
         pushCoreIdentitiesIfRunning()
         pushCoreContactsIfRunning()
         pushCorePinsIfRunning(for: conversationId)
-        if let existing = messages[conversationId], !existing.isEmpty {
-            core.writeThroughReplaceWindow(convId: conversationId, messages: existing.map(ChatMessageRecord.init(message:)))
-        }
         guard let rec = try? await core.reminderWatch(
             convId: conversationId,
             msgId: messageId,
@@ -272,9 +263,6 @@ extension ZaloEngine {
         pushCoreIdentitiesIfRunning()
         pushCoreContactsIfRunning()
         pushCorePinsIfRunning(for: conversationId)
-        if let existing = messages[conversationId], !existing.isEmpty {
-            core.writeThroughReplaceWindow(convId: conversationId, messages: existing.map(ChatMessageRecord.init(message:)))
-        }
         guard let rec = try? await core.respondReminder(
             convId: conversationId,
             msgId: messageId,
@@ -290,9 +278,6 @@ extension ZaloEngine {
         pushCoreIdentitiesIfRunning()
         pushCoreContactsIfRunning()
         pushCorePinsIfRunning(for: conversationId)
-        if let existing = messages[conversationId], !existing.isEmpty {
-            core.writeThroughReplaceWindow(convId: conversationId, messages: existing.map(ChatMessageRecord.init(message:)))
-        }
         guard let rec = try? await core.reminderResponders(convId: conversationId, msgId: messageId) else {
             return nil
         }

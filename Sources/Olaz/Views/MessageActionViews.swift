@@ -26,9 +26,9 @@ struct ForwardSheet: View {
 
     private var rows: [ZaloEngine.ConversationSummary] {
         let all = engine.visibleConversations.sorted { ($0.preview?.date ?? .distantPast) > ($1.preview?.date ?? .distantPast) }
-        let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let needle = ZaloEngine.contactFold(search).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return all }
-        return all.filter { title(of: $0).range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        return all.filter { ZaloEngine.contactFold(title(of: $0)).contains(needle) }
     }
 
     var body: some View {
