@@ -166,6 +166,8 @@ impl Store {
         // Older builds kept a sent message twice when its server copy (websocket echo) was saved before the send
         // reply, which for 1-1 E2EE carries no msgId: drop the provisional `id = client_id` row of such pairs.
         conn.execute_batch(DELETE_PROVISIONAL_TWINS_SQL)?;
+        // That read every message; opening chats needs little of what the page cache now holds (up to 16 MB).
+        conn.execute_batch("PRAGMA shrink_memory;")?;
 
         let read_conn = if is_memory {
             None
