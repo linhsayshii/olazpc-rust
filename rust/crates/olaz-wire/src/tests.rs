@@ -1,6 +1,6 @@
 //! Ports of the Swift tests that exercise `ZaloWireParser`, plus extra edge cases (ADR-005).
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::lossless;
 use crate::*;
@@ -1316,6 +1316,15 @@ fn group_poll_event_info_line() {
         ev("vote", "0"),
         "Bạn tham gia cuộc bình chọn: Họp lúc mấy giờ"
     );
+}
+
+#[test]
+fn a_text_that_is_json_is_shown_as_written() {
+    for text in [r#"{"name":"An"}"#, r#"{"title":"T","x":1}"#, r#"[{"a":1}]"#] {
+        let raw = json!({"msgId": "1", "uidFrom": "9", "idTo": "8", "msgType": "webchat", "content": text});
+        let (msg, _) = msg_of(parse_wire_message(raw.as_object().unwrap(), "8", &opts()));
+        assert_eq!((msg.kind, msg.text.as_str()), (Kind::Text, text));
+    }
 }
 
 /// Rich text (official `action: rtf`, sent with `textProperties`): the text is `title`, the styles come from
