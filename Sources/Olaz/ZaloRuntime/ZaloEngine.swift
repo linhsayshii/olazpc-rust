@@ -94,7 +94,7 @@ final class ZaloEngine {
             }
         }
     }
-    /// Whether the open chat is in front of the user (not behind another app, nor in a closed window). While it is not, the
+    /// Whether the open chat is in front of the user (not behind another app or a page like zCloud, nor in a closed window). While it is not, the
     /// core is told that no chat is open: it neither counts nor announces the messages of an open one.
     @ObservationIgnored var isWatchingOpenChat = true {
         didSet {

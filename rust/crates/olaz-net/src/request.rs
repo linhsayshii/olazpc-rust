@@ -169,12 +169,19 @@ pub fn multipart_suffix(req: &ApiRequest, key: Option<&[u8]>) -> Result<String, 
 
 /// Swift multipart body: one file part, CRLF framing.
 pub fn multipart_body(boundary: &str, part: &MultipartPart) -> Vec<u8> {
+    // As Chromium writes them: a quote or a line break in a file's name would end the header early.
+    let quoted = |name: &str| {
+        name.replace('"', "%22")
+            .replace('\r', "%0D")
+            .replace('\n', "%0A")
+    };
     let mut body = Vec::with_capacity(part.data.len() + 256);
     body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
     body.extend_from_slice(
         format!(
             "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\n",
-            part.field_name, part.file_name
+            quoted(&part.field_name),
+            quoted(&part.file_name)
         )
         .as_bytes(),
     );

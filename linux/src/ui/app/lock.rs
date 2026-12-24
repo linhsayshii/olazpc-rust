@@ -139,10 +139,8 @@ impl Ui {
         if lock.locked.replace(true) {
             return;
         }
-        // The core neither counts nor announces the messages of an open chat.
         lock.reopen.replace(self.selected.borrow().clone());
         self.leave_chat();
-        self.core_leaves_chat();
         self.end_tour();
         self.close_settings();
         self.put_dialogs_away();

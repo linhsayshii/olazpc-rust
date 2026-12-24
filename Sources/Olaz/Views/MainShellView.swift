@@ -171,7 +171,9 @@ private struct ShellSelectionWatcher: View {
     var body: some View {
         Color.clear
             .accessibilityHidden(true)
-            .onChange(of: scenePhase, initial: true) { _, phase in engine.isWatchingOpenChat = phase == .active }
+            .onChange(of: scenePhase == .active && shell.destination.showsChat, initial: true) { _, inFront in
+                engine.isWatchingOpenChat = inFront
+            }
             .onDisappear { engine.isWatchingOpenChat = false }
             .onChange(of: shell.selection) { _, new in onSelection(new) }
             .onChange(of: engine.isInCall) { _, inCall in if !inCall { onCallEnded() } }
