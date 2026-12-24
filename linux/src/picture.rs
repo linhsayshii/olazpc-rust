@@ -33,7 +33,10 @@ pub fn texture_of(path: &Path) -> Option<gdk::Texture> {
 
 /// `None` for a file in another format: other programs rarely open JPEG XL, so a saved photo becomes this.
 pub fn converted(path: &Path, format: &str) -> Option<Vec<u8>> {
-    let picture = jxl(&std::fs::read(path).ok()?)?;
+    let mut picture = jxl(&std::fs::read(path).ok()?)?;
+    if format == "jpeg" && picture.has_alpha() {
+        picture = on_white(&picture, picture.width(), picture.height())?;
+    }
     let options: &[(&str, &str)] = if format == "jpeg" { &[("quality", "92")] } else { &[] };
     picture.save_to_bufferv(format, options).ok()
 }
@@ -85,12 +88,20 @@ pub fn for_agent(bytes: &[u8]) -> Option<Vec<u8>> {
     shrunk(&picture.apply_embedded_orientation().unwrap_or(picture), olaz_agent::PHOTO_SIDE as i32)
 }
 
-/// On white where the photo is transparent.
 fn shrunk(picture: &Pixbuf, most: i32) -> Option<Vec<u8>> {
     let (w, h) = (picture.width(), picture.height());
     let fit = |side: i32| if w.max(h) <= most { side } else { (side * most / w.max(h)).max(1) };
-    let small = picture.composite_color_simple(fit(w), fit(h), InterpType::Bilinear, 255, 8, 0xff_ffff, 0xff_ffff)?;
-    small.save_to_bufferv("jpeg", &[("quality", "75")]).ok()
+    on_white(picture, fit(w), fit(h))?.save_to_bufferv("jpeg", &[("quality", "75")]).ok()
+}
+
+/// The photo in another size, white where it is transparent. Without an alpha channel: since gdk-pixbuf 2.44 one that
+/// has it cannot be saved as a JPEG.
+fn on_white(picture: &Pixbuf, width: i32, height: i32) -> Option<Pixbuf> {
+    let out = Pixbuf::new(Colorspace::Rgb, false, 8, width, height)?;
+    out.fill(0xffff_ffff);
+    let (x, y) = (f64::from(width) / f64::from(picture.width()), f64::from(height) / f64::from(picture.height()));
+    picture.composite(&out, 0, 0, width, height, 0.0, 0.0, x, y, InterpType::Bilinear, 255);
+    Some(out)
 }
 
 const MIN_SIDE: i32 = 240;
@@ -120,9 +131,7 @@ pub fn avatar(path: &Path) -> Result<GroupAvatarUpload, &'static str> {
     }
     let middle = picture.new_subpixbuf((w - side) / 2, (h - side) / 2, side, side);
     let to = side.min(MAX_SIDE);
-    // White where the picture is transparent: a JPEG has no alpha.
-    let square = middle.composite_color_simple(to, to, InterpType::Bilinear, 255, 8, 0xff_ffff, 0xff_ffff);
-    let square = square.ok_or(UNREADABLE)?;
+    let square = on_white(&middle, to, to).ok_or(UNREADABLE)?;
     for quality in ["90", "75", "60", "45", "30"] {
         let jpeg = square.save_to_bufferv("jpeg", &[("quality", quality)]).map_err(|_| UNREADABLE)?;
         if jpeg.len() <= MAX_UPLOAD {
