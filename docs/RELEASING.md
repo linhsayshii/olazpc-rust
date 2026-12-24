@@ -7,19 +7,16 @@ Releases are built by GitHub Actions: the Mac app on a `macos-26` runner, the Li
 | File | Trigger | What it does |
 |---|---|---|
 | `ci.yml` | push, pull request | Rust build and `cargo test`, `swift build`, `swift test` (fails if a run stops early or a test count drops below the floors in `scripts/gate-core.sh`) |
-| `release.yml` | tag `v*` pushed, or manual run | builds a universal (arm64 + x86_64) `Olaz.app`, makes DMG and ZIP, has `linux.yml` build and try the Linux packages of the same commit, publishes a GitHub Release with SHA-256 sums |
+| `release.yml` | tag `v*` pushed, or manual run | builds a universal (arm64 + x86_64) `Olaz.app`, makes DMG and ZIP, has `linux.yml` build and try the Linux packages of the same commit, drafts a GitHub Release with SHA-256 sums |
 | `linux.yml` | push, pull request, `release.yml` | tests the Linux app, builds the `.deb` (x86-64, ARM) and the Arch package |
 
 ## Cutting a release
 
 First write `## <version>` in [CHANGELOG.md](../CHANGELOG.md): in Vietnamese, for the people who use Olaz, what each new feature lets them do and what to know when updating, not a list of code changes. The workflow puts that section on the release page, and stops before building when there is none.
 
-```bash
-git tag v1.2.0
-git push origin v1.2.0
-```
+Run the `release` workflow from the Actions tab with the version. It makes a **draft**, which only people with write access see. Read it, try the files, then press Publish on GitHub: that creates the tag `v<version>`. To change something before that, push the fix and run the workflow again; the new draft takes the old one's place. Pushing a tag `v1.2.0` starts the workflow too, but then the tag has to be moved for every new try.
 
-Or run the `release` workflow manually from the Actions tab. The published release contains `Olaz-<version>.dmg` and `Olaz-<version>.zip` (named `Olaz-<version>-unsigned.*` when built without any certificate), `Olaz-<version>-linux-amd64.deb`, `Olaz-<version>-linux-arm64.deb` and `Olaz-<version>-arch-x86_64.pkg.tar.zst`, plus `SHA256SUMS.txt`. Verify with `shasum -a 256 -c SHA256SUMS.txt`. A version with a suffix (`v1.2.0-beta.1`) is published as a pre-release. If a Linux job fails, nothing is published. Inside, the Linux packages keep their own version, `0.1.0+<commit time>`, which is what lets `apt` and `pacman` see a newer one.
+The release contains `Olaz-<version>.dmg` and `Olaz-<version>.zip` (named `Olaz-<version>-unsigned.*` when built without any certificate), `Olaz-<version>-linux-amd64.deb`, `Olaz-<version>-linux-arm64.deb` and `Olaz-<version>-arch-x86_64.pkg.tar.zst`, plus `SHA256SUMS.txt`. Verify with `shasum -a 256 -c SHA256SUMS.txt`. A version with a suffix (`v1.2.0-beta.1`) is marked as a pre-release. If a Linux job fails, no draft is made. Inside, the Linux packages keep their own version, `0.1.0+<commit time>`, which is what lets `apt` and `pacman` see a newer one.
 
 ## Signing modes
 

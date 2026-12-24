@@ -112,7 +112,7 @@ cd linux/arch && makepkg -si
 
 Fedora, and a demo without an account: [linux/README.md](linux/README.md).
 
-GitHub Actions tests every push (`ci.yml` for the Mac and the core, `linux.yml` for Linux and its packages). A tag `v*` publishes a release: [docs/RELEASING.md](docs/RELEASING.md).
+GitHub Actions tests every push (`ci.yml` for the Mac and the core, `linux.yml` for Linux and its packages). Releases: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Credits / Origin
 
