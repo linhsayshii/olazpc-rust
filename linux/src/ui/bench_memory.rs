@@ -1,9 +1,10 @@
 //! `--bench-memory`: walks through chats full of pictures and prints how much memory is in use after every step.
 //!
-//! "heap" is the program's own memory. "shared" is what it shares with others, such as pictures an outside decoder made.
-//! "files" is programs and libraries read from the disk, which the system can drop. "helpers" are the processes it
-//! started. "group" is what the system counts for all of these and for the graphics memory of a card without its own;
-//! it only means something in a group of its own: `systemd-run --user --scope olaz --bench-memory`.
+//! "heap" is the program's own memory, also what was moved to the swap. "shared" is what it shares with others, such as
+//! pictures an outside decoder made. "files" is programs and libraries read from the disk, which the system can drop.
+//! "helpers" are the processes it started. "group" is what the system counts for all of these and for the graphics
+//! memory of a card without its own; it only means something in a group of its own:
+//! `systemd-run --user --scope olaz --bench-memory`.
 
 use std::pin::Pin;
 use std::rc::Rc;
@@ -57,7 +58,7 @@ fn report(step: &str) {
     let group = (field(&stat, "anon") + field(&stat, "shmem") + field(&stat, "kernel")) / 1024;
     println!(
         "{step:<28} heap {:>5}  shared {:>4}  files {:>4}  helpers {helpers:>4}  highest {:>5}  group {group:>5}",
-        field(&me, "RssAnon"),
+        field(&me, "RssAnon") + field(&me, "VmSwap"),
         field(&me, "RssShmem"),
         field(&me, "RssFile"),
         field(&me, "VmHWM"),
