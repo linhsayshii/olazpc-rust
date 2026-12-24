@@ -350,3 +350,50 @@ async fn hears_a_new_message() {
     let heard = heard["messages"].as_array().unwrap();
     assert_eq!((heard.len(), &heard[0]["text"]), (1, &json!("Đến nơi rồi")));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_saved_late_is_no_news() {
+    let s = start().await;
+    let from = s.ok("wait_for_messages", json!({"seconds": 0})).await;
+    // The user scrolled up: a page older than the three messages the chat already had.
+    let mut store = olaz_store::Store::open(s.dir.path().join(STORE)).unwrap();
+    store
+        .save_messages(&[world::received("4000", "2000", now_ms() - 86_400_000)])
+        .unwrap();
+    let old = s
+        .ok(
+            "wait_for_messages",
+            json!({"cursor": from["cursor"], "seconds": 0}),
+        )
+        .await;
+    assert_eq!(old["messages"], json!([]));
+
+    // A little older than the newest one, brought only now by a new connection.
+    store
+        .save_messages(&[world::received("5006", "2000", now_ms() - 380_000)])
+        .unwrap();
+    let new = s
+        .ok(
+            "wait_for_messages",
+            json!({"cursor": old["cursor"], "seconds": 0}),
+        )
+        .await;
+    assert_eq!(new["messages"][0]["id"], "5006");
+    // A cursor of a store that held more.
+    let past = s
+        .ok("wait_for_messages", json!({"cursor": 1_000, "seconds": 0}))
+        .await;
+    assert_eq!(past["cursor"], new["cursor"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_that_leaves_at_once_shuts_no_door() {
+    let s = start().await;
+    for _ in 0..20 {
+        drop(Pipe::connect(socket(s.dir.path())).unwrap());
+    }
+    let late = tokio::net::UnixStream::connect(socket(s.dir.path()))
+        .await
+        .unwrap();
+    ().serve(late).await.expect("still open");
+}

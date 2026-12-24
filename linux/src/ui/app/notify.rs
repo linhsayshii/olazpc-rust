@@ -63,9 +63,19 @@ impl Ui {
         });
         let weak = Rc::downgrade(self);
         self.window.connect_is_active_notify(move |window| {
-            if let Some(ui) = weak.upgrade().filter(|_| window.is_active()) {
-                let open = ui.selected.borrow().clone();
-                open.iter().for_each(|id| ui.withdraw(id));
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(open) = ui.selected.borrow().clone() else { return };
+            let front = window.is_active();
+            // The core neither counts nor announces the messages of an open chat, so behind another window none is open.
+            if let Some(engine) = &ui.engine {
+                engine.core.send(Command::SetOpenConversation { id: front.then(|| open.clone()) });
+                if front {
+                    // Pins changed meanwhile were not followed.
+                    engine.core.send(Command::RewatchPins);
+                }
+            }
+            if front {
+                ui.withdraw(&open);
                 ui.read_open_chat();
             }
         });

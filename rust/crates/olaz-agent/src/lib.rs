@@ -5,7 +5,7 @@
 //! It never reads `next_changes` (that queue has one reader, the window) and never sends `OpenConversation` (it would
 //! move the user's open chat and mark it read).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -162,10 +162,14 @@ async fn answer(desk: &Arc<Desk>) -> std::io::Result<()> {
     let me = tokio::net::UnixStream::pair()?.0.peer_cred()?.uid();
     let mut guests = JoinSet::new();
     loop {
-        let (stream, _) = listener.accept().await?;
+        // Neither ends the door for the others: no file handle left, or a guest gone before it was asked who it is.
+        let Ok((stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        };
         while guests.try_join_next().is_some() {}
         // Another user of this computer.
-        if stream.peer_cred()?.uid() != me {
+        if !stream.peer_cred().is_ok_and(|peer| peer.uid() == me) {
             continue;
         }
         let guest = Guest {
@@ -315,6 +319,32 @@ fn decode(rows: Vec<StoredMessage>) -> Vec<ChatMessage> {
     rows.into_iter()
         .filter_map(|r| decode_stored_message(&r.into()))
         .collect()
+}
+
+/// Messages of others saved in `chats` after `cursor`, and the next cursor. History is saved late too (the user scrolls
+/// up, the phone syncs): what is clearly older than the chat's newest message at `cursor` is no news.
+fn received_after(
+    store: &ReadOnlyStore,
+    cursor: i64,
+    chats: &[String],
+) -> Option<(Vec<ChatMessage>, i64)> {
+    // Messages that come after a lost connection may be out of order by this much.
+    const LATE_MS: i64 = 10 * 60_000;
+    // shortcut: SQLite gives the number of a deleted newest message to the next one, which is missed when both happen
+    // between two calls; AUTOINCREMENT when that is seen.
+    let cursor = cursor.min(store.newest_rowid().ok()?);
+    let (rows, next) = store.messages_after(cursor, 100).ok()?;
+    let mut messages = decode(rows);
+    messages.retain(|m| !m.is_mine && chats.contains(&m.conversation_id));
+    let mut newest = HashMap::new();
+    for m in &messages {
+        if !newest.contains_key(&m.conversation_id) {
+            let at = store.newest_received_ms(&m.conversation_id, cursor).ok()?;
+            newest.insert(m.conversation_id.clone(), at);
+        }
+    }
+    messages.retain(|m| newest[&m.conversation_id].is_none_or(|at| m.date_ms >= at - LATE_MS));
+    Some((messages, next))
 }
 
 fn now_ms() -> i64 {
@@ -659,13 +689,11 @@ impl Guest {
             if access.store != first.store {
                 return Err(SIGNED_OUT.into());
             }
-            let (rows, next) = self
-                .read(&access, move |s| s.messages_after(cursor, 100).ok())
+            let chats: Vec<String> = access.chats.iter().map(|c| c.id.clone()).collect();
+            let (messages, next) = self
+                .read(&access, move |s| received_after(s, cursor, &chats))
                 .await?;
             cursor = next;
-            let mut messages = decode(rows);
-            messages
-                .retain(|m| !m.is_mine && access.chats.iter().any(|c| c.id == m.conversation_id));
             for chat in access
                 .chats
                 .iter()

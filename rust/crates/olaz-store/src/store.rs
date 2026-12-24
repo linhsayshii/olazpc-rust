@@ -1415,6 +1415,15 @@ FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?;",
         Ok(self.conn.query_row(sql, [], |r| r.get(0))?)
     }
 
+    /// Date of the newest message of others that `conv_id` held at `rowid`.
+    pub fn newest_received_ms(&self, conv_id: &str, rowid: i64) -> Result<Option<i64>> {
+        let sql =
+            "SELECT MAX(ts_ms) FROM messages WHERE conv_id = ? AND is_mine = 0 AND rowid <= ?;";
+        Ok(self
+            .conn
+            .query_row(sql, params![conv_id, rowid], |r| r.get(0))?)
+    }
+
     /// Same row as [`Store::message`].
     pub fn message(&self, conv_id: &str, id_or_client_id: &str) -> Result<Option<StoredMessage>> {
         message_in(&self.conn, conv_id, id_or_client_id)
