@@ -44,7 +44,7 @@ sudo apt update && sudo apt install olaz
 
 # Arch Linux
 curl -fsS https://linhsayshii.github.io/olazpc-rust/olaz.asc | sudo pacman-key --add -
-sudo pacman-key --lsign-key FINGERPRINT
+sudo pacman-key --lsign-key 27EF556EFDB15367F2A8337456EF5F8555CD74D0
 printf '\n[olaz]\nServer = https://linhsayshii.github.io/olazpc-rust/arch\n' | sudo tee -a /etc/pacman.conf
 sudo pacman -Syu olaz
 ```

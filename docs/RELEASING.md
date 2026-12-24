@@ -27,7 +27,7 @@ The release contains `Olaz-<version>.dmg` and `Olaz-<version>.zip` (named `Olaz-
 - GitHub runs the workflow file of the released commit, so a release made from a commit older than this file has to be started by hand.
 - `linux/repo/try.sh` installs and updates a small package from repositories signed with a throwaway key, in Docker. Pull requests that touch `linux/repo` run it.
 
-**The signing key** is `Olaz packages`, Ed25519, no expiry, fingerprint `FINGERPRINT`. It is separate from the Mac certificate. The private key is in the `LINUX_REPO_KEY` secret and in `~/.olaz-signing/olaz-repo.key.asc` on the maintainer's Mac, nowhere else, and has no password, so keep a copy in a password manager. The public one is `linux/repo/olaz.asc`; the job fails when the two do not match. GitHub never shows a secret again: with the file lost and the secret deleted, a new key is needed, and everybody has to add the repository again.
+**The signing key** is `Olaz packages`, Ed25519, no expiry, fingerprint `27EF556EFDB15367F2A8337456EF5F8555CD74D0`. It is separate from the Mac certificate. The private key is in the `LINUX_REPO_KEY` secret and in `~/.olaz-signing/olaz-repo.key.asc` on the maintainer's Mac, nowhere else, and has no password, so keep a copy in a password manager. The public one is `linux/repo/olaz.asc`; the job fails when the two do not match. GitHub never shows a secret again: with the file lost and the secret deleted, a new key is needed, and everybody has to add the repository again.
 
 ```bash
 gh secret set LINUX_REPO_KEY < ~/.olaz-signing/olaz-repo.key.asc
