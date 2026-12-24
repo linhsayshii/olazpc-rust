@@ -96,7 +96,8 @@ async fn access(world: &World, dir: &Path) -> Access {
 }
 
 async fn start() -> Scene {
-    let dir = tempfile::tempdir().unwrap();
+    // Not hidden, as `tempdir` makes them: that alone would keep its files back.
+    let dir = tempfile::Builder::new().prefix("olaz").tempdir().unwrap();
     let world = World::new(&dir.path().join(STORE));
     let (tx, news) = unbounded_channel();
     let files = Arc::default();
@@ -104,6 +105,7 @@ async fn start() -> Scene {
     let home = dir.path().to_owned();
     let agents = Agents::new(
         home.clone(),
+        Vec::new(),
         Arc::clone(&world.core),
         host,
         Handle::current(),
@@ -389,6 +391,8 @@ async fn sends_any_file_but_hidden_ones_and_its_own() {
     link(s.dir.path().to_owned(), "olaz");
     link(home.join("a.pdf"), "tat.pdf");
 
+    let data = s.dir.path().join(STORE);
+    assert_eq!(s.refused("send_file", send(&data)).await, PRIVATE);
     for path in [".env", "con/.ssh/khoa", "chia-khoa/khoa", "con/../.env"] {
         let why = s.refused("send_file", send(&home.join(path))).await;
         assert!(why.contains("tệp ẩn"), "{path}: {why}");
@@ -464,18 +468,34 @@ async fn sends_any_file_but_hidden_ones_and_its_own() {
 }
 
 #[test]
-fn olaz_own_data_stays() {
+fn olaz_own_files_stay() {
     let home = tempfile::Builder::new().prefix("nha").tempdir().unwrap();
     let home = home.path().canonicalize().unwrap();
-    let own = home.join("Olaz");
-    std::fs::create_dir_all(own.join("accounts")).unwrap();
-    std::fs::write(own.join("accounts/tin.db"), "x").unwrap();
-    std::fs::write(home.join("a.pdf"), "x").unwrap();
-    std::os::unix::fs::symlink(&own, home.join("vong")).unwrap();
+    for file in [
+        "Data/Olaz/tin.db",
+        "Data/Olaz/logs/engine.log",
+        "Caches/Olaz/files/anh.jpg",
+        "olaz.plist",
+        "Caches/a.pdf",
+    ] {
+        let file = home.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "x").unwrap();
+    }
+    std::os::unix::fs::symlink(home.join("Caches/Olaz"), home.join("vong")).unwrap();
+    // One is not there, which keeps nothing else back.
+    let own = ["chua-co", "Data/Olaz", "Caches/Olaz", "olaz.plist"].map(|p| home.join(p));
     let ask = |path: &str| sendable(&own, home.join(path).to_str().unwrap());
-    assert_eq!(ask("Olaz/accounts/tin.db"), Err(PRIVATE));
-    assert_eq!(ask("vong/accounts/tin.db"), Err(PRIVATE));
-    assert!(ask("a.pdf").is_ok());
+    for path in [
+        "Data/Olaz/tin.db",
+        "Data/Olaz/logs/engine.log",
+        "Caches/Olaz/files/anh.jpg",
+        "vong/files/anh.jpg",
+        "olaz.plist",
+    ] {
+        assert_eq!(ask(path), Err(PRIVATE), "{path}");
+    }
+    assert!(ask("Caches/a.pdf").is_ok());
 }
 
 #[test]

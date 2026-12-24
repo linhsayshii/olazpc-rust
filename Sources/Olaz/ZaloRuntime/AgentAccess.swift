@@ -39,6 +39,18 @@ final class AgentAccess {
         perMinute = kept.flatMap { Self.limits.contains($0) ? $0 : nil } ?? 5
     }
 
+    /// Every place Olaz and SwiftZalo before it keep files in, there or not: messages, received photos, cookies, logs,
+    /// preferences. Agents send nothing from them.
+    static var ownFiles: [String] {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let ids = ["app.olaz.mac", "dev.swiftzalo.app"]
+        let names = ["Olaz", "SwiftZalo"] + ids + ids.flatMap { [$0 + ".plist", $0 + ".binarycookies"] }
+        let kept = ["Application Support", "Caches", "WebKit", "HTTPStorages", "Preferences"].flatMap { folder in
+            names.map { library.appending(path: folder).appending(path: $0).path }
+        }
+        return kept + ["OlazNotifications", "olaz-drops"].map { FileManager.default.temporaryDirectory.appending(path: $0).path }
+    }
+
     func picked(by account: String) -> Set<String> {
         picks[account] ?? Set(defaults.stringArray(forKey: OlazPrefs.agentChats + account) ?? [])
     }
@@ -138,7 +150,7 @@ extension ZaloEngine {
 
     /// Once, when the core runs.
     func openToAgents(_ core: CoreEngine) {
-        agents.open(try? CoreAgents(core: core, dir: dataDirectory.path, screen: AgentScreen(engine: self)))
+        agents.open(try? CoreAgents(core: core, dir: dataDirectory.path, own: AgentAccess.ownFiles, screen: AgentScreen(engine: self)))
         shareAgentAccess()
     }
 

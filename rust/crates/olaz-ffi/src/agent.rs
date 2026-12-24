@@ -122,13 +122,14 @@ pub struct CoreAgents(Agents);
 
 #[uniffi::export]
 impl CoreAgents {
-    /// `dir` is the data folder, where the socket goes.
+    /// `dir` is the data folder, where the socket goes; `own` is where else the app keeps files, there or not.
     // UniFFI hands objects over owned.
     #[expect(clippy::needless_pass_by_value)]
     #[uniffi::constructor]
     pub fn new(
         core: Arc<CoreEngine>,
         dir: String,
+        own: Vec<String>,
         screen: Arc<dyn AgentScreenHost>,
     ) -> Result<Arc<Self>, CoreError> {
         let host = Bridge {
@@ -136,7 +137,13 @@ impl CoreAgents {
             client: core.shared_client(),
         };
         let runtime = runtime()?.handle().clone();
-        let agents = Agents::new(dir.into(), core.shared_handle(), Arc::new(host), runtime);
+        let agents = Agents::new(
+            dir.into(),
+            own.into_iter().map(Into::into).collect(),
+            core.shared_handle(),
+            Arc::new(host),
+            runtime,
+        );
         Ok(Arc::new(Self(agents)))
     }
 
