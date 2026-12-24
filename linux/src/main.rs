@@ -100,11 +100,12 @@ fn main() -> gtk::glib::ExitCode {
         return demo::pictures::write(dir.as_ref())
             .map_or(gtk::glib::ExitCode::FAILURE, |()| gtk::glib::ExitCode::SUCCESS);
     }
-    // Memory in pages of 4 KB, not of 2 MB: with the large ones, which glibc 2.43 asks for on ARM and some systems give to
-    // every program, an area that is nearly empty takes 2 MB, and the program 40 MB more.
     // SAFETY: both only set how this program gets its memory from here on.
     unsafe {
         libc::mallopt(libc::M_MMAP_THRESHOLD, OWN_BLOCK);
+        // On ARM glibc 2.43 asks for pages of 2 MB. An area that is nearly empty then takes 2 MB, and the program 40 MB
+        // more.
+        #[cfg(target_arch = "aarch64")]
         libc::prctl(libc::PR_SET_THP_DISABLE, 1_u64, 0_u64, 0_u64, 0_u64);
     }
     const DISABLED: &str = "GDK_WAYLAND_DISABLE";
