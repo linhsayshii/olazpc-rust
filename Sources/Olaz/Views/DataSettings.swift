@@ -264,7 +264,7 @@ private struct ChatDataSheet: View {
             case .single: !item.isGroup
             case .group: item.isGroup
             }
-        }.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
+        }.filter { query.isEmpty || ZaloEngine.contactFold($0.name).contains(ZaloEngine.contactFold(query)) }
     }
 
     private var chosen: [ConversationDataUsage] { items.filter { selected.contains($0.id) } }
