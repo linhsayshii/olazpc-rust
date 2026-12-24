@@ -18,6 +18,7 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use olaz_core::actions::{RECALL_OVER_24H_CARD_TEXT, is_over_recall_window};
 use olaz_core::conversations::{ConversationSummary, message_preview_label};
 use olaz_core::{Command, CoreHandle};
 use olaz_store::{ReadOnlyStore, StoredMessage};
@@ -625,6 +626,10 @@ impl Guest {
                     .iter()
                     .any(|r| r.includes_me && r.icon.r#type == kind)
         };
+        let gone = |m: &ChatMessage| m.id == a.message_id && m.kind == Kind::Recalled;
+        if self.in_window(&a.chat_id, gone).await.is_some() {
+            return Err("Tin nhắn này đã được thu hồi.".into());
+        }
         // The core takes a repeated emoji for a click that takes the user's reactions back.
         if let Some(already) = self.in_window(&a.chat_id, done).await {
             return Ok(Self::show(&already).to_string());
@@ -663,6 +668,9 @@ impl Guest {
         let message = self.load(&access, &a.chat_id, &a.message_id).await?;
         if !message.is_mine {
             return Err("Chỉ thu hồi được tin của mình.".into());
+        }
+        if is_over_recall_window(message.date_ms, now_ms()) {
+            return Err(RECALL_OVER_24H_CARD_TEXT.into());
         }
         self.did(
             &context,

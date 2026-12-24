@@ -305,6 +305,31 @@ async fn goes_only_where_the_user_allows() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn says_why_a_message_cannot_be_touched() {
+    let s = start().await;
+    s.agents.allow(Some(Access {
+        per_minute: 1,
+        ..access(&s.world, s.dir.path()).await
+    }));
+    olaz_store::Store::open(s.dir.path().join(STORE))
+        .unwrap()
+        .save_messages(&[world::sent("4000", "2000", now_ms() - 90_000_000)])
+        .unwrap();
+    let old = json!({"chat_id": "2000", "message_id": "4000"});
+    let why = s.refused("recall_message", old).await;
+    assert!(why.contains("24 giờ"), "{why}");
+
+    let mine = json!({"chat_id": "2000", "message_id": "5003"});
+    s.ok("recall_message", mine).await;
+    let gone = json!({"chat_id": "2000", "message_id": "5003", "emoji": "👍"});
+    let why = s.refused("react", gone).await;
+    assert!(why.contains("thu hồi"), "{why}");
+    // The refused reaction left the one of this minute.
+    s.ok("send_message", json!({"chat_id": "2000", "text": "một"}))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sends_no_more_than_the_limit() {
     let s = start().await;
     s.agents.allow(Some(Access {
