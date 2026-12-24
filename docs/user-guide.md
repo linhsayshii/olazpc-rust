@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng Olaz
 
-Dành cho Olaz 0.1.0-beta.13 trên macOS và Linux. Olaz là ứng dụng Zalo không chính thức, bạn dùng với tài khoản của mình và tự chịu rủi ro.
+Dành cho Olaz 0.1.0-beta.13 trên macOS và Linux. Olaz là ứng dụng Zalo không chính thức, bạn dùng với tài khoản của mình và tự chịu rủi ro. Phím tắt trong bài là của Mac, bảng [Phím tắt](#phím-tắt) có phím của Linux.
 
 - [Cài đặt](#cài-đặt)
 - [Đăng nhập và lấy tin nhắn cũ](#đăng-nhập-và-lấy-tin-nhắn-cũ)
@@ -57,7 +57,7 @@ Zalo chỉ cho mỗi tài khoản một phiên trên máy tính. Đăng nhập O
 - **Tin nhắn tự xóa:** đặt thời gian trong bảng thông tin của cuộc trò chuyện.
 - **Gửi tin đồng thời:** gửi một tin cho tối đa 10 người, bằng nút hình máy bay giấy ở đầu danh sách trò chuyện.
 
-Tin có hình ổ khóa được mã hóa đầu cuối. Zalo chỉ hỗ trợ việc này cho trò chuyện 1-1 trong Olaz, nhóm thì không.
+Tin có hình ổ khóa được mã hóa đầu cuối. Trong Olaz, chỉ trò chuyện 1-1 có mã hóa này, nhóm thì không.
 
 ## Tìm kiếm và sắp xếp
 
