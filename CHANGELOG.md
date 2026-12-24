@@ -10,7 +10,7 @@ Olaz nay có bản cho Linux, gọi điện ngay trong ứng dụng, tìm đư�
 
 Olaz lần đầu có trên Linux, với giao diện và các tính năng của bản Mac: trò chuyện, nhóm và cộng đồng, gọi điện, sticker, bình chọn, nhắc hẹn, trò chuyện ẩn, zCloud, đồng bộ từ điện thoại, sao lưu và khóa màn hình.
 
-- Cài bằng gói `.deb` trên Ubuntu 24.04 trở lên (máy x86-64 và ARM), hoặc gói cho Arch Linux.
+- Cài bằng `apt` trên Ubuntu 24.04 trở lên (máy x86-64 và ARM) hoặc `pacman` trên Arch Linux: thêm kho của Olaz một lần, bản mới về cùng các bản cập nhật của máy. Lệnh có trong [hướng dẫn](https://github.com/linhsayshii/olazpc-rust/blob/main/docs/user-guide.md#cài-đặt).
 - Gõ tiếng Việt được với cả fcitx5 và ibus.
 - Bật **Nền trong suốt** ở Cài đặt ▸ Giao diện để thấy hình nền máy phía sau cửa sổ. Chữ và ảnh vẫn rõ.
 
