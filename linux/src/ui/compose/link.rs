@@ -173,7 +173,7 @@ impl Ui {
                 thumb.set_child(Some(&icon));
                 if !card.thumb.is_empty() {
                     let weak = thumb.downgrade();
-                    self.images.load(&card.thumb, move |texture| {
+                    self.images.load(&card.thumb, (64, 64), move |texture| {
                         let picture = gtk::Picture::for_paintable(texture);
                         picture.set_content_fit(gtk::ContentFit::Cover);
                         if let Some(thumb) = weak.upgrade() {

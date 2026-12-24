@@ -21,7 +21,7 @@ fn line(what: &str, mut ms: Vec<f64>) -> String {
 }
 
 /// Moves `view` by `step` for [`FRAMES`] frames. "work" is the main thread's part of a frame, "gap" is what the eye sees.
-async fn run(name: &str, view: &gtk::ListView, bar: &gtk::Adjustment, step: f64) {
+pub(super) async fn run(name: &str, view: &gtk::ListView, bar: &gtk::Adjustment, step: f64) {
     let Some(clock) = view.frame_clock() else { return };
     let new = || Rc::new(RefCell::new(Vec::new()));
     let (rows, work, gaps) = (new(), new(), new());

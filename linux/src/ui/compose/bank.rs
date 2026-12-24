@@ -190,7 +190,7 @@ impl Ui {
         let view = gtk::Image::builder().icon_name("auth-smartcard-symbolic").pixel_size(size).build();
         let weak = view.downgrade();
         if let Some(bank) = bank.filter(|b| !b.logo.is_empty()) {
-            self.images.load(&bank.logo, move |texture| {
+            self.images.load(&bank.logo, (size, size), move |texture| {
                 if let Some(view) = weak.upgrade() {
                     view.set_paintable(Some(texture));
                 }

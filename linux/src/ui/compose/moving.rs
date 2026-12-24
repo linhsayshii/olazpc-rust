@@ -25,7 +25,7 @@ enum Film {
 
 pub(in crate::ui) fn load(ui: &Ui, view: &gtk::Image, url: &str) {
     let weak = view.downgrade();
-    ui.images.load(url, move |texture: &gdk::Texture| {
+    ui.images.load(url, (view.pixel_size(), view.pixel_size()), move |texture: &gdk::Texture| {
         if let Some(view) = weak.upgrade() {
             view.set_paintable(Some(texture));
         }
@@ -83,7 +83,7 @@ impl Ui {
         match animation {
             StickerAnimation::Sprite { url, frames, frame_ms } => {
                 let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
-                self.images.load(&url, move |sheet| {
+                self.images.load(&url, images::WHOLE, move |sheet| {
                     let _ = tell.send(sheet.clone());
                 });
                 let sheet = told.recv().await?;

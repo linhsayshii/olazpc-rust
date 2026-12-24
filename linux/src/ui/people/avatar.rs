@@ -5,6 +5,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
+use super::super::images::WHOLE;
 use super::super::{Ui, icon_button, rows};
 
 /// Whether there is a picture to show large: not for a missing or the default avatar ("…/default").
@@ -67,7 +68,7 @@ impl Ui {
         let images = Rc::clone(&self.images);
         let grow = move |url: &str| {
             let weak = weak.clone();
-            images.load(url, move |new| {
+            images.load(url, WHOLE, move |new| {
                 if let Some(picture) = weak.upgrade()
                     && picture.paintable().is_none_or(|old| old.intrinsic_width() < new.width())
                 {
