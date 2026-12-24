@@ -100,8 +100,13 @@ fn main() -> gtk::glib::ExitCode {
         return demo::pictures::write(dir.as_ref())
             .map_or(gtk::glib::ExitCode::FAILURE, |()| gtk::glib::ExitCode::SUCCESS);
     }
-    // SAFETY: only sets how the allocator works from here on.
-    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, OWN_BLOCK) };
+    // Memory in pages of 4 KB, not of 2 MB: with the large ones, which glibc 2.43 asks for on ARM and some systems give to
+    // every program, an area that is nearly empty takes 2 MB, and the program 40 MB more.
+    // SAFETY: both only set how this program gets its memory from here on.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, OWN_BLOCK);
+        libc::prctl(libc::PR_SET_THP_DISABLE, 1_u64, 0_u64, 0_u64, 0_u64);
+    }
     const DISABLED: &str = "GDK_WAYLAND_DISABLE";
     let disabled = without_background_effect(std::env::var(DISABLED).ok());
     // SAFETY: the first thing in `main`, before GTK reads it and before there is another thread.
