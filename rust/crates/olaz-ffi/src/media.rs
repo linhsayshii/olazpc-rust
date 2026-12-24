@@ -12,16 +12,14 @@
 //!
 //! Errors never carry URLs, headers or paths (ADR-008).
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use olaz_media::{
-    Algorithm, DataRequest, DownloadRequest, DownloadSource, FileRequest, HeadersRequest,
-    MediaConfig, MediaCore, MediaError, MediaHooks, MediaOptions, NetKind, ProgressFn,
-    ResolveError, SecureChoice, SecureSpec,
+    Algorithm, DataRequest, FileRequest, MediaConfig, MediaCore, MediaError, MediaHooks,
+    MediaOptions, NetKind, ProgressFn, ResolveError, SecureSpec,
 };
 use tokio::sync::watch;
 
@@ -136,24 +134,6 @@ impl From<MediaSecureRecord> for SecureSpec {
     }
 }
 
-/// What a request asked for (Swift `SecureStream.Parsed`).
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum MediaSecureChoice {
-    None,
-    Stream { spec: MediaSecureRecord },
-    Invalid,
-}
-
-impl From<MediaSecureChoice> for SecureChoice {
-    fn from(c: MediaSecureChoice) -> Self {
-        match c {
-            MediaSecureChoice::None => Self::None,
-            MediaSecureChoice::Stream { spec } => Self::Stream(spec.into()),
-            MediaSecureChoice::Invalid => Self::Invalid,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct MediaDataRequest {
     /// Clean network URL (Swift `ZaloMediaURL.networkURL`).
@@ -175,48 +155,6 @@ pub struct MediaFileRequest {
     pub secure: Option<MediaSecureRecord>,
     /// Origin URL handed to the publish hook (quarantine).
     pub origin_url: String,
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct MediaHeadersRequest {
-    pub url: String,
-    pub headers: HashMap<String, String>,
-    pub max_bytes: u64,
-    pub ttfb_secs: Option<f64>,
-    /// Directory for the temporary result file.
-    pub temp_dir: String,
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
-pub enum MediaDownloadSource {
-    /// In-memory photo bytes (`data`), written straight into staging.
-    Photo { request: MediaDataRequest },
-    /// The shared files cache (`local_file`); the cache file is copied, never moved.
-    Cached { request: MediaFileRequest },
-    /// Caller headers (`download_with_headers`); the temporary file is moved into staging.
-    Headers { request: MediaHeadersRequest },
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct MediaDownloadRequest {
-    pub source: MediaDownloadSource,
-    pub secure: MediaSecureChoice,
-    pub temp_dir: String,
-}
-
-/// The failure the official client would report (Swift `DownloadManager.Failure`).
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct MediaFailureRecord {
-    pub name: String,
-    pub code: i64,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct MediaDownloadOutcome {
-    /// Decrypted file in `temp_dir`, ready to quarantine and commit. `None` on failure.
-    pub staged_path: Option<String>,
-    pub failure: Option<MediaFailureRecord>,
 }
 
 /// Tunables of a [`CoreMedia`]. Production passes the defaults (`allow_plain_http: false`, no
@@ -360,18 +298,6 @@ fn file_request(r: MediaFileRequest) -> FileRequest {
     }
 }
 
-fn headers_request(r: MediaHeadersRequest) -> HeadersRequest {
-    let mut headers: Vec<(String, String)> = r.headers.into_iter().collect();
-    headers.sort(); // HashMap order is arbitrary (ADR-009); keep the wire order deterministic
-    HeadersRequest {
-        url: r.url,
-        headers,
-        max_bytes: r.max_bytes,
-        ttfb: r.ttfb_secs.filter(|s| *s > 0.0).map(secs),
-        temp_dir: PathBuf::from(r.temp_dir),
-    }
-}
-
 /// The media / download engine of one `MediaLoader`.
 #[derive(uniffi::Object)]
 pub struct CoreMedia {
@@ -435,77 +361,6 @@ impl CoreMedia {
         Ok(path.to_string_lossy().into_owned())
     }
 
-    /// GET with caller headers into a temporary file in `request.temp_dir`.
-    pub async fn download_with_headers(
-        &self,
-        request: MediaHeadersRequest,
-        progress: Option<Arc<dyn MediaProgress>>,
-        cancel: Arc<MediaCancel>,
-    ) -> Result<String, MediaCoreError> {
-        let core = Arc::clone(&self.core);
-        let progress = forward_progress(progress);
-        let path = run_cancellable(cancel, async move {
-            core.download_with_headers(headers_request(request), progress)
-                .await
-                .map_err(MediaCoreError::from)
-        })
-        .await?;
-        Ok(path.to_string_lossy().into_owned())
-    }
-
-    /// Fetch, decrypt and stage a download. Never throws: failures come back as the official
-    /// client's error record (`MediaFailureRecord`).
-    pub async fn download_to(
-        &self,
-        request: MediaDownloadRequest,
-        progress: Option<Arc<dyn MediaProgress>>,
-        cancel: Arc<MediaCancel>,
-    ) -> MediaDownloadOutcome {
-        let core = Arc::clone(&self.core);
-        let progress = forward_progress(progress);
-        let temp_dir = PathBuf::from(&request.temp_dir);
-        let source = match request.source {
-            MediaDownloadSource::Photo { request } => DownloadSource::Photo(data_request(request)),
-            MediaDownloadSource::Cached { request } => {
-                DownloadSource::Cached(file_request(request))
-            }
-            MediaDownloadSource::Headers { request } => {
-                DownloadSource::Headers(headers_request(request))
-            }
-        };
-        let req = DownloadRequest {
-            source,
-            secure: request.secure.into(),
-            temp_dir,
-        };
-        let result = run_cancellable(
-            cancel,
-            async move { Ok(core.download_to(req, progress).await) },
-        )
-        .await;
-        match result {
-            Ok(outcome) => MediaDownloadOutcome {
-                staged_path: outcome.staged.map(|p| p.to_string_lossy().into_owned()),
-                failure: outcome.failure.map(|f| MediaFailureRecord {
-                    name: f.name,
-                    code: f.code,
-                    message: f.message,
-                }),
-            },
-            Err(_) => {
-                let f = olaz_media::Failure::aborted();
-                MediaDownloadOutcome {
-                    staged_path: None,
-                    failure: Some(MediaFailureRecord {
-                        name: f.name,
-                        code: f.code,
-                        message: f.message,
-                    }),
-                }
-            }
-        }
-    }
-
     /// Removes the cached file `file_name` (an explicit retry must download again).
     pub fn evict(&self, file_name: String) {
         self.core.evict(&file_name);
@@ -547,34 +402,6 @@ pub async fn media_secure_decrypt(
 ) -> Result<Option<Vec<u8>>, crate::CoreError> {
     let spec: SecureSpec = spec.into();
     blocking(move || spec.decrypt(&data).ok()).await
-}
-
-/// Linear AES-256-GCM file encryption (`SecureStream.encryptE2EEFile`) with caller-provided random
-/// `key` (32) and `iv` (12): returns `(ciphertext, 60-byte session token)`.
-#[uniffi::export]
-pub fn media_encrypt_e2ee_file(
-    plaintext: Vec<u8>,
-    key: Vec<u8>,
-    iv: Vec<u8>,
-) -> Result<MediaEncrypted, crate::CoreError> {
-    let bad = || crate::CoreError::Crypto {
-        message: "invalid key or iv length".to_owned(),
-    };
-    let key: [u8; 32] = key.try_into().map_err(|_| bad())?;
-    let iv: [u8; 12] = iv.try_into().map_err(|_| bad())?;
-    let (ciphertext, token) =
-        olaz_media::encrypt_e2ee_file(&plaintext, &key, &iv).map_err(|e| {
-            crate::CoreError::Crypto {
-                message: e.to_string(),
-            }
-        })?;
-    Ok(MediaEncrypted { ciphertext, token })
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct MediaEncrypted {
-    pub ciphertext: Vec<u8>,
-    pub token: Vec<u8>,
 }
 
 /// A folder to send (`fType` 2). `size` is the total size of its files, or the size of the zip

@@ -487,7 +487,7 @@ pub async fn send_raw<T: Transport>(
 }
 
 /// Session-free Swift `rawDownloadData`.
-pub async fn download_data<T: Transport>(
+async fn download_data<T: Transport>(
     transport: &T,
     url: &str,
     timeout: Duration,

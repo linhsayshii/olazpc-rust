@@ -113,11 +113,6 @@ pub enum StickerSource {
 #[derive(Clone, PartialEq, Eq)]
 pub enum CardActionOutcome {
     Done,
-    OpenChat(String),
-    OpenProfile(String),
-    OpenUrl(String),
-    Copy(String),
-    Present,
     Unsupported(String),
     Locked(String),
     Failed(String),
@@ -128,11 +123,6 @@ impl fmt::Debug for CardActionOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Done => f.write_str("Done"),
-            Self::OpenChat(_) => f.write_str("OpenChat"),
-            Self::OpenProfile(_) => f.write_str("OpenProfile"),
-            Self::OpenUrl(_) => f.write_str("OpenUrl"),
-            Self::Copy(_) => f.write_str("Copy"),
-            Self::Present => f.write_str("Present"),
             Self::Unsupported(_) => f.write_str("Unsupported"),
             Self::Locked(_) => f.write_str("Locked"),
             Self::Failed(_) => f.write_str("Failed"),

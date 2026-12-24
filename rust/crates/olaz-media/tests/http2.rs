@@ -8,8 +8,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use olaz_media::{
-    DataRequest, FileRequest, HeadersRequest, MediaConfig, MediaCore, MediaError, MediaOptions,
-    NetKind,
+    DataRequest, FileRequest, MediaConfig, MediaCore, MediaError, MediaOptions, NetKind,
 };
 use olaz_net::{RequestOptions, ReqwestTransport, send_raw};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
@@ -234,37 +233,6 @@ async fn api_and_media_negotiate_h2_and_decode_all_advertised_encodings() {
             let (_, headers) = rx.recv().await.unwrap();
             assert_headers(&headers, "*/*", "empty", "cors", false);
         }
-        // Defaults also reach header-authenticated downloads; caller values win case-insensitively.
-        let path = media
-            .download_with_headers(
-                HeadersRequest {
-                    url: format!("{base}/headers/gzip"),
-                    headers: vec![
-                        ("ACCEPT".into(), "custom".into()),
-                        ("Accept-Encoding".into(), "gzip".into()),
-                        ("Content-Type".into(), "custom/type".into()),
-                        ("Cookie".into(), "zpw_sek=secret; _zlang=vi".into()),
-                    ],
-                    max_bytes: 1024,
-                    ttfb: None,
-                    temp_dir: dir.path().to_owned(),
-                },
-                None,
-            )
-            .await
-            .unwrap();
-        assert_eq!(std::fs::read(path).unwrap(), BODY);
-        let (_, headers) = rx.recv().await.unwrap();
-        assert_eq!(headers.get("accept").map(String::as_str), Some("custom"));
-        assert_eq!(
-            headers.get("content-type").map(String::as_str),
-            Some("custom/type")
-        );
-        assert_eq!(
-            headers.get("accept-encoding").map(String::as_str),
-            Some("gzip, deflate, br")
-        );
-        assert!(!headers.contains_key("cookie"));
         server.abort();
     })
     .await

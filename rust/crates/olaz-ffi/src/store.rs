@@ -560,19 +560,6 @@ impl CoreStore {
         Ok(())
     }
 
-    /// Replaces `$.reactions` of a stored message with `reactions_json` (UTF-8 JSON array).
-    pub async fn update_message_reactions_json(
-        &self,
-        conv_id: String,
-        id: String,
-        reactions_json: Vec<u8>,
-    ) -> Result<(), CoreError> {
-        let db = Arc::clone(&self.inner);
-        blocking(move || lock(&db).update_message_reactions_json(&conv_id, &id, &reactions_json))
-            .await??;
-        Ok(())
-    }
-
     /// Re-keys a local message to its server id; true when a row changed.
     pub async fn upgrade_message_id(
         &self,

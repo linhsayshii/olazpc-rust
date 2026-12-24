@@ -255,11 +255,6 @@ impl From<CardActionOutcomeRecord> for CardActionOutcomeData {
             CardActionOutcomeRecord::Locked { text } => Self::Locked(text),
             CardActionOutcomeRecord::Failed { text } => Self::Failed(text),
             CardActionOutcomeRecord::Pending { text } => Self::Pending(text),
-            CardActionOutcomeRecord::OpenChat { .. }
-            | CardActionOutcomeRecord::OpenProfile { .. }
-            | CardActionOutcomeRecord::OpenUrl { .. }
-            | CardActionOutcomeRecord::Copy { .. }
-            | CardActionOutcomeRecord::Present => Self::Done,
         }
     }
 }

@@ -13822,14 +13822,6 @@ public protocol CoreHttpProtocol: AnyObject, Sendable {
     func postMultipart(request: HttpRequestRecord, part: UploadPartRecord, data: Data) async throws  -> String
     
     /**
-     * `postMultipart` with the file part read from `file_path` (`length` bytes from `offset`, to
-     * EOF when `None`) on the blocking pool: the bytes never cross the FFI boundary. Pass one
-     * upload chunk at a time, the slice is held in memory while the request (and its failover
-     * retries) runs.
-     */
-    func postMultipartFile(request: HttpRequestRecord, part: UploadPartRecord, filePath: String, offset: UInt64, length: UInt64?) async throws  -> String
-    
-    /**
      * `get` / `post`: the full decoded answer as lossless JSON text.
      */
     func request(request: HttpRequestRecord) async throws  -> String
@@ -13944,28 +13936,6 @@ open func postMultipart(request: HttpRequestRecord, part: UploadPartRecord, data
 }
     
     /**
-     * `postMultipart` with the file part read from `file_path` (`length` bytes from `offset`, to
-     * EOF when `None`) on the blocking pool: the bytes never cross the FFI boundary. Pass one
-     * upload chunk at a time, the slice is held in memory while the request (and its failover
-     * retries) runs.
-     */
-open func postMultipartFile(request: HttpRequestRecord, part: UploadPartRecord, filePath: String, offset: UInt64, length: UInt64?)async throws  -> String  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_method_corehttp_post_multipart_file(
-                        self.uniffiCloneHandle(),FfiConverterTypeHttpRequestRecord_lower(request),FfiConverterTypeUploadPartRecord_lower(part),FfiConverterString.lower(filePath),FfiConverterUInt64.lower(offset),FfiConverterOptionUInt64.lower(length)
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterString.lift,
-            errorHandler: FfiConverterTypeCoreError_lift
-        )
-}
-    
-    /**
      * `get` / `post`: the full decoded answer as lossless JSON text.
      */
 open func request(request: HttpRequestRecord)async throws  -> String  {
@@ -14043,17 +14013,6 @@ public protocol CoreMediaProtocol: AnyObject, Sendable {
      * Image bytes (de-duplicated, concurrency-capped, with an overall deadline).
      */
     func data(request: MediaDataRequest, cancel: MediaCancel) async throws  -> Data
-    
-    /**
-     * Fetch, decrypt and stage a download. Never throws: failures come back as the official
-     * client's error record (`MediaFailureRecord`).
-     */
-    func downloadTo(request: MediaDownloadRequest, progress: MediaProgress?, cancel: MediaCancel) async  -> MediaDownloadOutcome
-    
-    /**
-     * GET with caller headers into a temporary file in `request.temp_dir`.
-     */
-    func downloadWithHeaders(request: MediaHeadersRequest, progress: MediaProgress?, cancel: MediaCancel) async throws  -> String
     
     /**
      * Removes the cached file `file_name` (an explicit retry must download again).
@@ -14152,46 +14111,6 @@ open func data(request: MediaDataRequest, cancel: MediaCancel)async throws  -> D
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterData.lift,
-            errorHandler: FfiConverterTypeMediaCoreError_lift
-        )
-}
-    
-    /**
-     * Fetch, decrypt and stage a download. Never throws: failures come back as the official
-     * client's error record (`MediaFailureRecord`).
-     */
-open func downloadTo(request: MediaDownloadRequest, progress: MediaProgress?, cancel: MediaCancel)async  -> MediaDownloadOutcome  {
-    return
-        try!  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_method_coremedia_download_to(
-                        self.uniffiCloneHandle(),FfiConverterTypeMediaDownloadRequest_lower(request),FfiConverterOptionTypeMediaProgress.lower(progress),FfiConverterTypeMediaCancel_lower(cancel)
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeMediaDownloadOutcome_lift,
-            errorHandler: nil
-            
-        )
-}
-    
-    /**
-     * GET with caller headers into a temporary file in `request.temp_dir`.
-     */
-open func downloadWithHeaders(request: MediaHeadersRequest, progress: MediaProgress?, cancel: MediaCancel)async throws  -> String  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_method_coremedia_download_with_headers(
-                        self.uniffiCloneHandle(),FfiConverterTypeMediaHeadersRequest_lower(request),FfiConverterOptionTypeMediaProgress.lower(progress),FfiConverterTypeMediaCancel_lower(cancel)
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterString.lift,
             errorHandler: FfiConverterTypeMediaCoreError_lift
         )
 }
@@ -14577,11 +14496,6 @@ public func FfiConverterTypeCoreOfflineConversations_lower(_ value: CoreOfflineC
 public protocol CoreRawHttpProtocol: AnyObject, Sendable {
     
     /**
-     * Swift `rawDownloadData`: GET with Chromium media-other headers; non-2xx is `CoreError.http`.
-     */
-    func download(url: String, timeoutSecs: Double) async throws  -> Data
-    
-    /**
      * Swift `rawRequest`.
      */
     func request(request: RawRequestRecord) async throws  -> RawResponseRecord
@@ -14661,25 +14575,6 @@ public static func withPreferredLanguages(preferredLanguages: [String])throws  -
 }
     
 
-    
-    /**
-     * Swift `rawDownloadData`: GET with Chromium media-other headers; non-2xx is `CoreError.http`.
-     */
-open func download(url: String, timeoutSecs: Double)async throws  -> Data  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_method_corerawhttp_download(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(url),FfiConverterDouble.lower(timeoutSecs)
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterData.lift,
-            errorHandler: FfiConverterTypeCoreError_lift
-        )
-}
     
     /**
      * Swift `rawRequest`.
@@ -15651,11 +15546,6 @@ public protocol CoreStoreProtocol: AnyObject, Sendable {
     func setPreferenceStrings(key: String, value: [String]) async throws 
     
     /**
-     * Replaces `$.reactions` of a stored message with `reactions_json` (UTF-8 JSON array).
-     */
-    func updateMessageReactionsJson(convId: String, id: String, reactionsJson: Data) async throws 
-    
-    /**
      * Re-keys a local message to its server id; true when a row changed.
      */
     func upgradeMessageId(convId: String, oldId: String, newId: String, clientId: String) async throws  -> Bool
@@ -16310,25 +16200,6 @@ open func setPreferenceStrings(key: String, value: [String])async throws   {
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_corestore_set_preference_strings(
                         self.uniffiCloneHandle(),FfiConverterString.lower(key),FfiConverterSequenceString.lower(value)
-                )
-            },
-            pollFunc: ffi_olaz_ffi_rust_future_poll_void,
-            completeFunc: ffi_olaz_ffi_rust_future_complete_void,
-            freeFunc: ffi_olaz_ffi_rust_future_free_void,
-            liftFunc: { $0 },
-            errorHandler: FfiConverterTypeCoreError_lift
-        )
-}
-    
-    /**
-     * Replaces `$.reactions` of a stored message with `reactions_json` (UTF-8 JSON array).
-     */
-open func updateMessageReactionsJson(convId: String, id: String, reactionsJson: Data)async throws   {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_olaz_ffi_fn_method_corestore_update_message_reactions_json(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(convId),FfiConverterString.lower(id),FfiConverterData.lower(reactionsJson)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_void,
@@ -20419,16 +20290,14 @@ public struct ClientIdentityRecord: Equatable, Hashable {
     public var clientType: String
     public var webClientType: String
     public var userAgent: String
-    public var wsOrigin: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(clientVersion: String, clientType: String, webClientType: String, userAgent: String, wsOrigin: String) {
+    public init(clientVersion: String, clientType: String, webClientType: String, userAgent: String) {
         self.clientVersion = clientVersion
         self.clientType = clientType
         self.webClientType = webClientType
         self.userAgent = userAgent
-        self.wsOrigin = wsOrigin
     }
 
     
@@ -20450,8 +20319,7 @@ public struct FfiConverterTypeClientIdentityRecord: FfiConverterRustBuffer {
                 clientVersion: FfiConverterString.read(from: &buf), 
                 clientType: FfiConverterString.read(from: &buf), 
                 webClientType: FfiConverterString.read(from: &buf), 
-                userAgent: FfiConverterString.read(from: &buf), 
-                wsOrigin: FfiConverterString.read(from: &buf)
+                userAgent: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -20460,7 +20328,6 @@ public struct FfiConverterTypeClientIdentityRecord: FfiConverterRustBuffer {
         FfiConverterString.write(value.clientType, into: &buf)
         FfiConverterString.write(value.webClientType, into: &buf)
         FfiConverterString.write(value.userAgent, into: &buf)
-        FfiConverterString.write(value.wsOrigin, into: &buf)
     }
 }
 
@@ -26934,239 +26801,6 @@ public func FfiConverterTypeMediaDataRequest_lower(_ value: MediaDataRequest) ->
 }
 
 
-public struct MediaDownloadOutcome: Equatable, Hashable {
-    /**
-     * Decrypted file in `temp_dir`, ready to quarantine and commit. `None` on failure.
-     */
-    public var stagedPath: String?
-    public var failure: MediaFailureRecord?
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * Decrypted file in `temp_dir`, ready to quarantine and commit. `None` on failure.
-         */stagedPath: String?, failure: MediaFailureRecord?) {
-        self.stagedPath = stagedPath
-        self.failure = failure
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension MediaDownloadOutcome: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMediaDownloadOutcome: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaDownloadOutcome {
-        return
-            try MediaDownloadOutcome(
-                stagedPath: FfiConverterOptionString.read(from: &buf), 
-                failure: FfiConverterOptionTypeMediaFailureRecord.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: MediaDownloadOutcome, into buf: inout [UInt8]) {
-        FfiConverterOptionString.write(value.stagedPath, into: &buf)
-        FfiConverterOptionTypeMediaFailureRecord.write(value.failure, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaDownloadOutcome_lift(_ buf: RustBuffer) throws -> MediaDownloadOutcome {
-    return try FfiConverterTypeMediaDownloadOutcome.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaDownloadOutcome_lower(_ value: MediaDownloadOutcome) -> RustBuffer {
-    return FfiConverterTypeMediaDownloadOutcome.lower(value)
-}
-
-
-public struct MediaDownloadRequest: Equatable, Hashable {
-    public var source: MediaDownloadSource
-    public var secure: MediaSecureChoice
-    public var tempDir: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(source: MediaDownloadSource, secure: MediaSecureChoice, tempDir: String) {
-        self.source = source
-        self.secure = secure
-        self.tempDir = tempDir
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension MediaDownloadRequest: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMediaDownloadRequest: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaDownloadRequest {
-        return
-            try MediaDownloadRequest(
-                source: FfiConverterTypeMediaDownloadSource.read(from: &buf), 
-                secure: FfiConverterTypeMediaSecureChoice.read(from: &buf), 
-                tempDir: FfiConverterString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: MediaDownloadRequest, into buf: inout [UInt8]) {
-        FfiConverterTypeMediaDownloadSource.write(value.source, into: &buf)
-        FfiConverterTypeMediaSecureChoice.write(value.secure, into: &buf)
-        FfiConverterString.write(value.tempDir, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaDownloadRequest_lift(_ buf: RustBuffer) throws -> MediaDownloadRequest {
-    return try FfiConverterTypeMediaDownloadRequest.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaDownloadRequest_lower(_ value: MediaDownloadRequest) -> RustBuffer {
-    return FfiConverterTypeMediaDownloadRequest.lower(value)
-}
-
-
-public struct MediaEncrypted: Equatable, Hashable {
-    public var ciphertext: Data
-    public var token: Data
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(ciphertext: Data, token: Data) {
-        self.ciphertext = ciphertext
-        self.token = token
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension MediaEncrypted: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMediaEncrypted: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaEncrypted {
-        return
-            try MediaEncrypted(
-                ciphertext: FfiConverterData.read(from: &buf), 
-                token: FfiConverterData.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: MediaEncrypted, into buf: inout [UInt8]) {
-        FfiConverterData.write(value.ciphertext, into: &buf)
-        FfiConverterData.write(value.token, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaEncrypted_lift(_ buf: RustBuffer) throws -> MediaEncrypted {
-    return try FfiConverterTypeMediaEncrypted.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaEncrypted_lower(_ value: MediaEncrypted) -> RustBuffer {
-    return FfiConverterTypeMediaEncrypted.lower(value)
-}
-
-
-/**
- * The failure the official client would report (Swift `DownloadManager.Failure`).
- */
-public struct MediaFailureRecord: Equatable, Hashable {
-    public var name: String
-    public var code: Int64
-    public var message: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(name: String, code: Int64, message: String) {
-        self.name = name
-        self.code = code
-        self.message = message
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension MediaFailureRecord: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMediaFailureRecord: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaFailureRecord {
-        return
-            try MediaFailureRecord(
-                name: FfiConverterString.read(from: &buf), 
-                code: FfiConverterInt64.read(from: &buf), 
-                message: FfiConverterString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: MediaFailureRecord, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.name, into: &buf)
-        FfiConverterInt64.write(value.code, into: &buf)
-        FfiConverterString.write(value.message, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaFailureRecord_lift(_ buf: RustBuffer) throws -> MediaFailureRecord {
-    return try FfiConverterTypeMediaFailureRecord.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaFailureRecord_lower(_ value: MediaFailureRecord) -> RustBuffer {
-    return FfiConverterTypeMediaFailureRecord.lower(value)
-}
-
-
 public struct MediaFileRequest: Equatable, Hashable {
     public var url: String
     public var fallbackUrl: String?
@@ -27242,78 +26876,6 @@ public func FfiConverterTypeMediaFileRequest_lift(_ buf: RustBuffer) throws -> M
 #endif
 public func FfiConverterTypeMediaFileRequest_lower(_ value: MediaFileRequest) -> RustBuffer {
     return FfiConverterTypeMediaFileRequest.lower(value)
-}
-
-
-public struct MediaHeadersRequest: Equatable, Hashable {
-    public var url: String
-    public var headers: [String: String]
-    public var maxBytes: UInt64
-    public var ttfbSecs: Double?
-    /**
-     * Directory for the temporary result file.
-     */
-    public var tempDir: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(url: String, headers: [String: String], maxBytes: UInt64, ttfbSecs: Double?, 
-        /**
-         * Directory for the temporary result file.
-         */tempDir: String) {
-        self.url = url
-        self.headers = headers
-        self.maxBytes = maxBytes
-        self.ttfbSecs = ttfbSecs
-        self.tempDir = tempDir
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension MediaHeadersRequest: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMediaHeadersRequest: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaHeadersRequest {
-        return
-            try MediaHeadersRequest(
-                url: FfiConverterString.read(from: &buf), 
-                headers: FfiConverterDictionaryStringString.read(from: &buf), 
-                maxBytes: FfiConverterUInt64.read(from: &buf), 
-                ttfbSecs: FfiConverterOptionDouble.read(from: &buf), 
-                tempDir: FfiConverterString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: MediaHeadersRequest, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.url, into: &buf)
-        FfiConverterDictionaryStringString.write(value.headers, into: &buf)
-        FfiConverterUInt64.write(value.maxBytes, into: &buf)
-        FfiConverterOptionDouble.write(value.ttfbSecs, into: &buf)
-        FfiConverterString.write(value.tempDir, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaHeadersRequest_lift(_ buf: RustBuffer) throws -> MediaHeadersRequest {
-    return try FfiConverterTypeMediaHeadersRequest.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaHeadersRequest_lower(_ value: MediaHeadersRequest) -> RustBuffer {
-    return FfiConverterTypeMediaHeadersRequest.lower(value)
 }
 
 
@@ -35641,15 +35203,6 @@ public func FfiConverterTypeCallPhaseRecord_lower(_ value: CallPhaseRecord) -> R
 public enum CardActionOutcomeRecord: Equatable, Hashable {
     
     case done
-    case openChat(id: String
-    )
-    case openProfile(uid: String
-    )
-    case openUrl(url: String
-    )
-    case copy(text: String
-    )
-    case present
     case unsupported(text: String
     )
     case locked(text: String
@@ -35681,30 +35234,16 @@ public struct FfiConverterTypeCardActionOutcomeRecord: FfiConverterRustBuffer {
         
         case 1: return .done
         
-        case 2: return .openChat(id: try FfiConverterString.read(from: &buf)
+        case 2: return .unsupported(text: try FfiConverterString.read(from: &buf)
         )
         
-        case 3: return .openProfile(uid: try FfiConverterString.read(from: &buf)
+        case 3: return .locked(text: try FfiConverterString.read(from: &buf)
         )
         
-        case 4: return .openUrl(url: try FfiConverterString.read(from: &buf)
+        case 4: return .failed(text: try FfiConverterString.read(from: &buf)
         )
         
-        case 5: return .copy(text: try FfiConverterString.read(from: &buf)
-        )
-        
-        case 6: return .present
-        
-        case 7: return .unsupported(text: try FfiConverterString.read(from: &buf)
-        )
-        
-        case 8: return .locked(text: try FfiConverterString.read(from: &buf)
-        )
-        
-        case 9: return .failed(text: try FfiConverterString.read(from: &buf)
-        )
-        
-        case 10: return .pending(text: try FfiConverterString.read(from: &buf)
+        case 5: return .pending(text: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -35719,47 +35258,23 @@ public struct FfiConverterTypeCardActionOutcomeRecord: FfiConverterRustBuffer {
             writeInt(&buf, Int32(1))
         
         
-        case let .openChat(id):
-            writeInt(&buf, Int32(2))
-            FfiConverterString.write(id, into: &buf)
-            
-        
-        case let .openProfile(uid):
-            writeInt(&buf, Int32(3))
-            FfiConverterString.write(uid, into: &buf)
-            
-        
-        case let .openUrl(url):
-            writeInt(&buf, Int32(4))
-            FfiConverterString.write(url, into: &buf)
-            
-        
-        case let .copy(text):
-            writeInt(&buf, Int32(5))
-            FfiConverterString.write(text, into: &buf)
-            
-        
-        case .present:
-            writeInt(&buf, Int32(6))
-        
-        
         case let .unsupported(text):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(2))
             FfiConverterString.write(text, into: &buf)
             
         
         case let .locked(text):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(3))
             FfiConverterString.write(text, into: &buf)
             
         
         case let .failed(text):
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(text, into: &buf)
             
         
         case let .pending(text):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(5))
             FfiConverterString.write(text, into: &buf)
             
         }
@@ -38708,97 +38223,6 @@ public func FfiConverterTypeMediaCoreError_lower(_ value: MediaCoreError) -> Rus
 }
 
 
-
-public enum MediaDownloadSource: Equatable, Hashable {
-    
-    /**
-     * In-memory photo bytes (`data`), written straight into staging.
-     */
-    case photo(request: MediaDataRequest
-    )
-    /**
-     * The shared files cache (`local_file`); the cache file is copied, never moved.
-     */
-    case cached(request: MediaFileRequest
-    )
-    /**
-     * Caller headers (`download_with_headers`); the temporary file is moved into staging.
-     */
-    case headers(request: MediaHeadersRequest
-    )
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension MediaDownloadSource: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMediaDownloadSource: FfiConverterRustBuffer {
-    typealias SwiftType = MediaDownloadSource
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaDownloadSource {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .photo(request: try FfiConverterTypeMediaDataRequest.read(from: &buf)
-        )
-        
-        case 2: return .cached(request: try FfiConverterTypeMediaFileRequest.read(from: &buf)
-        )
-        
-        case 3: return .headers(request: try FfiConverterTypeMediaHeadersRequest.read(from: &buf)
-        )
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: MediaDownloadSource, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case let .photo(request):
-            writeInt(&buf, Int32(1))
-            FfiConverterTypeMediaDataRequest.write(request, into: &buf)
-            
-        
-        case let .cached(request):
-            writeInt(&buf, Int32(2))
-            FfiConverterTypeMediaFileRequest.write(request, into: &buf)
-            
-        
-        case let .headers(request):
-            writeInt(&buf, Int32(3))
-            FfiConverterTypeMediaHeadersRequest.write(request, into: &buf)
-            
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaDownloadSource_lift(_ buf: RustBuffer) throws -> MediaDownloadSource {
-    return try FfiConverterTypeMediaDownloadSource.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaDownloadSource_lower(_ value: MediaDownloadSource) -> RustBuffer {
-    return FfiConverterTypeMediaDownloadSource.lower(value)
-}
-
-
-
 /**
  * Result of `CoreHost::media_loader_fetch_media`.
  */
@@ -39065,85 +38489,6 @@ public func FfiConverterTypeMediaResolutionRecord_lift(_ buf: RustBuffer) throws
 #endif
 public func FfiConverterTypeMediaResolutionRecord_lower(_ value: MediaResolutionRecord) -> RustBuffer {
     return FfiConverterTypeMediaResolutionRecord.lower(value)
-}
-
-
-
-/**
- * What a request asked for (Swift `SecureStream.Parsed`).
- */
-
-public enum MediaSecureChoice: Equatable, Hashable {
-    
-    case none
-    case stream(spec: MediaSecureRecord
-    )
-    case invalid
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension MediaSecureChoice: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMediaSecureChoice: FfiConverterRustBuffer {
-    typealias SwiftType = MediaSecureChoice
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaSecureChoice {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .none
-        
-        case 2: return .stream(spec: try FfiConverterTypeMediaSecureRecord.read(from: &buf)
-        )
-        
-        case 3: return .invalid
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: MediaSecureChoice, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .none:
-            writeInt(&buf, Int32(1))
-        
-        
-        case let .stream(spec):
-            writeInt(&buf, Int32(2))
-            FfiConverterTypeMediaSecureRecord.write(spec, into: &buf)
-            
-        
-        case .invalid:
-            writeInt(&buf, Int32(3))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaSecureChoice_lift(_ buf: RustBuffer) throws -> MediaSecureChoice {
-    return try FfiConverterTypeMediaSecureChoice.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaSecureChoice_lower(_ value: MediaSecureChoice) -> RustBuffer {
-    return FfiConverterTypeMediaSecureChoice.lower(value)
 }
 
 
@@ -41988,30 +41333,6 @@ fileprivate struct FfiConverterOptionTypeMediaCacheHitRecord: FfiConverterRustBu
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeMediaCacheHitRecord.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterOptionTypeMediaFailureRecord: FfiConverterRustBuffer {
-    typealias SwiftType = MediaFailureRecord?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeMediaFailureRecord.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeMediaFailureRecord.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -46017,18 +45338,6 @@ public func classifyControlEnvelope(cmd: UInt16, payloadJson: String, myUid: Str
 })
 }
 /**
- * Pure U14 matcher shared between Swift offline/UI helpers and Rust core/SQLite search.
- */
-public func coreMessageMatchesSearchQuery(message: ChatMessageRecord, query: String) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_func_core_message_matches_search_query(
-        FfiConverterTypeChatMessageRecord_lower(message),
-        FfiConverterString.lower(query),uniffiCallStatus
-    )
-})
-}
-/**
  * Pure conversation list ordering backed by `olaz_core::conversations::sort_conversations`.
  */
 public func sortConversationsOrder(items: [ConversationSummaryRecord], activityRanks: [RankEntry]) -> [ConversationSummaryRecord]  {
@@ -46160,20 +45469,6 @@ public func mediaCachedFileName(seed: String, ext: String) -> String  {
 })
 }
 /**
- * Linear AES-256-GCM file encryption (`SecureStream.encryptE2EEFile`) with caller-provided random
- * `key` (32) and `iv` (12): returns `(ciphertext, 60-byte session token)`.
- */
-public func mediaEncryptE2eeFile(plaintext: Data, key: Data, iv: Data)throws  -> MediaEncrypted  {
-    return try  FfiConverterTypeMediaEncrypted_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_func_media_encrypt_e2ee_file(
-        FfiConverterData.lower(plaintext),
-        FfiConverterData.lower(key),
-        FfiConverterData.lower(iv),uniffiCallStatus
-    )
-})
-}
-/**
  * Zalo CDN host test (`MediaLoader.isZaloCDN`).
  */
 public func mediaIsZaloCdn(host: String) -> Bool  {
@@ -46264,16 +45559,6 @@ public func mediaSanitizedFileName(rawName: String, fallbackExtension: String?) 
     uniffi_olaz_ffi_fn_func_media_sanitized_file_name(
         FfiConverterString.lower(rawName),
         FfiConverterOptionString.lower(fallbackExtension),uniffiCallStatus
-    )
-})
-}
-public func mediaValidateOutgoingFileProbe(name: String, probe: OutgoingFileProbeRecord, maxBytes: Int64) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_olaz_ffi_fn_func_media_validate_outgoing_file_probe(
-        FfiConverterString.lower(name),
-        FfiConverterTypeOutgoingFileProbeRecord_lower(probe),
-        FfiConverterInt64.lower(maxBytes),uniffiCallStatus
     )
 })
 }
@@ -46830,9 +46115,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_classify_control_envelope() != 37537) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_func_core_message_matches_search_query() != 2764) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_func_sort_conversations_order() != 50647) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46866,9 +46148,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_func_media_cached_file_name() != 50847) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_func_media_encrypt_e2ee_file() != 51043) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_func_media_is_zalo_cdn() != 53622) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -46891,9 +46170,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_media_sanitized_file_name() != 62384) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_func_media_validate_outgoing_file_probe() != 41861) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_func_contact_fold_ffi() != 9027) {
@@ -48357,19 +47633,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_corehttp_post_multipart() != 4369) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_corehttp_post_multipart_file() != 12365) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_olaz_ffi_checksum_method_corehttp_request() != 7496) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coremedia_data() != 22542) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_method_coremedia_download_to() != 7362) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_method_coremedia_download_with_headers() != 13958) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coremedia_evict() != 54305) {
@@ -48388,9 +47655,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_mediapublishhook_before_publish() != 3838) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_method_corerawhttp_download() != 28805) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corerawhttp_request() != 41914) {
@@ -48565,9 +47829,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corestore_set_preference_strings() != 40501) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_olaz_ffi_checksum_method_corestore_update_message_reactions_json() != 46340) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_corestore_upgrade_message_id() != 19704) {

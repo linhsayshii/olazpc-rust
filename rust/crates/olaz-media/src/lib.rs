@@ -23,19 +23,17 @@ mod secure;
 mod unzip;
 
 pub use crate::core::{
-    DEFAULT_FILES_CACHE_LIMIT, DataRequest, DownloadOutcome, DownloadRequest, DownloadSource,
-    FILE_IDLE, FileRequest, HeadersRequest, IMAGE_DEADLINE, IMAGE_IDLE, MAX_FILE_BYTES, MediaCore,
-    MediaHooks, MediaOptions, PHOTO_BYTE_CAP,
+    DEFAULT_FILES_CACHE_LIMIT, DataRequest, FILE_IDLE, FileRequest, IMAGE_DEADLINE, IMAGE_IDLE,
+    MAX_FILE_BYTES, MediaCore, MediaHooks, MediaOptions, PHOTO_BYTE_CAP,
 };
 pub use crate::doh::{DEFAULT_ENDPOINTS, DohResolver};
-pub use crate::error::{Failure, MediaError, NetKind, ResolveError};
+pub use crate::error::{MediaError, NetKind, ResolveError};
 pub use crate::files::{STALE_PART_AGE, trim_files};
 pub use crate::flight::ProgressFn;
 pub use crate::folder_zip::{FolderInfo, folder_info, zip_folder};
 pub use crate::link::{MediaLink, session_text};
 pub use crate::naming::{
-    DOH_HOST_SUFFIXES, cached_file_name, is_zalo_cdn, normalize_url, redirect_headers,
-    sanitize_headers, stable_hash,
+    DOH_HOST_SUFFIXES, cached_file_name, is_zalo_cdn, normalize_url, stable_hash,
 };
 pub use crate::net::{MediaConfig, USER_AGENT};
 pub use crate::outgoing::OutgoingFile;

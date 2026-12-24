@@ -119,7 +119,6 @@ import Testing
         #expect(try await store.upgradeMessageId(convId: "c1", oldId: "101", newId: "5000", clientId: "cli101"))
         try await store.deleteMessage(convId: "c1", id: "5000")
         #expect(try await store.message(convId: "c1", idOrClientId: "5000") == nil)
-        try await store.updateMessageReactionsJson(convId: "c1", id: "100", reactionsJson: Data("[]".utf8))
         try await store.markRecalled(convId: "c1", id: "100", cliMsgId: "")
 
         try await store.upsertConversation(item: ConversationRow(

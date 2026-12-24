@@ -533,13 +533,6 @@ pub struct LoadQuotedMessageResultRecord {
     pub settled_version: u64,
 }
 
-/// Pure U14 matcher shared between Swift offline/UI helpers and Rust core/SQLite search.
-#[uniffi::export]
-pub fn core_message_matches_search_query(message: ChatMessageRecord, query: String) -> bool {
-    let wire_msg = olaz_wire::ChatMessage::from(&message);
-    olaz_core::message_matches_search_query(&wire_msg, &query)
-}
-
 /// Active forward picker request mirrored from `olaz-core` (U8).
 #[derive(Clone, PartialEq, uniffi::Record)]
 pub struct ForwardRequestRecord {
@@ -1565,11 +1558,6 @@ impl From<StickerSourceRecord> for StickerSource {
 #[derive(Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum CardActionOutcomeRecord {
     Done,
-    OpenChat { id: String },
-    OpenProfile { uid: String },
-    OpenUrl { url: String },
-    Copy { text: String },
-    Present,
     Unsupported { text: String },
     Locked { text: String },
     Failed { text: String },
@@ -1580,11 +1568,6 @@ impl fmt::Debug for CardActionOutcomeRecord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Done => f.write_str("Done"),
-            Self::OpenChat { .. } => f.write_str("OpenChat"),
-            Self::OpenProfile { .. } => f.write_str("OpenProfile"),
-            Self::OpenUrl { .. } => f.write_str("OpenUrl"),
-            Self::Copy { .. } => f.write_str("Copy"),
-            Self::Present => f.write_str("Present"),
             Self::Unsupported { .. } => f.write_str("Unsupported"),
             Self::Locked { .. } => f.write_str("Locked"),
             Self::Failed { .. } => f.write_str("Failed"),
@@ -1597,11 +1580,6 @@ impl From<CardActionOutcome> for CardActionOutcomeRecord {
     fn from(o: CardActionOutcome) -> Self {
         match o {
             CardActionOutcome::Done => Self::Done,
-            CardActionOutcome::OpenChat(id) => Self::OpenChat { id },
-            CardActionOutcome::OpenProfile(uid) => Self::OpenProfile { uid },
-            CardActionOutcome::OpenUrl(url) => Self::OpenUrl { url },
-            CardActionOutcome::Copy(text) => Self::Copy { text },
-            CardActionOutcome::Present => Self::Present,
             CardActionOutcome::Unsupported(text) => Self::Unsupported { text },
             CardActionOutcome::Locked(text) => Self::Locked { text },
             CardActionOutcome::Failed(text) => Self::Failed { text },
@@ -7449,39 +7427,5 @@ mod tests {
             Some("not json".to_owned()),
         );
         assert!(matches!(res, Err(CoreError::Parse { .. })));
-    }
-
-    #[test]
-    fn core_message_matches_search_query_handles_unicode_and_recalled() {
-        let mut msg = ChatMessageRecord::from(olaz_wire::ChatMessage {
-            id: "m1".to_owned(),
-            conversation_id: "u1".to_owned(),
-            client_id: "c1".to_owned(),
-            sender_id: "s1".to_owned(),
-            sender_name: "Alice".to_owned(),
-            sender_avatar: None,
-            is_mine: false,
-            kind: olaz_wire::Kind::Text,
-            text: "Đặng ấ Kelvin".to_owned(),
-            date_ms: 1_000,
-            status: olaz_wire::Status::Sent,
-            quote: None,
-            reactions: Vec::new(),
-            is_e2ee: false,
-            mentions: Vec::new(),
-            card_buttons: Vec::new(),
-            suggests_stickers: false,
-            menu: olaz_wire::MessageMenu::default(),
-            fallback_urls: Vec::new(),
-            text_styles: Vec::new(),
-            ttl_ms: 0,
-            urgency: 0,
-        });
-        assert!(core_message_matches_search_query(
-            msg.clone(),
-            "  đặng a\u{0302}\u{0301} kelvin  ".to_owned()
-        ));
-        msg.kind = crate::chat::KindRecord::Recalled;
-        assert!(!core_message_matches_search_query(msg, "đặng".to_owned()));
     }
 }

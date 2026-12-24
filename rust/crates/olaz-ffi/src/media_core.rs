@@ -4,7 +4,7 @@
 use olaz_core::{
     FileFetchOutcome, FileLoadError, MediaCacheHit, MediaFetchOutcome, OutgoingFileProbe,
     SharedMediaPage, UploadFileError, UploadedFileResult, UploadedPhotoResult, UploadedVideoResult,
-    VideoMetadata, file_download_key, sanitized_file_name, validate_outgoing_file_probe,
+    VideoMetadata, file_download_key, sanitized_file_name,
 };
 
 use crate::chat::ChatMessageRecord;
@@ -346,17 +346,6 @@ pub fn media_file_download_key(
 #[must_use]
 pub fn media_sanitized_file_name(raw_name: String, fallback_extension: Option<String>) -> String {
     sanitized_file_name(&raw_name, fallback_extension.as_deref())
-}
-
-#[uniffi::export]
-#[must_use]
-pub fn media_validate_outgoing_file_probe(
-    name: String,
-    probe: OutgoingFileProbeRecord,
-    max_bytes: i64,
-) -> Option<String> {
-    let p: OutgoingFileProbe = probe.into();
-    validate_outgoing_file_probe(&name, &p, max_bytes)
 }
 
 #[uniffi::export]

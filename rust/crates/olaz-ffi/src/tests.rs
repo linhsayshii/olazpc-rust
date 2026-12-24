@@ -438,10 +438,6 @@ async fn store_chat_path_methods() {
         .mark_recalled("c1".into(), "100".into(), String::new())
         .await
         .unwrap();
-    store
-        .update_message_reactions_json("c1".into(), "100".into(), b"[]".to_vec())
-        .await
-        .unwrap();
 
     let conv = ConversationRow {
         id: "c1".into(),
