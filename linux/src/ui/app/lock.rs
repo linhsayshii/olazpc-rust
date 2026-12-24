@@ -200,6 +200,9 @@ impl Ui {
             Phase::Ready => uid.is_some_and(|uid| credential(&self.prefs).is_some_and(|c| c.0 != uid)),
             _ => false,
         };
+        if matches!(phase, Phase::Login(_)) {
+            self.app.settings.forget_account();
+        }
         if gone {
             forget(&self.prefs);
             self.app.lock.reopen.take();

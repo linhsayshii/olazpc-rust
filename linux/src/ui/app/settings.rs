@@ -55,6 +55,15 @@ struct Open {
     tabs: Vec<gtk::Box>,
 }
 
+impl Settings {
+    /// The next account must not see (or send) what this one had.
+    pub(super) fn forget_account(&self) {
+        self.privacy.take();
+        self.quick.take();
+        self.sticker.take();
+    }
+}
+
 /// One line of a list: a title, what it means, and what changes it.
 pub(super) fn setting(list: &gtk::Box, title: &str, detail: &str, control: Option<&gtk::Widget>) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);

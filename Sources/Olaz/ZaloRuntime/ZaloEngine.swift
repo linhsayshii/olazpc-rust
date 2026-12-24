@@ -640,7 +640,21 @@ final class ZaloEngine {
         cachedStarredIds = []
         cachedUnreadMarks = []
         cachedAliases = [:]
+        cachedProfiles = [:]
+        cachedGroups = [:]
+        cachedActivityRanks = [:]
         cachedBoardRawTopics = [:]
+        // Loaded by the views only while nil: the next account must not see (or send) these.
+        privacy = nil
+        quickMessages = nil
+        groupInvitations = nil
+        groupInvitationNotice = nil
+        friendSuggestions = nil
+        pendingChatPeers = [:]
+        messageSelection = nil
+        readReceiptFetches = [:]
+        fileUploadProgress = [:]
+        cancellableUploads = []
         failedDrafts = FailedDraftStore()
     }
 
