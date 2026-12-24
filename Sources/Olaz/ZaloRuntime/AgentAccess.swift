@@ -105,6 +105,19 @@ private final class AgentScreen: AgentScreenHost, @unchecked Sendable {
               let image = photo.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         return GroupAvatarImage.jpeg(image, quality: 0.75)
     }
+
+    func agentFile(chat: String, path: String) async -> ComposerOutcomeRecord {
+        guard let engine else { return .failed(text: ComposerOutcome.genericFailure) }
+        let file = URL(fileURLWithPath: path)
+        let outcome = ChatDropLoader.isMediaURL(file)
+            ? await engine.sendMedia([file], to: chat) : await engine.sendFiles([file], to: chat)
+        switch outcome {
+        case .done: return .done
+        case .cancelled: return .cancelled
+        case .failed(let text): return .failed(text: text)
+        case .pending(let text): return .pending(text: text)
+        }
+    }
 }
 
 extension ZaloEngine {

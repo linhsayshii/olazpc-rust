@@ -14,7 +14,7 @@ use tokio::time::Instant;
 
 use super::{
     Call, CallEngine, CallError, CallPhase, EndReason, Inbox, Input, MAX_OFFER_AGE, OwnCamera,
-    RING_IN, RING_OUT, Stop, new_call_id, object, relay_ms, unix_time, with_link,
+    OwnMicrophone, RING_IN, RING_OUT, Stop, new_call_id, object, relay_ms, unix_time, with_link,
 };
 use crate::event::CallEvent;
 use crate::group::media::GroupMedia;
@@ -419,6 +419,7 @@ impl Meeting {
         let mut greet_at = (!waiting).then(|| started + GREET_AGAIN);
         let mut ping_at = started + self.room.interval;
         let mut totals_at = started + Duration::from_secs(10);
+        let mut microphone = OwnMicrophone::new();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -440,6 +441,7 @@ impl Meeting {
                         totals_at = now + Duration::from_secs(10);
                         self.talk.media.log_totals(self.call.id);
                     }
+                    microphone.check(&self.call, &self.talk.audio);
                     self.tell_speakers();
                     if self.room.note_pictures(&self.talk.media.showing()) {
                         self.connect();

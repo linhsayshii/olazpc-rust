@@ -1,9 +1,12 @@
 //! What [`olaz_agent`] needs of this app.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use olaz_agent::{Host, News};
+use olaz_core::CoreHandle;
+use olaz_core::composer::ComposerOutcome;
 use olaz_media::MediaCore;
 use olaz_net::{ReqwestTransport, SessionClient};
 use tokio::sync::mpsc::UnboundedSender;
@@ -12,6 +15,7 @@ use crate::engine::Event;
 
 pub struct AgentHost {
     pub client: Arc<SessionClient<ReqwestTransport>>,
+    pub core: Arc<CoreHandle>,
     pub media: Arc<MediaCore>,
     pub events: UnboundedSender<Event>,
 }
@@ -29,5 +33,13 @@ impl Host for AgentHost {
     async fn photo(&self, url: String) -> Option<Vec<u8>> {
         let bytes = self.media.data(crate::ui::images::request(url)?).await.ok()?;
         tokio::task::spawn_blocking(move || crate::picture::for_agent(&bytes)).await.ok()?
+    }
+
+    async fn send_file(&self, chat: String, path: String) -> ComposerOutcome {
+        let file = PathBuf::from(path);
+        let look = file.clone();
+        let media = move || crate::picture::is_photo(&look) || crate::video::read(&look).is_some();
+        let media = tokio::task::spawn_blocking(media).await.unwrap_or(false);
+        crate::engine::send_file(&self.core, chat, &file, media, String::new()).await
     }
 }

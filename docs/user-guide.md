@@ -29,13 +29,21 @@ Tải ở trang [Releases](https://github.com/linhsayshii/olazpc-rust/releases).
 
 **Linux**
 
+Thêm kho của Olaz một lần, sau đó Olaz có bản mới cùng lúc với cả máy (`sudo apt update && sudo apt upgrade`, hoặc `sudo pacman -Syu`).
+
 ```bash
-# Ubuntu 24.04 trở lên, Debian có GTK 4.14 (máy ARM: thay amd64 bằng arm64)
-sudo apt install ./Olaz-0.1.0-beta.13-linux-amd64.deb
+# Ubuntu 24.04 trở lên, Debian có GTK 4.14, máy x86-64 và ARM
+sudo wget -O /etc/apt/sources.list.d/olaz.sources https://linhsayshii.github.io/olazpc-rust/olaz.sources
+sudo apt update && sudo apt install olaz
 
 # Arch Linux
-sudo pacman -U Olaz-0.1.0-beta.13-arch-x86_64.pkg.tar.zst
+curl -fsS https://linhsayshii.github.io/olazpc-rust/olaz.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 27EF556EFDB15367F2A8337456EF5F8555CD74D0
+printf '\n[olaz]\nServer = https://linhsayshii.github.io/olazpc-rust/arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu olaz
 ```
+
+Đã cài bằng tệp tải về thì chạy các lệnh trên là chuyển sang dùng kho, dữ liệu và đăng nhập vẫn giữ nguyên. Không muốn thêm kho thì tải tệp `.deb` hoặc `.pkg.tar.zst` ở trang [Releases](https://github.com/linhsayshii/olazpc-rust/releases).
 
 Trên Hyprland và các môi trường không phải GNOME hay KDE, cài thêm `xdg-desktop-portal-gtk` để chọn tệp và `mako` để có thông báo. Fedora cần tự build, xem [linux/README.md](../linux/README.md).
 
@@ -70,6 +78,7 @@ Tin có hình ổ khóa được mã hóa đầu cuối. Trong Olaz, chỉ trò 
 
 Bấm nút gọi thoại hoặc gọi video ở đầu cuộc trò chuyện, cả 1-1 và nhóm (thêm tối đa 10 người). Mũi tên cạnh các nút trong cuộc gọi để đổi micro, loa và camera.
 
+- Máy không có micro vẫn gọi và nghe được. Cắm micro khi đang gọi thì chọn nó bằng mũi tên cạnh nút micro.
 - Cuộc gọi thoại không chuyển thành gọi video được, giống Zalo PC.
 - Chưa vào được một cuộc gọi nhóm đang diễn ra, và chưa chia sẻ được màn hình.
 - Trên Mac, nếu cuộc gọi hay lỗi, tắt **Cài đặt ▸ Chung ▸ Gọi điện bằng Olaz** để dùng trình gọi của Zalo.

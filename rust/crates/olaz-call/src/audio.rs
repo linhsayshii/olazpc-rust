@@ -49,6 +49,8 @@ struct Voice {
 pub struct CallAudio {
     pub(crate) captured: Mutex<VecDeque<i16>>,
     capturing: Condvar,
+    /// Samples came since the last [`Self::microphone_delivered`].
+    captured_any: AtomicBool,
     muted: AtomicBool,
     /// By the id its packets carry; [`PEER`] in a 1-1 call.
     voices: Mutex<BTreeMap<u32, Voice>>,
@@ -64,6 +66,7 @@ impl CallAudio {
         Ok(Self {
             captured: Mutex::default(),
             capturing: Condvar::new(),
+            captured_any: AtomicBool::new(false),
             muted: AtomicBool::new(false),
             voices: Mutex::default(),
         })
@@ -77,7 +80,13 @@ impl CallAudio {
         let excess = captured.len().saturating_sub(MAX_CAPTURED);
         captured.drain(..excess);
         drop(captured);
+        self.captured_any.store(true, Ordering::Relaxed);
         self.capturing.notify_one();
+    }
+
+    /// Whether the microphone delivered anything since the last call of this.
+    pub(crate) fn microphone_delivered(&self) -> bool {
+        self.captured_any.swap(false, Ordering::Relaxed)
     }
 
     /// Fills `out` with the voices of the others, or silence: 16 kHz, mono. Called by the loudspeaker's

@@ -238,6 +238,27 @@ import VideoToolbox
         }
     }
 
+    @Test @MainActor func aMacWithoutAMicrophoneStillCalls() async {
+        await withCalls { engine, calls, core in
+            calls.mayUse = { $0 != .audio }
+            calls.listDevices = { [CallDevice(id: "a", name: "\($0)")] }
+            calls.start(to: "200", name: "Lan", avatar: nil, video: false)
+            await until { !engine.call.busy }
+            #expect(core.asked.isEmpty && engine.call.notice?.title == "Chưa dùng được micro", "there is one, which may not be used")
+
+            calls.listDevices = { $0 == .microphone ? [] : [CallDevice(id: "a", name: "\($0)")] }
+            calls.start(to: "200", name: "Lan", avatar: nil, video: false)
+            await until { core.asked == ["start 200"] }
+            calls.apply(update(.calling(video: false)))
+            calls.apply(update(.connected(video: false)))
+            #expect(calls.current?.noMicrophone == false)
+            calls.apply(update(.ownMicrophone(on: false)))
+            #expect(calls.current?.noMicrophone == true && calls.current?.isMuted == false)
+            calls.apply(update(.ownMicrophone(on: true)))
+            #expect(calls.current?.noMicrophone == false, "one was plugged in and chosen")
+        }
+    }
+
     @Test @MainActor func aCallComingInWhileMacOSAsksForTheMicrophoneGoesOn() async {
         await withCalls { engine, calls, core in
             var reply: CheckedContinuation<Bool, Never>?

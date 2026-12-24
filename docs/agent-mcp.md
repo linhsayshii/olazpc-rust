@@ -46,16 +46,19 @@ Khi agent đã nối, tên của nó hiện ở dòng **Đang kết nối**. B�
 | `view_photo` | Xem ảnh trong một tin nhắn |
 | `wait_for_messages` | Chờ tin mới của người khác, tối đa 50 giây mỗi lần |
 | `send_message` | Gửi tin chữ, trả lời được một tin cụ thể |
+| `send_file` | Gửi một tệp, ảnh hoặc video trên máy. Ảnh và video hiện như khi bạn tự gửi |
 | `react` | Thả 👍 ❤️ 😆 😮 😢 😡 |
 | `recall_message` | Thu hồi tin của bạn, trong vòng 24 giờ |
 
-Agent chỉ đọc được tin Olaz đã lưu trên máy này. Agent chưa gửi được ảnh, tệp hay sticker, chưa tạo hay quản lý nhóm, và chưa tìm được trên mọi cuộc trò chuyện cùng lúc.
+Agent chỉ đọc được tin Olaz đã lưu trên máy này. Agent chưa gửi được sticker hay cả thư mục, chưa tạo hay quản lý nhóm, và chưa tìm được trên mọi cuộc trò chuyện cùng lúc.
 
 ## Giới hạn và an toàn
 
-- **Olaz không hỏi lại trước khi gửi.** Số tin mỗi phút tính chung tin nhắn và cảm xúc của mọi agent. Thu hồi không tính, nhưng cũng bị chặn khi để **Chỉ đọc**.
+- **Olaz không hỏi lại trước khi gửi.** Số tin mỗi phút tính chung tin nhắn, tệp và cảm xúc của mọi agent. Thu hồi không tính, nhưng cũng bị chặn khi để **Chỉ đọc**.
 - **Nội dung agent đọc được gửi tới dịch vụ AI của agent đó**, kể cả tin mã hóa đầu cuối và ảnh.
 - **Người nhắn cho bạn có thể viết tin để lừa agent** làm theo ý họ. Việc chọn ít cuộc trò chuyện và đặt giới hạn thấp chỉ giảm thiệt hại, không ngăn được hẳn.
+- **Agent gửi được mọi tệp trên máy mà bạn đọc được**, vào những cuộc trò chuyện bạn đã chọn. Chỉ có tệp ẩn, tệp trong thư mục ẩn (như `~/.ssh`) và dữ liệu của Olaz là bị từ chối. Một tin nhắn lừa được agent có thể làm nó gửi nhầm tệp riêng tư, nên chỉ chọn những cuộc trò chuyện bạn tin.
+- Trên Mac, lần đầu agent gửi tệp ở Màn hình nền, Tài liệu hoặc Tải về, macOS có thể hỏi bạn có cho Olaz đọc không.
 - Trò chuyện ẩn không bao giờ lộ ra cho agent. Khi Olaz khóa màn hình, agent không làm được gì.
 - Chỉ chương trình chạy bằng tài khoản máy tính của bạn mới nối vào được.
 - **Agent vừa làm** hiện 10 việc mới nhất, bấm **Xem tất cả** để xem đủ 50. Thoát Olaz là danh sách này mất. Tắt **Cho agent dùng Olaz** là ngắt mọi agent ngay.
@@ -68,6 +71,9 @@ Agent chỉ đọc được tin Olaz đã lưu trên máy này. Agent chưa gử
 | Danh sách trò chuyện rỗng, hoặc "Không có cuộc trò chuyện này…" | Thêm cuộc trò chuyện trong Cài đặt ▸ Agent |
 | "Đã đủ 5 tin trong một phút…" | Chờ số giây được báo, hoặc tăng giới hạn |
 | "Người dùng chỉ cho agent đọc." | Đổi **Chỉ đọc** sang một số tin mỗi phút |
+| "Không có tệp này…" | Cho agent đường dẫn đầy đủ của tệp |
+| "Olaz không cho agent gửi tệp ẩn…" | Tự gửi tệp đó trong Olaz |
+| "Olaz không có quyền đọc tệp này…" | Trên Mac: Cài đặt hệ thống ▸ Quyền riêng tư & Bảo mật ▸ Tệp & Thư mục, bật cho Olaz |
 | "Olaz đang khóa màn hình." | Mở khóa Olaz |
 | "Không tải được ảnh." | Ảnh cũ có thể đã bị xóa trên máy chủ Zalo |
 

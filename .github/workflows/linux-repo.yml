@@ -1,0 +1,82 @@
+name: Linux repositories
+
+# Puts the .deb and Arch packages of a published release into the APT and Pacman repositories on GitHub Pages.
+# A draft starts nothing: publishing it does. By hand, for a release already published: Actions tab, with its tag.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of a published release (e.g. v1.2.0)"
+        required: true
+  pull_request:
+    paths: ["linux/repo/**", ".github/workflows/linux-repo.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: Install and update with apt and pacman
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev zstd
+      - run: linux/repo/try.sh
+
+  # GitHub Pages takes deployments from main only, and a release runs on its tag.
+  start-on-main:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run linux-repo.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: pages
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev
+
+      - name: Take the packages of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false
+          gh release download "$TAG" --dir "$RUNNER_TEMP/packages" \
+            --pattern '*.deb' --pattern '*.pkg.tar.zst' --pattern SHA256SUMS.txt
+          cd "$RUNNER_TEMP/packages"
+          sha256sum --check --ignore-missing SHA256SUMS.txt
+          ls ./*-linux-amd64.deb ./*-linux-arm64.deb ./*-arch-x86_64.pkg.tar.zst
+
+      - name: Build and sign the repositories
+        env:
+          LINUX_REPO_KEY: ${{ secrets.LINUX_REPO_KEY }}
+        run: linux/repo/build.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/site" linux/repo/olaz.asc
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -10,7 +10,7 @@ Olaz nay có bản cho Linux, gọi điện ngay trong ứng dụng, tìm đư�
 
 Olaz lần đầu có trên Linux, với giao diện và các tính năng của bản Mac: trò chuyện, nhóm và cộng đồng, gọi điện, sticker, bình chọn, nhắc hẹn, trò chuyện ẩn, zCloud, đồng bộ từ điện thoại, sao lưu và khóa màn hình.
 
-- Cài bằng gói `.deb` trên Ubuntu 24.04 trở lên (máy x86-64 và ARM), hoặc gói cho Arch Linux.
+- Cài bằng `apt` trên Ubuntu 24.04 trở lên (máy x86-64 và ARM) hoặc `pacman` trên Arch Linux: thêm kho của Olaz một lần, bản mới về cùng các bản cập nhật của máy. Lệnh có trong [hướng dẫn](https://github.com/linhsayshii/olazpc-rust/blob/main/docs/user-guide.md#cài-đặt).
 - Gõ tiếng Việt được với cả fcitx5 và ibus.
 - Bật **Nền trong suốt** ở Cài đặt ▸ Giao diện để thấy hình nền máy phía sau cửa sổ. Chữ và ảnh vẫn rõ.
 
@@ -18,6 +18,7 @@ Olaz lần đầu có trên Linux, với giao diện và các tính năng của 
 
 - Gọi 1-1 hoặc gọi nhóm ngay trong Olaz. Cuộc gọi nhóm chia ô cho từng người, và bạn thêm được người khi đang gọi, tối đa 10 người khác.
 - Đổi micro, loa và camera ngay trong cuộc gọi, bằng mũi tên cạnh các nút.
+- Máy không có micro vẫn gọi và nghe được, cả gọi 1-1 và gọi nhóm. Cửa sổ cuộc gọi báo **Không có micro, bạn chỉ nghe được**. Nếu cắm micro khi đang gọi, chọn nó bằng mũi tên cạnh nút micro.
 - Có chuông khi có người gọi đến và tiếng báo khi cuộc gọi kết thúc. Bạn nghe ở máy khác thì Olaz ngừng đổ chuông.
 - Trên Mac, nếu cuộc gọi hay lỗi, tắt **Cài đặt ▸ Chung ▸ Gọi điện bằng Olaz** để dùng trình gọi của Zalo.
 
@@ -25,11 +26,12 @@ Olaz chưa vào được cuộc gọi nhóm đang diễn ra và chưa chia sẻ 
 
 ### Cho agent AI dùng Olaz
 
-Claude, Codex, Antigravity, Hermes Agent và các agent dùng MCP đọc và nhắn tin được qua Olaz đang mở. Bạn có thể nhờ agent tóm tắt tin chưa đọc, tìm lại một tin, xem ảnh, trả lời, thả cảm xúc hoặc thu hồi tin.
+Claude, Codex, Antigravity, Hermes Agent và các agent dùng MCP đọc và nhắn tin được qua Olaz đang mở. Bạn có thể nhờ agent tóm tắt tin chưa đọc, tìm lại một tin, xem ảnh, trả lời, gửi ảnh và tệp, thả cảm xúc hoặc thu hồi tin.
 
 - Bật ở **Cài đặt ▸ Agent**, rồi sao chép lệnh có sẵn cho agent bạn dùng. Tính năng này tắt sẵn.
 - Agent chỉ thấy những cuộc trò chuyện bạn chọn. Trò chuyện ẩn không bao giờ lộ ra, và khi Olaz khóa màn hình thì agent không làm được gì.
-- Agent gửi tối đa 5 tin mỗi phút. Bạn đổi được sang 10, 20, 30 hoặc chỉ cho đọc.
+- Nhờ agent gửi ảnh, video hoặc tệp ở bất kỳ đâu trên máy vào những cuộc trò chuyện bạn cho phép. Tệp ẩn và dữ liệu của Olaz thì không gửi được.
+- Agent gửi tối đa 5 tin mỗi phút, tính cả tệp. Bạn đổi được sang 10, 20, 30 hoặc chỉ cho đọc.
 - **Agent vừa làm** cho bạn xem lại 10 việc mới nhất, bấm **Xem tất cả** để xem đủ 50.
 
 Olaz không hỏi lại trước khi agent gửi, và tin agent đọc được gửi tới dịch vụ AI của nó. Đọc [hướng dẫn](https://github.com/linhsayshii/olazpc-rust/blob/main/docs/agent-mcp.md) trước khi bật.

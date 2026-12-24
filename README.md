@@ -27,13 +27,26 @@ Download from [GitHub Releases](https://github.com/linhsayshii/olazpc-rust/relea
 | System | Install |
 |---|---|
 | macOS 26 or later, Apple Silicon or Intel | Open the `.dmg`, drag **Olaz** to **Applications**, then see below |
-| Ubuntu 24.04 or later, x86-64 or ARM | `sudo apt install ./Olaz-0.1.0-beta.13-linux-amd64.deb` (or `-arm64`) |
-| Arch Linux, x86-64 | `sudo pacman -U Olaz-0.1.0-beta.13-arch-x86_64.pkg.tar.zst` |
+| Ubuntu 24.04 or later, x86-64 or ARM; Arch Linux, x86-64 | Add the repository below, or install the `.deb` or `.pkg.tar.zst` by hand |
 
 Mac releases are signed with Olaz's own certificate but not notarized by Apple, so macOS blocks the first launch. After each download, run the line below, or open Olaz once and click **Open Anyway** in **System Settings → Privacy & Security**:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Olaz.app
+```
+
+On Linux, add the repository once and Olaz updates with the rest of the system:
+
+```bash
+# Ubuntu 24.04 or later, Debian with GTK 4.14
+sudo wget -O /etc/apt/sources.list.d/olaz.sources https://linhsayshii.github.io/olazpc-rust/olaz.sources
+sudo apt update && sudo apt install olaz
+
+# Arch Linux
+curl -fsS https://linhsayshii.github.io/olazpc-rust/olaz.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 27EF556EFDB15367F2A8337456EF5F8555CD74D0
+printf '\n[olaz]\nServer = https://linhsayshii.github.io/olazpc-rust/arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu olaz
 ```
 
 You sign in with a QR code from the Zalo app on your phone. Zalo allows one PC session per account, so this signs out Zalo PC. There is no version for iOS or Windows.
@@ -112,7 +125,7 @@ cd linux/arch && makepkg -si
 
 Fedora, and a demo without an account: [linux/README.md](linux/README.md).
 
-GitHub Actions tests every push (`ci.yml` for the Mac and the core, `linux.yml` for Linux and its packages). Releases: [docs/RELEASING.md](docs/RELEASING.md).
+GitHub Actions tests every push (`ci.yml` for the Mac and the core, `linux.yml` for Linux and its packages, `linux-repo.yml` for the APT and Pacman repositories). Releases: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Credits / Origin
 

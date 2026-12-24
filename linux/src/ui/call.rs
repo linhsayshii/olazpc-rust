@@ -287,6 +287,9 @@ impl CallWindow {
         if talking && state.peer_muted && !group {
             notes.push("Người kia đã tắt micro");
         }
+        if talking && state.no_microphone {
+            notes.push("Không có micro, bạn chỉ nghe được");
+        }
         if talking && state.no_camera {
             notes.push("Không dùng được camera của máy này");
         }

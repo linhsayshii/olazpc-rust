@@ -121,6 +121,8 @@ pub struct CallState {
     pub camera: bool,
     /// Our camera was wanted and is missing, taken by another program, or gone.
     pub no_camera: bool,
+    /// Nothing comes from our microphone: there is none, or it went away.
+    pub no_microphone: bool,
     pub peer_muted: bool,
     pub peer_camera: bool,
     /// The peer's phone rings.
@@ -144,6 +146,7 @@ impl CallState {
             muted: false,
             camera: video,
             no_camera: false,
+            no_microphone: false,
             peer_muted: false,
             peer_camera: false,
             ringing: false,
@@ -169,6 +172,7 @@ impl CallState {
                 self.no_camera = !on && (self.camera || self.no_camera);
                 self.camera = *on;
             }
+            CallPhase::OwnMicrophone(on) => self.no_microphone = !on,
             CallPhase::PeerMuted(muted) => self.peer_muted = *muted,
             CallPhase::PeerCamera(on) => self.peer_camera = *on,
             CallPhase::Ended(reason) => {
@@ -225,6 +229,18 @@ mod tests {
         call.camera = false;
         call.apply(&CallPhase::OwnCamera(false), now);
         assert!(!call.no_camera && !call.camera);
+    }
+
+    #[test]
+    fn a_missing_microphone_is_told_until_it_is_back() {
+        let now = Instant::now();
+        let mut call = CallState::begin(&CallPhase::Calling { video: false }).unwrap();
+        call.apply(&CallPhase::Connected { video: false }, now);
+        assert!(!call.no_microphone);
+        call.apply(&CallPhase::OwnMicrophone(false), now);
+        assert!(call.no_microphone && !call.muted);
+        call.apply(&CallPhase::OwnMicrophone(true), now);
+        assert!(!call.no_microphone);
     }
 
     #[test]

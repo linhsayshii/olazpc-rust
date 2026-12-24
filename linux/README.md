@@ -6,8 +6,8 @@ A GTK 4 app over the same Rust core as the macOS app (`rust/crates/olaz-core`). 
 ## Build and run
 
 Needs GTK 4.14 and libadwaita 1.5 or newer and Rust 1.92 or newer. CI builds and tests it on Ubuntu 24.04 (x86-64 and
-ARM) and builds a package on Arch Linux. Packages to install are on the
-[Releases](https://github.com/linhsayshii/olazpc-rust/releases) page; what follows builds them yourself.
+ARM) and builds a package on Arch Linux. The [main README](../README.md#install) has the APT and Pacman repositories to
+install from; `repo/build.sh` makes them out of a release's packages. What follows builds Olaz yourself.
 
 ```bash
 # Ubuntu, Debian
@@ -70,7 +70,7 @@ It is off at first. How to connect each, what they can do, the limit and the ris
 [docs/agent-mcp.md](../docs/agent-mcp.md).
 
 Claude Code, Codex 0.180 and Hermes Agent 0.19 were tried against the running Linux app; Antigravity's command (1.5.26)
-only as far as the file it writes. The tools were tried on a real account in the Mac app only.
+only as far as the file it writes. The tools were tried on a real account in the Mac app only, `send_file` not yet.
 
 ## Not tried yet
 

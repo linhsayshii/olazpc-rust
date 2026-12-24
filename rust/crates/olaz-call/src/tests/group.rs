@@ -128,6 +128,17 @@ async fn three_people_talk() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_member_without_a_microphone_still_hears() {
+    let (_server, mut phones) = phones::<2>();
+    phones[1].app.no_microphone.store(true, Ordering::Relaxed);
+    connect(&mut phones, false).await;
+    let [a, b] = &mut phones;
+    b.until(CallPhase::OwnMicrophone(false)).await;
+    b.hears(true).await;
+    a.hears(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn every_camera_has_its_own_picture() {
     let (_server, mut phones) = phones::<3>();
     connect(&mut phones, true).await;
