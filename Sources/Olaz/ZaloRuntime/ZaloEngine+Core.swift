@@ -1739,6 +1739,8 @@ extension ZaloEngine {
                 core.setE2eeThreads(threads: e2eeThreads)
             }
 
+            self.openToAgents(core)
+
             let queued = self.pendingCoreCommands
             self.pendingCoreCommands.removeAll()
             for cmd in queued {

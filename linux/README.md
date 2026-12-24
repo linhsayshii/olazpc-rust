@@ -100,7 +100,7 @@ camera, Wayland with a graphics card, other distributions.
 
 - `src/host.rs`: files, store and account; implements `olaz_core::runner::Host`. No GTK.
 - `src/engine.rs`: starts the core on its own threads.
-- `src/agent.rs`: the MCP server for AI agents, and `olaz --mcp`, which joins an agent to it.
+- `src/agent.rs`: what the MCP server for AI agents (`rust/crates/olaz-agent`) needs of this app.
 - `src/watchdog.rs`: logs where the main thread stands when the window does not answer for four seconds.
 - `src/call.rs`: from the threads of a call to the window, and what the call window shows.
 - `src/upload.rs`, `src/download.rs`, `src/picture.rs`, `src/video.rs`: photos, videos and files on their way out and in.

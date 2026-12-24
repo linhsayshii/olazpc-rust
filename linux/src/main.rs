@@ -79,7 +79,7 @@ fn without_background_effect(disabled: Option<String>) -> String {
 fn main() -> gtk::glib::ExitCode {
     // Before anything of GTK: an agent may start this without a display.
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
-        return match agent::pipe(&agent::socket(&data_dir()), std::io::stdin(), std::io::stdout()) {
+        return match olaz_agent::pipe(&data_dir(), std::io::stdin(), std::io::stdout()) {
             Ok(()) => gtk::glib::ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("Olaz chưa mở, hoặc chưa bật Cài đặt ▸ Agent ({e})");

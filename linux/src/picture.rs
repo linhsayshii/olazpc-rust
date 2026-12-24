@@ -78,11 +78,11 @@ pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
     shrunk(&read(path)?, THUMB)
 }
 
-/// A photo as a JPEG that AI models take: more pixels than this they shrink themselves.
+/// A photo as a JPEG that AI models take.
 pub fn for_agent(bytes: &[u8]) -> Option<Vec<u8>> {
     let stream = gtk::gio::MemoryInputStream::from_bytes(&glib::Bytes::from(bytes));
     let picture = Pixbuf::from_stream(&stream, gtk::gio::Cancellable::NONE).ok().or_else(|| jxl(bytes))?;
-    shrunk(&picture.apply_embedded_orientation().unwrap_or(picture), 1568)
+    shrunk(&picture.apply_embedded_orientation().unwrap_or(picture), olaz_agent::PHOTO_SIDE as i32)
 }
 
 /// On white where the photo is transparent.

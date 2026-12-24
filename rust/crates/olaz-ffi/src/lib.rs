@@ -12,6 +12,7 @@
 //! | session | [`CoreSession`] (restore/snapshot, QR login, status), [`QrListener`] |
 //! | api | [`CoreApi`] over a shared [`CoreSession`], [`poll_state_initial`] |
 //! | calls | [`CoreCalls`] (1-1 voice and video, ADR-039), callbacks via [`CallScreenHost`], [`start_call_log`] |
+//! | agents | [`CoreAgents`] (AI agents over MCP, ADR-042), callbacks via [`AgentScreenHost`], [`agent_pipe`] |
 //! | http | [`CoreHttp`]: generic signed GET / POST / multipart for every other endpoint |
 //! | media | [`CoreMedia`] (image bytes, files cache, header/staged downloads, DoH + pinned TLS), [`MediaCancel`] |
 //! | wire | [`parse_wire_event`], [`parse_wire_batch`] -> [`WireEvent`] |
@@ -39,6 +40,7 @@
 //!   and return. A slow callback only back-pressures that one session (the transport's bounded
 //!   event channel fills up), it cannot stall the runtime.
 
+mod agent;
 mod api;
 mod bank_card;
 mod calls;
@@ -69,6 +71,7 @@ mod suggestions;
 mod wire;
 mod ws;
 
+pub use agent::{AgentAccessRecord, AgentNewsRecord, AgentScreenHost, CoreAgents, agent_pipe};
 pub use api::{
     CoreApi, HistoryBatch, HistoryRecord, MentionRecord, PollOutcomeRecord, PollQueueRecord,
     PollStateRecord, SendResultRecord, SendTextRecord, history_record_from_json,

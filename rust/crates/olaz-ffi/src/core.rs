@@ -3627,6 +3627,10 @@ impl CoreEngine {
         Arc::clone(self.runner.api())
     }
 
+    pub(crate) fn shared_client(&self) -> Arc<SessionClient<ReqwestTransport>> {
+        Arc::clone(&self.session_client)
+    }
+
     pub(crate) fn shared_handle(&self) -> Arc<CoreHandle> {
         Arc::clone(&self.handle)
     }

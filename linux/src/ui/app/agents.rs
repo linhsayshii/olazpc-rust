@@ -6,11 +6,11 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
+use olaz_agent::{Access, News};
 use olaz_core::Phase;
 use olaz_core::conversations::ConversationSummary;
 
 use super::settings::{setting, wrapped};
-use crate::agent::{Access, News};
 use crate::ui::{Ui, parts, rows};
 
 const ON: &str = "olaz.agent";
@@ -79,7 +79,7 @@ impl Ui {
             };
             Access {
                 chats: if ready.is_some() { self.agent_chats() } else { Vec::new() },
-                account: ready.unwrap_or_default(),
+                store: ready.and_then(|me| crate::host::store_path(&crate::data_dir(), &me)),
                 locked: self.is_locked(),
                 per_minute: self.agent_limit(),
             }

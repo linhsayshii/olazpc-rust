@@ -1100,15 +1100,16 @@ Decision:
 Checked by the user on 2026-12-23, Ubuntu on ARM: login with a real account, 1-1 calls with a phone. Not checked yet: an encrypted chat with a real phone, a real GPU; `linux/README.md` has the full list.
 
 ## ADR-042: AI agents use the running Olaz over MCP
-Status: accepted 2026-12-24 for Linux (`linux/src/agent.rs`). The Mac app does not have it.
+Status: accepted 2026-12-24, for Linux and the Mac (`rust/crates/olaz-agent`).
 
 Context: the user wants agents to do in Zalo what a window can. Zalo allows one PC session per account, so an agent with a login of its own would sign Olaz out.
 
 Decision:
-1. **The running app is the MCP server**, on a Unix socket in its data folder that only answers the same user (`SO_PEERCRED`). `olaz --mcp` is what an agent starts: it joins stdin and stdout to that socket and holds no login. No second program to install.
-2. **The user picks the chats, one by one, and nothing is picked at first.** The window tells the server what is allowed (`Access`) after every change. Hidden chats are left out, and nothing is allowed until it is known which are hidden, before the login, or while the app lock is on.
+1. **The running app is the MCP server**, on a Unix socket in its data folder that only answers the same user (its peer credentials). The app's own binary with `--mcp` is what an agent starts: it joins stdin and stdout to that socket and holds no login. No second program to install.
+2. **The user picks the chats, one by one, and nothing is picked at first.** The app tells the server what is allowed (`Access`) after every change. Hidden chats are left out, and nothing is allowed until it is known which are hidden, before the login, or while the app lock is on.
 3. **No question before a message goes out, a limit instead** (the user's choice, 2026-12-24): 5 messages and reactions in any 60 seconds for all agents together, or 10, 20, 30 or none. A recall needs sending to be allowed and does not count.
-4. **An agent is not the window.** It never reads `next_changes` (one reader), never sends `OpenConversation` (it would move the user's open chat and mark it read), and reads messages from a read-only connection to the store. `React` and `Recall` do nothing on a message outside the core's window, so `ensure_message_loaded` comes first.
+4. **One server for both apps.** `olaz-agent` holds the tools, the limit and the socket; an app gives it the core, `Access` and a `Host` (the photo as a JPEG, message numbers, where the news goes). On the Mac `olaz-ffi` `agent.rs` passes it on to `AgentAccess.swift`.
+5. **An agent is not the window.** It never reads `next_changes` (one reader), never sends `OpenConversation` (it would move the user's open chat and mark it read), and reads messages from a read-only connection to the store. `React` and `Recall` do nothing on a message outside the core's window, so `ensure_message_loaded` comes first.
 
 Rejected: an agent with its own login (above); a box in Olaz that asks before each message (the user does not want it).
 

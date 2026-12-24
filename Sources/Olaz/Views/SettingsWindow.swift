@@ -34,6 +34,9 @@ struct SettingsView: View {
             Tab("Sticker", systemImage: "face.smiling") {
                 SettingsPane(height: 160) { StickerSettingsSection() }
             }
+            Tab("Agent", systemImage: "sparkles") {
+                SettingsPane(height: engine.agents.isOn ? 640 : 160) { AgentSettings() }
+            }
             Tab("Tài khoản", systemImage: "person.crop.circle") {
                 SettingsPane(height: 480) { AccountSettings() }
             }
