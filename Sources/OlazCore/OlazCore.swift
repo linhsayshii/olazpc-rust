@@ -1763,15 +1763,16 @@ open class CoreAgents: CoreAgentsProtocol, @unchecked Sendable {
         return try! rustCall { uniffi_olaz_ffi_fn_clone_coreagents(self.handle, $0) }
     }
     /**
-     * `dir` is the data folder, where the socket goes.
+     * `dir` is the data folder, where the socket goes; `own` is where else the app keeps files, there or not.
      */
-public convenience init(core: CoreEngine, dir: String, screen: AgentScreenHost)throws  {
+public convenience init(core: CoreEngine, dir: String, own: [String], screen: AgentScreenHost)throws  {
     let handle =
         try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_olaz_ffi_fn_constructor_coreagents_new(
         FfiConverterTypeCoreEngine_lower(core),
         FfiConverterString.lower(dir),
+        FfiConverterSequenceString.lower(own),
         FfiConverterTypeAgentScreenHost_lower(screen),uniffiCallStatus
     )
 }
@@ -47970,7 +47971,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_wssession_wait_for_file_done() != 56256) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_constructor_coreagents_new() != 62387) {
+    if (uniffi_olaz_ffi_checksum_constructor_coreagents_new() != 64149) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_constructor_coreapi_new() != 49715) {

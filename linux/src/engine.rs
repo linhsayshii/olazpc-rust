@@ -114,7 +114,8 @@ impl Engine {
             media: Arc::clone(&media),
             events: tx.clone(),
         };
-        let agents = Agents::new(dir, Arc::clone(&core), Arc::new(agent_host), runtime.handle().clone());
+        // Everything this app keeps is in `dir`.
+        let agents = Agents::new(dir, Vec::new(), Arc::clone(&core), Arc::new(agent_host), runtime.handle().clone());
         let (changes, changes_tx, sync_tx) = (Arc::clone(&core), tx.clone(), tx.clone());
         runtime.spawn(async move {
             while let Some(batch) = changes.next_changes().await {

@@ -82,6 +82,8 @@ pub const PHOTO_SIDE: u32 = 1568;
 /// What every connection shares.
 struct Desk {
     dir: PathBuf,
+    /// Where Olaz keeps anything, `dir` too: agents send no file of these.
+    own: Vec<PathBuf>,
     core: Arc<CoreHandle>,
     host: Arc<dyn Host>,
     access: RwLock<Access>,
@@ -109,9 +111,18 @@ fn socket(dir: &Path) -> PathBuf {
 }
 
 impl Agents {
-    /// `dir` is where the socket goes.
-    pub fn new(dir: PathBuf, core: Arc<CoreHandle>, host: Arc<dyn Host>, runtime: Handle) -> Self {
+    /// `dir` is the data folder, where the socket goes; `own` is where else the app keeps files (caches, cookies…),
+    /// there or not.
+    pub fn new(
+        dir: PathBuf,
+        mut own: Vec<PathBuf>,
+        core: Arc<CoreHandle>,
+        host: Arc<dyn Host>,
+        runtime: Handle,
+    ) -> Self {
+        own.push(dir.clone());
         let desk = Desk {
+            own,
             dir,
             core,
             host,
@@ -336,9 +347,9 @@ const ASKING: &str =
     "Máy đang hỏi người dùng có cho Olaz đọc tệp này không. Thử lại sau khi họ trả lời.";
 
 /// The real path of a file agents may send: any but hidden ones, where keys and tokens live, and those of `own`, Olaz's
-/// data, which holds the hidden chats. Blocks while macOS asks the user about Desktop, Documents or Downloads, so that
+/// folders and files, which hold the hidden chats too. Blocks while macOS asks the user about Desktop, Documents or Downloads, so that
 /// the app finds the answer given when it reads the file.
-fn sendable(own: &Path, path: &str) -> Result<String, &'static str> {
+fn sendable(own: &[PathBuf], path: &str) -> Result<String, &'static str> {
     let why = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::PermissionDenied => NO_ACCESS,
         _ => NO_FILE,
@@ -355,8 +366,12 @@ fn sendable(own: &Path, path: &str) -> Result<String, &'static str> {
     let hidden = |part: &OsStr| part.as_encoded_bytes().starts_with(b".");
     // Not by name: macOS has a second path to every file, and ignores case.
     let id = |p: &Path| p.metadata().map(|m| (m.dev(), m.ino()));
-    let own = id(own).map_err(|_| PRIVATE)?;
-    if file.iter().any(hidden) || file.ancestors().any(|dir| id(dir).is_ok_and(|d| d == own)) {
+    let above: Vec<_> = file.ancestors().filter_map(|p| id(p).ok()).collect();
+    let ours = |own: &PathBuf| match id(own) {
+        Ok(own) => above.contains(&own),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    };
+    if file.iter().any(hidden) || own.iter().any(ours) {
         return Err(PRIVATE);
     }
     // A folder would be zipped with all it holds.
@@ -666,7 +681,7 @@ impl Guest {
         const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 50 });
         let access = self.allowed(&a.chat_id)?;
         let deadline = tokio::time::Instant::now() + PATIENCE;
-        let own = self.desk.dir.clone();
+        let own = self.desk.own.clone();
         let found = tokio::task::spawn_blocking(move || sendable(&own, &a.path));
         let found = tokio::time::timeout_at(deadline, found).await;
         let path = found.map_err(|_| ASKING)?.map_err(|_| NO_FILE)??;

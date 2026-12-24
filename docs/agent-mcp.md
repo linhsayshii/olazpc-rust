@@ -57,7 +57,7 @@ Agent chỉ đọc được tin Olaz đã lưu trên máy này. Agent chưa gử
 - **Olaz không hỏi lại trước khi gửi.** Số tin mỗi phút tính chung tin nhắn, tệp và cảm xúc của mọi agent. Thu hồi không tính, nhưng cũng bị chặn khi để **Chỉ đọc**.
 - **Nội dung agent đọc được gửi tới dịch vụ AI của agent đó**, kể cả tin mã hóa đầu cuối và ảnh.
 - **Người nhắn cho bạn có thể viết tin để lừa agent** làm theo ý họ. Việc chọn ít cuộc trò chuyện và đặt giới hạn thấp chỉ giảm thiệt hại, không ngăn được hẳn.
-- **Agent gửi được mọi tệp trên máy mà bạn đọc được**, vào những cuộc trò chuyện bạn đã chọn. Chỉ có tệp ẩn, tệp trong thư mục ẩn (như `~/.ssh`) và dữ liệu của Olaz là bị từ chối. Một tin nhắn lừa được agent có thể làm nó gửi nhầm tệp riêng tư, nên chỉ chọn những cuộc trò chuyện bạn tin.
+- **Agent gửi được mọi tệp trên máy mà bạn đọc được**, vào những cuộc trò chuyện bạn đã chọn. Chỉ có tệp ẩn, tệp trong thư mục ẩn (như `~/.ssh`) và mọi thứ Olaz tự lưu (tin nhắn, ảnh và tệp đã tải về bộ nhớ đệm, nhật ký, cài đặt) là bị từ chối. Một tin nhắn lừa được agent có thể làm nó gửi nhầm tệp riêng tư, nên chỉ chọn những cuộc trò chuyện bạn tin.
 - Trên Mac, lần đầu agent gửi tệp ở Màn hình nền, Tài liệu hoặc Tải về, macOS có thể hỏi bạn có cho Olaz đọc không.
 - Trò chuyện ẩn không bao giờ lộ ra cho agent. Khi Olaz khóa màn hình, agent không làm được gì.
 - Chỉ chương trình chạy bằng tài khoản máy tính của bạn mới nối vào được.

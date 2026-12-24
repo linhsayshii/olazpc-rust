@@ -44,6 +44,18 @@ import Testing
         #expect(engine.agentAccess?.chats.isEmpty == true, "another account starts with none")
     }
 
+    /// `olaz-agent` refuses what is in these; its own tests cover how.
+    @Test func everyPlaceOlazKeepsFilesInIsNamed() {
+        let own = AgentAccess.ownFiles
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let kept = [ZaloPlatform.defaultUserData, ZaloRuntime.root, caches.appending(path: "Olaz/files"),
+                    ZaloPlatform.defaultUserData.deletingLastPathComponent().appending(path: "logs"),
+                    ChatDropLoader.defaultStagingRoot]
+        for place in kept.map(\.path) + MediaLoader.legacyLocalRoots {
+            #expect(own.contains { place == $0 || place.hasPrefix($0 + "/") }, "\(place)")
+        }
+    }
+
     @Test func theChoicesSurviveARelaunch() {
         defer { done() }
         let first = AgentAccess(defaults: defaults)
