@@ -168,6 +168,11 @@ pub fn open(app: &adw::Application, options: &Options) {
             });
         }
     }
+    // The graphics driver alone leaves some 40 MB behind when it has made its shaders.
+    glib::timeout_add_seconds_local(30, || {
+        images::trim();
+        glib::ControlFlow::Continue
+    });
     ui.refresh();
     if options.demo && !options.login_preview {
         let first = ui.model.borrow().conversations.first().map(|c| c.id.clone());

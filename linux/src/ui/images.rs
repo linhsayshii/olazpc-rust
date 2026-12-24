@@ -203,8 +203,7 @@ impl Images {
         self.moving.take();
         self.files.take();
         forget_oldest(&mut self.slots.borrow_mut(), KEEP_HIDDEN);
-        // SAFETY: gives the free pages between the blocks in use back to the system.
-        unsafe { libc::malloc_trim(0) };
+        trim();
     }
 
     /// The bytes behind a link that is not a picture (the page of a bank card). At most 2 MB.
@@ -290,6 +289,12 @@ pub fn frames(bytes: &[u8], room: Room) -> Option<Vec<Frame>> {
         }
     }
     (out.len() > 1).then_some(out)
+}
+
+/// Gives the free pages between the blocks in use back to the system. Takes a few ms at most.
+pub fn trim() {
+    // SAFETY: it only asks the allocator to tidy up.
+    unsafe { libc::malloc_trim(0) };
 }
 
 /// Drops the first ones until the rest fits into `keep`; the last one stays.

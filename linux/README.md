@@ -129,7 +129,8 @@ Run it before and after a change to how pictures are loaded or kept:
 - What is kept for the next time has a limit in bytes (`KEEP` and the others in `ui/images.rs`), never a number of
   pictures, and photos that are on no page go after a few minutes. When the window is closed nearly all of it goes.
 - Only a row on the screen holds the frames of its GIF: GTK keeps the other 200 alive too.
-- Freed is not yet given back: `main.rs` tells the allocator to return large blocks at once.
+- Freed is not yet given back: `main.rs` tells the allocator to return large blocks at once, and the small ones go back
+  every 30 seconds (`images::trim`).
 
 Typing Vietnamese with fcitx5 and ibus is easy to break: after a change to the composer, type a word and press Enter at
 once with both.
