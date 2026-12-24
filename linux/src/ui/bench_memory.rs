@@ -11,14 +11,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::glib;
 use tokio::runtime::{Handle, Runtime};
 
 use super::Ui;
+use super::bench::run;
 use super::images::Fetch;
 use crate::demo::pictures::{GIF_CHAT, PHOTO_CHATS, file_of, photo_chat};
 
-/// Pixels per frame while a chat is scrolled from its end to its start.
+/// Pixels per frame while a chat is scrolled from its end to its start; it is shorter than the frames of [`run`].
 const STEP: f64 = 120.0;
 
 /// A line "name: 123 kB" of a file in /proc, in MB.
@@ -97,7 +98,7 @@ impl Ui {
             ui.select(&photo_chat(0));
             wait(4.0).await;
             report("a chat with photos");
-            ui.scroll_to_start().await;
+            run("photos up", &ui.message_view, &ui.message_scroll.vadjustment(), -STEP).await;
             wait(3.0).await;
             report("scrolled to its start");
             for i in 1..PHOTO_CHATS {
@@ -130,21 +131,5 @@ impl Ui {
             report("the window closed");
             app.quit();
         });
-    }
-
-    async fn scroll_to_start(self: &Rc<Self>) {
-        let (tell, done) = tokio::sync::oneshot::channel();
-        let (tell, bar) = (std::cell::Cell::new(Some(tell)), self.message_scroll.vadjustment());
-        self.message_view.add_tick_callback(move |_, _: &gdk::FrameClock| {
-            bar.set_value(bar.value() - STEP);
-            if bar.value() > 0.0 {
-                return glib::ControlFlow::Continue;
-            }
-            if let Some(tell) = tell.take() {
-                let _ = tell.send(());
-            }
-            glib::ControlFlow::Break
-        });
-        let _ = done.await;
     }
 }
