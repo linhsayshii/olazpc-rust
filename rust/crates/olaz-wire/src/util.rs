@@ -2,11 +2,6 @@
 
 use serde_json::{Map, Value};
 
-/// `trimmingCharacters(in: .whitespacesAndNewlines)`.
-pub fn trim(s: &str) -> &str {
-    s.trim()
-}
-
 /// Whether `text` is only the place of a file on a phone. Android's Zalo leaves it as the text of a photo it sent
 /// ("content://media/external/images/media/132"), which reaches us with the phone sync.
 pub fn is_phone_path(text: &str) -> bool {

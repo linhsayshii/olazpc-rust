@@ -42,7 +42,7 @@ use crate::notify::{
     RawResponderBuckets,
 };
 use crate::state::{CoreFailKind, FailReason, PersistedTransportState};
-use crate::stickers::{StickerEntry, StickerSource, StickerSuggestSetting};
+use crate::stickers::{StickerEntry, StickerSource};
 use crate::typed_chat::TypedChatEnvelope;
 
 // U13
@@ -272,10 +272,6 @@ pub enum Command {
     RepublishConversationActions,
     ResetConversationActions,
     PersistConversations,
-    ApplyBootstrapPinArchive {
-        pinned_ids: Option<Vec<String>>,
-        archived_ids: Option<Vec<String>>,
-    },
     RemoveLocalConversation {
         id: String,
     },
@@ -310,10 +306,6 @@ pub enum Command {
     WriteThroughUpsertMessage {
         msg: Box<ChatMessage>,
         replacing_client_id: Option<String>,
-    },
-    WriteThroughRemoveMessages {
-        conv_id: String,
-        ids: Vec<String>,
     },
     WriteThroughReplaceWindow {
         conv_id: String,
@@ -786,8 +778,6 @@ pub enum Command {
     SetStickerSuggest {
         enabled: bool,
     },
-    /// Test/seed helper: seed in-memory `suggest_setting` directly.
-    SeedStickerSuggestSetting(Option<StickerSuggestSetting>),
     /// Clear sticker cache and in-memory suggest setting.
     ResetStickers,
     /// Read own contact card from current profile.
@@ -901,15 +891,6 @@ pub enum Command {
         kind: SharedMediaKind,
         after_cursor: Option<String>,
         limit: usize,
-    },
-    /// Record a downloaded file path in `MediaState::downloaded_file_paths`.
-    RememberDownloadedFile {
-        key: String,
-        path: String,
-    },
-    /// Remove a remembered downloaded file path.
-    ForgetDownloadedFile {
-        key: String,
     },
     /// Verify on disk whether a remembered downloaded file still exists (forgets if missing).
     CheckRememberedDownloadedFile {
@@ -1158,14 +1139,6 @@ impl fmt::Debug for Command {
             Self::RepublishConversationActions => f.write_str("RepublishConversationActions"),
             Self::ResetConversationActions => f.write_str("ResetConversationActions"),
             Self::PersistConversations => f.write_str("PersistConversations"),
-            Self::ApplyBootstrapPinArchive {
-                pinned_ids,
-                archived_ids,
-            } => f
-                .debug_struct("ApplyBootstrapPinArchive")
-                .field("pinned_count", &pinned_ids.as_ref().map(Vec::len))
-                .field("archived_count", &archived_ids.as_ref().map(Vec::len))
-                .finish(),
             Self::RemoveLocalConversation { .. } => f.write_str("RemoveLocalConversation"),
             Self::OpenConversation { preloaded, .. } => f
                 .debug_struct("OpenConversation")
@@ -1182,10 +1155,6 @@ impl fmt::Debug for Command {
                 .field("count", &events.len())
                 .finish(),
             Self::WriteThroughUpsertMessage { .. } => f.write_str("WriteThroughUpsertMessage"),
-            Self::WriteThroughRemoveMessages { ids, .. } => f
-                .debug_struct("WriteThroughRemoveMessages")
-                .field("count", &ids.len())
-                .finish(),
             Self::WriteThroughReplaceWindow { messages, .. } => f
                 .debug_struct("WriteThroughReplaceWindow")
                 .field("count", &messages.len())
@@ -1603,9 +1572,6 @@ impl fmt::Debug for Command {
                 .debug_struct("SetStickerSuggest")
                 .field("enabled", enabled)
                 .finish(),
-            Self::SeedStickerSuggestSetting(s) => {
-                f.debug_tuple("SeedStickerSuggestSetting").field(s).finish()
-            }
             Self::ResetStickers => f.write_str("ResetStickers"),
             Self::MyCard => f.write_str("MyCard"),
             Self::SendMyCard {
@@ -1672,8 +1638,6 @@ impl fmt::Debug for Command {
                 .field("kind", kind)
                 .field("limit", limit)
                 .finish(),
-            Self::RememberDownloadedFile { .. } => f.write_str("RememberDownloadedFile"),
-            Self::ForgetDownloadedFile { .. } => f.write_str("ForgetDownloadedFile"),
             Self::CheckRememberedDownloadedFile { .. } => {
                 f.write_str("CheckRememberedDownloadedFile")
             }

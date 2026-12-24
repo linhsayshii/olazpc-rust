@@ -52,12 +52,13 @@ extension ZaloEngine {
     func refreshReadReceipts(convId: String, lastMessageId: String) async {
         let now = Date()
         if let last = readReceiptFetches[convId], last.msgId == lastMessageId, now.timeIntervalSince(last.at) < 30 { return }
-        readReceiptFetches[convId] = (lastMessageId, now)
         var members: [String] = []
         if ZaloWireParser.isGroupId(convId) {
             guard let info = groupMemberIds(convId), info.total <= Self.maxMembersShowingSeen, !info.ids.isEmpty else { return }
             members = info.ids
         }
+        // Only a fetch that goes out counts: the first call may come before the group's members are known.
+        readReceiptFetches[convId] = (lastMessageId, now)
         guard let api = await sessionClient.coreApi(), let core = await ensureCoreEngine(),
               let rows = try? await api.fetchMessageStatus(convId: convId, memberIds: members), !rows.isEmpty else { return }
         core.applyMessageStatus(convId: convId, entries: rows)

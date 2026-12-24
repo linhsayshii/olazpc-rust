@@ -26,7 +26,7 @@ use crate::notify::{
     map_join_group_outcome, map_suggested_stickers, normalize_reminder_snapshot,
     parse_group_invite_preview,
 };
-use crate::reduce::ReduceOutput;
+use crate::reduce::{ReduceOutput, complete_unit};
 use crate::state::CoreState;
 
 const REMINDER_WATCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -75,16 +75,6 @@ pub(crate) fn persist_notification_preferences(state: &CoreState, out: &mut Redu
         key: "mutedThreads".to_owned(),
         data: state.notify.settings.serialize_muted_threads_json(),
     }));
-}
-
-fn complete_unit(op_id: Option<u64>, out: &mut ReduceOutput) {
-    if let Some(id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id: id,
-            result: OpResult::Unit,
-            after_store: true,
-        });
-    }
 }
 
 fn resolve_reminder_id(state: &CoreState, conv_id: &str, msg_id: &str) -> String {
@@ -141,6 +131,51 @@ fn normalize_reminder_in_state(
         my_uid,
         &|uid| snap.lookup_person(uid).map(|info| info.name),
     )
+}
+
+/// The notice a waiter hoped for did not come in time: ask the server for the reminder instead.
+fn fetch_for_timed_out_waiter(state: &mut CoreState, waiter_id: u64, out: &mut ReduceOutput) {
+    let waiters = &mut state.notify.reminder_waiters;
+    let Some((key, pos)) = waiters.iter().find_map(|(key, list)| {
+        let pos = list.iter().position(|w| w.waiter_id == waiter_id)?;
+        Some((key.clone(), pos))
+    }) else {
+        return;
+    };
+    let Some(list) = waiters.get_mut(&key) else {
+        return;
+    };
+    let w = list.remove(pos);
+    if list.is_empty() {
+        waiters.remove(&key);
+    }
+    out.effects.push(Effect::FetchReminderDetailApi {
+        op_id: w.op_id,
+        conv_id: w.conv_id,
+        msg_id: w.msg_id,
+        event_id: w.event_id,
+    });
+}
+
+/// Adds the names and avatars of a profile reply to `cached_profiles`; whether there were any.
+fn cache_fetched_profiles(state: &mut CoreState, profiles: &Map<String, Value>) -> bool {
+    let mut updated_any = false;
+    for (uid, val) in profiles {
+        let Some(row) = val.as_object() else {
+            continue;
+        };
+        let clean = strip_user_prefix(uid);
+        let name = preferred_profile_name(row);
+        let avatar = string(row.get("avatar").or_else(|| row.get("avt")));
+        if !clean.is_empty() && (!name.is_empty() || !avatar.is_empty()) {
+            state
+                .contacts
+                .cached_profiles
+                .insert(clean, CachedProfile { name, avatar });
+            updated_any = true;
+        }
+    }
+    updated_any
 }
 
 fn wake_reminder_waiters_for_key(state: &mut CoreState, key: &str, out: &mut ReduceOutput) {
@@ -387,7 +422,7 @@ fn step_incoming_batch(
     out: &mut ReduceOutput,
 ) {
     if !state.notify.settings.enabled || flight.cursor >= flight.messages.len() {
-        complete_unit(flight.op_id, out);
+        complete_unit(flight.op_id, true, out);
         return;
     }
 
@@ -454,7 +489,7 @@ fn step_incoming_batch(
         return;
     }
 
-    complete_unit(flight.op_id, out);
+    complete_unit(flight.op_id, true, out);
 }
 
 fn resolve_local_avatar_url(
@@ -576,7 +611,7 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
                 state.notify.settings.mutes = m;
             }
             out.dirty.insert(DirtyKey::NotificationSettings);
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Input::NotifAuthResolved { auth, op_id } => {
@@ -584,7 +619,7 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
                 state.notify.settings.authorization = auth;
                 out.dirty.insert(DirtyKey::NotificationSettings);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Input::SetMuteApiDone { req_id, ok } => {
@@ -616,30 +651,14 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
                     text: MUTE_ERROR_TOAST_TEXT.to_owned(),
                 }));
             }
-            complete_unit(flight.op_id, out);
+            complete_unit(flight.op_id, true, out);
         }
 
         Input::NotifyProfilesFetched { batch_id, profiles } => {
             let Some(flight) = state.notify.incoming_in_flight.remove(&batch_id) else {
                 return;
             };
-            let mut updated_any = false;
-            for (uid, val) in profiles {
-                let Some(row) = val.as_object() else {
-                    continue;
-                };
-                let clean = strip_user_prefix(&uid);
-                let name = preferred_profile_name(row);
-                let avatar = string(row.get("avatar").or_else(|| row.get("avt")));
-                if !clean.is_empty() && (!name.is_empty() || !avatar.is_empty()) {
-                    state
-                        .contacts
-                        .cached_profiles
-                        .insert(clean, CachedProfile { name, avatar });
-                    updated_any = true;
-                }
-            }
-            if updated_any {
+            if cache_fetched_profiles(state, &profiles) {
                 out.dirty.insert(DirtyKey::CachedProfiles);
                 out.refresh_identity_snapshot = true;
                 if let Ok(bytes) = serde_json::to_vec(&state.contacts.cached_profiles) {
@@ -762,28 +781,7 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
         }
 
         Input::ReminderWatchTimeout { waiter_id } => {
-            let mut found: Option<ReminderWatchWaiter> = None;
-            let mut empty_key: Option<String> = None;
-            for (key, list) in &mut state.notify.reminder_waiters {
-                if let Some(pos) = list.iter().position(|w| w.waiter_id == waiter_id) {
-                    found = Some(list.remove(pos));
-                    if list.is_empty() {
-                        empty_key = Some(key.clone());
-                    }
-                    break;
-                }
-            }
-            if let Some(k) = empty_key {
-                state.notify.reminder_waiters.remove(&k);
-            }
-            if let Some(w) = found {
-                out.effects.push(Effect::FetchReminderDetailApi {
-                    op_id: w.op_id,
-                    conv_id: w.conv_id,
-                    msg_id: w.msg_id,
-                    event_id: w.event_id,
-                });
-            }
+            fetch_for_timed_out_waiter(state, waiter_id, out);
         }
 
         Input::ReminderDetailFetched {
@@ -911,23 +909,7 @@ pub(crate) fn reduce_notify(state: &mut CoreState, input: Input, out: &mut Reduc
             buckets,
             profiles,
         } => {
-            let mut updated_any = false;
-            for (uid, val) in profiles {
-                let Some(row) = val.as_object() else {
-                    continue;
-                };
-                let clean = strip_user_prefix(&uid);
-                let name = preferred_profile_name(row);
-                let avatar = string(row.get("avatar").or_else(|| row.get("avt")));
-                if !clean.is_empty() && (!name.is_empty() || !avatar.is_empty()) {
-                    state
-                        .contacts
-                        .cached_profiles
-                        .insert(clean, CachedProfile { name, avatar });
-                    updated_any = true;
-                }
-            }
-            if updated_any {
+            if cache_fetched_profiles(state, &profiles) {
                 // Quirk preserved as recorded: updates in-memory `cachedProfiles` without persisting SQLite.
                 out.dirty.insert(DirtyKey::CachedProfiles);
                 out.refresh_identity_snapshot = true;
@@ -973,7 +955,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 out.effects
                     .push(Effect::Host(HostCall::RequestNotifAuth { op_id }));
             } else {
-                complete_unit(op_id, out);
+                complete_unit(op_id, true, out);
             }
         }
 
@@ -982,7 +964,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             state.notify.settings.has_sound_setting = true;
             out.dirty.insert(DirtyKey::NotificationSettings);
             persist_notification_preferences(state, out);
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::SetMessagePreview { shown } => {
@@ -990,7 +972,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 state.notify.settings.shows_preview = shown;
                 out.dirty.insert(DirtyKey::NotificationSettings);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::SetNotifAuthorization { auth } => {
@@ -998,7 +980,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                 state.notify.settings.authorization = auth;
                 out.dirty.insert(DirtyKey::NotificationSettings);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::MuteConversation {
@@ -1007,7 +989,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             now_ms,
         } => {
             if conv_id.is_empty() {
-                complete_unit(op_id, out);
+                complete_unit(op_id, true, out);
                 return;
             }
             let start_time_sec = now_ms / 1000;
@@ -1036,7 +1018,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
 
         Command::UnmuteConversation { conv_id, now_ms } => {
             if conv_id.is_empty() {
-                complete_unit(op_id, out);
+                complete_unit(op_id, true, out);
                 return;
             }
             let start_time_sec = now_ms / 1000;
@@ -1083,7 +1065,7 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                     out.dirty.insert(DirtyKey::NotificationSettings);
                 }
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::LoadNotificationPreferences => {
@@ -1440,33 +1422,12 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
                     event_id: w.event_id,
                 });
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::FireReminderWatchTimer { waiter_id } => {
-            let mut found: Option<ReminderWatchWaiter> = None;
-            let mut empty_key: Option<String> = None;
-            for (key, list) in &mut state.notify.reminder_waiters {
-                if let Some(pos) = list.iter().position(|w| w.waiter_id == waiter_id) {
-                    found = Some(list.remove(pos));
-                    if list.is_empty() {
-                        empty_key = Some(key.clone());
-                    }
-                    break;
-                }
-            }
-            if let Some(k) = empty_key {
-                state.notify.reminder_waiters.remove(&k);
-            }
-            if let Some(w) = found {
-                out.effects.push(Effect::FetchReminderDetailApi {
-                    op_id: w.op_id,
-                    conv_id: w.conv_id,
-                    msg_id: w.msg_id,
-                    event_id: w.event_id,
-                });
-            }
-            complete_unit(op_id, out);
+            fetch_for_timed_out_waiter(state, waiter_id, out);
+            complete_unit(op_id, true, out);
         }
 
         Command::SyncPinReminderRefs { conv_id, refs } => {
@@ -1475,10 +1436,10 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             } else {
                 state.notify.pin_reminder_refs.insert(conv_id, refs);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, true, out);
         }
 
-        _ => complete_unit(op_id, out),
+        _ => complete_unit(op_id, true, out),
     }
 }
 

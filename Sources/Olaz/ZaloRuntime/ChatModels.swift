@@ -1,53 +1,9 @@
 import Foundation
 import AppKit
 
-// MARK: - Chat contract
-//
-// Shared between the engine (data from the official client, see
-// `HostScripts/chat-adapter.js`) and the SwiftUI chat views. Values are produced
-// by the official renderer's own services; nothing here is synthesized.
-//
-// JS → Swift (`zstate` message handler):
-//   {page:'main', chat:{convId, messages:[ChatMessageJSON], removed:[id], hasMore:Bool, reset:Bool}}
-//     grew=true: older raw messages arrived that are all hidden cards (nothing else changed) → `ZaloEngine.historyTicks`.
-//     reset=true: `messages` is the full list; otherwise only added/changed messages (merge by id) + `removed` ids.
-//     Own messages are keyed by `cliMsgId` (stable pending → sent); others by server `msgId`.
-//   {page:'main', typing:{convId, name}}
-//   {page:'main', transfer:TransferJSON|null}   // phone → PC message sync (transfer-adapter.js)
-// Swift → JS (`window.__zaloChat`):
-//   open(convId) · close(convId) · loadMore(convId) · sendText(convId, text, quoteMsgId?, mentions?) → Promise<'sent'|'not-open'|'not-ready'|'error'>
-//   mentionCandidates(convId, query, mentionedUids) → Promise<[{id, name, avatar, isAll}]>
-//   reactors(convId, msgId) → Promise<{tabs:[{type, key, emoji, image, total}],
-//                                      users:[{uid, name, avatar, isMe, total, icons:[{type, key, emoji, image, count}]}]} | null>
-//     (who reacted — the official "Biểu cảm" popup, parsed by `ReactionDetail`; null = unknown → failure state)
-//   Message `kind` JSON → `ChatMessage.Kind` (parsed by `Kind(json:)`): text · photo · sticker · gif · video · voice · file ·
-//     link{title,url,thumbnail,description,source} · contactCard{name,uid,avatar,phone,qr,oaLink,isOA} ·
-//     location{title,address,hasCoordinates,latitude,longitude,thumbnail} · call{video,missed,duration,title,detail} ·
-//     ecard{style,image,thumb,title,description,actions,avatars,reminder*} · oaMessage{parts} · poll{question,header,anonymous,pollId,conversationId} ·
-//     stickerSet{title,thumb} · zinstant{title,text,thumb} · notice{symbol,text} · placeholder{symbol,text} · system · recalled ·
-//     unsupported{rawType}. Unknown `type`s and missing / mistyped fields degrade to `.unsupported` / empty values, never a crash.
-//     The full field list with the official bundle offsets is the contract comment in `chat-adapter.js`.
-//   Message `buttons` JSON (card-actions-adapter.js, merged into the message object): [{ref, label, enabled, help}] — the buttons of an
-//     e-card / info message / call log; `stickers`: Bool — the card offers its suggested stickers.
-//   Message `menu` JSON (message-actions-adapter.js `describe`): {forward: 'ok'|'blocked'|'', recall, delete: 'forMe'|'plain'|'', pin,
-//     star: 'star'|'unstar'|'blocked'|'', starred, protected, pinned} → `MessageMenu`.
-// Swift → JS (`window.__zaloMsgActions`, message-actions-adapter.js; `ZaloEngine+MessageActions.swift`):
-//   forward(convId, msgId, targets) · recall(convId, msgId) · deleteForMe(convId, msgId, confirmed) · undoDelete(id) · commitDelete(id) ·
-//   dropDelete(id) · star(convId, msgId, on) · watchPins(convId|null) · pin(convId, msgId, confirmRef?) · unpin(convId, ref)
-//     → {status, text?, …} (parsed by `MessageActionOutcome`)
-//   JS → Swift: {page:'main', pins:{convId, ready, canPin, items:[{ref, kind, title, sender, thumb, msgId, cliMsgId}]}} → `PinnedList`
-// Swift → JS (`window.__zaloChat`, card-actions-adapter.js):
-//   performAction(convId, msgId, ref) → Promise<{status, effect?, text?}>     (parsed by `CardActionOutcome`)
-//   cardStickers(convId, msgId) → [{ref, url}] · contactState(uid) → {isSelf, isFriend} · contactProfile(uid) → {uid, name, zaloName, avatar, bio, isSelf, isFriend}
-//   prepareFriendRequest(uid, convId) → {state, defaultMessage, maxMessage}                          (parsed by `FriendRequestPrep`)
-//   Message `reactions` JSON: [{type, key, emoji, image, count, includesMe, names (≤3), people}]; `image` is a
-//     `pc-dist` path of the official icon PNG (parsed by `ReactionIcon`; names feed the chip tooltip)
-//   markRead(convId) · react(convId, msgId, emoji)
-// Swift → JS (`window.__zaloTransfer`, HostScripts/transfer-adapter.js):
-//   respond(accept: Bool) · dismiss()
-// Swift → JS (`window.__zaloMediaStore`, HostScripts/media-store-adapter.js; `ZaloEngine+SharedMedia.swift`):
-//   page(convId, kind: 'images'|'files'|'links', cursor, limit) → Promise<{items:[ChatMessageJSON], cursor, more} | null>
-//     (every photo / video, file or link ever shared in the conversation, newest first; parsed by `SharedMediaPage`; null = unavailable)
+// The chat's view models. The `init(json:)` ones read the message JSON the store and `ZaloWireParser` keep
+// (`kind` / `buttons` / `menu` / `reactions`): unknown types and missing or mistyped fields degrade to `.unsupported` /
+// empty values, never a crash.
 
 /// An @mention inside a text: `pos`/`len` are UTF-16 offsets into the message text covering
 /// "@Name" (the official `mentions` field: {uid, pos, len, type}; type 1 / uid "-1" = everyone).
@@ -398,6 +354,17 @@ struct MessageMenu: Equatable, Sendable {
         pinned = row["pinned"] as? Bool ?? false
         isProtected = row["protected"] as? Bool ?? false
     }
+
+    /// The menu of a message I just sent, until the core's copy of it arrives.
+    static func ownMessage(isSelfChat: Bool, isGroup: Bool) -> MessageMenu {
+        var menu = MessageMenu()
+        menu.forward = .available
+        menu.recall = !isSelfChat
+        menu.delete = isSelfChat ? .plain : .forMe
+        menu.pin = isGroup && !isSelfChat
+        menu.star = .star
+        return menu
+    }
 }
 
 extension ChatMessage {
@@ -500,7 +467,7 @@ extension ChatMessage {
     }
 }
 
-/// A button on a message card. `ref` names it for `window.__zaloChat.performAction` (card-actions-adapter.js);
+/// A button on a message card. `ref` names it for `ZaloEngine.performCardAction`;
 /// `enabled` false = the official action needs UI this app does not have (`help` says so).
 struct CardButton: Equatable, Hashable, Identifiable, Sendable {
     var ref: String
@@ -524,16 +491,9 @@ struct CardButton: Equatable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// What `performAction` made of a click. Effects that need app UI (opening a conversation, a profile, a link) are applied by Swift.
+/// What a click on a card button (or a sticker send) came to.
 enum CardActionOutcome: Equatable, Sendable {
     case done
-    case openChat(String)
-    case openProfile(String)
-    case openURL(URL)
-    /// Put this text on the pasteboard (zinstant clipboard actions).
-    case copy(String)
-    /// Open a native sheet / screen (alias dialog, group invite, sticker category, poll, side-bar tab).
-    case present(CardSheet)
     /// The official action needs UI this app does not have.
     case unsupported(String)
     /// Sending is locked in this conversation (only admins may post).
@@ -543,56 +503,14 @@ enum CardActionOutcome: Equatable, Sendable {
     case pending(String)
 
     static let defaultUnsupported = "Chưa hỗ trợ trên ứng dụng này"
-    /// The page did not answer within the Swift-side cap: the action may still happen, so the wording never invites a retry.
-    static let noAnswerText = "Thao tác vẫn đang được xử lý. Hãy kiểm tra lại cuộc trò chuyện trước khi thử lại."
     static let defaultPending = "Thao tác đang được xử lý, chưa nhận được phản hồi. Hãy kiểm tra lại cuộc trò chuyện trước khi thử lại."
-
-    init(json: Any?) {
-        guard let root = json as? [String: Any], let status = root["status"] as? String else {
-            self = .failed("Không thực hiện được thao tác.")
-            return
-        }
-        let text = (root["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        switch status {
-        case "done": self = .done
-        case "effect":
-            let effect = root["effect"] as? [String: Any] ?? [:]
-            let id = effect["id"] as? String ?? effect["uid"] as? String ?? ""
-            switch effect["type"] as? String {
-            case "openChat" where !id.isEmpty: self = .openChat(id)
-            case "openProfile" where !id.isEmpty: self = .openProfile(id)
-            case "copy" where !(effect["text"] as? String ?? "").isEmpty: self = .copy(effect["text"] as? String ?? "")
-            case "openURL":
-                if let url = WebLink.sanitized((effect["url"] as? String).flatMap { URL(string: $0) }) { self = .openURL(url) }
-                else { self = .unsupported(Self.defaultUnsupported) }
-            default:
-                if let sheet = CardSheet(effect: effect) { self = .present(sheet) } else { self = .unsupported(Self.defaultUnsupported) }
-            }
-        case "unsupported": self = .unsupported(text ?? Self.defaultUnsupported)
-        case "locked": self = .locked(text ?? "Bạn không thể gửi tin nhắn vào cuộc trò chuyện này.")
-        case "not-open": self = .failed("Cuộc trò chuyện chưa sẵn sàng, hãy thử lại sau giây lát.")
-        // busy: an earlier run of this button has not settled, nothing new was started. pending: this run has not answered in time but may still
-        // happen (a send may be on its way): the caller must not invite a retry or give typed text back.
-        case "busy": self = .failed(text ?? "Thao tác đang được xử lý, hãy chờ giây lát.")
-        case "pending": self = .pending(text ?? Self.defaultPending)
-        default: self = .failed(text ?? "Không thực hiện được thao tác.")
-        }
-    }
 }
 
-/// A sticker the official e-card suggests (`cardStickers`): `ref` goes back to `performAction`.
+/// A sticker the official e-card suggests : `ref` goes back to `performCardAction`.
 struct SuggestedSticker: Equatable, Identifiable, Sendable {
     var ref: String
     var url: URL
     var id: String { ref }
-
-    static func list(json: Any?) -> [SuggestedSticker] {
-        (json as? [[String: Any]] ?? []).compactMap { row in
-            guard let ref = row["ref"] as? String, !ref.isEmpty,
-                  let text = row["url"] as? String, let url = WebLink.sanitized(URL(string: text)) else { return nil }
-            return SuggestedSticker(ref: ref, url: url)
-        }
-    }
 }
 
 /// Profile summary of a contact (official profile popup, reduced to what the client holds locally).
@@ -606,22 +524,9 @@ struct ContactProfile: Equatable, Sendable {
     var isFriend: Bool = false
     /// Official `isOAType(profile)`: an Official Account (no add-friend button).
     var isOfficialAccount: Bool = false
-
-    init(uid: String, name: String, zaloName: String = "", avatar: URL? = nil, bio: String = "", isSelf: Bool = false, isFriend: Bool = false, isOfficialAccount: Bool = false) {
-        self.uid = uid; self.name = name; self.zaloName = zaloName; self.avatar = avatar
-        self.bio = bio; self.isSelf = isSelf; self.isFriend = isFriend; self.isOfficialAccount = isOfficialAccount
-    }
-
-    init?(json: Any?) {
-        guard let root = json as? [String: Any], let uid = root["uid"] as? String, !uid.isEmpty else { return nil }
-        self.init(uid: uid, name: root["name"] as? String ?? "", zaloName: root["zaloName"] as? String ?? "",
-                  avatar: (root["avatar"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }, bio: root["bio"] as? String ?? "",
-                  isSelf: (root["isSelf"] as? NSNumber)?.boolValue ?? false, isFriend: (root["isFriend"] as? NSNumber)?.boolValue ?? false,
-                  isOfficialAccount: (root["isOA"] as? NSNumber)?.boolValue ?? false)
-    }
 }
 
-/// State of a reminder e-card as the official reminder controller derives it (card-actions-adapter.js `reminderSnapshot`).
+/// State of a reminder e-card as the official reminder controller derives it.
 struct ReminderSnapshot: Equatable, Sendable {
     /// Official card variants. `hidden` / `pending` are drawn as nothing by the official client (the static card is kept here).
     enum Variant: String, Sendable { case hidden, pending, invite, alert, demotedCreate, demotedAlert }
@@ -661,30 +566,9 @@ struct ReminderSnapshot: Equatable, Sendable {
         if rejectedCount > 0 { parts.append("\(rejectedCount) người từ chối") }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
-
-    init() {}
-
-    init?(json: Any?) {
-        guard let root = json as? [String: Any] else { return nil }
-        func flag(_ key: String) -> Bool { (root[key] as? NSNumber)?.boolValue ?? false }
-        variant = Variant(rawValue: root["variant"] as? String ?? "") ?? .hidden
-        id = root["rid"] as? String ?? ""
-        title = root["title"] as? String ?? ""
-        let ms = (root["start"] as? NSNumber)?.doubleValue ?? 0
-        // Plausible timestamps only (1970 … 2100).
-        start = ms > 0 && ms < 4_102_444_800_000 ? Date(timeIntervalSince1970: ms / 1000) : nil
-        repeatLabel = root["repeat"] as? String ?? ""
-        creatorName = root["creatorName"] as? String ?? ""
-        onlyMe = flag("onlyMe"); isGroup = flag("isGroup"); canRsvp = flag("canRsvp"); canView = flag("canView"); deleted = flag("deleted")
-        mine = Answer(rawValue: root["mine"] as? String ?? "")
-        pending = Answer(rawValue: root["pending"] as? String ?? "")
-        acceptedCount = max(0, clampedInt((root["accepted"] as? NSNumber)?.doubleValue ?? 0))
-        rejectedCount = max(0, clampedInt((root["rejected"] as? NSNumber)?.doubleValue ?? 0))
-        sig = root["sig"] as? String ?? ""
-    }
 }
 
-/// Who accepted / declined a group reminder (card-actions-adapter.js `reminderResponders`; official responders page of the reminder detail).
+/// Who accepted / declined a group reminder (official responders page of the reminder detail).
 struct ReminderResponders: Equatable, Sendable {
     struct Person: Identifiable, Equatable, Sendable {
         var id: String { uid }
@@ -702,25 +586,6 @@ struct ReminderResponders: Equatable, Sendable {
     /// People left out only because the list is capped.
     var acceptMore = 0
     var rejectMore = 0
-
-    /// nil = could not be read (the page shows the official generic error).
-    init?(json: Any?) {
-        guard let root = json as? [String: Any], (root["ok"] as? NSNumber)?.boolValue == true else { return nil }
-        func people(_ key: String) -> [Person] {
-            var seen = Set<String>()
-            return (root[key] as? [[String: Any]] ?? []).compactMap { row in
-                guard let uid = row["uid"] as? String, !uid.isEmpty, seen.insert(uid).inserted else { return nil }
-                return Person(uid: uid, name: row["name"] as? String ?? "", avatar: (row["avatar"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) },
-                              isMe: (row["isMe"] as? NSNumber)?.boolValue ?? false)
-            }
-        }
-        accept = people("accept")
-        reject = people("reject")
-        acceptTotal = max(accept.count, clampedInt((root["acceptTotal"] as? NSNumber)?.doubleValue ?? 0))
-        rejectTotal = max(reject.count, clampedInt((root["rejectTotal"] as? NSNumber)?.doubleValue ?? 0))
-        acceptMore = max(0, clampedInt((root["acceptMore"] as? NSNumber)?.doubleValue ?? 0))
-        rejectMore = max(0, clampedInt((root["rejectMore"] as? NSNumber)?.doubleValue ?? 0))
-    }
 }
 
 /// Result of the official "KẾT BẠN" pre-checks (`_onAddFriend`): whether the add-friend form may be shown, with its default message.
@@ -729,17 +594,6 @@ struct FriendRequestPrep: Equatable, Sendable {
     var state: State = .error
     var defaultMessage: String = ""
     var maxMessage: Int = 150
-
-    init(state: State = .error, defaultMessage: String = "", maxMessage: Int = 150) {
-        self.state = state; self.defaultMessage = defaultMessage; self.maxMessage = maxMessage
-    }
-
-    init(json: Any?) {
-        let root = json as? [String: Any] ?? [:]
-        let limit = clampedInt((root["maxMessage"] as? NSNumber)?.doubleValue ?? 150)
-        self.init(state: State(rawValue: root["state"] as? String ?? "") ?? .error,
-                  defaultMessage: root["defaultMessage"] as? String ?? "", maxMessage: limit > 0 ? min(limit, 500) : 150)
-    }
 }
 
 /// Sender-supplied numbers can be NaN or astronomically large; `Int(_:)` traps on those.
@@ -765,7 +619,7 @@ enum WebLink {
 }
 
 extension ChatMessage.Kind {
-    /// Parses the `kind` object of a `ChatMessageJSON` (see chat-adapter.js). Never fails: anything unrecognised
+    /// Parses the `kind` object of a stored message. Never fails: anything unrecognised
     /// becomes `.unsupported`, missing fields become empty values.
     init(json: [String: Any]) {
         func url(_ value: Any?) -> URL? {
@@ -840,7 +694,7 @@ extension ChatMessage.Kind {
     }
 }
 
-/// Who reacted to a message (the official "Biểu cảm" popup, `reactors` in chat-adapter.js).
+/// Who reacted to a message (the official "Biểu cảm" popup).
 struct ReactionDetail: Equatable, Sendable {
     struct Tab: Identifiable, Equatable, Sendable {
         var icon: ReactionIcon
@@ -911,7 +765,7 @@ struct ReactionDetail: Equatable, Sendable {
         return n % 1000 > 0 || thousands > 9 ? "\(k)k+" : "\(k)k"
     }
 
-    /// Parses the `reactors` JS result; nil when it is not the expected object (JS `null` = unknown).
+    /// nil when it is not the expected object.
     init?(json: Any?) {
         guard let root = json as? [String: Any] else { return nil }
         func int(_ value: Any?) -> Int { (value as? NSNumber)?.intValue ?? 0 }
@@ -931,7 +785,7 @@ struct ReactionDetail: Equatable, Sendable {
     }
 }
 
-/// Phone → PC message transfer ("Đồng bộ tin nhắn"), driven by the official client.
+/// Phone → PC message transfer ("Đồng bộ tin nhắn").
 struct MessageTransferState: Equatable, Sendable {
     enum Phase: Equatable, Sendable {
         /// Official client asks whether to sync history from the phone.
@@ -948,9 +802,7 @@ struct MessageTransferState: Equatable, Sendable {
     var syncedConversations: Int
     var totalConversations: Int?
     var message: String?
-    // Optional detail from the official client (transfer-adapter.js `TransferJSON`).
-    /// Official stage: modal / suggestion / openMobile / confirmMobile / waitForBackup /
-    /// conversationList / messages / otherMessages / downloading / decrypting / restoring.
+    /// confirmMobile / conversationList / messages / otherMessages.
     var stage: String? = nil
     var stageIndex: Int? = nil
     var stageCount: Int? = nil
@@ -958,21 +810,12 @@ struct MessageTransferState: Equatable, Sendable {
     var stageProgress: Double? = nil
     /// Messages stored so far in the long "other messages" stage (its official progress only counts finished conversations).
     var receivedMessages: Int? = nil
-    var errorCode: Int? = nil
-    var errorName: String? = nil
     /// Failed phase: `respondToTransfer(accept: true)` retries.
     var canRetry: Bool = false
-    /// Server-driven texts of the official first-login modal.
-    var officialTitle: String? = nil
-    var officialDescription: String? = nil
-    var officialSuggestion: String? = nil
 }
 
 /// Someone typing in a conversation, from a `typing` / `gtyping` control action.
 struct TypingStatus: Equatable, Sendable {
-    /// The official client keeps the indicator 10 s after the last ping (`typing: 1e4`).
-    static let displaySeconds: Double = 10
-
     var name: String
     /// `isPC == 1`: they type on Zalo PC/Web ("… trên máy tính").
     var onPC: Bool

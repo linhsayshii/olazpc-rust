@@ -67,8 +67,6 @@ actor MediaLoader {
     static let imageDeadline: TimeInterval = 25
     /// Files have no total deadline: a transfer fails only after this long without receiving any bytes.
     static let fileIdleTimeout: TimeInterval = 30
-    /// Largest file `localFile` will download (Zalo allows up to 1 GB).
-    static let maxFileBytes = 2 * 1024 * 1024 * 1024
     /// Size cap for Caches/Olaz/files; least recently used files are evicted beyond it.
     static let defaultFilesCacheLimit = 2 * 1024 * 1024 * 1024
 
@@ -93,7 +91,6 @@ actor MediaLoader {
             dohEndpoints: nil, fileIdleSecs: Self.fileIdleTimeout, imageIdleSecs: 10),
             hook: QuarantineHook())
     }
-
 
     // MARK: Decoded-image memory cache (synchronous access for views)
 
@@ -272,7 +269,7 @@ actor MediaLoader {
             guard let source else { continue }
             let cacheURL = Self.cacheURL(for: source)
             // Overwritten: `removeCachedResponse` leaves the entry readable for seconds (seen on macOS 27.3).
-            if cachedBody(for: cacheURL) != nil { store(Data(), for: cacheURL, contentType: nil) }
+            if cachedBody(for: cacheURL) != nil { store(Data(), for: cacheURL) }
         }
     }
 
@@ -336,7 +333,7 @@ actor MediaLoader {
 
     /// Keeps `displaySpace` on the screen of the key window (launch, display changes, a window moving to another screen).
     @MainActor static func trackDisplayColorSpace() {
-        func update() {
+        let update: @MainActor @Sendable () -> Void = {
             let screen = NSApp.keyWindow?.screen ?? NSScreen.main
             let space = screen?.colorSpace?.cgColorSpace
             displaySpace.withLock { current in
@@ -396,7 +393,7 @@ actor MediaLoader {
             if let cached = cachedBody(for: cacheURL) { return cached }
             return try await join(key: "d:dec:" + media.originalURL.absoluteString) { [self] in
                 let plain = try await Self.rustData(self.rustMedia, media: media, deadline: deadline)
-                await self.store(plain, for: cacheURL, contentType: nil)
+                await self.store(plain, for: cacheURL)
                 return plain
             }
         case .none:
@@ -404,19 +401,10 @@ actor MediaLoader {
             if let cached = cachedBody(for: cleanURL) { return cached }
             return try await join(key: "d:" + cleanURL.absoluteString) { [self] in
                 let data = try await Self.rustData(self.rustMedia, media: media, deadline: deadline)
-                await self.store(data, for: cleanURL, contentType: nil)
+                await self.store(data, for: cleanURL)
                 return data
             }
         }
-    }
-
-    // MARK: Requests with custom headers
-
-    /// GET with caller-supplied headers (Zalo Cloud downloads carry `cloud-viewer-key`), streamed to a
-    /// temporary file that the caller moves into place (and must delete on failure paths it handles).
-    func downloadWithHeaders(_ url: URL, headers: [String: String], maxBytes: Int = MediaLoader.maxFileBytes,
-                             ttfb: TimeInterval? = nil, progress: (@Sendable (Double) -> Void)? = nil) async throws -> URL {
-        try await Self.rustHeaders(rustMedia, url: url, headers: headers, maxBytes: maxBytes, ttfb: ttfb, progress: progress)
     }
 
     // MARK: Local files
@@ -453,9 +441,9 @@ actor MediaLoader {
     }
 
     /// Only ever called with complete (framed) bodies.
-    private func store(_ data: Data, for url: URL, contentType: String?) {
+    private func store(_ data: Data, for url: URL) {
         guard let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
-            "Content-Type": contentType ?? "application/octet-stream",
+            "Content-Type": "application/octet-stream",
             "Content-Length": String(data.count),
         ]) else { return }
         urlCache.storeCachedResponse(CachedURLResponse(response: http, data: data, userInfo: nil, storagePolicy: .allowed),
@@ -490,8 +478,8 @@ actor MediaLoader {
     /// Downloads `url` through the same DoH-capable path and stores it under
     /// Caches/Olaz/files/<hash>.<ext> (reused when present). Returns the file URL.
     ///
-    /// The body is streamed to a temporary file (no in-memory buffering, no 50 MB cap; the limit is
-    /// `maxFileBytes`), decrypted on disk when `url` carries `?e2esession=...`, and only renamed to its
+    /// The body is streamed to a temporary file (no in-memory buffering, no 50 MB cap),
+    /// decrypted on disk when `url` carries `?e2esession=...`, and only renamed to its
     /// final name once complete, so a truncated or cancelled download never leaves a partial file behind.
     /// There is no total deadline, only a 30 s stall timeout. `progress` (called on arbitrary threads, 0...1) is optional.
     func localFile(for url: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws -> URL {

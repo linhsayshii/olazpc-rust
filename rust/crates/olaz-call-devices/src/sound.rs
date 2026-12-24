@@ -16,6 +16,8 @@ use crate::{Device, lock};
 
 /// Before a device that failed is opened again: the system may still be moving to another one.
 const REOPEN: Duration = Duration::from_millis(500);
+/// How often it is tried: a headset that went away can take seconds to give way to the next device.
+const REOPEN_TRIES: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SoundKind {
@@ -140,17 +142,16 @@ impl Inner {
     }
 
     /// Opens the device of a running call again; with `opened`, only when that one is still in use.
-    fn reconnect(self: &Arc<Self>, kind: SoundKind, opened: Option<u32>) {
+    /// Returns what to pass as `opened` in another try when it could not be opened.
+    fn reconnect(self: &Arc<Self>, kind: SoundKind, opened: Option<u32>) -> Option<u32> {
         let mut running = lock(&self.running);
-        let Some(running) = running.as_mut() else {
-            return;
-        };
+        let running = running.as_mut()?;
         if opened.is_some_and(|opened| opened != running.opened[kind as usize]) {
-            return;
+            return None;
         }
-        if let Err(error) = self.connect(running, kind) {
-            tracing::warn!(error, ?kind, "call without a sound device");
-        }
+        let error = self.connect(running, kind).err()?;
+        tracing::warn!(error, ?kind, "call without a sound device");
+        Some(running.opened[kind as usize])
     }
 }
 
@@ -172,9 +173,16 @@ impl Watch {
         ) {
             let watch = self.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(REOPEN);
-                if let Some(sound) = watch.sound.upgrade() {
-                    sound.reconnect(watch.kind, Some(watch.opened));
+                let mut opened = watch.opened;
+                for _ in 0..REOPEN_TRIES {
+                    std::thread::sleep(REOPEN);
+                    let Some(sound) = watch.sound.upgrade() else {
+                        return;
+                    };
+                    match sound.reconnect(watch.kind, Some(opened)) {
+                        Some(failed) => opened = failed,
+                        None => return,
+                    }
                 }
             });
         }

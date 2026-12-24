@@ -130,21 +130,13 @@ struct ReactionDetailView: View {
     }
 }
 
-/// An official reaction icon: its PNG from the install's `pc-dist`, or the icon text when there is no image.
+/// A reaction icon.
 struct ReactionIconView: View {
     let icon: ReactionIcon
     var size: CGFloat = 16
-    @Environment(ZaloEngine.self) private var engine
 
     var body: some View {
-        Group {
-            if let image = engine.reactionImage(icon.image) {
-                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                    .frame(width: size, height: size)
-            } else {
-                Text(icon.emoji).font(.system(size: size * 0.85))
-            }
-        }
+        Text(icon.emoji).font(.system(size: size * 0.85))
         .accessibilityLabel(icon.emoji)
     }
 }

@@ -9,7 +9,7 @@ struct CreateGroupSheet: View {
     @Environment(\.dismiss) private var dismiss
     let request: GroupComposeRequest
 
-    @State private var limits = GroupCreateLimits()
+    private let limits = GroupCreateLimits()
     @State private var name = ""
     @State private var query = ""
     @State private var selection: GroupComposeSelection
@@ -73,11 +73,6 @@ struct CreateGroupSheet: View {
         .onAppear {
             focus = .name
             dropUnavailablePicks()
-        }
-        .task {
-            guard let loaded = await engine.groupCreateLimitsWhenReady() else { return }
-            limits = loaded
-            selection.keep { !loaded.blocked.contains($0) }
         }
         .onExitCommand { cancel() }
         .fileImporter(isPresented: $pickingAvatar, allowedContentTypes: [.image]) { result in

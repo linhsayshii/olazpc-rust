@@ -1,10 +1,7 @@
 import Foundation
 import SwiftUI
 
-// Conversation labels ("Phân loại"), list filters, stranger folder, My Documents id.
-// Bridged to `HostScripts/conversations-adapter.js` (`window.__zaloConversations`; posts
-// {page:'main', conversationExtras:{…}}). The filters, the label manager and the stranger folder are the
-// official client's own (ConvListController, `_label`), see the adapter header for the entry points.
+// Conversation labels ("Phân loại"), list filters, stranger folder: a mirror of what `olaz-core` computes.
 
 /// Official `FilterType` values the sidebar can request.
 enum ConversationTypeFilter: Int, CaseIterable, Identifiable, Sendable {
@@ -58,22 +55,21 @@ struct ConversationExtras: Equatable {
     /// Official id of the list pseudo-row for the stranger folder.
     static let strangerBoxId = "stranger_box"
 
-    /// True once the official controller has published at least once.
+    /// True once the core has published at least once.
     var loaded = false
     var labels: [Label] = []
     var limits = Limits()
     var archivedEnabled = false
-    /// The controller's current filter (echo of what Swift asked for).
+    /// The current filter (echo of what Swift asked for).
     var typeFilter: Int = 0
     var labelFilterIds: [String] = []
-    /// Ids of the list the controller computed for the current filter, in display order (may contain `stranger_box`).
+    /// Ids of the list the core computed for the current filter, in display order (may contain `stranger_box`).
     var listIds: [String] = []
     /// Every conversation with a non-friend.
     var strangerIds: Set<String> = []
     /// Folder contents: strangers I have not answered, newest first.
     var strangerFolderIds: [String] = []
     var strangerBox = StrangerBox()
-    var unboxStranger = false
     var notice: Notice?
 
     /// conversation id → label id (a conversation has at most one label).

@@ -136,39 +136,6 @@ import Testing
         #expect((try await store.searchMessages(conversationId: "c1", query: "hello", limit: 0)).isEmpty)
     }
 
-    @Test func messageMatchesSearchQueryHandlesAllSupportedKinds() {
-        func msg(kind: ChatMessage.Kind, text: String = "", isE2EE: Bool = false) -> ChatMessage {
-            ChatMessage(
-                id: "1",
-                conversationId: "c1",
-                senderId: "u1",
-                senderName: "An",
-                senderAvatar: nil,
-                isMine: false,
-                kind: kind,
-                text: text,
-                date: Date(),
-                status: .sent,
-                quote: nil,
-                reactions: [],
-                isE2EE: isE2EE,
-                mentions: [],
-                cardButtons: [],
-                suggestsStickers: false
-            )
-        }
-
-        #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .text, text: "Họp nhóm 15h"), query: "họp nhóm"))
-        #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .text, text: "Họp nhóm 15h"), query: "nhom hop"))
-        #expect(!ZaloEngine.messageMatchesSearchQuery(msg(kind: .text, text: "Hộp quà"), query: "họp"))
-        #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .file(name: "BaoCao_Q4.pdf", size: 1024, url: nil)), query: "baocao_q4"))
-        #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .link(title: "Docs", url: nil, thumbnail: nil, description: "API Reference", source: "")), query: "reference"))
-        #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .location(.init(title: "Cafe", address: "Nguyễn Huệ", coordinate: nil, thumbnail: nil))), query: "nguyễn huệ"))
-        #expect(ZaloEngine.messageMatchesSearchQuery(msg(kind: .poll(.init(question: "Ăn trưa đâu?", header: "", anonymous: false, pollId: "p1", conversationId: "c1"))), query: "ăn trưa"))
-        #expect(!ZaloEngine.messageMatchesSearchQuery(msg(kind: .recalled, text: "Họp nhóm"), query: "họp"))
-        #expect(!ZaloEngine.messageMatchesSearchQuery(msg(kind: .placeholder(symbol: "lock.fill", text: "locked"), text: "Tin nhắn mã hóa", isE2EE: true), query: "mã hóa"))
-    }
-
     @MainActor
     @Test func engineGroupKickSelfGuardAndMemberIdExtraction() async {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-grpguard-test-\(UUID().uuidString)", isDirectory: true)

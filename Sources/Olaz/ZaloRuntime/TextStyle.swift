@@ -58,6 +58,8 @@ struct TextFormat: Equatable, Sendable {
 
     init() {}
 
+    init(st: String) { self.init(tokens: st.split(separator: ",").map(String.init)) }
+
     init(tokens: [String]) {
         for token in tokens {
             switch token {

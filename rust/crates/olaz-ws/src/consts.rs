@@ -4,8 +4,6 @@ pub const CMD_AUTHEN: u16 = 1;
 pub const CMD_PING: u16 = 2;
 pub const CMD_PING_ACTIVE: u16 = 4;
 pub const SUB_KEEP_CONNECTION: u8 = 1;
-pub const SUB_KEEP_ACTIVE: u8 = 2;
-
 pub const CMD_CTRL_PUSH_CTRL: u16 = 601;
 pub const CMD_CTRL_ACTION: u16 = 602;
 pub const CMD_CTRL_PULL_CTRL: u16 = 603;
@@ -20,12 +18,10 @@ pub const CMD_PULL_MSG_515: u16 = 515;
 pub const CMD_PULL_MSG_517: u16 = 517;
 pub const CMD_PULL_MSG_518: u16 = 518;
 pub const CMD_PUSH_MSG_GROUP: u16 = 521;
-pub const CMD_VERIFY_MSG: u16 = 532;
 pub const CMD_HAS_MSG: u16 = 533;
 pub const CMD_PUSH_MISS_MSG: u16 = 534;
 pub const CMD_GET_MSG: u16 = 570;
 pub const CMD_SYNC_REQUEST: u16 = 590;
-pub const CMD_SYNC_ACK_DELETE: u16 = 591;
 pub const CMD_SYNC_MOBILE_WAKE_UP: u16 = 592;
 
 /// `ZaloE2EEManager` commands that are also routed as chat events.

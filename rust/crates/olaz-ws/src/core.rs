@@ -22,8 +22,8 @@ use crate::requests::RequestWaiters;
 pub struct DecryptError(pub String);
 
 /// Hook for `ZaloCrypto.decryptWSFrame` (implemented in `olaz-crypto`, plugged in by the
-/// transport). `encrypt`: 0 plain, 1 AES-GCM, 2/3 AES-GCM + inflate; `data_field` is the
-/// envelope `data` string (empty when absent).
+/// transport). `encrypt`: 0 plain, 1 base64 + inflate, 2 AES-GCM + inflate, 3 AES-GCM; `data_field`
+/// is the envelope `data` string (empty when absent).
 pub trait FrameDecryptor {
     fn decrypt_ws_frame(
         &self,

@@ -6,6 +6,7 @@ use olaz_api::{JsonObject, pin_topic_params};
 use olaz_wire::{ChatMessage, is_group_id, sanitize_profile_uid, strip_user_prefix};
 use serde_json::Value;
 
+use crate::IdentitySnapshot;
 use crate::actions::{MessageConfirmAction, MessageConfirmState, PendingIdResolution};
 use crate::changes::DirtyKey;
 use crate::composer::ComposerOutcome;
@@ -18,7 +19,7 @@ use crate::pins::{
     PinnedItem, PinnedList, RefreshBoardFollowup, UNPIN_FAILED_CARD_TEXT, UnpinBoardPurpose,
     is_pinned, parse_board_topics,
 };
-use crate::reduce::ReduceOutput;
+use crate::reduce::{ReduceOutput, complete_op, complete_unit};
 use crate::state::CoreState;
 
 /// Pure transition function for all U7 board-pin commands and completions.
@@ -60,11 +61,11 @@ pub fn reduce_pins(state: &mut CoreState, input: Input, out: &mut ReduceOutput) 
             op_id,
         } => {
             let Some(stored) = row else {
-                complete_opt_string(op_id, None, out);
+                complete_op(op_id, OpResult::OptString(None), false, out);
                 return;
             };
             let Some(msg) = decode_db_stored(&stored) else {
-                complete_opt_string(op_id, None, out);
+                complete_op(op_id, OpResult::OptString(None), false, out);
                 return;
             };
             // U14: temporary host boundary calling existing `ensureMessageLoaded` until U14 lands on main.
@@ -80,7 +81,12 @@ pub fn reduce_pins(state: &mut CoreState, input: Input, out: &mut ReduceOutput) 
             loaded,
             op_id,
         } => {
-            complete_opt_string(op_id, loaded.then_some(msg_id), out);
+            complete_op(
+                op_id,
+                OpResult::OptString(loaded.then_some(msg_id)),
+                false,
+                out,
+            );
         }
         _ => {}
     }
@@ -90,7 +96,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
     match cmd {
         Command::RefreshBoardPins { conv_id } => {
             if conv_id.is_empty() {
-                complete_unit(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             }
             let req_gen = state.pins.current_gen(&conv_id);
@@ -102,7 +108,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
         }
         Command::RewatchPins => {
             let Some(conv_id) = state.conversations.open_conversation_id.clone() else {
-                complete_unit(op_id, out);
+                complete_unit(op_id, false, out);
                 return;
             };
             let req_gen = state.pins.current_gen(&conv_id);
@@ -132,7 +138,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             {
                 request_unpin_item(state, &item, &conv_id, out);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         Command::RequestUnpinMessage { conv_id, msg_id } => {
             if let Some(msg) = find_message(state, &conv_id, &msg_id)
@@ -145,14 +151,14 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             {
                 request_unpin_item(state, &item, &conv_id, out);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         Command::Unpin { conv_id, topic_ref } => {
             start_unpin(state, &conv_id, &topic_ref, op_id, out);
         }
         Command::HandlePinsState { state_json } => {
             handle_pins_state(state, &state_json, out);
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         Command::HandlePinTopicEvent { conv_id } => {
             handle_pin_topic_event(state, conv_id, op_id, out);
@@ -178,7 +184,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             if changed {
                 out.dirty.insert(DirtyKey::Pins);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         _ => {}
     }
@@ -192,11 +198,11 @@ fn handle_pin_message(
     out: &mut ReduceOutput,
 ) {
     let Some(msg) = find_message(state, conv_id, msg_id) else {
-        complete_unit(op_id, out);
+        complete_unit(op_id, false, out);
         return;
     };
     if is_pinned(&state.pins.lists, &msg) {
-        complete_unit(op_id, out);
+        complete_unit(op_id, false, out);
         return;
     }
     let (count, limit, oldest) = match state.pins.lists.get(conv_id) {
@@ -234,7 +240,7 @@ fn handle_pin_message(
                 });
                 out.dirty.insert(DirtyKey::MessageConfirm);
             }
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         PinLimitDecision::ChooseMany { need } => {
             out.effects.push(Effect::Host(HostCall::ShowCard {
@@ -243,7 +249,7 @@ fn handle_pin_message(
                     "Đã đạt giới hạn {limit} ghim. Vui lòng chọn ít nhất {need} ghim cần bỏ để cập nhật ghim mới."
                 ),
             }));
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
     }
 }
@@ -259,12 +265,12 @@ pub(crate) fn start_pin(
     out: &mut ReduceOutput,
 ) {
     let Some(msg) = find_message(state, conv_id, msg_id) else {
-        complete_unit(op_id, out);
+        complete_unit(op_id, false, out);
         return;
     };
     let busy_key = format!("{conv_id}|{}|pin", msg.id);
     if !state.pins.busy.insert(busy_key.clone()) {
-        complete_unit(op_id, out);
+        complete_unit(op_id, false, out);
         return;
     }
 
@@ -457,7 +463,7 @@ pub(crate) fn start_unpin(
 ) {
     let busy_key = format!("{conv_id}|{topic_ref}|unpin");
     if !state.pins.busy.insert(busy_key.clone()) {
-        complete_unit(op_id, out);
+        complete_unit(op_id, false, out);
         return;
     }
     let (raw_topic, board_version) = snapshot_raw_topic(state, conv_id, topic_ref);
@@ -578,7 +584,9 @@ fn handle_board_pins_fetched(
     let group = is_group_id(&conv_id);
     match result {
         Ok(box_obj) => {
-            let parsed = parse_board_topics(&box_obj, |uid| lookup_person_name(state, uid));
+            let snapshot = state.identity_snapshot();
+            let parsed =
+                parse_board_topics(&box_obj, |uid| lookup_person_name_in(state, &snapshot, uid));
             out.effects.push(Effect::EngineLog(format!(
                 "pins: list ok group={group} rows={} items={}",
                 parsed.raw_rows_count,
@@ -615,7 +623,7 @@ fn finish_refresh_followup(
 ) {
     match followup {
         RefreshBoardFollowup::Standalone { op_id } => {
-            complete_unit(op_id, out);
+            complete_unit(op_id, false, out);
         }
         RefreshBoardFollowup::OpenConversation {
             conv_id,
@@ -648,7 +656,7 @@ fn finish_refresh_followup(
         RefreshBoardFollowup::PinSucceeded { pin_op_id } => {
             if let Some(in_flight) = state.pins.in_flight_pins.remove(&pin_op_id) {
                 state.pins.busy.remove(&in_flight.busy_key);
-                complete_unit(in_flight.op_id, out);
+                complete_unit(in_flight.op_id, false, out);
             }
         }
         RefreshBoardFollowup::PinFailed { pin_op_id } => {
@@ -658,13 +666,13 @@ fn finish_refresh_followup(
                     conv_id: Some(in_flight.conv_id),
                     text: PIN_FAILED_CARD_TEXT.to_owned(),
                 }));
-                complete_unit(in_flight.op_id, out);
+                complete_unit(in_flight.op_id, false, out);
             }
         }
         RefreshBoardFollowup::UnpinSucceeded { unpin_op_id } => {
             if let Some(in_flight) = state.pins.in_flight_unpins.remove(&unpin_op_id) {
                 state.pins.busy.remove(&in_flight.busy_key);
-                complete_unit(in_flight.op_id, out);
+                complete_unit(in_flight.op_id, false, out);
             }
         }
         RefreshBoardFollowup::UnpinFailed { unpin_op_id } => {
@@ -674,7 +682,7 @@ fn finish_refresh_followup(
                     conv_id: Some(in_flight.conv_id),
                     text: UNPIN_FAILED_CARD_TEXT.to_owned(),
                 }));
-                complete_unit(in_flight.op_id, out);
+                complete_unit(in_flight.op_id, false, out);
             }
         }
         RefreshBoardFollowup::Poll {
@@ -734,7 +742,7 @@ fn handle_pin_topic_event(
             state.pins.bump_gen(&conv_id);
             out.dirty.insert(DirtyKey::Pins);
         }
-        complete_unit(op_id, out);
+        complete_unit(op_id, false, out);
     }
 }
 
@@ -751,7 +759,7 @@ fn handle_load_pinned_message(
         .get(conv_id)
         .and_then(|l| l.items.iter().find(|it| it.ref_id == topic_ref))
     else {
-        complete_opt_string(op_id, None, out);
+        complete_op(op_id, OpResult::OptString(None), false, out);
         return;
     };
     let window = state
@@ -760,11 +768,16 @@ fn handle_load_pinned_message(
         .get(conv_id)
         .map_or(&[][..], Vec::as_slice);
     if let Some(loaded) = item.find_message(window) {
-        complete_opt_string(op_id, Some(loaded.id.clone()), out);
+        complete_op(
+            op_id,
+            OpResult::OptString(Some(loaded.id.clone())),
+            false,
+            out,
+        );
         return;
     }
     if item.kind != "message" {
-        complete_opt_string(op_id, None, out);
+        complete_op(op_id, OpResult::OptString(None), false, out);
         return;
     }
     let keys: Vec<String> = [item.msg_id.as_str(), item.cli_msg_id.as_str()]
@@ -773,7 +786,7 @@ fn handle_load_pinned_message(
         .map(str::to_owned)
         .collect();
     if keys.is_empty() {
-        complete_opt_string(op_id, None, out);
+        complete_op(op_id, OpResult::OptString(None), false, out);
         return;
     }
     out.effects
@@ -811,7 +824,16 @@ fn preview_label_for_message(msg: &ChatMessage) -> String {
 /// checking `IdentitySnapshot` (self, aliases, identity friends, conversations, cached profiles)
 /// and falling back to `state.contacts.friends`.
 pub(super) fn lookup_person_name(state: &CoreState, uid: &str) -> Option<String> {
-    if let Some(found) = state.identity_snapshot().lookup_person(uid)
+    lookup_person_name_in(state, &state.identity_snapshot(), uid)
+}
+
+/// [`lookup_person_name`] for many rows: the snapshot copies every contact, so build it once.
+fn lookup_person_name_in(
+    state: &CoreState,
+    snapshot: &IdentitySnapshot,
+    uid: &str,
+) -> Option<String> {
+    if let Some(found) = snapshot.lookup_person(uid)
         && !found.name.is_empty()
     {
         return Some(found.name);
@@ -839,24 +861,4 @@ pub(super) fn lookup_person_name(state: &CoreState, uid: &str) -> Option<String>
         }
     }
     None
-}
-
-fn complete_unit(op_id: Option<u64>, out: &mut ReduceOutput) {
-    if let Some(id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id: id,
-            result: OpResult::Unit,
-            after_store: false,
-        });
-    }
-}
-
-fn complete_opt_string(op_id: Option<u64>, val: Option<String>, out: &mut ReduceOutput) {
-    if let Some(id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id: id,
-            result: OpResult::OptString(val),
-            after_store: false,
-        });
-    }
 }

@@ -355,73 +355,7 @@ fn reduce_command(state: &mut CoreState, cmd: Command, out: &mut ReduceOutput) {
         }
         Command::LogOut => {
             tracing::debug!("session: log out");
-            reset_session_fields(&mut state.session);
-            state.conversations.reset();
-            // U4-bootstrap
-            bootstrap::cancel_bootstrap_state(state, out);
-            state.messages.reset();
-            state.contacts.reset();
-            state.groups = crate::groups::GroupsState::default();
-            // U5
-            if state.typing.reset_session() {
-                out.dirty.insert(DirtyKey::Typing);
-            }
-            state.send.reset(out);
-            if state.forward.reset(out) {
-                out.dirty.insert(DirtyKey::ForwardRequest);
-            }
-            // U11
-            if state.cloud.reset_session() {
-                out.dirty.insert(DirtyKey::Cloud);
-            }
-            // U13
-            if state.stickers.suggest_setting.is_some() {
-                out.dirty.insert(DirtyKey::StickerSuggest);
-            }
-            state.stickers.reset();
-            crate::reduce::composer::reset_composer(state, false, out);
-            // U15
-            crate::reduce::media::reset_media(state, out);
-            state.search.reset(out);
-            // U6
-            let (undo_changed, confirm_changed, auto_del_changed, starred_changed) =
-                state.actions.reset_session();
-            if undo_changed {
-                out.dirty.insert(DirtyKey::DeleteUndo);
-            }
-            if confirm_changed {
-                out.dirty.insert(DirtyKey::MessageConfirm);
-            }
-            if auto_del_changed {
-                out.dirty.insert(DirtyKey::AutoDelete);
-            }
-            if starred_changed {
-                out.dirty.insert(DirtyKey::StarredIds);
-            }
-            // U16
-            state.notify.reset_on_logout();
-            out.dirty.insert(DirtyKey::NotificationSettings);
-            out.dirty.insert(DirtyKey::Aliases);
-            // U7
-            if state.pins.reset_session() {
-                out.dirty.insert(DirtyKey::Pins);
-            }
-            // U12
-            state.polls.reset();
-            state.session.sign_out_notice = None;
-            state.session.qr_gen = state.session.qr_gen.saturating_add(1);
-            state.session.phase = Phase::Login(LoginState::generating());
-            out.dirty.insert(DirtyKey::Session);
-            out.dirty.insert(DirtyKey::Conversations);
-            out.dirty.insert(DirtyKey::ConversationFlags);
-            out.dirty.insert(DirtyKey::ConversationExtras);
-            out.dirty.insert(DirtyKey::ConversationUi);
-            out.dirty.insert(DirtyKey::ConversationPrompt);
-            out.dirty.insert(DirtyKey::MessagesResetAll);
-            out.dirty.insert(DirtyKey::Contacts);
-            out.dirty.insert(DirtyKey::Groups);
-            // U12
-            out.dirty.insert(DirtyKey::Polls);
+            reset_account_state(state, None, out);
 
             // Order matches Swift `logOut`: cancel tasks, stop transport, clear session,
             // detach SQLite store, reset domains, start QR.
@@ -479,11 +413,11 @@ fn start_qr_login(state: &mut SessionState, out: &mut ReduceOutput) {
     });
 }
 
-pub(crate) fn enter_session_expired(state: &mut CoreState, reason: String, out: &mut ReduceOutput) {
-    tracing::debug!("session: expired");
+/// Forgets everything of the signed-in account and shows the login screen; `notice` says why it was signed out.
+fn reset_account_state(state: &mut CoreState, notice: Option<String>, out: &mut ReduceOutput) {
     reset_session_fields(&mut state.session);
-    // U4-bootstrap: mirror Swift `markExpired -> hostResetDomains` domain teardown.
     state.conversations.reset();
+    // U4-bootstrap
     bootstrap::cancel_bootstrap_state(state, out);
     state.messages.reset();
     state.contacts.reset();
@@ -492,9 +426,17 @@ pub(crate) fn enter_session_expired(state: &mut CoreState, reason: String, out: 
     if state.typing.reset_session() {
         out.dirty.insert(DirtyKey::Typing);
     }
+    if !state.read_receipts.is_empty() {
+        state.read_receipts.clear();
+        out.dirty.insert(DirtyKey::ReadReceipts);
+    }
     state.send.reset(out);
     if state.forward.reset(out) {
         out.dirty.insert(DirtyKey::ForwardRequest);
+    }
+    // U11
+    if state.cloud.reset_session() {
+        out.dirty.insert(DirtyKey::Cloud);
     }
     // U13
     if state.stickers.suggest_setting.is_some() {
@@ -502,6 +444,8 @@ pub(crate) fn enter_session_expired(state: &mut CoreState, reason: String, out: 
     }
     state.stickers.reset();
     crate::reduce::composer::reset_composer(state, false, out);
+    // U15
+    crate::reduce::media::reset_media(state, out);
     state.search.reset(out);
     // U6
     let (undo_changed, confirm_changed, auto_del_changed, starred_changed) =
@@ -528,7 +472,7 @@ pub(crate) fn enter_session_expired(state: &mut CoreState, reason: String, out: 
     }
     // U12
     state.polls.reset();
-    state.session.sign_out_notice = Some(reason);
+    state.session.sign_out_notice = notice;
     state.session.qr_gen = state.session.qr_gen.saturating_add(1);
     state.session.phase = Phase::Login(LoginState::generating());
     out.dirty.insert(DirtyKey::Session);
@@ -542,6 +486,11 @@ pub(crate) fn enter_session_expired(state: &mut CoreState, reason: String, out: 
     out.dirty.insert(DirtyKey::Groups);
     // U12
     out.dirty.insert(DirtyKey::Polls);
+}
+
+pub(crate) fn enter_session_expired(state: &mut CoreState, reason: String, out: &mut ReduceOutput) {
+    tracing::debug!("session: expired");
+    reset_account_state(state, Some(reason), out);
 
     // Order matches Swift `handleSessionExpiredNotice`: cancel, stop transport, mark_expired, QR.
     // Unlike `logOut`, session expiry does not reset `ZaloDomains`.
@@ -959,6 +908,27 @@ mod tests {
                 Effect::Host(HostCall::OfferFirstLoginTransfer { force: true }),
             ]
         ));
+    }
+
+    #[test]
+    fn logout_and_expiry_forget_the_cloud_and_the_receipts() {
+        let expired = Command::SessionExpired {
+            reason: "Hết hạn".to_owned(),
+        };
+        for cmd in [Command::LogOut, expired] {
+            let mut state = CoreState::default();
+            state.cloud.snapshot.loaded = true;
+            state
+                .read_receipts
+                .entry("u1".to_owned())
+                .or_default()
+                .insert("u1".to_owned(), crate::read_receipts::Receipt::default());
+            let out = reduce(&mut state, Input::Command(cmd));
+            assert!(!state.cloud.snapshot.loaded);
+            assert!(state.read_receipts.is_empty());
+            assert!(out.dirty.contains(&DirtyKey::Cloud));
+            assert!(out.dirty.contains(&DirtyKey::ReadReceipts));
+        }
     }
 
     #[test]

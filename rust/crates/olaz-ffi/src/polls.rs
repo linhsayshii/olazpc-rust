@@ -1066,13 +1066,6 @@ pub fn poll_detail_total_votes(detail: PollDetailRecord) -> i64 {
 
 #[uniffi::export]
 #[must_use]
-pub fn poll_detail_is_expired(detail: PollDetailRecord, now_ms: i64) -> bool {
-    let d: PollDetail = detail.into();
-    d.is_expired_at(now_ms)
-}
-
-#[uniffi::export]
-#[must_use]
 pub fn poll_detail_is_voting_locked(detail: PollDetailRecord, now_ms: i64) -> bool {
     let d: PollDetail = detail.into();
     d.is_voting_locked_at(now_ms)
@@ -1233,20 +1226,6 @@ pub fn poll_vote_draft_set_added_voted(
     d.set_added_voted(&id, voted);
     let det: Option<PollDetail> = detail.map(Into::into);
     PollVoteDraftRecord::from_draft_and_detail(d, det.as_ref())
-}
-
-#[uniffi::export]
-#[must_use]
-pub fn poll_vote_draft_has_changes(draft: PollVoteDraftRecord) -> bool {
-    let d: PollVoteDraft = draft.into();
-    d.has_changes()
-}
-
-#[uniffi::export]
-#[must_use]
-pub fn poll_vote_draft_votes_nothing(draft: PollVoteDraftRecord) -> bool {
-    let d: PollVoteDraft = draft.into();
-    d.votes_nothing()
 }
 
 #[uniffi::export]

@@ -53,6 +53,8 @@ struct GifPicker: View {
     }
 
     private func load() async {
-        items = await engine.searchGifs(query)
+        let text = query
+        let found = await engine.searchGifs(text)
+        if text == query { items = found }  // a slow answer must not replace the one for what is typed now
     }
 }

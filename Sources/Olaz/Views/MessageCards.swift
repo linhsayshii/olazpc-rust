@@ -2,8 +2,7 @@ import SwiftUI
 import AppKit
 import MapKit
 
-// Native renderings of the PC app's rich message types (card layouts follow the official components, see the
-// contract comment in HostScripts/chat-adapter.js for the bundle offsets). Everything shown comes from the
+// Native renderings of the PC app's rich message types (card layouts follow the official components). Everything shown comes from the
 // official message object; buttons that would act on the user's behalf (vote, accept, call back, send a sticker)
 // are not offered. Images go through `RemoteImage` (MediaLoader: URL cache + DNS-over-HTTPS fallback).
 
@@ -200,7 +199,6 @@ struct LinkCard: View {
 /// Official location card: title, address and a map of the coordinates; click opens the map in the browser.
 struct LocationCard: View {
     let info: ChatMessage.LocationInfo
-    var mine: Bool = false
 
     var body: some View {
         Button {
@@ -463,14 +461,6 @@ struct OAMessageCard: View {
 }
 
 // MARK: - Poll, sticker set, ZInstant, notices
-
-/// Poll event + card (voting, voter list, lock): `PollViews.swift`.
-struct PollCard: View {
-    let poll: ChatMessage.PollInfo
-    let message: ChatMessage
-
-    var body: some View { PollMessageView(poll: poll, message: message) }
-}
 
 struct StickerSetCard: View {
     let title: String

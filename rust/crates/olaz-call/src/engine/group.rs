@@ -138,8 +138,12 @@ impl Call {
         };
         room.read(&reply);
         if room.host == 0 {
-            let id = self.shared.signals.own_short_id().await;
-            room.host = id.unwrap_or_default();
+            match inbox.during(self.shared.signals.own_short_id()).await {
+                Ok(id) => room.host = id.unwrap_or_default(),
+                Err(stop) => {
+                    return self.end_group(stop, || self.queue(command::CANCEL, room.cancel()));
+                }
+            }
         }
         room.own = room.host;
         let opened = self.open_group(&mut inbox, &room).await;
@@ -161,21 +165,22 @@ impl Call {
             name: room.name.clone(),
             avatar: room.avatar.clone(),
         });
-        if room.own == 0 {
-            let id = self.shared.signals.own_short_id().await;
-            room.own = id.unwrap_or_default();
-        }
         let deadline = tokio::time::Instant::now() + RING_IN;
+        if room.own == 0 {
+            let id = inbox.during(self.shared.signals.own_short_id());
+            match tokio::time::timeout_at(deadline, id).await {
+                Ok(Ok(id)) => room.own = id.unwrap_or_default(),
+                Ok(Err(Stop::HungUp)) => return self.refuse_group(&room),
+                Ok(Err(_)) | Err(_) => return EndReason::Missed,
+            }
+        }
         let camera = loop {
             let Ok(input) = tokio::time::timeout_at(deadline, inbox.next()).await else {
                 return EndReason::Missed;
             };
             match input {
                 Input::Answer { camera } => break camera,
-                Input::HangUp => {
-                    self.queue(command::ANSWER, room.refuse());
-                    return EndReason::Declined;
-                }
+                Input::HangUp => return self.refuse_group(&room),
                 Input::Event(event) => match room.apply(&event) {
                     Change::Over => return EndReason::Missed,
                     Change::Answered(id) if id == room.own => return EndReason::AnsweredElsewhere,
@@ -195,6 +200,11 @@ impl Call {
             Ok((link, _)) => self.meet(inbox, room, link, None, camera).await,
             Err(stop) => self.leave_group(stop, &room),
         }
+    }
+
+    fn refuse_group(&self, room: &Room) -> EndReason {
+        self.queue(command::ANSWER, room.refuse());
+        EndReason::Declined
     }
 
     fn leave_group(&self, stop: Stop, room: &Room) -> EndReason {

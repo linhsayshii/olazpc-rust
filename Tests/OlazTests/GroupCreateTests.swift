@@ -7,17 +7,6 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct GroupComposeModelTests {
-    @Test func limitsParseTheAdapterAnswer() {
-        let limits = GroupCreateLimits(json: ["status": "ok", "maxMembers": 50, "maxNameLength": 30, "nameRegex": "x", "blocked": ["9"],
-                                              "officialAccounts": ["8"]])
-        #expect(limits?.maxMembers == 50)
-        #expect(limits?.maxNameLength == 30)
-        #expect(limits?.namePattern == "x")
-        #expect(limits?.blocked == ["9"])
-        #expect(limits?.officialAccounts == ["8"])
-        #expect(GroupCreateLimits(json: ["status": "not-ready"]) == nil)
-    }
-
     @Test func nameRulesFollowTheOfficialInput() {
         let limits = GroupCreateLimits()
         #expect(limits.isValidName("Gia đình 2026"))
@@ -72,20 +61,6 @@ struct GroupComposeModelTests {
         #expect(roster.matching("duc").map(\.id) == ["1"])
         #expect(roster.matching("bao zalo").map(\.id) == ["3"])
         #expect(roster.matching("  ").count == 7)
-    }
-
-    @Test func outcomesMapTheAdapterAnswers() {
-        #expect(GroupCreateOutcome(json: ["status": "created", "convId": "g1", "failed": ["2"]]) == .created(id: "g1", failed: ["2"]))
-        #expect(GroupCreateOutcome(json: ["status": "exists", "convId": "g1", "text": "t"]) == .exists(id: "g1", text: "t"))
-        #expect(GroupCreateOutcome(json: ["status": "created"]) == .failed(title: nil, message: GroupCreateOutcome.defaultFailure))
-        #expect(GroupCreateOutcome(json: ["status": "invalid", "text": "x"]) == .invalid("x"))
-        #expect(GroupCreateOutcome(json: ["status": "invalid", "text": "x", "dropped": ["4"]]) == .invalid("x", dropped: ["4"]))
-        #expect(GroupCreateOutcome(json: ["status": "failed", "title": "T", "text": "m"]) == .failed(title: "T", message: "m"))
-        #expect(GroupCreateOutcome(json: ["status": "failed", "text": "m", "close": true]) == .failed(title: nil, message: "m", closes: true))
-        #expect(GroupCreateOutcome(json: ["status": "busy", "text": "b"]) == .failed(title: nil, message: "b"))
-        #expect(GroupCreateOutcome(json: ["status": "pending"]) == .pending(GroupCreateOutcome.noAnswerText))
-        #expect(GroupCreateOutcome(json: ["status": "not-ready"]) == .failed(title: nil, message: GroupCreateOutcome.notReadyText))
-        #expect(GroupCreateOutcome(json: nil) == .failed(title: nil, message: GroupCreateOutcome.defaultFailure))
     }
 
     @Test func notAddedNoticeNamesAtMostThree() {

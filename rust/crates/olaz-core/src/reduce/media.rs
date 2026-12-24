@@ -22,7 +22,7 @@ use crate::media::{
     shared_media_memory, split_sanitized_stem_ext, stable_hash, validate_outgoing_file_probe,
 };
 use crate::messages::{is_valid_url_str, to_db_stored};
-use crate::reduce::{ReduceOutput, send};
+use crate::reduce::{ReduceOutput, complete_op, send};
 use crate::state::CoreState;
 
 /// Returns true if `cmd` belongs to the U15 media domain.
@@ -38,8 +38,6 @@ pub const fn is_media_command(cmd: &Command) -> bool {
             | Command::CancelMediaResolve { .. }
             | Command::ResolveFile { .. }
             | Command::SharedMedia { .. }
-            | Command::RememberDownloadedFile { .. }
-            | Command::ForgetDownloadedFile { .. }
             | Command::CheckRememberedDownloadedFile { .. }
             | Command::SeedDownloadedFilePaths(_)
             | Command::SeedMediaCloudFileLimit(_)
@@ -426,21 +424,6 @@ fn handle_command(state: &mut CoreState, op_id: Option<u64>, cmd: Command, out: 
                 after_cursor,
                 limit,
             });
-        }
-
-        Command::RememberDownloadedFile { key, path } => {
-            if state.media.downloaded_file_paths.get(&key) != Some(&path) {
-                state.media.downloaded_file_paths.insert(key, path);
-                out.dirty.insert(DirtyKey::DownloadedFilePaths);
-            }
-            complete_op(op_id, OpResult::Unit, false, out);
-        }
-
-        Command::ForgetDownloadedFile { key } => {
-            if state.media.downloaded_file_paths.remove(&key).is_some() {
-                out.dirty.insert(DirtyKey::DownloadedFilePaths);
-            }
-            complete_op(op_id, OpResult::Unit, false, out);
         }
 
         Command::CheckRememberedDownloadedFile { key } => {
@@ -2226,16 +2209,6 @@ fn on_shared_media_loaded(
         }
     };
     complete_op(Some(op_id), OpResult::SharedMedia(result), false, out);
-}
-
-fn complete_op(op_id: Option<u64>, result: OpResult, after_store: bool, out: &mut ReduceOutput) {
-    if let Some(op_id) = op_id {
-        out.effects.push(Effect::CompleteOp {
-            op_id,
-            result,
-            after_store,
-        });
-    }
 }
 
 #[cfg(test)]

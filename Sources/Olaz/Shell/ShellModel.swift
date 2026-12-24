@@ -187,6 +187,8 @@ final class ShellModel {
         groupCompose = nil
         broadcastCompose = false
         unfriend = nil
+        aliasEdit = nil
+        messageJump = nil
         showAppLockSetup = false
         heldComposer = nil
     }

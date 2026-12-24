@@ -739,6 +739,14 @@ impl CoreHandle {
         rx.await.ok()
     }
 
+    /// [`Self::settle`], or the last published revision once stopped.
+    pub async fn settled_version(&self) -> u64 {
+        match self.settle().await {
+            Some(version) => version,
+            None => self.current_version(),
+        }
+    }
+
     /// Reads the current [`SessionSnapshot`] directly from the actor (tests / diagnostics).
     pub async fn snapshot(&self) -> Option<SessionSnapshot> {
         let (tx, rx) = oneshot::channel();
@@ -960,6 +968,10 @@ fn dispatch_reduce_output(
     let version = changes.publish_with_window_ops(&out.dirty, &window_ops, state);
     if !out.effects.is_empty() {
         let mut runner_effects = Vec::with_capacity(out.effects.len());
+        let cancels = out
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::CancelSessionTasks));
         for effect in out.effects {
             match effect {
                 Effect::CompleteDrain {
@@ -981,6 +993,10 @@ fn dispatch_reduce_output(
                 }
                 other => runner_effects.push(other),
             }
+        }
+        if cancels {
+            // The tasks that would answer these requests are aborted: without this their callers wait forever.
+            waiters.ops.clear();
         }
         if !runner_effects.is_empty() {
             runner.dispatch(runner_effects, sink.clone());
@@ -1180,6 +1196,19 @@ mod tests {
         assert_eq!(core.drain_chat_polling(4, false).await, 0);
         core.stop();
         assert_eq!(core.drain_chat_polling(4, false).await, 0);
+    }
+
+    #[tokio::test]
+    async fn log_out_answers_the_requests_whose_tasks_it_aborts() {
+        let core = Arc::new(CoreHandle::start(Arc::new(NoopRunner), Handle::current()));
+        let pending = {
+            let core = Arc::clone(&core);
+            tokio::spawn(async move { core.refresh_board_pins("g1".to_owned()).await })
+        };
+        tokio::task::yield_now().await;
+        core.send(Command::LogOut);
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(5), pending).await;
+        assert_eq!(answer.expect("answered").expect("task"), None);
     }
 
     #[tokio::test]

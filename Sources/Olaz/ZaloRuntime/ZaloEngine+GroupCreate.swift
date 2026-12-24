@@ -5,8 +5,7 @@ import UniformTypeIdentifiers
 
 // "Tạo nhóm": the official group compose (modal CREATE_GROUP_COMPOSE) as a native sheet, `Views/CreateGroupSheet.swift`. The picker
 // list, the selection rules and the group photo are built here from what the engine already has, the way the official picker builds
-// them; creating goes through `HostScripts/group-create-adapter.js` (`window.__zaloGroupCreate`), which runs the official quota check,
-// `createGroupV2`, the open of the new conversation, its summary messages and the avatar upload (see the adapter header).
+// them; `olaz-core` creates the group and uploads its photo.
 
 /// Asks the shell to show the compose sheet, with the people already picked (the 1:1 inspector's "Tạo nhóm" starts with that friend).
 struct GroupComposeRequest: Identifiable, Equatable {
@@ -23,17 +22,6 @@ struct GroupCreateLimits: Equatable, Sendable {
     var blocked: Set<String> = []
     /// Friends that are official accounts (`isOAType`): never among the recent chats.
     var officialAccounts: Set<String> = []
-
-    init() {}
-
-    init?(json: Any?) {
-        guard let root = json as? [String: Any], root["status"] as? String == "ok" else { return nil }
-        if let max = (root["maxMembers"] as? NSNumber)?.intValue, max > 0 { maxMembers = max }
-        if let length = (root["maxNameLength"] as? NSNumber)?.intValue, length > 0 { maxNameLength = length }
-        if let pattern = root["nameRegex"] as? String, !pattern.isEmpty { namePattern = pattern }
-        blocked = Set((root["blocked"] as? [Any] ?? []).compactMap { $0 as? String })
-        officialAccounts = Set((root["officialAccounts"] as? [Any] ?? []).compactMap { $0 as? String })
-    }
 
     /// The compose's `onChangeGroupName` check. A pattern NSRegularExpression cannot read lets the name through: the renderer checks again.
     func isValidName(_ name: String) -> Bool {
@@ -239,7 +227,7 @@ struct GroupAvatarImage: Equatable {
     }
 }
 
-/// Answer of group-create-adapter.js `create()`.
+/// Answer of `createGroup`.
 enum GroupCreateOutcome: Equatable {
     /// `failed`: picked members the server did not add (its `errorInfo`).
     case created(id: String, failed: [String])
@@ -255,40 +243,6 @@ enum GroupCreateOutcome: Equatable {
     case pending(String)
 
     static let defaultFailure = "Tạo nhóm không thành công."              // STR_CREATE_GROUP_FAIL
-    static let notReadyText = "Ứng dụng chưa sẵn sàng, hãy thử lại sau giây lát."
-    static let noAnswerText = "Chưa nhận được phản hồi. Hãy kiểm tra danh sách hội thoại trước khi thử lại."
-
-    init(json: Any?) {
-        guard let root = json as? [String: Any], let status = root["status"] as? String else {
-            self = .failed(title: nil, message: Self.defaultFailure)
-            return
-        }
-        let text = (root["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let id = root["convId"] as? String ?? ""
-        switch status {
-        case "created" where !id.isEmpty:
-            self = .created(id: id, failed: (root["failed"] as? [Any] ?? []).compactMap { $0 as? String })
-        case "exists" where !id.isEmpty:
-            self = .exists(id: id, text: text ?? "Nhóm bạn vừa tạo đã tồn tại")
-        case "invalid": self = .invalid(text ?? Self.defaultFailure, dropped: (root["dropped"] as? [Any] ?? []).compactMap { $0 as? String })
-        case "pending": self = .pending(text ?? Self.noAnswerText)
-        case "not-ready": self = .failed(title: nil, message: text ?? Self.notReadyText)
-        case "busy": self = .failed(title: nil, message: text ?? Self.defaultFailure)
-        default:
-            self = .failed(title: (root["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }, message: text ?? Self.defaultFailure,
-                           closes: root["close"] as? Bool ?? false)
-        }
-    }
-
-    var logName: String {
-        switch self {
-        case .created: "created"
-        case .exists: "exists"
-        case .invalid: "invalid"
-        case .failed: "failed"
-        case .pending: "pending"
-        }
-    }
 }
 
 extension GroupCreateOutcome {
@@ -309,11 +263,6 @@ extension GroupCreateOutcome {
 }
 
 extension ZaloEngine {
-
-    func groupCreateLimitsWhenReady(attempts: Int = 20) async -> GroupCreateLimits? {
-        GroupCreateLimits()
-    }
-
     func createGroup(name: String, members: [String], avatar: GroupAvatarImage?, community: Bool = false) async -> GroupCreateOutcome {
         guard let core = await ensureCoreEngine() else {
             return .failed(title: nil, message: GroupCreateOutcome.defaultFailure)

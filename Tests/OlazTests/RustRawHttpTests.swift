@@ -125,26 +125,4 @@ private func response(_ status: String, headers: [String] = [], body: String = "
             #expect(error is URLError)
         }
     }
-
-    @Test func rawDownloadDataReturnsBytesAndMapsHttpErrors() async throws {
-        let server = try RawServer { req in
-            req.contains("/missing") ? response("404 Not Found") : response("200 OK", body: "payload")
-        }
-        try await server.start()
-        defer { server.stop() }
-        let dir = Self.tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let client = await Self.loggedIn(dir)
-        let data = try await client.rawDownloadData(url: server.url("/f"), timeout: 5)
-        #expect(String(decoding: data, as: UTF8.self) == "payload")
-        let sent = try #require(server.requests.first).lowercased()
-        #expect(sent.contains("user-agent: zalopc"))
-        #expect(!sent.contains("cookie"))
-        do {
-            _ = try await client.rawDownloadData(url: server.url("/missing"), timeout: 5)
-            Issue.record("expected an http error")
-        } catch ZaloTransportError.httpError(let status, _) {
-            #expect(status == 404)
-        }
-    }
 }

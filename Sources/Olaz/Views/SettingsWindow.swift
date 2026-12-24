@@ -135,7 +135,10 @@ private struct QuickMessagesSection: View {
                         Text(item.text).lineLimit(1).foregroundStyle(.secondary)
                         Spacer()
                         Button("Sửa") { editing = item.id; keyword = item.keyword; text = item.text }
-                        Button("Xóa", role: .destructive) { Task { await engine.deleteQuickMessage(item.id) } }
+                        Button("Xóa", role: .destructive) {
+                            if editing == item.id { editing = nil }
+                            Task { await engine.deleteQuickMessage(item.id) }
+                        }
                     }
                 }
             } else {

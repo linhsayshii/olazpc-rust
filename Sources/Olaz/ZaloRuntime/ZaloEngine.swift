@@ -6,8 +6,8 @@ import os
 
 private let engineLog = Logger(subsystem: "app.olaz", category: "engine")
 
-/// Pure Swift Native Protocol Engine for Olaz (`URLSession` + `URLSessionWebSocketTask` `zpw_ws` +
-/// `SQLite3` + `CryptoKit`/`CommonCrypto`). Zero `WKWebView`, zero Node, zero idle helpers.
+/// What the interface reads and calls. The state and its rules live in the Rust core (`CoreEngine`); this class mirrors
+/// them (`ZaloEngine+Core.swift`) and keeps what only the views or this Mac need.
 @MainActor
 @Observable
 final class ZaloEngine {
@@ -86,15 +86,25 @@ final class ZaloEngine {
     private(set) var signOutNotice: String?
     private(set) var attestEnforced = false
     private(set) var clientVersion: String? = ZaloEngine.nativeClientVersion
-    private(set) var recentLog: [String] = []
 
     var openConversationId: String? {
         didSet {
             if !isApplyingCoreMirror {
-                coreLifecycle.core?.setOpenConversation(id: openConversationId)
+                coreLifecycle.core?.setOpenConversation(id: watchedConversationId)
             }
         }
     }
+    /// Whether the open chat is in front of the user (not behind another app, nor in a closed window). While it is not, the
+    /// core is told that no chat is open: it neither counts nor announces the messages of an open one.
+    @ObservationIgnored var isWatchingOpenChat = true {
+        didSet {
+            guard isWatchingOpenChat != oldValue, openConversationId != nil else { return }
+            coreLifecycle.core?.setOpenConversation(id: watchedConversationId)
+            // Pins changed meanwhile were not followed.
+            if isWatchingOpenChat { rewatchPins() }
+        }
+    }
+    var watchedConversationId: String? { isWatchingOpenChat ? openConversationId : nil }
     var failedDrafts = FailedDraftStore()
     @ObservationIgnored internal var isSuppressingDirectMessageSync = false
     var messages: [String: [ChatMessage]] = [:] {
@@ -309,8 +319,6 @@ final class ZaloEngine {
     @ObservationIgnored internal var openConversationTask: Task<Void, Never>?
     @ObservationIgnored internal var loadOlderTask: Task<Void, Never>?
     @ObservationIgnored internal var persistConversationsTask: Task<Void, Never>?
-    @ObservationIgnored internal var notifyTypingTask: Task<Void, Never>?
-    @ObservationIgnored internal var markReadTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored internal var deleteUndoTimerTask: Task<Void, Never>?
     @ObservationIgnored internal var messageActionTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored internal var contactsTasks: [UUID: Task<Void, Never>] = [:]
@@ -324,7 +332,6 @@ final class ZaloEngine {
     @ObservationIgnored internal var notificationCalendar: Calendar = .current
     @ObservationIgnored internal var reminderWatchSleep: (@MainActor (Double) async -> Bool)?
     @ObservationIgnored internal var reminderWatchTimerTasks: [UInt64: Task<Void, Never>] = [:]
-    @ObservationIgnored internal var composerConfirmTask: Task<Void, Never>?
     @ObservationIgnored internal var composerConfirmSleep: (@MainActor (Int) async -> Bool)?
     @ObservationIgnored internal var activeSendTask: Task<Bool, Never>?
     @ObservationIgnored internal let e2eeManager: ZaloE2EEManager
@@ -332,17 +339,6 @@ final class ZaloEngine {
     @ObservationIgnored internal var isTransferHidden = false
     @ObservationIgnored internal var pollState = ZaloPollState()
     @ObservationIgnored internal var typingResetTasks: [String: Task<Void, Never>] = [:]
-    internal struct PendingLocalReaction {
-        let id: UUID
-        let convId: String
-        let msgId: String
-        let cliMsgId: String
-        let rType: String
-        var reactClientId: String
-        let createdAt: Date
-    }
-    @ObservationIgnored internal var pendingLocalReactions: [PendingLocalReaction] = []
-    @ObservationIgnored internal var seenReactionEventIds: Set<String> = []
     @ObservationIgnored internal var seenReactionEventOrder: [String] = []
     @ObservationIgnored internal var reactionBusyKeys: Set<String> = []
     @ObservationIgnored internal var groupMemberCache: [String: [MentionCandidate]] = [:] { didSet { pushCoreGroupsIfRunning() } }
@@ -525,20 +521,11 @@ final class ZaloEngine {
     func start() {
         guard !started else { return }
         started = true
-        EngineLog.shared.onAppend = { [weak self] line in
-            self?.recentLog.append(line)
-            if let count = self?.recentLog.count, count > 200 {
-                self?.recentLog.removeFirst(count - 200)
-            }
-        }
         EngineLog.shared.write("engine: start native runtime core=rust (zpw_ver=\(ZaloDomains.zpwVer))")
         NativeNotifier.shared.attach(engine: self)
         appLock.lock()
         ZaloRuntime.prepareForLaunch()
         call.helperInstalled = CallBridge.isHelperInstalled()
-        call.rendererReady = true
-        call.supported = call.helperInstalled
-        call.videoSupported = call.helperInstalled
 
         dispatchCoreCommand(.start)
     }
@@ -556,8 +543,6 @@ final class ZaloEngine {
                         guard let self else { return }
                         EngineLog.shared.write("runtime: prepared Zalo \(version)")
                         self.call.helperInstalled = CallBridge.isHelperInstalled()
-                        self.call.supported = self.call.helperInstalled
-                        self.call.videoSupported = self.call.helperInstalled
                     }
                 }
             } catch {
@@ -631,10 +616,6 @@ final class ZaloEngine {
         notificationSettings = NotificationSettingsState()
         notificationSettings.showsPreview = userDefaults.object(forKey: NotificationSettingsState.previewDefaultsKey) as? Bool ?? true
         call = CallState()
-        call.helperInstalled = CallBridge.isHelperInstalled()
-        call.rendererReady = true
-        call.supported = call.helperInstalled
-        call.videoSupported = call.helperInstalled
         resetComposer()
         resetMessageActions()
         resetPolls()
@@ -642,8 +623,6 @@ final class ZaloEngine {
         resetCardState()
         resetCloud()
         resetMedia()
-        pendingLocalReactions = []
-        seenReactionEventIds = []
         seenReactionEventOrder = []
         reactionBusyKeys = []
         groupMemberCache = [:]
@@ -745,7 +724,6 @@ final class ZaloEngine {
         if let savedSeen = try? await store.getPreferenceStrings(key: "seenReactionEventIds"), !savedSeen.isEmpty {
             let capped = Array(savedSeen.suffix(1000))
             seenReactionEventOrder = capped
-            seenReactionEventIds = Set(capped)
             coreLifecycle.core?.seedSeenReactionKeys(keys: capped)
         }
         if let pollData = try? await store.getPreferenceData(key: "pollState"),
@@ -1384,30 +1362,6 @@ final class ZaloEngine {
         try? await store.setPreferenceData(key: "wsQueueCursors", data: data)
     }
 
-    internal func recordSeenReactionKeys(_ keys: [String]) async {
-        var trimmedKeys: [String] = []
-        for rawKey in keys {
-            let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !key.isEmpty else { continue }
-            trimmedKeys.append(key)
-            if seenReactionEventIds.insert(key).inserted {
-                seenReactionEventOrder.append(key)
-            }
-        }
-        if seenReactionEventOrder.count > 1000 {
-            let overflow = seenReactionEventOrder.count - 1000
-            let evicted = seenReactionEventOrder.prefix(overflow)
-            seenReactionEventOrder.removeFirst(overflow)
-            for old in evicted {
-                seenReactionEventIds.remove(old)
-            }
-        }
-        guard let core = coreLifecycle.core else { return }
-        if !trimmedKeys.isEmpty {
-            try? await core.recordSeenReactionKeys(keys: trimmedKeys)
-        }
-    }
-
     internal func refreshReactionNames(in targetConvId: String? = nil) {
         let myUid = ZaloWireParser.sanitizeProfileUid(profile?.userId ?? "") ?? ZaloWireParser.stripUserPrefix(profile?.userId ?? "")
         let convKeys = targetConvId.map { [$0] } ?? Array(messages.keys)
@@ -1623,51 +1577,6 @@ final class ZaloEngine {
             persistConversations: true
         )
         await waitForMirrorVersion(core.currentVersion())
-    }
-
-    @discardableResult
-    internal func applyRemoteRecall(
-        convId: String,
-        msgId: String,
-        cliMsgId: String,
-        updateConversationPreview: Bool = true,
-        persistConversations: Bool = true
-    ) async -> ConvPreviewOverrideRecord? {
-        guard let core = coreLifecycle.core else { return nil }
-        let ev: ParsedWireEvent = .undo(convId: convId, msgId: msgId, cliMsgId: cliMsgId)
-        _ = try? await core.applyParsedEventsDirect(
-            events: ZaloWireParser.wireEvents(from: [ev]),
-            incrementUnread: false,
-            notifyIncoming: false,
-            persistConversations: updateConversationPreview && persistConversations
-        )
-        await waitForMirrorVersion(core.currentVersion())
-        return nil
-    }
-
-    @discardableResult
-    internal func applyRemoteDelete(
-        convId: String,
-        msgId: String,
-        cliMsgId: String,
-        updateConversationPreview: Bool = true,
-        persistConversations: Bool = true
-    ) async -> ConvPreviewOverrideRecord? {
-        guard let core = coreLifecycle.core else { return nil }
-        let ev: ParsedWireEvent = .delete(convId: convId, msgId: msgId, cliMsgId: cliMsgId)
-        _ = try? await core.applyParsedEventsDirect(
-            events: ZaloWireParser.wireEvents(from: [ev]),
-            incrementUnread: false,
-            notifyIncoming: false,
-            persistConversations: updateConversationPreview && persistConversations
-        )
-        await waitForMirrorVersion(core.currentVersion())
-        return nil
-    }
-
-    nonisolated static func listOrder(_ conversations: [ConversationSummary]) -> [ConversationSummary] {
-        sortConversationsOrder(items: conversations.map(\.coreRecord), activityRanks: [])
-            .map(ConversationSummary.init(coreRecord:))
     }
 }
 

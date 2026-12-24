@@ -275,20 +275,6 @@ final class E2EEShadowStats: @unchecked Sendable {
     }
 }
 
-extension ZaloEngine {
-    /// Shadow-mode decrypt counters (matches / mismatches / errors), for a debug view or log line.
-    var e2eeShadowCounters: E2EEShadowStats.Snapshot { e2eeManager.shadowStats.snapshot }
-
-    /// The account's cumulative shadow evidence (`e2ee-shadow-lifetime.json`), while shadow mode is on.
-    var e2eeShadowLifetime: E2EEShadowLifetime? { e2eeManager.shadowStats.lifetimeSnapshot }
-
-    /// Writes the counters to the engine log (`e2ee-shadow: totals ...`, then `e2ee-shadow: lifetime ...`).
-    func logE2EEShadowTotals() {
-        EngineLog.shared.write(e2eeManager.shadowStats.summaryLine)
-        if let lifetime = e2eeShadowLifetime { EngineLog.shared.write(lifetime.summaryLine) }
-    }
-}
-
 enum E2EEShadow {
     /// `prekey` / `whisper` from the first framing byte of the base64 cipher (3 = PreKeyWhisperMessage).
     static func cipherType(_ cipherB64: String) -> String {

@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Setup step 1: native QR login. The QR, scan detection and confirmation are produced by the official Zalo client
-/// running underneath (`ZaloEngine`); this view only renders them. Copy follows the official language pack
+/// Setup step 1: QR login. `ZaloEngine` makes the QR and follows the scan; this view only renders them. Copy follows the official language pack
 /// (STR_LOGIN_QR_PAGE_*).
 struct LoginView: View {
     @Environment(ZaloEngine.self) private var engine
@@ -174,7 +173,7 @@ private struct InstructionRow: View {
     }
 }
 
-/// Setup step 1 after the QR was confirmed: the official client is logging in and loading.
+/// Setup step 1 after the QR was confirmed: the session is being opened and the data loaded.
 struct SigningInView: View {
     var body: some View {
         VStack(spacing: 14) {

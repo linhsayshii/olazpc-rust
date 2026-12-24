@@ -84,7 +84,7 @@ extension ChatFormat {
         return layout
     }
 
-    private static func color(_ hex: String) -> NSColor? {
+    static func color(_ hex: String) -> NSColor? {
         guard hex.count == 6, let v = UInt32(hex, radix: 16) else { return nil }
         return NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255,
                        blue: CGFloat(v & 0xff) / 255, alpha: 1)

@@ -1891,6 +1891,19 @@ private enum PinRecorderHarness {
         }
     }
 
+    /// Conversations whose pinned board a control event changed (`pin_topic_event_conversations` in the core).
+    static func pinTopicEventConversations(actType: String, act: String, data: [String: Any]) -> [String] {
+        if actType == "fr" {
+            guard ["pin_create", "pin_unpin", "pin_reorder", "pin_force_sync"].contains(act) else { return [] }
+            let ids = (data["conversationIds"] as? [Any])?.map { JSONLossless.string($0) } ?? [JSONLossless.string(data["conversationId"])]
+            return ids.map(ZaloWireParser.stripUserPrefix).filter { !$0.isEmpty && $0 != "0" }
+        }
+        guard actType.isEmpty || actType == "group",
+              ["new_pin_topic", "update_pin_topic", "unpin_topic", "reorder_pin_topic"].contains(act) else { return [] }
+        let gid = JSONLossless.string(data["groupId"] ?? data["grid"] ?? data["gid"])
+        return gid.isEmpty || gid == "0" ? [] : [ZaloWireParser.groupConvId(gid)]
+    }
+
     static func httpScript(
         path: String,
         method: String = "GET",
@@ -2188,33 +2201,29 @@ private enum PinRecorderHarness {
         var pinLogs: [String] = []
         var results: [String: CaseJSON] = [:]
 
-        func installLogHooks(forwardingTo engineAppend: ((String) -> Void)?) {
-            EngineLog.shared.onAppend = { rawLine in
-                engineAppend?(rawLine)
-                if let sp = rawLine.firstIndex(of: " ") {
-                    let msg = String(rawLine[rawLine.index(after: sp)...])
-                    if msg.hasPrefix("bootstrap: ") { bootstrapLogs.append(msg) }
-                    if msg.hasPrefix("sendText ") { sendLogs.append(msg) }
-                    if msg.hasPrefix("react failed") || msg.hasPrefix("recall failed") || msg.hasPrefix("autodelete: ") {
-                        actionLogs.append(msg)
-                    }
-                    if msg.hasPrefix("group create failed: ")
-                        || msg.hasPrefix("group avatar upload failed: ")
-                        || msg.hasPrefix("rename group failed: ")
-                        || msg.hasPrefix("invite group members failed: ")
-                        || msg.hasPrefix("kick group member failed: ")
-                        || msg.hasPrefix("leave group failed: ")
-                        || msg.hasPrefix("group admin: failed code=")
-                    {
-                        groupLogs.append(msg)
-                    }
-                    if msg.hasPrefix("pins: ") {
-                        pinLogs.append(msg)
-                    }
+        EngineLog.shared.onAppend = { rawLine in
+            if let sp = rawLine.firstIndex(of: " ") {
+                let msg = String(rawLine[rawLine.index(after: sp)...])
+                if msg.hasPrefix("bootstrap: ") { bootstrapLogs.append(msg) }
+                if msg.hasPrefix("sendText ") { sendLogs.append(msg) }
+                if msg.hasPrefix("react failed") || msg.hasPrefix("recall failed") || msg.hasPrefix("autodelete: ") {
+                    actionLogs.append(msg)
+                }
+                if msg.hasPrefix("group create failed: ")
+                    || msg.hasPrefix("group avatar upload failed: ")
+                    || msg.hasPrefix("rename group failed: ")
+                    || msg.hasPrefix("invite group members failed: ")
+                    || msg.hasPrefix("kick group member failed: ")
+                    || msg.hasPrefix("leave group failed: ")
+                    || msg.hasPrefix("group admin: failed code=")
+                {
+                    groupLogs.append(msg)
+                }
+                if msg.hasPrefix("pins: ") {
+                    pinLogs.append(msg)
                 }
             }
         }
-        installLogHooks(forwardingTo: nil)
 
         let suppressedTransports = Set(
             scenario.seed["suppress"]?.arrayValue?.compactMap(\.stringValue) ?? []
@@ -2317,8 +2326,6 @@ private enum PinRecorderHarness {
                 switch cmd {
                 case "start":
                     engine.start()
-                    let engineAppend = EngineLog.shared.onAppend
-                    installLogHooks(forwardingTo: engineAppend)
                     transitionRecorder.advanceSearchToLatestSyncState()
                 case "open":
                     _ = await engine.bootTask?.value
@@ -2448,7 +2455,7 @@ private enum PinRecorderHarness {
                     let actType = args?["act_type"]?.stringValue ?? ""
                     let act = args?["act"]?.stringValue ?? ""
                     let dataDict = toFoundationDict(args?["data"] ?? .object([:])) ?? [:]
-                    let convs = ZaloWireParser.pinTopicEventConversations(actType: actType, act: act, data: dataDict)
+                    let convs = Self.pinTopicEventConversations(actType: actType, act: act, data: dataDict)
                     results["\(stepIndex)"] = .array(convs.map(CaseJSON.string))
                     for cid in convs {
                         engine.handlePinTopicEvent(conversationId: cid)

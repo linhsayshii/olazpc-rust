@@ -1,11 +1,6 @@
 import Foundation
 import OlazCore
 
-struct ZaloWSQueue: Hashable, Sendable {
-    let cmd: UInt16
-    let subCmd: UInt8
-}
-
 struct ZaloWSQueueCursorSnapshot: Codable, Equatable, Sendable {
     var lastId: String
     var preIds: [String]
@@ -28,40 +23,6 @@ struct ZaloWSEvent: @unchecked Sendable {
     var typed: ZaloWSTypedChat? = nil
     /// Set when a frame updated queue cursors, serialized on the WS stream after the frame itself.
     var cursorsChanged: [String: ZaloWSQueueCursorSnapshot]? = nil
-
-    var isChatPushOrPull: Bool {
-        switch cmd {
-        case ZaloWebSocket.cmdPushMsg11,
-             ZaloWebSocket.cmdPushMsgGroup,
-             ZaloWebSocket.cmdPullMsg11,
-             ZaloWebSocket.cmdPullMsgGroup,
-             ZaloWebSocket.cmdPullMsg513,
-             ZaloWebSocket.cmdPullMsg514,
-             ZaloWebSocket.cmdPullMsg515,
-             ZaloWebSocket.cmdPullMsg517,
-             ZaloWebSocket.cmdPullMsg518,
-             ZaloWebSocket.cmdPushMissMsg,
-             ZaloWebSocket.cmdGetMsg,
-             ZaloE2EEManager.cmdReceiveOneOne,
-             ZaloE2EEManager.cmdReceiveGroup,
-             ZaloE2EEManager.cmdPushMissE2EE:
-            return true
-        default:
-            return false
-        }
-    }
-
-    var isControlEvent: Bool {
-        switch cmd {
-        case ZaloWebSocket.cmdCtrlPushCtrl,
-             ZaloWebSocket.cmdCtrlAction,
-             ZaloWebSocket.cmdCtrlPullCtrl,
-             ZaloWebSocket.cmdCtrlPullVoip:
-            return true
-        default:
-            return false
-        }
-    }
 }
 
 /// Thread-safe cursor mirror + persistence observer shared by the actor and the Rust listener (which runs on a Rust pool thread).
@@ -165,29 +126,6 @@ private final class RustWSListener: WsListener, @unchecked Sendable {
 
 actor ZaloWebSocket {
     static let cmdAuthen: UInt16 = 1
-    static let cmdPing: UInt16 = 2
-    static let cmdPingActive: UInt16 = 4
-    static let subKeepConnection: UInt8 = 1
-    static let subKeepActive: UInt8 = 2
-
-    static let cmdCtrlPushCtrl: UInt16 = 601
-    static let cmdCtrlAction: UInt16 = 602
-    static let cmdCtrlPullCtrl: UInt16 = 603
-    static let cmdCtrlPullVoip: UInt16 = 604
-
-    static let cmdPushMsg11: UInt16 = 501
-    static let cmdPullMsg11: UInt16 = 510
-    static let cmdPullMsgGroup: UInt16 = 511
-    static let cmdPullMsg513: UInt16 = 513
-    static let cmdPullMsg514: UInt16 = 514
-    static let cmdPullMsg515: UInt16 = 515
-    static let cmdPullMsg517: UInt16 = 517
-    static let cmdPullMsg518: UInt16 = 518
-    static let cmdPushMsgGroup: UInt16 = 521
-    static let cmdVerifyMsg: UInt16 = 532
-    static let cmdHasMsg: UInt16 = 533
-    static let cmdPushMissMsg: UInt16 = 534
-    static let cmdGetMsg: UInt16 = 570
 
     private var continuation: AsyncStream<ZaloWSEvent>.Continuation?
     private var completedFileURLs: [String: String] = [:]
@@ -305,7 +243,6 @@ actor ZaloWebSocket {
         if let core = coreEngine {
             return (try? await core.wsWaitForFileDone(fileId: fileId, timeoutSecs: timeoutSeconds)) ?? nil
         }
-        // The core records `file_done` from its own socket; its wait window is fixed (12 s).
         guard let session = rustSession else { return nil }
         return (try? await session.waitForFileDone(fileId: fileId, timeoutSecs: timeoutSeconds)) ?? nil
     }
@@ -346,95 +283,5 @@ actor ZaloWebSocket {
         }
         guard let text else { return nil }
         return ZaloJSONBox(JSONLossless.parseObject(string: text) ?? [:])
-    }
-
-    /// Parses only the queue pairs declared by the server in `auth.data.ctrl_qCmds` and `auth.data.qCmds`.
-    static func queuesFromAuth(_ auth: [String: Any]) -> [ZaloWSQueue] {
-        guard let data = auth["data"] as? [String: Any] else { return [] }
-        var seen = Set<ZaloWSQueue>()
-        var result: [ZaloWSQueue] = []
-        for key in ["ctrl_qCmds", "qCmds"] {
-            guard let items = data[key] as? [[String: Any]] else { continue }
-            for item in items {
-                guard let cmdInt = JSONLossless.int64(item["cmd"]), cmdInt >= 0, cmdInt <= Int64(UInt16.max) else { continue }
-                let subInt = JSONLossless.int64(item["subCmd"]) ?? 0
-                let pair = ZaloWSQueue(cmd: UInt16(cmdInt), subCmd: UInt8(clamping: max(0, subInt)))
-                if seen.insert(pair).inserted {
-                    result.append(pair)
-                }
-            }
-        }
-        return result
-    }
-
-    static func highestActionId(in payloadData: [String: Any]) -> String? {
-        var maxVal: Int64 = 0
-        var maxStr: String?
-        for key in ["actions", "controls", "msgs", "groupMsgs", "reacts", "reactGroups"] {
-            guard let rows = payloadData[key] as? [[String: Any]] else { continue }
-            for row in rows {
-                let raw = row["actionId"] ?? row["actId"] ?? row["id"]
-                let str = JSONLossless.string(raw)
-                if let num = JSONLossless.int64(raw), num > maxVal {
-                    maxVal = num
-                    maxStr = str
-                }
-            }
-        }
-        return maxStr
-    }
-
-    static func extractFileDoneEvents(_ payload: [String: Any]) -> [(fileId: String, url: String)] {
-        let dataNode = payload["data"] as? [String: Any] ?? payload
-        var candidates: [[String: Any]] = []
-        if let controls = dataNode["controls"] as? [[String: Any]] {
-            candidates.append(contentsOf: controls)
-        }
-        if let actions = dataNode["actions"] as? [[String: Any]] {
-            candidates.append(contentsOf: actions)
-        }
-        if let dataArr = payload["data"] as? [[String: Any]] {
-            for item in dataArr {
-                if let sub = item["controls"] as? [[String: Any]] {
-                    candidates.append(contentsOf: sub)
-                } else {
-                    candidates.append(item)
-                }
-            }
-        }
-        if candidates.isEmpty {
-            candidates.append(dataNode)
-        }
-
-        var results: [(fileId: String, url: String)] = []
-        for item in candidates {
-            let contentObj: [String: Any] = {
-                if let c = item["content"] as? [String: Any] { return c }
-                if let cStr = item["content"] as? String,
-                   let cData = cStr.data(using: .utf8),
-                   let parsed = JSONLossless.parseObject(cData) {
-                    return parsed
-                }
-                return item
-            }()
-            let actType = JSONLossless.string(contentObj["act_type"] ?? contentObj["actType"])
-            guard actType == "file_done" || actType == "video_done" else { continue }
-            let dObj: [String: Any] = {
-                if let d = contentObj["data"] as? [String: Any] { return d }
-                if let dStr = contentObj["data"] as? String,
-                   let dData = dStr.data(using: .utf8),
-                   let parsed = JSONLossless.parseObject(dData) {
-                    return parsed
-                }
-                return contentObj
-            }()
-            let fileId = JSONLossless.string(dObj["fileId"] ?? contentObj["fileId"])
-            let nestedData = dObj["data"] as? [String: Any]
-            let url = JSONLossless.string(nestedData?["url"] ?? dObj["url"] ?? dObj["fileUrl"])
-            if !fileId.isEmpty && !url.isEmpty {
-                results.append((fileId: fileId, url: url))
-            }
-        }
-        return results
     }
 }

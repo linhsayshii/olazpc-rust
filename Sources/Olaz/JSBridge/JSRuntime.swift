@@ -219,7 +219,7 @@ final class JSRuntime: @unchecked Sendable {
         case .bool(let b): return JSValue(bool: b, in: context)
         case .number(let n): return JSValue(double: n, in: context)
         case .string(let s): return JSValue(object: s, in: context)
-        case .bytes(let d): return makeArrayBuffer(d)
+        case .bytes(let d): return Self.makeArrayBuffer(d, in: context)
         case .array(let items):
             let array = JSValue(newArrayIn: context)!
             for (i, item) in items.enumerated() { array.setObject(toJS(item), atIndexedSubscript: i) }
@@ -283,7 +283,7 @@ final class JSRuntime: @unchecked Sendable {
         return Data(bytes: base.advanced(by: offset), count: length)
     }
 
-    private func makeArrayBuffer(_ data: Data) -> JSValue {
+    private static func makeArrayBuffer(_ data: Data, in context: JSContext) -> JSValue {
         let buffer = context.objectForKeyedSubscript("ArrayBuffer").construct(withArguments: [data.count])!
         if !data.isEmpty, let ctx = context.jsGlobalContextRef,
            let object = JSValueToObject(ctx, buffer.jsValueRef, nil),
@@ -348,14 +348,7 @@ final class JSRuntime: @unchecked Sendable {
             JSValue(newErrorFromMessage: message, in: JSContext.current())
         }
         func buffer(_ data: Data) -> JSValue {
-            let ctx = JSContext.current()!
-            let ab = ctx.objectForKeyedSubscript("ArrayBuffer").construct(withArguments: [data.count])!
-            if !data.isEmpty, let g = ctx.jsGlobalContextRef,
-               let o = JSValueToObject(g, ab.jsValueRef, nil),
-               let p = JSObjectGetArrayBufferBytesPtr(g, o, nil) {
-                data.withUnsafeBytes { p.copyMemory(from: $0.baseAddress!, byteCount: data.count) }
-            }
-            return ab
+            JSRuntime.makeArrayBuffer(data, in: JSContext.current())
         }
 
         let jsLog = self.jsLog

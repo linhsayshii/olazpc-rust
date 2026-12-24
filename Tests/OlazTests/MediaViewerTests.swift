@@ -239,7 +239,7 @@ import AppKit
         controller.actualSize()
         try await Task.sleep(for: .milliseconds(700))
         #expect(view.magnification == 1 && controller.percent == 100 && !controller.isFitted)
-        controller.toggleActualSize()   // not fitted -> fit
+        controller.fit()
         try await Task.sleep(for: .milliseconds(700))
         #expect(view.magnification == 0.5 && controller.isFitted)
         view.teardown()

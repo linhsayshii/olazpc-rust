@@ -25,8 +25,6 @@ private enum PollFormat {
 }
 
 private struct PollChrome: ViewModifier {
-    @Environment(\.colorScheme) private var scheme
-
     func body(content: Content) -> some View {
         content
             .background(ChatPalette.incoming)
@@ -132,19 +130,17 @@ private struct PollOptionRow: View {
 struct PollMessageView: View {
     let poll: ChatMessage.PollInfo
     let message: ChatMessage
-    @Environment(ZaloEngine.self) private var engine
     @State private var sheet: PollSheetMode?
 
     private var conversationId: String { poll.conversationId.isEmpty ? message.conversationId : poll.conversationId }
 
     /// This message is the newest event of its poll in the list (decided by the list, part of its row layout).
     var showsCard = true
-    private var isNewest: Bool { showsCard }
 
     /// The event line; events stored before the header was parsed fall back to the official generic line.
     private var infoLine: String {
         if !poll.header.isEmpty { return poll.header }
-        guard !poll.pollId.isEmpty, !isNewest else { return "" }
+        guard !poll.pollId.isEmpty, !showsCard else { return "" }
         return "Có thành viên tham gia cuộc bình chọn: \(poll.question)"
     }
 
@@ -163,7 +159,7 @@ struct PollMessageView: View {
             }
             if poll.pollId.isEmpty {
                 PollFallbackCard(question: poll.question)
-            } else if isNewest {
+            } else if showsCard {
                 PollDetailCard(poll: poll, conversationId: conversationId, open: { sheet = $0 })
             }
         }

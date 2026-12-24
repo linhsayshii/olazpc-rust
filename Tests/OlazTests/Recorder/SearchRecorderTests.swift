@@ -1228,20 +1228,16 @@ enum SearchRecorderHarness {
         var results: [String: CaseJSON] = [:]
         var activeActionTask: Task<Void, Never>?
 
-        func installLogHooks(forwardingTo existing: ((String) -> Void)?) {
-            EngineLog.shared.onAppend = { rawLine in
-                existing?(rawLine)
-                if let sp = rawLine.firstIndex(of: " ") {
-                    let msg = String(rawLine[rawLine.index(after: sp)...])
-                    if msg.hasPrefix("bootstrap: ") { bootstrapLogs.append(msg) }
-                    if msg.hasPrefix("sendText ") { sendLogs.append(msg) }
-                    if msg.hasPrefix("react failed") || msg.hasPrefix("recall failed") || msg.hasPrefix("autodelete: ") {
-                        actionLogs.append(msg)
-                    }
+        EngineLog.shared.onAppend = { rawLine in
+            if let sp = rawLine.firstIndex(of: " ") {
+                let msg = String(rawLine[rawLine.index(after: sp)...])
+                if msg.hasPrefix("bootstrap: ") { bootstrapLogs.append(msg) }
+                if msg.hasPrefix("sendText ") { sendLogs.append(msg) }
+                if msg.hasPrefix("react failed") || msg.hasPrefix("recall failed") || msg.hasPrefix("autodelete: ") {
+                    actionLogs.append(msg)
                 }
             }
         }
-        installLogHooks(forwardingTo: nil)
 
         let suppressedTransports = Set(
             scenario.seed["suppress"]?.arrayValue?.compactMap(\.stringValue) ?? []
@@ -1367,8 +1363,6 @@ enum SearchRecorderHarness {
                     switch cmd {
                     case "start":
                         engine.start()
-                        let engineAppend = EngineLog.shared.onAppend
-                        installLogHooks(forwardingTo: engineAppend)
                         transitionRecorder.advanceSearchToLatestSyncState()
                     case "open":
                         _ = await engine.bootTask?.value

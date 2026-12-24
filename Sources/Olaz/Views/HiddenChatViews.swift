@@ -200,11 +200,11 @@ struct HiddenChatSheet: View {
             VStack(spacing: 10) {
                 pinEntry(prompt: nil, notice: false)
                 // STR_DES_POPUP_HIDDEN_OPEN_CONV_1 + _2 (the official client opens its Settings from the second part).
-                (Text("Quên mã PIN? Bạn phải ") + Text("cài đặt lại mã.").fontWeight(.semibold).underline())
+                Text("Quên mã PIN? Bạn phải \(Text("cài đặt lại mã.").fontWeight(.semibold).underline())")
                     .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
         case .unhideConfirm:
-            (Text("Bạn có muốn hiện lại trò chuyện ") + Text(conversationName).fontWeight(.semibold) + Text(" ?"))
+            Text("Bạn có muốn hiện lại trò chuyện \(Text(conversationName).fontWeight(.semibold)) ?")
                 .font(.system(size: 13.5)).multilineTextAlignment(.center)
         case .oldPIN: pinEntry(prompt: "Nhập mã PIN cũ", notice: false)
         case .newPIN: pinEntry(prompt: "Nhập mã PIN mới", notice: false)
@@ -214,10 +214,10 @@ struct HiddenChatSheet: View {
                 .font(.system(size: 13.5)).multilineTextAlignment(.center)
         case .hideSuccess:
             VStack(spacing: 8) {
-                (Text("Bạn đã ẩn trò chuyện ") + Text(conversationName).fontWeight(.semibold) + Text(" thành công."))
-                (Text("Để mở các trò chuyện đã ẩn, bạn có thể nhập ") + Text("mã PIN đã cài đặt hoặc tên trò chuyện ẩn").fontWeight(.semibold) + Text(" tại khung tìm kiếm."))
+                Text("Bạn đã ẩn trò chuyện \(Text(conversationName).fontWeight(.semibold)) thành công.")
+                Text("Để mở các trò chuyện đã ẩn, bạn có thể nhập \(Text("mã PIN đã cài đặt hoặc tên trò chuyện ẩn").fontWeight(.semibold)) tại khung tìm kiếm.")
                 Text("Hướng dẫn:").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                (Text("Ngoài ra bạn có thể vào ") + Text("Cài đặt > Tin nhắn > Thiết lập ẩn trò chuyện").fontWeight(.semibold) + Text(" để thay đổi hoặc đặt lại mã PIN."))
+                Text("Ngoài ra bạn có thể vào \(Text("Cài đặt > Tin nhắn > Thiết lập ẩn trò chuyện").fontWeight(.semibold)) để thay đổi hoặc đặt lại mã PIN.")
                     .font(.system(size: 12.5)).foregroundStyle(.secondary)
             }
             .font(.system(size: 13.5)).multilineTextAlignment(.center)
@@ -240,7 +240,7 @@ struct HiddenChatSheet: View {
             if let prompt { Text(prompt).font(.system(size: 13.5)) }
             PINEntryField(onDone: submit).id(resetToken)
             if notice {
-                (Text("Chú ý: ").fontWeight(.semibold) + Text("Ghi nhớ mã PIN để xem lại trò chuyện. Trò chuyện sẽ mất nếu bạn cài đặt lại mã PIN."))
+                Text("\(Text("Chú ý:").fontWeight(.semibold)) Ghi nhớ mã PIN để xem lại trò chuyện. Trò chuyện sẽ mất nếu bạn cài đặt lại mã PIN.")
                     .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
         }

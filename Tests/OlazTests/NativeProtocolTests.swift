@@ -1,4 +1,3 @@
-import Compression
 import CryptoKit
 import Foundation
 import os
@@ -49,31 +48,6 @@ import Testing
         #expect(parsedB64 == raw32)
     }
 
-    @Test func wsFrameAESGCMAndGzipDecryption() throws {
-        let key = Data((0..<32).map { UInt8(($0 * 7) & 0xFF) })
-        let iv = Data((0..<16).map { UInt8($0 + 1) })
-        let aad = Data((0..<16).map { UInt8($0 + 17) })
-
-        let jsonStr = #"{"error_code":0,"data":{"msgId":9876543210987654321}}"#
-        let plainData = Data(jsonStr.utf8)
-
-        // AES-GCM uncompressed encrypt=3 test (`gcmEncrypt16` already prepends `iv` + `aad`)
-        let frame3 = try ZaloCrypto.gcmEncrypt16(key: key, plaintext: plainData, iv: iv, aad: aad)
-        let b64Percent3 = frame3.base64EncodedString().addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
-        let out3 = try ZaloCrypto.decryptWSFrame(cipherKey: key, encrypt: 3, dataField: b64Percent3)
-        #expect(out3 == plainData)
-
-        // Plain zlib encrypt=1 test
-        let compressed = try zlibCompress(plainData)
-        let out1 = try ZaloCrypto.decryptWSFrame(cipherKey: nil, encrypt: 1, dataField: compressed.base64EncodedString())
-        #expect(out1 == plainData)
-
-        // Compressed AES-GCM encrypt=2 test
-        let frame2 = try ZaloCrypto.gcmEncrypt16(key: key, plaintext: compressed, iv: iv, aad: aad)
-        let out2 = try ZaloCrypto.decryptWSFrame(cipherKey: key, encrypt: 2, dataField: frame2.base64EncodedString())
-        #expect(out2 == plainData)
-    }
-
     @Test func jsonLosslessPreserves64BitIntegers() {
         let raw = #"{"msgId":1731849600123456789,"cliMsgId":1731849600987654,"count":42}"#
         let parsed = JSONLossless.parseObject(Data(raw.utf8))
@@ -88,31 +62,12 @@ import Testing
         #expect((data?.count ?? 0) > 100)
         #expect(data?.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
     }
-
-    private func zlibCompress(_ source: Data) throws -> Data {
-        var out = Data(count: max(64, source.count * 2))
-        let count = source.withUnsafeBytes { srcPtr in
-            out.withUnsafeMutableBytes { dstPtr in
-                compression_encode_buffer(
-                    dstPtr.bindMemory(to: UInt8.self).baseAddress!,
-                    dstPtr.count,
-                    srcPtr.bindMemory(to: UInt8.self).baseAddress!,
-                    srcPtr.count,
-                    nil,
-                    COMPRESSION_ZLIB
-                )
-            }
-        }
-        guard count > 0 else { return source }
-        return out.prefix(count)
-    }
 }
 
 @Suite struct NativeDomainsAndWSTests {
-    @Test func serviceCandidateFailoverAndWinnerPromotion() {
+    @Test func serviceCandidatesPutThePreferredHostFirst() {
         #expect(ZaloDomains.zpwType == "23")
         #expect(ZaloDomains.userAgent == "ZaloPC-darwin-23v695")
-        #expect(ZaloDomains.wsOrigin == "file://")
 
         var domains = ZaloDomains()
         let initial = domains.candidates(for: "chat")
@@ -120,7 +75,7 @@ import Testing
         #expect(domains.candidates(for: "group_board").first == "https://groupboard-wpa.api.zaloapp.com")
         #expect(initial.count >= 2)
 
-        domains.rememberWinner(for: "chat", host: "https://tt-chat1-wpa.api.zaloapp.com")
+        domains.preferredHosts["chat"] = "https://tt-chat1-wpa.api.zaloapp.com"
         #expect(domains.candidates(for: "chat").first == "https://tt-chat1-wpa.api.zaloapp.com")
 
         var custom = ZaloDomains()
@@ -152,18 +107,6 @@ import Testing
         let isolatedData = try JSONEncoder().encode(isolated)
         #expect(String(decoding: isolatedData, as: UTF8.self).contains("\"isolated\":true"))
         #expect(try JSONDecoder().decode(ZaloDomains.self, from: isolatedData).isolated)
-    }
-
-    @Test func wsQueuesFromAuthDedupsAndOrders() {
-        let queues = ZaloWebSocket.queuesFromAuth([
-            "data": [
-                "ctrl_qCmds": [["cmd": 603, "subCmd": 1], ["cmd": 604, "subCmd": 0]],
-                "qCmds": [["cmd": 510, "subCmd": 1], ["cmd": 510, "subCmd": 1], ["cmd": 511, "subCmd": 0]]
-            ]
-        ])
-        #expect(queues.count == 4)
-        #expect(queues.contains(ZaloWSQueue(cmd: 603, subCmd: 1)))
-        #expect(queues.contains(ZaloWSQueue(cmd: 510, subCmd: 1)))
     }
 }
 
@@ -207,9 +150,6 @@ import Testing
         let older = try await store.messages(convId: "u1", beforeTsMs: 2_000_000, limit: 5)
         #expect(older.map(\.id) == ["101"])
 
-        let imgMedia = try await store.sharedMediaRaw(convId: "u1", kindTags: ["photo", "video"], afterCursor: nil, limit: 10)
-        #expect(imgMedia.rows.count == 1)
-
         try await store.markRecalled(convId: "u1", id: "101")
         let recalled = try await store.message(convId: "u1", idOrClientId: "101")
         #expect(recalled?.kindTag == "recalled")
@@ -236,7 +176,7 @@ import Testing
         let reaction = ZaloWireParser.parseWireMessage([
             "msgType": "chat.reaction", "uidFrom": "u9", "idTo": "g123",
             "content": ["rType": 5, "rIcon": "/-heart", "rMsg": [["gMsgID": "777", "cMsgID": "c777"]]]
-        ], myUid: "me", cmd: ZaloWebSocket.cmdPushMsgGroup)
+        ], myUid: "me", cmd: 521)
         if case .reaction(let conv, let mid, _, _, let rType, _, _, _, _, _, _) = reaction {
             #expect(conv == "g123" && mid == "777" && rType == "5")
         } else {
@@ -247,7 +187,7 @@ import Testing
         let selfCloudPush = ZaloWireParser.parseWireMessage([
             "msgId": "888", "cliMsgId": "c888", "uidFrom": "me", "idTo": "9200101",
             "msgType": "share.file", "content": ["title": "probe.txt", "href": "https://cdn.example/probe.txt"], "ts": 4000
-        ], myUid: "me", cmd: ZaloWebSocket.cmdPushMsgGroup, selfConvId: "9200101")
+        ], myUid: "me", cmd: 521, selfConvId: "9200101")
         if case .message(let msg, _) = selfCloudPush {
             #expect(msg.conversationId == "9200101")
             #expect(msg.isMine)
@@ -257,34 +197,19 @@ import Testing
     }
 
     @MainActor
-    @Test func engineInitIsSideEffectFreeAndListOrderWorks() {
+    @Test func engineInitIsSideEffectFree() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-engine-test-\(UUID())")
         let engine = ZaloEngine(dataDirectory: dir, useKeychain: false)
         #expect(engine.phase == .starting)
         #expect(engine.conversations.isEmpty)
         #expect(engine.clientVersion == "695 (Native)")
         #expect(!engine.isInCall)
-
-        let a = ZaloEngine.ConversationSummary(id: "u1", isGroup: false, name: "A", avatar: nil, pinned: false, members: 0, unread: 0,
-                                               preview: .init(text: "hi", date: Date(timeIntervalSince1970: 200), fromMe: false))
-        let b = ZaloEngine.ConversationSummary(id: "u2", isGroup: false, name: "B", avatar: nil, pinned: true, members: 0, unread: 0,
-                                               preview: .init(text: "old", date: Date(timeIntervalSince1970: 100), fromMe: false))
-        #expect(ZaloEngine.listOrder([a, b]).map(\.id) == ["u2", "u1"])
-
-        // Verify `cachedActivityRanks` orders active un-previewed threads chronologically, and `rebuildConversationExtras` collapses strangers into `stranger_box`.
-        engine.contacts.friendsLoaded = true
-        engine.contacts.friends = [.init(id: "f1", name: "Friend 1", zaloName: "Friend 1", avatar: nil, lastActive: nil, online: false, section: "F", sortKey: "friend 1")]
-        engine.cachedActivityRanks = ["s1": 900, "f1": 500, "s2": 300]
-        engine.ensureKnownContactsInConversations()
-        engine.rebuildConversationExtras()
-        #expect(engine.conversationExtras.strangerFolderIds == ["s1", "s2"])
-        #expect(engine.conversationExtras.listIds == [ConversationExtras.strangerBoxId, "f1"])
     }
 
     @Test func domainHealAndNestedStringDataDecryption() throws {
         var domains = ZaloDomains()
-        domains.rememberWinner(for: "chat", host: "https://tt-chat3-wpa.chat.zalo.me")
-        domains.rememberWinner(for: "group_board", host: "https://groupboard-wpa.api.zaloapp.com")
+        domains.preferredHosts["chat"] = "https://tt-chat3-wpa.chat.zalo.me"
+        domains.preferredHosts["group_board"] = "https://groupboard-wpa.api.zaloapp.com"
         domains.healFromVerified()
         #expect(domains.preferredHosts["chat"] == nil)
         #expect(domains.preferredHosts["group_board"] == "https://groupboard-wpa.api.zaloapp.com")
@@ -296,19 +221,6 @@ import Testing
         let dataDict = unwrapped["data"] as? [String: Any]
         let groupMsgs = dataDict?["groupMsgs"] as? [[String: Any]]
         #expect(groupMsgs?.count == 1)
-    }
-
-    @Test func wsExtractFileDoneControls() {
-        let events = ZaloWebSocket.extractFileDoneEvents([
-            "data": [
-                "controls": [
-                    ["content": ["act_type": "file_done", "data": ["fileId": "987654", "url": "https://cdn.example/f.pdf"]]]
-                ]
-            ]
-        ])
-        #expect(events.count == 1)
-        #expect(events.first?.fileId == "987654")
-        #expect(events.first?.url == "https://cdn.example/f.pdf")
     }
 
     @Test func extractBatchEventsCloudRoutingIntTypesContactCardsAndReactions() {
@@ -396,30 +308,11 @@ import Testing
 }
 
 @Suite struct PhoneSyncAndAuthFixTests {
-    @Test func extractZpwSekRejectsWpskVapidKeyAndAcceptsRealSek() {
-        let vapidLike = String(repeating: "B", count: 87)
-        let badResp: [String: Any] = [
-            "error_code": 0,
-            "data": [
-                "zpw_wpsk": vapidLike,
-                "zpw_enk": "abcd1234abcd1234",
-                "zpw_kt": "some_kt_token",
-                "token": "unrelated_token",
-            ]
-        ]
-        #expect(ZaloSessionClient.extractZpwSek(from: badResp) == nil)
-        #expect(!ZaloSessionClient.isValidZpwSek(vapidLike))
+    @Test func zpwSekRejectsVapidKeyAndPlaceholders() {
+        #expect(!ZaloSessionClient.isValidZpwSek(String(repeating: "B", count: 87)))
         #expect(!ZaloSessionClient.isValidZpwSek("EXPIRED"))
         #expect(!ZaloSessionClient.isValidZpwSek(""))
-
-        let goodResp: [String: Any] = [
-            "error_code": 0,
-            "data": [
-                "zpw_wpsk": vapidLike,
-                "zpw_sek": "abcd.123456.a0.xyz789"
-            ]
-        ]
-        #expect(ZaloSessionClient.extractZpwSek(from: goodResp) == "abcd.123456.a0.xyz789")
+        #expect(ZaloSessionClient.isValidZpwSek("abcd.123456.a0.xyz789"))
     }
 
     @Test func batchEnvelopeNeverRoutes1on1ToGhostG0AndPrefersAlias() {
@@ -539,7 +432,7 @@ import Testing
     // Minimal valid 1x1 PNG
     private static let onePixelPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
 
-    @Test func e2eSessionGCMAndCTRUrlParsingAndDecryption() throws {
+    @Test func e2eSessionGCMAndCTRUrlParsingAndDecryption() async throws {
         #expect(MediaLoader.isZaloCDN("file-stal-f5.dlfl.vn"))
         #expect(MediaLoader.isZaloCDN("photo-stal-f10.zdn.vn"))
 
@@ -558,17 +451,7 @@ import Testing
             Issue.record("Expected GCM stream cipher")
             return
         }
-        #expect(try gcmCipher.decrypt(sealed.ciphertext) == plaintext)
-
-        // Streaming file decrypt verification
-        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("olaz-gcm-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmpDir) }
-        let cipherFile = tmpDir.appendingPathComponent("cipher.bin")
-        let plainFile = tmpDir.appendingPathComponent("plain.bin")
-        try sealed.ciphertext.write(to: cipherFile)
-        try gcmCipher.decryptFile(at: cipherFile, to: plainFile)
-        #expect(try Data(contentsOf: plainFile) == plaintext)
+        #expect(try await gcmCipher.decrypted(sealed.ciphertext) == plaintext)
 
         // 2. 48-byte AES-256-CTR (`[key:32][iv:16]`) + malformed double `?` (`.jxl?jxlstatus=1?e2esession=...`)
         let ctrIV = Data((0..<16).map { UInt8($0 + 50) })
@@ -755,9 +638,6 @@ import Testing
         // 4. Verify incoming VoIP control envelope (`act_type == "voip"`) sets & clears ringing banner and skips >60s stale events
         let engine = ZaloEngine.isolatedWithZaloCall()
         engine.call.helperInstalled = true
-        engine.call.rendererReady = true
-        engine.call.supported = true
-        engine.call.videoSupported = true
 
         // Open conversation before friends load -> call buttons available!
         engine.updateCallGateForConversation("99")

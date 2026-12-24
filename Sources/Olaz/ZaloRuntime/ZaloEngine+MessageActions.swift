@@ -1,11 +1,10 @@
 import OlazCore
 import AppKit
 
-// Message context-menu actions — Chia sẻ, Copy, Thu hồi, Xóa chỉ ở phía tôi, Ghim tin nhắn, Đánh dấu tin nhắn — bridged to
-// `HostScripts/message-actions-adapter.js` (`window.__zaloMsgActions`), which runs the official services and says which items each message
-// gets (`ChatMessage.menu`). Copy is native (pasteboard). The pinned list of the open conversation arrives as `pins` states.
+// Message context-menu actions — Chia sẻ, Copy, Thu hồi, Xóa chỉ ở phía tôi, Ghim tin nhắn, Đánh dấu tin nhắn — run by `olaz-core`,
+// which also says which items each message gets (`ChatMessage.menu`). Copy is native (pasteboard).
 
-/// Result of a message action (message-actions-adapter.js `{status, text, …}`).
+/// Result of a message action.
 enum MessageActionOutcome: Equatable, Sendable {
     /// `text`: the official confirmation to show, if the official client shows one.
     case done(text: String?)
@@ -14,34 +13,6 @@ enum MessageActionOutcome: Equatable, Sendable {
     case failed(String)
     /// Started but not answered in time: it may still happen, so the wording never invites a retry.
     case pending(String)
-
-    init(json: Any?, failure: String) {
-        guard let root = json as? [String: Any], let status = root["status"] as? String else {
-            self = .failed(failure)
-            return
-        }
-        let text = (root["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        switch status {
-        case "done": self = .done(text: text)
-        case "confirm":
-            self = .confirm(title: root["title"] as? String ?? "", message: root["message"] as? String ?? "",
-                            ok: root["ok"] as? String ?? "OK", cancel: root["cancel"] as? String ?? "Hủy",
-                            ref: (root["ref"] as? String).flatMap { $0.isEmpty ? nil : $0 })
-        case "pending": self = .pending(text ?? CardActionOutcome.defaultPending)
-        case "not-ready": self = .failed(text ?? "Zalo chưa sẵn sàng, hãy thử lại sau giây lát.")
-        case "not-open": self = .failed(text ?? "Cuộc trò chuyện chưa sẵn sàng, hãy thử lại sau giây lát.")
-        default: self = .failed(text ?? failure)
-        }
-    }
-
-    var logName: String {
-        switch self {
-        case .done: "done"
-        case .confirm: "confirm"
-        case .failed: "failed"
-        case .pending: "pending"
-        }
-    }
 }
 
 /// A confirmation a message action asks for, answered natively.
@@ -222,6 +193,44 @@ extension ZaloEngine {
         }
     }
 
+    /// "Tải về" of a file message: fetched, then saved where the user picks.
+    func downloadFile(_ message: ChatMessage) {
+        guard case .file(let name, _, let url) = message.kind else { return }
+        Task {
+            guard let staged = await stagedFile(message) else { return }
+            switch await ChatFileSavePanel.saveAs(staged: staged, displayName: name) {
+            case .success(let chosen?):
+                downloadedFilePaths[fileDownloadKey(conversationId: message.conversationId, messageId: message.id, url: url, name: name)] = chosen
+            case .success(nil): break
+            case .failure: CardActionCenter.shared.show("Không lưu được tệp", in: message.conversationId)
+            }
+        }
+    }
+
+    /// "Mở bằng ứng dụng mặc định"; a file that could run code is only shown in Finder.
+    func openFile(_ message: ChatMessage) {
+        guard case .file(let name, _, _) = message.kind else { return }
+        Task {
+            guard let staged = await stagedFile(message) else { return }
+            if FileCard.mayExecute(staged, displayName: name) {
+                NSWorkspace.shared.activateFileViewerSelecting([staged])
+            } else {
+                NSWorkspace.shared.open(staged)
+            }
+        }
+    }
+
+    /// The local copy of a file message; says why when there is none.
+    private func stagedFile(_ message: ChatMessage) async -> URL? {
+        guard case .file(let name, _, let url) = message.kind else { return nil }
+        switch await resolveFile(conversationId: message.conversationId, messageId: message.id, name: name, url: url) {
+        case .ready(let staged): return staged
+        case .expired: CardActionCenter.shared.show("Tệp đã quá hạn trên máy chủ", in: message.conversationId)
+        case .failed(let reason): CardActionCenter.shared.show(reason, in: message.conversationId)
+        }
+        return nil
+    }
+
     /// "Tải về": the original through a save panel (`askLocation`), or straight into Downloads when `false`.
     func downloadPhoto(_ message: ChatMessage, askLocation: Bool = true) {
         guard case .photo(let url, _, _) = message.kind else { return }
@@ -249,7 +258,9 @@ extension ZaloEngine {
             guard let staged else { return }
             let name = PhotoSaveName.make(date: date, data: original.data, sourceURL: url)
             if askLocation {
-                _ = await ChatFileSavePanel.saveAs(staged: staged, displayName: name)
+                if case .failure = await ChatFileSavePanel.saveAs(staged: staged, displayName: name) {
+                    CardActionCenter.shared.show("Không lưu được ảnh", in: conversationId)
+                }
             } else if (try? ChatFileResolver.saveToDownloads(staged: staged, displayName: name)) != nil {
                 CardActionCenter.shared.show("Đã tải ảnh về thư mục Downloads", in: conversationId)
             } else {
@@ -577,13 +588,6 @@ extension ZaloEngine {
         if let v = try? await core.refreshBoardPins(convId: convId) {
             await waitForMirrorVersion(v)
         }
-    }
-
-    /// Log shape of a board request error: the server code and the API path, never ids or text.
-    nonisolated static func pinErrorShape(_ error: Error) -> String {
-        guard let err = error as? ZaloSessionError else { return "error=\(type(of: error))" }
-        let path = URL(string: err.url)?.path ?? ""
-        return "code=\(err.code) path=\(path)"
     }
 
     func handlePins(state: [String: Any]) {

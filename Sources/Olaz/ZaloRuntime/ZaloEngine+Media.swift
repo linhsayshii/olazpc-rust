@@ -14,17 +14,6 @@ enum MediaResolution: Equatable, Sendable {
     case unavailable
     /// This kind of media is not resolved through the official image loader.
     case unsupported
-
-    init(json: Any?) {
-        guard let dict = json as? [String: Any], let state = dict["state"] as? String else { self = .unavailable; return }
-        switch state {
-        case "ok":
-            if let path = dict["path"] as? String, path.hasPrefix("/") { self = .file(URL(fileURLWithPath: path)) } else { self = .unavailable }
-        case "expired": self = .expired
-        case "unsupported": self = .unsupported
-        default: self = .unavailable
-        }
-    }
 }
 
 enum MediaKind: String, Sendable {
@@ -34,8 +23,8 @@ enum MediaKind: String, Sendable {
     case video
 }
 
-/// De-duplicates and throttles `window.__zaloChat.resolveMedia` calls: a screenful of retired CDN links
-/// must not start dozens of official downloads at once, and the same message is resolved once.
+/// De-duplicates and throttles the media lookups: a screenful of retired CDN links
+/// must not start dozens of downloads at once, and the same message is resolved once.
 ///
 /// Queued work is dropped when every view waiting for it is gone (scrolled away), and the newest request
 /// goes first, so photos on screen are not stuck behind off-screen dead ones.

@@ -65,12 +65,6 @@ enum CaseJSON: Equatable, Sendable {
         return out
     }
 
-    func prettyString(indent: Int = 0) -> String {
-        var out = ""
-        writePretty(to: &out, indent: indent)
-        return out
-    }
-
     private func writeCanonical(to out: inout String) {
         switch self {
         case .null:
@@ -102,40 +96,6 @@ enum CaseJSON: Equatable, Sendable {
                 dict[key]!.writeCanonical(to: &out)
             }
             out.append("}")
-        }
-    }
-
-    private func writePretty(to out: inout String, indent: Int) {
-        let pad = String(repeating: "  ", count: indent)
-        let childPad = String(repeating: "  ", count: indent + 1)
-        switch self {
-        case .array(let items):
-            if items.isEmpty { out.append("[]"); return }
-            out.append("[\n")
-            for (idx, item) in items.enumerated() {
-                out.append(childPad)
-                item.writePretty(to: &out, indent: indent + 1)
-                if idx + 1 < items.count { out.append(",") }
-                out.append("\n")
-            }
-            out.append(pad)
-            out.append("]")
-        case .object(let dict):
-            if dict.isEmpty { out.append("{}"); return }
-            out.append("{\n")
-            let keys = dict.keys.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
-            for (idx, key) in keys.enumerated() {
-                out.append(childPad)
-                Self.appendEscapedString(key, to: &out)
-                out.append(": ")
-                dict[key]!.writePretty(to: &out, indent: indent + 1)
-                if idx + 1 < keys.count { out.append(",") }
-                out.append("\n")
-            }
-            out.append(pad)
-            out.append("}")
-        default:
-            writeCanonical(to: &out)
         }
     }
 

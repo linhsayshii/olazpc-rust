@@ -132,9 +132,6 @@ final class CallBridge {
         callLog.info("\(line, privacy: .public)")
     }
 
-    /// pid of the running helper (for bringing its window forward).
-    var helperPID: Int32? { process?.pid }
-
     // MARK: Renderer → main (`ipcMain.on`)
 
     /// `call-send-to-native`: `_optional` messages are queued without starting the helper; others start it.
@@ -203,28 +200,6 @@ final class CallBridge {
         sendServer = nil
         if let socketDirectory { try? FileManager.default.removeItem(at: socketDirectory) }
         socketDirectory = nil
-    }
-
-    /// IPC arguments of `call-send-to-native` / `call-init`: `[json, optional]` from the preload shim
-    /// (`HostScripts/call-adapter.js`), or the message object itself when the table-driven preload member ran.
-    static func decode(_ args: [Any]) -> (json: String, optional: Bool)? {
-        if let json = args.string(0) { return (json, args.bool(1) ?? false) }
-        guard var object = args.dict(0) else { return nil }
-        // main: `t._optional ? delete t._optional : K()`
-        let optional = (object["_optional"] as? NSNumber)?.boolValue ?? false
-        if optional { object.removeValue(forKey: "_optional") }
-        guard let data = try? JSONSerialization.data(withJSONObject: object),
-              let json = String(data: data, encoding: .utf8) else { return nil }
-        return (json, optional)
-    }
-
-    func handleSendToNative(_ args: [Any]) {
-        guard let (json, optional) = Self.decode(args) else { return }
-        sendToNative(json: json, optional: optional)
-    }
-
-    func handleInit(_ args: [Any]) {
-        setInit(json: Self.decode(args)?.json)
     }
 
     // MARK: Helper process (`K()`)
@@ -368,7 +343,7 @@ final class CallBridge {
         for template in templates where template.utf8.count + "/recv".utf8.count <= UnixSocketServer.maxPathLength {
             var bytes = Array(template.utf8CString)
             guard mkdtemp(&bytes) != nil else { continue }
-            return URL(fileURLWithPath: String(cString: bytes), isDirectory: true)
+            return URL(fileURLWithPath: String(decoding: bytes.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self), isDirectory: true)
         }
         throw UnixSocketServer.SocketError(message: "socket path too long")
     }
@@ -543,7 +518,6 @@ final class SystemCallProcess: CallProcess {
         let errorBytes = ByteCount()
         // Only ever called on the main actor (see below).
         nonisolated(unsafe) let log = log
-        nonisolated(unsafe) let onExit = onExit
         // Drain both pipes (a full pipe would block the helper); an empty read means EOF.
         out.fileHandleForReading.readabilityHandler = { handle in
             if handle.availableData.isEmpty { handle.readabilityHandler = nil }

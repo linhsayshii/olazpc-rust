@@ -73,9 +73,6 @@ actor DoHResolver {
         }
     }
 
-    /// Drops a cached answer (e.g. after every address failed to connect).
-    func invalidate(_ host: String) { cache[host.lowercased()] = nil }
-
     private func query(_ host: String) async throws -> [IPv4Address] {
         guard let encoded = host.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed) else {
             throw ResolveError.notFound(host)

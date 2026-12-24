@@ -172,8 +172,8 @@ import Foundation
         var domains = ZaloDomains()
         #expect(!ZaloDomains.defaultServiceMapV3.keys.contains("friend_board"))
         #expect(domains.candidates(for: "friend_board") == ["https://friendboard-wpa.chat.zalo.me"])
-        domains.rememberWinner(for: "friend_board", host: "https://friendboard-wpa.chat.zalo.me")
-        domains.rememberWinner(for: "chat", host: "https://tt-chat3-wpa.chat.zalo.me")
+        domains.preferredHosts["friend_board"] = "https://friendboard-wpa.chat.zalo.me"
+        domains.preferredHosts["chat"] = "https://tt-chat3-wpa.chat.zalo.me"
         domains.healFromVerified()
         #expect(domains.preferredHosts["friend_board"] == "https://friendboard-wpa.chat.zalo.me")
         #expect(domains.preferredHosts["chat"] == nil)

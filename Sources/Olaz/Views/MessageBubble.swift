@@ -490,31 +490,13 @@ struct MessageRow: View {
     private var menu: some View {
         let actions = message.menu
         if message.kind != .recalled {
-            if !actions.isProtected, case .file(let fileName, _, let fileURL) = message.kind {
+            if !actions.isProtected, case .file(_, _, let fileURL) = message.kind {
                 Button("Xem trước", systemImage: "eye") { showsFilePreview = true }
                     .disabled(fileURL == nil)
-                Button("Tải về", systemImage: "arrow.down.circle") {
-                    Task {
-                        let key = engine.fileDownloadKey(conversationId: message.conversationId, messageId: message.id, url: fileURL, name: fileName)
-                        if case .ready(let staged) = await engine.resolveFile(conversationId: message.conversationId, messageId: message.id, name: fileName, url: fileURL),
-                           case .success(let chosen?) = await ChatFileSavePanel.saveAs(staged: staged, displayName: fileName) {
-                            engine.downloadedFilePaths[key] = chosen
-                        }
-                    }
-                }
-                .disabled(fileURL == nil)
-                Button("Mở bằng ứng dụng mặc định", systemImage: "arrow.up.forward.app") {
-                    Task {
-                        if case .ready(let staged) = await engine.resolveFile(conversationId: message.conversationId, messageId: message.id, name: fileName, url: fileURL) {
-                            if FileCard.mayExecute(staged, displayName: fileName) {
-                                NSWorkspace.shared.activateFileViewerSelecting([staged])
-                            } else {
-                                NSWorkspace.shared.open(staged)
-                            }
-                        }
-                    }
-                }
-                .disabled(fileURL == nil)
+                Button("Tải về", systemImage: "arrow.down.circle") { engine.downloadFile(message) }
+                    .disabled(fileURL == nil)
+                Button("Mở bằng ứng dụng mặc định", systemImage: "arrow.up.forward.app") { engine.openFile(message) }
+                    .disabled(fileURL == nil)
                 Divider()
             }
             Button("Trả lời", systemImage: "arrowshape.turn.up.left") { onReply(message) }
@@ -618,7 +600,6 @@ struct MessageRow: View {
                     name: name,
                     size: size,
                     url: url,
-                    mine: false,
                     conversationId: message.conversationId,
                     messageId: message.id,
                     folderName: message.folderName,
@@ -645,7 +626,7 @@ struct MessageRow: View {
         case .contactCard(let card):
             ContactCardView(card: card)
         case .location(let info):
-            LocationCard(info: info, mine: mine)
+            LocationCard(info: info)
         case .call(let video, let missed, let duration, let title, let detail):
             bubble(padding: 10) {
                 HStack(spacing: 10) {
@@ -675,8 +656,6 @@ struct MessageRow: View {
             }
         case .oaMessage(let parts):
             if parts.isEmpty { bubble { textBody(message.text) } } else { OAMessageCard(parts: parts) }
-        case .poll(let poll):
-            PollCard(poll: poll, message: message)
         case .stickerSet(let title, let thumbnail):
             StickerSetCard(title: title, thumbnail: thumbnail)
         case .zinstant(let title, let text, let thumbnail):
@@ -686,14 +665,12 @@ struct MessageRow: View {
                 ZInstantCard(title: title, text: text, thumbnail: thumbnail, buttons: message.cardButtons)
             }
         case .bankCard(let url):
-            // List rows are recycled with their view state: without its own identity a reused row keeps showing the
-            // previous card's account and QR.
-            BankCardBubble(url: url, conversationId: message.conversationId).id(url)
+            BankCardBubble(url: url, conversationId: message.conversationId)
         case .placeholder(let symbol, let text):
             bubble(muted: true) {
                 Label(text, systemImage: symbol).font(.system(size: scaled(13)))
             }
-        case .system, .notice, .ecard:
+        case .system, .notice, .ecard, .poll:
             EmptyView()
         }
     }
@@ -1302,7 +1279,6 @@ struct FileCard: View {
     let name: String
     let size: Int64
     let url: URL?
-    let mine: Bool
     var conversationId: String = ""
     var messageId: String = ""
     /// Set when the file is a folder sent as a zip (`ChatMessage.folderName`).
@@ -1359,7 +1335,7 @@ struct FileCard: View {
         return false
     }
 
-    static func iconName(for fileName: String) -> String {
+    nonisolated static func iconName(for fileName: String) -> String {
         switch (fileName as NSString).pathExtension.lowercased() {
         case "pdf": "doc.richtext.fill"
         case "doc", "docx", "rtf", "pages": "doc.text.fill"
@@ -1469,9 +1445,9 @@ struct FileCard: View {
                 HStack(spacing: 10) {
                     Image(systemName: folderName == nil ? Self.iconName(for: name) : "folder.fill")
                         .font(.system(size: 20))
-                        .foregroundStyle(brandStyle(onMine: !mine))
+                        .foregroundStyle(brandStyle(onMine: true))
                         .frame(width: 38, height: 38)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(brandStyle(onMine: mine)))
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(brandStyle(onMine: false)))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(folderName ?? (name.isEmpty ? "Tệp đính kèm" : name))
                             .font(.system(size: 13, weight: .semibold))

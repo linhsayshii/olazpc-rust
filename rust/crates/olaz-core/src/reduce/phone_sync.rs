@@ -230,7 +230,7 @@ fn add_messages(
             if matches!(
                 state
                     .messages
-                    .write_through_replace_window(&conv_id, merged, &snap),
+                    .write_through_replace_window(&conv_id, merged),
                 WindowChange::Changed(_)
             ) {
                 out.dirty.insert(DirtyKey::Messages);
