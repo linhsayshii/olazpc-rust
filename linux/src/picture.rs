@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use gtk::gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
+use gtk::prelude::TextureExt;
 use gtk::{gdk, glib};
 use jxl_oxide::{AllocTracker, EnumColourEncoding, JxlImage, RenderingIntent};
 use olaz_core::GroupAvatarUpload;
@@ -25,6 +26,40 @@ pub fn read(path: &Path) -> Option<Pixbuf> {
 /// A picture for the screen.
 pub fn texture(bytes: &[u8]) -> Option<gdk::Texture> {
     gdk::Texture::from_bytes(&glib::Bytes::from(bytes)).ok().or_else(|| Some(gdk::Texture::for_pixbuf(&jxl(bytes)?)))
+}
+
+/// Pixels of a picture that is not worth shrinking.
+pub const SMALL: u64 = 320 * 320;
+
+/// A picture for a place of `room` pixels, and whether it still has all of its own.
+pub fn texture_for(bytes: &[u8], room: (i32, i32)) -> Option<(gdk::Texture, bool)> {
+    let whole = texture(bytes)?;
+    if shrunk_size((whole.width(), whole.height()), room).is_none() {
+        return Some((whole, true));
+    }
+    let alpha = whole.format() != gdk::MemoryFormat::R8g8b8;
+    let mut pixels = gdk::TextureDownloader::new(&whole);
+    pixels.set_format(if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 });
+    let (pixels, line) = pixels.download_bytes();
+    let line = i32::try_from(line).ok()?;
+    let picture = Pixbuf::from_bytes(&pixels, Colorspace::Rgb, alpha, 8, whole.width(), whole.height(), line);
+    Some((gdk::Texture::for_pixbuf(&shrunk_for(&picture, room)?), false))
+}
+
+/// `None` when the picture is best left as it is.
+pub fn shrunk_for(picture: &Pixbuf, room: (i32, i32)) -> Option<Pixbuf> {
+    let (width, height) = shrunk_size((picture.width(), picture.height()), room)?;
+    picture.scale_simple(width, height, InterpType::Bilinear)
+}
+
+/// The size in which a picture still covers `room`, `None` when that saves less than half of its memory.
+fn shrunk_size(size: (i32, i32), room: (i32, i32)) -> Option<(i32, i32)> {
+    let (width, height) = (f64::from(size.0), f64::from(size.1));
+    let scale = (f64::from(room.0) / width).max(f64::from(room.1) / height);
+    let small = u64::from(size.0.unsigned_abs()) * u64::from(size.1.unsigned_abs()) <= SMALL;
+    #[expect(clippy::cast_possible_truncation, reason = "smaller than the picture")]
+    let side = |of: f64| ((of * scale).ceil() as i32).max(1);
+    (!small && scale * scale < 0.5).then(|| (side(width), side(height)))
 }
 
 pub fn texture_of(path: &Path) -> Option<gdk::Texture> {
@@ -178,6 +213,27 @@ mod tests {
         assert!(read(&small).unwrap().read_pixel_bytes()[0] > 250);
         std::fs::write(&path, b"hong").unwrap();
         assert_eq!((size(&path), thumbnail(&path)), (None, None));
+    }
+
+    #[test]
+    fn a_large_photo_is_shrunk_to_its_place() {
+        let png = |alpha, w, h| {
+            let picture = Pixbuf::new(Colorspace::Rgb, alpha, 8, w, h).unwrap();
+            picture.fill(0x20_40_60_80);
+            picture.save_to_bufferv("png", &[]).unwrap()
+        };
+        for alpha in [false, true] {
+            let (small, whole) = texture_for(&png(alpha, 2000, 1000), (100, 90)).unwrap();
+            // It covers the place, with the same colours.
+            assert_eq!((small.width(), small.height(), whole), (180, 90, false));
+            let mut read = gdk::TextureDownloader::new(&small);
+            read.set_format(gdk::MemoryFormat::R8g8b8a8);
+            assert_eq!(read.download_bytes().0[..4], [0x20, 0x40, 0x60, if alpha { 0x80 } else { 0xff }]);
+        }
+        for (side, room) in [(320, (10, 10)), (1000, (800, 800)), (1000, (i32::MAX, i32::MAX))] {
+            let (same, whole) = texture_for(&png(false, side, side), room).unwrap();
+            assert_eq!((same.width(), whole), (side, true));
+        }
     }
 
     #[test]

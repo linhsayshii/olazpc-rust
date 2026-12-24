@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn the_made_up_pictures_can_be_read() {
-        let frames = crate::ui::images::frames(&gif()).unwrap();
+        let frames = crate::ui::images::frames(&gif(), (240, 180)).unwrap();
         assert!(frames.len() > 1 && frames[0].0.width() == i32::from(GIF.0));
         assert_eq!(
             (file_of("photo17"), file_of("gif7"), file_of("face3")),

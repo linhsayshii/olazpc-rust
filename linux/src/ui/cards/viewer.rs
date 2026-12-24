@@ -12,11 +12,12 @@ use olaz_core::media::{FileResolution, SharedMediaKind};
 use olaz_media::MediaLink;
 use olaz_wire::{Availability, ChatMessage, Kind};
 
-use super::media::{cover, film};
+use super::media::{cover, film, thumbnail};
 use super::zoom::Zoom;
 use super::{icon, icon_button};
 use crate::download;
 use crate::model::{diff, shared};
+use crate::ui::images::WHOLE;
 use crate::ui::rows::{clock, day_title, label, local};
 use crate::ui::{Ui, received};
 
@@ -144,7 +145,7 @@ impl Ui {
     pub(in crate::ui) fn copy_photo(self: &Rc<Self>, m: &ChatMessage) {
         let Kind::Photo { url: Some(url), .. } = &m.kind else { return };
         let weak = Rc::downgrade(self);
-        self.images.try_load(url, move |texture| {
+        self.images.try_load(url, WHOLE, move |texture| {
             let Some(ui) = weak.upgrade() else { return };
             match texture {
                 Some(texture) => {
@@ -354,6 +355,7 @@ impl Viewer {
             if let Some(viewer) = ui.cards.viewer.take() {
                 viewer.stop();
             }
+            ui.images.forget_large();
             if !was_full && ui.window.is_fullscreen() {
                 ui.window.unfullscreen();
             }
@@ -373,7 +375,7 @@ impl Viewer {
             let (Some(ui), Some(item)) = (ui.upgrade(), item.downcast_ref::<gtk::ListItem>()) else { return };
             let Some(data) = item.item().and_downcast::<glib::BoxedAnyObject>() else { return };
             let shot = data.borrow::<Shot>();
-            let view = cover(shot.url.as_deref(), 52, 52, &ui.paint());
+            let view = cover(shot.message.as_ref().and_then(thumbnail).or(shot.url.as_deref()), 52, 52, &ui.paint());
             if shot.is_video() {
                 let play = icon("media-playback-start-symbolic", 14, &[]);
                 play.set_halign(gtk::Align::Center);
@@ -450,15 +452,27 @@ impl Viewer {
             return self.give_up("Không tải được ảnh");
         };
         let weak = Rc::downgrade(self);
-        ui.images.try_load(&url, move |texture| {
+        ui.images.try_load(&url, WHOLE, move |texture| {
             let Some(viewer) = weak.upgrade().filter(|v| v.turn.get() == turn) else { return };
             if let Some(texture) = texture {
                 viewer.photo.show(Some(texture));
-                return viewer.stage.set_visible_child_name("photo");
+                viewer.stage.set_visible_child_name("photo");
+                return viewer.prepare();
             }
             let Some(m) = shot.message else { return viewer.give_up("Không tải được ảnh") };
             glib::spawn_future_local(viewer.other_source(m, turn));
         });
+    }
+
+    /// The photos beside this one: they are there at once when the user goes on.
+    fn prepare(&self) {
+        let (Some(ui), Ok(at)) = (self.ui.upgrade(), usize::try_from(self.chosen.selected())) else { return };
+        let shots = self.shots.borrow();
+        for shot in [at.checked_sub(1), Some(at + 1)].into_iter().flatten().filter_map(|at| shots.get(at)) {
+            if let Some(url) = shot.url.as_deref().filter(|_| !shot.is_video()) {
+                ui.images.load(url, WHOLE, |_| {});
+            }
+        }
     }
 
     /// The core knows other sources of a photo, and whether it is gone for good.

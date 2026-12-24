@@ -157,7 +157,7 @@ impl Ui {
         let (ui, id, url) = (Rc::clone(self), banner.conv_id.clone(), banner.avatar_url.clone().unwrap_or_default());
         glib::spawn_future_local(async move {
             let (got, mut picture) = tokio::sync::mpsc::unbounded_channel::<gdk::Texture>();
-            ui.images.load(&url, move |texture| {
+            ui.images.load(&url, (128, 128), move |texture| {
                 let _ = got.send(texture.clone());
             });
             // A notification without a face is better than a late one.

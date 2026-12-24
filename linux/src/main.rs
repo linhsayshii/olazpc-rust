@@ -80,6 +80,11 @@ fn without_background_effect(disabled: Option<String>) -> String {
     disabled.filter(|d| !d.is_empty()).map_or(own.clone(), |d| format!("{own},{d}"))
 }
 
+/// Blocks of this size and more go back to the system as soon as they are free. glibc starts with this size too, but
+/// raises it to that of the largest block freed so far: after the first photo, all others would come from the heap,
+/// which holds on to what is free.
+const OWN_BLOCK: i32 = 128 << 10;
+
 fn main() -> gtk::glib::ExitCode {
     // Before anything of GTK: an agent may start this without a display.
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
@@ -95,6 +100,8 @@ fn main() -> gtk::glib::ExitCode {
         return demo::pictures::write(dir.as_ref())
             .map_or(gtk::glib::ExitCode::FAILURE, |()| gtk::glib::ExitCode::SUCCESS);
     }
+    // SAFETY: only sets how the allocator works from here on.
+    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, OWN_BLOCK) };
     const DISABLED: &str = "GDK_WAYLAND_DISABLE";
     let disabled = without_background_effect(std::env::var(DISABLED).ok());
     // SAFETY: the first thing in `main`, before GTK reads it and before there is another thread.

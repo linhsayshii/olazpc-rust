@@ -30,6 +30,7 @@ use super::rows::{self, Paint};
 use super::{Ui, icon_button, style};
 use crate::model::{MessageRow, Model};
 
+pub(super) use media::thumbnail;
 pub(super) use seen::{chips, faces};
 pub(super) use select::selectable;
 

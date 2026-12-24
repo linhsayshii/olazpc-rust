@@ -121,6 +121,15 @@ Run it before and after a change to the rows of the chat or of the list of chats
 `--bench-memory` goes through chats full of photos and GIFs of the sizes phones send, the viewer among them, and prints
 after every step how much is in use (what the columns mean: `ui/bench_memory.rs`). It needs no account and takes about
 two minutes. `systemd-run --user --scope olaz --bench-memory` also counts the memory of the graphics card's driver.
+Run it before and after a change to how pictures are loaded or kept:
+
+- A photo has four bytes for every pixel, whatever the size of its file: 12 MB for one that a phone sent. So
+  `Images::load` wants the room the picture gets, and keeps it in that size only. `WHOLE` is for the viewer and the
+  clipboard.
+- What is kept for the next time has a limit in bytes (`KEEP` and the others in `ui/images.rs`), never a number of
+  pictures, and photos that are on no page go after a few minutes. When the window is closed nearly all of it goes.
+- Only a row on the screen holds the frames of its GIF: GTK keeps the other 200 alive too.
+- Freed is not yet given back: `main.rs` tells the allocator to return large blocks at once.
 
 Typing Vietnamese with fcitx5 and ibus is easy to break: after a change to the composer, type a word and press Enter at
 once with both.

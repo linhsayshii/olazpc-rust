@@ -118,7 +118,7 @@ impl Ui {
                 let view = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
                 view.set_size_request(96, 96);
                 let weak = view.downgrade();
-                ui.images.load(&gif.thumb, move |texture| {
+                ui.images.load(&gif.thumb, (96, 96), move |texture| {
                     if let Some(view) = weak.upgrade() {
                         view.set_paintable(Some(texture));
                     }

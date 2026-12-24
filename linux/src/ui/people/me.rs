@@ -10,6 +10,7 @@ use gtk::{gdk, gio, glib};
 use olaz_core::features::{self, ProfileOutcome};
 use olaz_core::{Command, Profile};
 
+use super::super::images::WHOLE;
 use super::super::parts::{column, waiting};
 use super::super::{Ui, rows};
 use super::{centred, clear, note};
@@ -363,7 +364,7 @@ impl Ui {
             };
             match url {
                 Some(Ok(url)) => {
-                    ui.images.load(&url, show);
+                    ui.images.load(&url, WHOLE, show);
                     // `Images` does not tell of a failure.
                     glib::timeout_future(WAIT).await;
                     fail();
