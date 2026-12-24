@@ -138,6 +138,8 @@ async fn reads_sends_reacts_and_recalls() {
         )
         .await;
     assert_eq!(found[0]["id"], "5001");
+    let older = json!({"chat_id": "2000", "query": "tối nay", "before_ms": found[0]["time_ms"]});
+    assert_eq!(s.ok("search_messages", older).await, json!([]));
     s.refused(
         "view_photo",
         json!({"chat_id": "2000", "message_id": "5001"}),
@@ -166,6 +168,12 @@ async fn reads_sends_reacts_and_recalls() {
         )
         .await;
     assert_eq!(reacted["reactions"][0]["mine"], true);
+    let again = json!({"chat_id": "2000", "message_id": "5001", "emoji": "❤"});
+    assert_eq!(
+        s.ok("react", again).await,
+        reacted,
+        "a repeat took the reaction back"
+    );
     let sent = s
         .ok(
             "send_message",
