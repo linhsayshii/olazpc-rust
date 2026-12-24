@@ -395,10 +395,7 @@ extension ZaloEngine {
         if uid.isEmpty { uid = await sessionClient.account?.userId ?? "" }
         if uid.isEmpty { uid = Self.plainAccountUserId(in: dataDirectory) ?? "" }
         guard !uid.isEmpty, uid.allSatisfy(\.isASCII), uid.allSatisfy(\.isNumber) else { return nil }
-        let dbURL = dataDirectory
-            .appendingPathComponent("accounts", isDirectory: true)
-            .appendingPathComponent(uid, isDirectory: true)
-            .appendingPathComponent("history.sqlite3")
+        let dbURL = storeURL(of: uid)
         // No history database for this account yet: nothing can be persisted.
         guard FileManager.default.fileExists(atPath: dbURL.path) else { return e2eeManager.e2eeThreadIdsSync() }
         guard let tempStore = try? ZaloSQLiteStore(path: dbURL.path) else { return nil }

@@ -198,7 +198,7 @@ fn forget_oldest(slots: &mut HashMap<String, Slot>, keep: u64) {
 }
 
 /// `None` for a link that cannot be shown, an encrypted one with a damaged key among them.
-pub(super) fn request(link: String) -> Option<DataRequest> {
+pub fn request(link: String) -> Option<DataRequest> {
     let parsed = MediaLink::parse(&link)?;
     let secure = match parsed.secure {
         SecureChoice::None => None,

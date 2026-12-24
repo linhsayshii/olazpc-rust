@@ -32,6 +32,12 @@ enum OlazPrefs {
     static let callMicrophone = "olaz.callMicrophone"
     static let callSpeaker = "olaz.callSpeaker"
     static let callCamera = "olaz.callCamera"
+    /// Bool, default off: AI agents may use the picked chats over MCP (`AgentAccess`).
+    static let agent = "olaz.agent"
+    /// Messages a minute agents may send (`AgentAccess.limits`, default 5).
+    static let agentPerMinute = "olaz.agentPerMinute"
+    /// Followed by the account's id: the ids of the chats agents may use.
+    static let agentChats = "olaz.agentChats."
 }
 
 /// Accent color picked in Settings ▸ Giao diện; applied with `.tint` at the window root, so views use `.tint` /

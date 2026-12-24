@@ -4,6 +4,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use olaz_agent::Agents;
 use olaz_api::{GifRow, LinkCard, ZaloApi};
 use olaz_call::CallEngine;
 use olaz_call_devices::{CallDevices, V4lCamera};
@@ -21,6 +22,7 @@ use olaz_wire::{Mention, TextStyle};
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+use crate::agent::AgentHost;
 use crate::call::{CallNews, Faces, Film, Screen};
 use crate::host::{HostEvent, LinuxHost, PhoneSync};
 use crate::secret::Vault;
@@ -30,6 +32,7 @@ pub enum Event {
     Changes(Box<CoreChanges>),
     Host(HostEvent),
     Call(CallNews),
+    Agent(olaz_agent::News),
 }
 
 /// A text message as the composer hands it over.
@@ -60,6 +63,7 @@ pub struct Engine {
     /// Asks the server about the backup, and carries it there.
     pub ws: Arc<dyn WsDriver>,
     pub vault: Arc<Vault>,
+    pub agents: Agents,
     host: Arc<LinuxHost>,
     runtime: Runtime,
 }
@@ -87,6 +91,8 @@ impl Engine {
         let devices = Arc::new(CallDevices::new(Arc::new(screen), V4lCamera));
         let calls = CallEngine::new(Arc::clone(runner.api()) as _, Arc::clone(&devices) as _, runtime.handle().clone());
         host.attach_calls(calls.clone());
+        let agent_host = AgentHost { client: Arc::clone(&client), media: Arc::clone(&media), events: tx.clone() };
+        let agents = Agents::new(dir, Arc::clone(&core), Arc::new(agent_host), runtime.handle().clone());
         let (changes, changes_tx, sync_tx) = (Arc::clone(&core), tx.clone(), tx.clone());
         runtime.spawn(async move {
             while let Some(batch) = changes.next_changes().await {
@@ -123,7 +129,24 @@ impl Engine {
         core.send(Command::Start);
         let (ws, vault) = (Arc::clone(runner.ws_driver()), Arc::clone(&host.vault));
         let (api, store) = (Arc::clone(runner.api()), runner.shared_store_slot());
-        Ok((Self { core, media, calls, devices, films, faces, api, store, client, host, sync, ws, vault, runtime }, rx))
+        let engine = Self {
+            core,
+            media,
+            calls,
+            devices,
+            films,
+            faces,
+            api,
+            store,
+            client,
+            host,
+            sync,
+            ws,
+            vault,
+            agents,
+            runtime,
+        };
+        Ok((engine, rx))
     }
 
     pub fn handle(&self) -> Handle {

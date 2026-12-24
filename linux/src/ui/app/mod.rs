@@ -1,6 +1,7 @@
 //! Settings, notifications, app lock, phone sync, shortcuts, first start.
 //! Wording and behaviour of the Mac's `Settings*`, `AppLock*`, `DataSettings`, `TransferView`, `Commands`.
 
+mod agents;
 mod code;
 mod data;
 mod lock;

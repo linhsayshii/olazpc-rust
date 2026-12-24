@@ -213,6 +213,7 @@ final class ZaloEngine {
     @ObservationIgnored internal let dataDirectory: URL
     @ObservationIgnored internal let userDefaults: UserDefaults
     let appLock: AppLock
+    let agents: AgentAccess
     @ObservationIgnored internal var sqliteStore: ZaloSQLiteStore? {
         didSet {
             if let core = coreLifecycle.core {
@@ -441,6 +442,7 @@ final class ZaloEngine {
         self.dataDirectory = storage.dataDirectory
         self.userDefaults = resolvedDefaults
         self.appLock = AppLock(defaults: resolvedDefaults)
+        self.agents = AgentAccess(defaults: resolvedDefaults)
         self.e2eeManager = ZaloE2EEManager(mode: E2EERustMode.resolve(defaults: resolvedDefaults))
         self.sessionClient = ZaloSessionClient(
             dataDirectory: storage.dataDirectory,
@@ -646,15 +648,20 @@ final class ZaloEngine {
         await applyCoreAccountProfile(account)
     }
 
+    /// The message store of an account.
+    nonisolated internal func storeURL(of userId: String) -> URL {
+        dataDirectory
+            .appendingPathComponent("accounts", isDirectory: true)
+            .appendingPathComponent(userId, isDirectory: true)
+            .appendingPathComponent("history.sqlite3")
+    }
+
     internal func prepareStoreAndLocalCache(for account: ZaloLoginAccount) async {
         canStartTransfer = true
         if !traceHost("prepare_store", args: ["user_id": account.userId]) {
             return
         }
-        let dbURL = dataDirectory
-            .appendingPathComponent("accounts", isDirectory: true)
-            .appendingPathComponent(account.userId, isDirectory: true)
-            .appendingPathComponent("history.sqlite3")
+        let dbURL = storeURL(of: account.userId)
         do {
             let store = try ZaloSQLiteStore(path: dbURL.path)
             self.sqliteStore = store

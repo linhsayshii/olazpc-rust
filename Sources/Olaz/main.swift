@@ -2,7 +2,10 @@ import AppKit
 
 // `Olaz --engine-probe [login|main] [seconds]` runs the runtime harness;
 // otherwise the SwiftUI app starts.
-if CommandLine.arguments.contains("--scroll-bench") {
+if CommandLine.arguments.dropFirst().first == "--mcp" {
+    // An agent started this to reach the Olaz that runs already: no migration, no instance lock.
+    AgentPipe.run()
+} else if CommandLine.arguments.contains("--scroll-bench") {
     // Offline benchmark: synthetic data in its own folder, no session, store or instance lock (see ScrollBench).
     MainActor.assumeIsolated { ScrollBench.runIfRequested() }
 } else if CommandLine.arguments.contains("--engine-probe") {

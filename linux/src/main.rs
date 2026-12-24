@@ -1,5 +1,6 @@
 //! Olaz for Linux: a GTK4 window over `olaz-core`. See `README.md` for what works and how to run it.
 
+mod agent;
 mod call;
 mod data;
 mod demo;
@@ -33,6 +34,7 @@ olaz [--demo] [--dark|--light]
   --demo          made-up conversations; no account, no network
   --demo-login    demo that starts at the login page
   --demo-call     demo with a video call coming in
+  --mcp           joins an AI agent (Claude Code, Codex) to the running Olaz; the agent starts it itself
   --bench-scroll  demo with 5,000 messages: scrolls both lists and prints frame times
 ";
 
@@ -75,6 +77,16 @@ fn without_background_effect(disabled: Option<String>) -> String {
 }
 
 fn main() -> gtk::glib::ExitCode {
+    // Before anything of GTK: an agent may start this without a display.
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        return match olaz_agent::pipe(&data_dir(), std::io::stdin(), std::io::stdout()) {
+            Ok(()) => gtk::glib::ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("Olaz chưa mở, hoặc chưa bật Cài đặt ▸ Agent ({e})");
+                gtk::glib::ExitCode::FAILURE
+            }
+        };
+    }
     const DISABLED: &str = "GDK_WAYLAND_DISABLE";
     let disabled = without_background_effect(std::env::var(DISABLED).ok());
     // SAFETY: the first thing in `main`, before GTK reads it and before there is another thread.
