@@ -131,6 +131,12 @@ import Foundation
         #expect(WebLink.sanitized(URL(string: "HTTPS://Example.com/a")) != nil)
         #expect(WebLink.sanitized(URL(string: "http://example.com")) != nil)
         #expect(WebLink.sanitized(nil) == nil)
+        // A link typed into a message: web pages and mail only.
+        for bad in ["file:///Applications/Calculator.app", "smb://host/share", "ssh://h"] {
+            #expect(!WebLink.opensFromText(try #require(URL(string: bad))), "\(bad)")
+        }
+        #expect(WebLink.opensFromText(try #require(URL(string: "mailto:a@b.c"))))
+        #expect(WebLink.opensFromText(try #require(URL(string: "https://example.com"))))
         // Parsing drops unsafe card links so the card is disabled.
         #expect(try kind(#"{"type":"link","title":"T","url":"file:///etc/passwd","thumbnail":""}"#) == .link(title: "T", url: nil, thumbnail: nil))
         guard case .oaMessage(let parts) = try kind(#"{"type":"oaMessage","parts":[{"header":true,"title":"T","url":"smb://h/x"}]}"#) else { Issue.record("no oa"); return }
