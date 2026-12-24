@@ -1506,6 +1506,11 @@ final class GroupRecorderTests: XCTestCase {
                                     "joinAppr": .int(0),
                                 ]),
                             ]),
+                            "501202": .object([
+                                "groupId": .string("501202"),
+                                "name": .string("Nhóm No Settings"),
+                                "creatorId": .string("2001001"),
+                            ]),
                         ]),
                     ]
                 ),

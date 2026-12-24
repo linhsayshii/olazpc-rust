@@ -118,9 +118,9 @@ enum ZaloPCBackup {
             attaches: attach.map { [$0] } ?? []
         )
         out.mentions = m.mentions.compactMap { mention in
-            if mention.isAll { return MentionItem(uid: "-1", pos: Int32(mention.pos), len: Int32(mention.len), type: 1) }
+            if mention.isAll { return MentionItem(uid: "-1", pos: Int32(clamping: mention.pos), len: Int32(clamping: mention.len), type: 1) }
             guard let uid = ids.global(mention.uid) else { return nil }
-            return MentionItem(uid: uid, pos: Int32(mention.pos), len: Int32(mention.len), type: 0)
+            return MentionItem(uid: uid, pos: Int32(clamping: mention.pos), len: Int32(clamping: mention.len), type: 0)
         }
         if let q = m.quote, let ownerUid = quotedSender(q), let owner = ids.global(ownerUid) {
             out.quote = QuoteItem(

@@ -812,7 +812,10 @@ impl Ui {
 
     fn leave_chat(self: &Rc<Self>) {
         self.keep_draft();
-        self.selected.replace(None);
+        // The core neither counts nor announces the messages of an open chat.
+        if self.selected.take().is_some() {
+            self.core_leaves_chat();
+        }
         self.chat.set_visible_child_name("empty");
         self.info.root.set_visible(false);
     }

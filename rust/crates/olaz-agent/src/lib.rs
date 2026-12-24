@@ -18,10 +18,11 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use olaz_core::actions::{RECALL_OVER_24H_CARD_TEXT, is_over_recall_window};
 use olaz_core::conversations::{ConversationSummary, message_preview_label};
 use olaz_core::{Command, CoreHandle};
 use olaz_store::{ReadOnlyStore, StoredMessage};
-use olaz_wire::{ChatMessage, Kind, Status, decode_stored_message};
+use olaz_wire::{ChatMessage, Kind, Status, decode_stored_message, reaction_spec};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
@@ -270,6 +271,8 @@ struct ReadMessages {
 struct Search {
     chat_id: String,
     query: String,
+    /// Only messages older than this (the `time_ms` of the oldest message you have).
+    before_ms: Option<i64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -478,7 +481,7 @@ impl Guest {
 #[tool_router]
 impl Guest {
     #[tool(
-        description = "Danh sách cuộc trò chuyện người dùng cho phép.",
+        description = "Danh sách cuộc trò chuyện người dùng cho phép. Rỗng khi người dùng chưa chọn cuộc nào trong Cài đặt ▸ Agent.",
         annotations(read_only_hint = true)
     )]
     async fn list_chats(&self, Parameters(a): Parameters<ListChats>, context: Context) -> Answer {
@@ -512,7 +515,7 @@ impl Guest {
     }
 
     #[tool(
-        description = "Tìm chữ trong một cuộc trò chuyện.",
+        description = "Tìm chữ trong một cuộc trò chuyện. Trả tối đa 30 tin, mới nhất trước; tìm tiếp tin cũ hơn bằng before_ms.",
         annotations(read_only_hint = true)
     )]
     async fn search_messages(&self, Parameters(a): Parameters<Search>, context: Context) -> Answer {
@@ -523,7 +526,8 @@ impl Guest {
             format!("Tìm “{}”", short(&a.query)),
         );
         let find = move |s: &ReadOnlyStore| {
-            s.search_messages_page(&a.chat_id, &a.query, None, 30, || false)
+            let before = a.before_ms.map(|ms| (ms, ""));
+            s.search_messages_page(&a.chat_id, &a.query, before, 30, || false)
                 .ok()
         };
         Ok(Self::show_all(&decode(self.read(&access, find).await?)).to_string())
@@ -615,6 +619,21 @@ impl Guest {
             return Err("Zalo chỉ có 👍 ❤️ 😆 😮 😢 😡.".into());
         }
         self.load(&access, &a.chat_id, &a.message_id).await?;
+        let kind = reaction_spec(&a.emoji).1.to_string();
+        let done = |m: &ChatMessage| {
+            m.id == a.message_id
+                && m.reactions
+                    .iter()
+                    .any(|r| r.includes_me && r.icon.r#type == kind)
+        };
+        let gone = |m: &ChatMessage| m.id == a.message_id && m.kind == Kind::Recalled;
+        if self.in_window(&a.chat_id, gone).await.is_some() {
+            return Err("Tin nhắn này đã được thu hồi.".into());
+        }
+        // The core takes a repeated emoji for a click that takes the user's reactions back.
+        if let Some(already) = self.in_window(&a.chat_id, done).await {
+            return Ok(Self::show(&already).to_string());
+        }
         self.count(&access)?;
         self.did(&context, Some(&a.chat_id), format!("Thả {}", a.emoji));
         let (conv_id, msg_id, now_ms) = (a.chat_id.clone(), a.message_id.clone(), now_ms());
@@ -623,14 +642,12 @@ impl Guest {
             .request_unit(Command::React {
                 conv_id,
                 msg_id,
-                emoji: a.emoji,
+                emoji: a.emoji.clone(),
                 remove_all: false,
                 now_ms,
             })
             .await;
         // `React` answers nothing, so the message itself says whether it worked.
-        let done =
-            |m: &ChatMessage| m.id == a.message_id && m.reactions.iter().any(|r| r.includes_me);
         let after = self.in_window(&a.chat_id, done).await.ok_or(FAILED)?;
         Ok(Self::show(&after).to_string())
     }
@@ -651,6 +668,9 @@ impl Guest {
         let message = self.load(&access, &a.chat_id, &a.message_id).await?;
         if !message.is_mine {
             return Err("Chỉ thu hồi được tin của mình.".into());
+        }
+        if is_over_recall_window(message.date_ms, now_ms()) {
+            return Err(RECALL_OVER_24H_CARD_TEXT.into());
         }
         self.did(
             &context,

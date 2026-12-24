@@ -619,3 +619,19 @@ async fn sync_batch_keeps_legacy_cookie_retry_for_server_supplied_destinations()
         }
     }
 }
+
+#[test]
+fn a_file_name_cannot_end_the_multipart_header() {
+    let part = olaz_net::MultipartPart {
+        field_name: "chunkContent".into(),
+        file_name: "a\"b\r\nX: 1 ảnh.txt".into(),
+        mime_type: "text/plain".into(),
+        data: b"x".to_vec(),
+    };
+    let body = String::from_utf8(olaz_net::request::multipart_body("B", &part)).unwrap();
+    assert_eq!(
+        body.lines().nth(1).unwrap(),
+        "Content-Disposition: form-data; name=\"chunkContent\"; \
+         filename=\"a%22b%0D%0AX: 1 ảnh.txt\""
+    );
+}

@@ -82,6 +82,9 @@ import AppKit
         #expect(MediaLoader.decode(rotated, maxPixelSize: 100)?.size == NSSize(width: 50, height: 100))
         let upright = try jpeg(size: CGSize(width: 400, height: 200), orientation: nil)
         #expect(MediaLoader.decode(upright, maxPixelSize: 6144)?.size == NSSize(width: 400, height: 200))
+        // The size sent with a photo is the size it is shown at.
+        #expect(ZaloEngine.computeImageDimensions(rotated) == (200, 400))
+        #expect(ZaloEngine.computeImageDimensions(upright) == (400, 200))
     }
 
     @Test func uncachedDecodesStayOutOfTheSharedMemoryCache() async throws {

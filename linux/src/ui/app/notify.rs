@@ -12,6 +12,7 @@ use olaz_core::Command;
 use olaz_core::notify::{HIDDEN_PREVIEW_BODY, NotifyBannerPayload};
 
 use crate::ui::Ui;
+use crate::ui::places::Place;
 
 #[derive(Default)]
 pub(super) struct Notes {
@@ -22,6 +23,8 @@ pub(super) struct Notes {
     /// The newest banner of each chat, so a slow picture never puts an older one back.
     turns: RefCell<BTreeMap<String, u64>>,
     turn: Cell<u64>,
+    /// Whether the open chat was in front of the user when the core was last told.
+    front: Cell<bool>,
     unread: Cell<usize>,
 }
 
@@ -62,28 +65,41 @@ impl Ui {
             });
         });
         let weak = Rc::downgrade(self);
-        self.window.connect_is_active_notify(move |window| {
-            let Some(ui) = weak.upgrade() else { return };
-            let Some(open) = ui.selected.borrow().clone() else { return };
-            let front = window.is_active();
-            // The core neither counts nor announces the messages of an open chat, so behind another window none is open.
-            if let Some(engine) = &ui.engine {
-                engine.core.send(Command::SetOpenConversation { id: front.then(|| open.clone()) });
-                if front {
-                    // Pins changed meanwhile were not followed.
-                    engine.core.send(Command::RewatchPins);
-                }
-            }
-            if front {
-                ui.withdraw(&open);
-                ui.read_open_chat();
+        self.window.connect_is_active_notify(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.follow_front();
             }
         });
     }
 
+    /// Not behind another window, nor behind a page of the sidebar (friends, zCloud).
+    fn chats_in_front(&self) -> bool {
+        self.window.is_active() && !matches!(self.places.now(), Place::Page(_))
+    }
+
+    /// The core neither counts nor announces the messages of an open chat, so none is open while the user cannot see it.
+    pub(in crate::ui) fn follow_front(self: &Rc<Self>) {
+        let front = self.chats_in_front();
+        if self.app.notes.front.replace(front) == front {
+            return;
+        }
+        let Some(open) = self.selected.borrow().clone() else { return };
+        if let Some(engine) = &self.engine {
+            engine.core.send(Command::SetOpenConversation { id: front.then(|| open.clone()) });
+            if front {
+                // Pins changed meanwhile were not followed.
+                engine.core.send(Command::RewatchPins);
+            }
+        }
+        if front {
+            self.withdraw(&open);
+            self.read_open_chat();
+        }
+    }
+
     /// What stands in front of the user is read (the Mac's `ChatReadTracker`), and once is enough to say so.
     pub(in crate::ui) fn read_open_chat(self: &Rc<Self>) {
-        let Some(id) = self.selected.borrow().clone().filter(|_| self.window.is_active() && !self.is_locked()) else {
+        let Some(id) = self.selected.borrow().clone().filter(|_| self.chats_in_front() && !self.is_locked()) else {
             return;
         };
         let state = {
@@ -111,7 +127,7 @@ impl Ui {
     }
 
     pub(in crate::ui) fn notify(self: &Rc<Self>, banner: &NotifyBannerPayload) {
-        if self.window.is_active() && self.selected.borrow().as_deref() == Some(&banner.conv_id) {
+        if self.chats_in_front() && self.selected.borrow().as_deref() == Some(&banner.conv_id) {
             return;
         }
         if !banner.silent {

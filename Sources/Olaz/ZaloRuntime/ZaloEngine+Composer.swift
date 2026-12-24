@@ -242,7 +242,9 @@ extension ZaloEngine {
               let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue else {
             return (800, 600)
         }
-        return (w, h)
+        // A photo stored on its side (EXIF 5...8, any upright phone photo) is shown turned, and so is the size sent.
+        let onSide = (props[kCGImagePropertyOrientation] as? NSNumber).map { $0.intValue >= 5 } ?? false
+        return onSide ? (h, w) : (w, h)
     }
 
     internal func recordUploadedMessage(

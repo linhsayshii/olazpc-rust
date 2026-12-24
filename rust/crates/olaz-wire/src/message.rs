@@ -857,7 +857,8 @@ pub fn parse_wire_message(
                 first_non_empty(&[&dd.ds("title"), &dd.ds("description"), "Thông báo hệ thống"]);
         }
         "" | "webchat" | "chat.text" => {
-            if let (Some(s), None) = (raw_content_str, &content_dict) {
+            // A text somebody wrote can itself be JSON; only an `action` makes it one of the server's.
+            if let Some(s) = raw_content_str.filter(|_| dd.ds("action").is_empty()) {
                 text_body = s.to_string();
             } else if dd.ds("action") == "rtf" {
                 text_body =

@@ -413,7 +413,8 @@ actor ZaloE2EEManager {
         guard !Task.isCancelled else { return }
         do {
             let rt = try await ensureRuntime()
-            let savedJSON = (try? await store?.getPreferenceString(key: Self.storePrefKey)) ?? ""
+            // A failed read must not look like "no keys yet": new keys would overwrite the saved ones.
+            let savedJSON = try await store?.getPreferenceString(key: Self.storePrefKey) ?? ""
             let res = try await rt.callAsync("ZaloE2EE.pc.initOrRestore", [.string(uid), .string(savedJSON)])
             loadedUid = uid
             jsSnapshotCache = res["storeJSON"]?.stringValue
@@ -451,7 +452,7 @@ actor ZaloE2EEManager {
     /// launch) when the Rust store cannot load; JS then reads whatever was last persisted.
     private func prepareRust(uid: String, store: ZaloSQLiteStore?) async -> Bool {
         do {
-            let saved = (try? await store?.getPreferenceString(key: Self.storePrefKey)) ?? ""
+            let saved = try await store?.getPreferenceString(key: Self.storePrefKey) ?? ""
             let sig = try await signalInitOrRestore(savedJson: saved)
             let exported = try await sig.exportStoreJson()
             let bundleJSON = try await sig.bundlePayloadJson()

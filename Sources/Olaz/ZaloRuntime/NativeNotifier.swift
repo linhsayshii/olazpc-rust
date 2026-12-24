@@ -327,12 +327,7 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
             notifierLog.info("notification dropped: authorization \(status.rawValue)")
             return
         }
-        if NotificationPolicy.shouldSuppress(
-            appIsActive: NSApp?.isActive ?? false, mainWindowVisible: mainWindow()?.isVisible == true && mainWindow()?.isMiniaturized == false,
-            openConversation: engine?.openConversationId, tag: request.tag, userIdleSeconds: Self.userIdleSeconds()) {
-            notifierLog.info("notification suppressed: conversation is open and the app is in use")
-            return
-        }
+        guard !isReading(request) else { return }
 
         if engine?.appLock.isLocked == true {
             await add(NotificationPolicy.lockedContent(for: request, id: id), id: id, to: center)
@@ -380,9 +375,18 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
             finalContent = content
         }
 
-        // The avatar can take seconds: the app may have been locked meanwhile.
+        // The avatar can take seconds: the chat may have been opened, or the app locked, meanwhile.
+        guard !isReading(request) else { return }
         let locked = engine?.appLock.isLocked == true
         await add(locked ? NotificationPolicy.lockedContent(for: request, id: id) : finalContent, id: id, to: center)
+    }
+
+    private func isReading(_ request: NativeNotificationRequest) -> Bool {
+        let reading = NotificationPolicy.shouldSuppress(
+            appIsActive: NSApp?.isActive ?? false, mainWindowVisible: mainWindow()?.isVisible == true && mainWindow()?.isMiniaturized == false,
+            openConversation: engine?.openConversationId, tag: request.tag, userIdleSeconds: Self.userIdleSeconds())
+        if reading { notifierLog.info("notification suppressed: conversation is open and the app is in use") }
+        return reading
     }
 
     private func add(_ content: UNNotificationContent, id: String, to center: UNUserNotificationCenter) async {

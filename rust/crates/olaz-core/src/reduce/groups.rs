@@ -1349,10 +1349,27 @@ fn reduce_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
             now_ms,
         } => {
             let gid = group_conv_id(&group_id);
-            let mut settings = state
-                .groups
-                .detail_object(&group_id)
-                .and_then(|d| d.get("setting").and_then(Value::as_object).cloned())
+            // All the settings go in one call. Without the details (a member event drops them) the others are unknown and
+            // would go missing from it: refuse, and fetch them for the next try.
+            let Some(detail) = state.groups.detail_object(&group_id) else {
+                out.effects.push(Effect::Host(HostCall::ShowCard {
+                    conv_id: Some(gid.clone()),
+                    text: "Không thể thực hiện, vui lòng thử lại".to_owned(),
+                }));
+                out.effects.push(Effect::FetchGroupDetailApi {
+                    gid,
+                    purpose: GroupDetailPurpose::Refresh {
+                        op_id: None,
+                        now_ms,
+                    },
+                });
+                complete_op(op_id, OpResult::Bool(false), false, out);
+                return;
+            };
+            let mut settings = detail
+                .get("setting")
+                .and_then(Value::as_object)
+                .cloned()
                 .unwrap_or_default();
             settings.insert(key, Value::from(i64::from(on)));
             out.effects.push(Effect::GroupAdminApi {
@@ -1743,6 +1760,45 @@ mod tests {
         assert!(out.effects.iter().any(
             |e| matches!(e, Effect::EngineLog(line) if line.starts_with("disperse group failed"))
         ));
+    }
+
+    #[test]
+    fn a_setting_is_never_sent_without_the_others() {
+        let mut state = state_with_profile("2001001");
+        let set = |state: &mut CoreState, op_id| {
+            reduce(
+                state,
+                Input::OpRequest {
+                    op_id,
+                    cmd: Command::SetGroupSetting {
+                        group_id: "g500893".to_owned(),
+                        key: "joinAppr".to_owned(),
+                        on: true,
+                        now_ms: 1_700_000_000_000,
+                    },
+                },
+            )
+            .effects
+        };
+        let out = set(&mut state, 1);
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, Effect::FetchGroupDetailApi { .. }))
+        );
+        assert!(
+            !out.iter()
+                .any(|e| matches!(e, Effect::GroupAdminApi { .. }))
+        );
+
+        state.groups.details_json.insert(
+            "500893".to_owned(),
+            json!({ "groupId": "500893", "setting": { "lockSendMsg": 1 } }).to_string(),
+        );
+        assert!(set(&mut state, 2).iter().any(|e| matches!(
+            e,
+            Effect::GroupAdminApi { action: GroupAdminAction::UpdateSettings { settings }, .. }
+                if settings.len() == 2
+        )));
     }
 
     fn saved_message_ids(out: &ReduceOutput) -> Vec<String> {

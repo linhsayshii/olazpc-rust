@@ -302,12 +302,17 @@ import Testing
         let bootTask = try #require(engine.bootTask)
         try await awaitTaskWithinTimeout(bootTask, label: "bootTask")
         #expect(engine.phase == .ready)
+        engine.privacy = [:]
+        engine.quickMessages = [QuickMessage(id: "1", keyword: "stk", text: "của tài khoản cũ")]
+        engine.cachedGroups = ["g1": .init(name: "Nhóm cũ", avatar: "", members: 2)]
 
         // 2. Log out -> cleanupTask finishes via resetDomains; qrTask starts waitingScan.
         engine.logOut()
         let logOutCleanupTask = try #require(engine.pendingCleanupTask)
         let logOutQrTask = try #require(engine.qrTask)
         try await awaitTaskWithinTimeout(logOutCleanupTask, label: "logOutCleanupTask")
+        // Nothing of this account waits for the next one.
+        #expect(engine.privacy == nil && engine.quickMessages == nil && engine.cachedGroups.isEmpty)
         try await waitForPhase(engine, timeoutMs: 30_000) {
             if case .login(let l) = $0, case .waitingScan = l.step { return true }
             return false

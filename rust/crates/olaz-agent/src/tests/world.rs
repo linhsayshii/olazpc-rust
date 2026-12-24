@@ -126,6 +126,12 @@ pub fn received(id: &str, chat: &str, date_ms: i64) -> olaz_store::StoredMessage
     encode_chat_message(&m, "").unwrap().into_db()
 }
 
+/// A stored text of the user's own.
+pub fn sent(id: &str, chat: &str, date_ms: i64) -> olaz_store::StoredMessage {
+    let m = message(id, chat, (ME, "Tôi"), date_ms, "Ừ", Kind::Text);
+    encode_chat_message(&m, "").unwrap().into_db()
+}
+
 fn chat(id: &str, name: &str, is_group: bool, unread: i64) -> ConversationSummary {
     ConversationSummary {
         id: id.to_owned(),
