@@ -1203,6 +1203,14 @@ mod tests {
             },
         );
 
+        // Unmuted on the phone while Olaz was closed: not in the server's list any more.
+        state.notify.settings.mutes.insert(
+            "3000099".to_owned(),
+            crate::notify::MuteInfo {
+                start_time: 0.0,
+                duration: -1.0,
+            },
+        );
         let mute_rows = vec![
             json_obj(
                 json!({"id": "3000020", "type": 1, "startTime": 1700000000, "duration": 3600}),
@@ -1220,6 +1228,8 @@ mod tests {
             },
         );
 
+        assert_eq!(state.notify.settings.mutes.len(), 3);
+        assert!(!state.notify.settings.mutes.contains_key("3000099"));
         assert!(state.conversations.pinned_ids.contains("3000020"));
         assert!(state.conversations.pinned_ids.contains("g500020"));
         assert!(state.conversations.archived_ids.contains("3000021"));

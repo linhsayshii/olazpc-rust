@@ -1443,12 +1443,14 @@ fn handle_command(state: &mut CoreState, cmd: Command, op_id: Option<u64>, out: 
     }
 }
 
-/// Applies bootstrap `getmute` entries to `state.notify.settings.mutes` and persists preferences.
+/// Makes the bootstrap `getmute` list the mutes and persists preferences. The list is whole: a chat missing from it was
+/// unmuted on another device while Olaz was closed.
 pub(crate) fn apply_bootstrap_mutes(
     state: &mut CoreState,
     mutes: &[crate::messages::MuteEntry],
     out: &mut ReduceOutput,
 ) {
+    state.notify.settings.mutes.clear();
     for m in mutes {
         state.notify.settings.mutes.insert(
             m.conv_id.clone(),
