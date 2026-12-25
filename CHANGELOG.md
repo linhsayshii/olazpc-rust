@@ -8,6 +8,10 @@ Mỗi bản phát hành có một mục ở đây, và trang [Releases](https://
 
 - **Đi tới cuộc trò chuyện** nay mở bằng `⌘T` (Linux: `Ctrl+T`), giống mở tab mới trong trình duyệt. Phím cũ `⌘K` / `Ctrl+K` không còn dùng.
 
+### Sửa lỗi
+
+- Mac: trong bảng **Đi tới cuộc trò chuyện**, chọn bằng phím mũi tên rồi nhấn Enter nay mở đúng dòng đang chọn. Trước đây có lúc Olaz mở dòng đầu, và vài dòng trên cùng không đổi màu khi được chọn.
+
 ## 0.1.0-beta.13
 
 Olaz nay có bản cho Linux, gọi điện ngay trong ứng dụng, tìm được tin nhắn trên mọi cuộc trò chuyện và cho agent AI nhắn tin giúp bạn. Mục không ghi hệ máy là có trên cả Mac và Linux.

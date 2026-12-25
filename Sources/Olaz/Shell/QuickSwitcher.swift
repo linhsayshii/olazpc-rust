@@ -102,8 +102,8 @@ private struct QuickSwitcherPanel: View {
     @State private var highlighted: String?
     /// Set by keyboard moves so only they scroll the list (a hover must not).
     @State private var scrollRequest: ScrollRequest?
-    /// A pointer resting over the list fires a hover when the panel opens or the content scrolls under it; hovers are
-    /// ignored briefly after either so the first row stays highlighted.
+    /// A pointer resting over the list fires a hover when the panel opens, or the content scrolls or changes under it; hovers
+    /// are ignored briefly after each so the first row stays highlighted.
     @State private var ignoreHoverUntil = Date.now.addingTimeInterval(0.35)
     @State private var cache = FoldCache()
     @FocusState private var fieldFocused: Bool
@@ -113,8 +113,7 @@ private struct QuickSwitcherPanel: View {
 
     var body: some View {
         let sections = sections()
-        let rows = sections.flatMap(\.rows)
-        let current = highlighted.flatMap { id in rows.first { $0.id == id } } ?? rows.first
+        let current = current(in: sections.flatMap(\.rows))
 
         ZStack(alignment: .top) {
             // Light dim; a click outside closes (the field's own area is the panel, above this layer).
@@ -125,7 +124,7 @@ private struct QuickSwitcherPanel: View {
                 .accessibilityHidden(true)
 
             VStack(spacing: 0) {
-                searchField(rows: rows, current: current)
+                searchField
                 Divider()
                 results(sections, current: current)
                 footer
@@ -141,7 +140,10 @@ private struct QuickSwitcherPanel: View {
             .accessibilityLabel("Đi tới")
         }
         .onExitCommand(perform: close)
-        .onChange(of: query) { highlighted = nil }
+        .onChange(of: query) {
+            highlighted = nil
+            ignoreHoverUntil = Date.now.addingTimeInterval(0.4)
+        }
         .task {
             // The overlay was just inserted: focus lands once its field is in the window.
             try? await Task.sleep(for: .milliseconds(60))
@@ -151,7 +153,7 @@ private struct QuickSwitcherPanel: View {
 
     // MARK: Pieces
 
-    private func searchField(rows: [QuickRow], current: QuickRow?) -> some View {
+    private var searchField: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 17, weight: .medium))
@@ -160,9 +162,11 @@ private struct QuickSwitcherPanel: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 19))
                 .focused($fieldFocused)
-                .onSubmit { if let current { perform(current) } }
-                .onKeyPress(.downArrow) { move(1, in: rows, from: current); return .handled }
-                .onKeyPress(.upArrow) { move(-1, in: rows, from: current); return .handled }
+                // These find the row when they run: SwiftUI may keep the closure of an earlier update, and Return then opened
+                // the row that was current at that time.
+                .onSubmit { if let row = current(in: sections().flatMap(\.rows)) { perform(row) } }
+                .onKeyPress(.downArrow) { move(1); return .handled }
+                .onKeyPress(.upArrow) { move(-1); return .handled }
                 .onKeyPress(.escape) { close(); return .handled }
             if !query.isEmpty {
                 Button { query = "" } label: {
@@ -187,7 +191,9 @@ private struct QuickSwitcherPanel: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    // Not lazy (some twenty rows at most): a lazy stack left the rows that stayed on after a new search
+                    // as they were drawn, so they never showed the highlight.
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(sections) { section in
                             Text(section.title)
                                 .font(.system(size: 11, weight: .semibold))
@@ -317,9 +323,14 @@ private struct QuickSwitcherPanel: View {
 
     // MARK: Actions
 
-    private func move(_ step: Int, in rows: [QuickRow], from current: QuickRow?) {
-        guard !rows.isEmpty else { return }
-        let index = current.flatMap { current in rows.firstIndex { $0.id == current.id } } ?? 0
+    /// The row Return opens: the highlighted one, else the first.
+    private func current(in rows: [QuickRow]) -> QuickRow? {
+        highlighted.flatMap { id in rows.first { $0.id == id } } ?? rows.first
+    }
+
+    private func move(_ step: Int) {
+        let rows = sections().flatMap(\.rows)
+        guard let current = current(in: rows), let index = rows.firstIndex(where: { $0.id == current.id }) else { return }
         let next = rows[min(max(index + step, 0), rows.count - 1)].id
         ignoreHoverUntil = Date.now.addingTimeInterval(0.4)
         highlighted = next
