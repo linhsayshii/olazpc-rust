@@ -36,6 +36,11 @@ fades those too, so exempt Olaz after it:
 hl.window_rule({ match = { class = "app.olaz.linux" }, opacity = "1.0 override 1.0 override 1.0 override" })
 ```
 
+Closing the window leaves Olaz running for new messages; Ctrl+Q ends it. Desktops with a system tray (KDE, Ubuntu's
+GNOME, Waybar on Hyprland and sway) show Olaz there, with a red dot while a chat is unread. GNOME elsewhere needs the
+extension "AppIndicator and KStatusNotifierItem Support". The icon comes from the installed package: started with
+`cargo run`, the tray shows a placeholder.
+
 Zalo allows one PC session per account: signing in here signs out Olaz on the Mac and Zalo PC.
 
 Data is in `~/.local/share/olaz`: the saved login (sealed with a key in the desktop's keyring when one runs, otherwise a
@@ -53,7 +58,7 @@ file only you can read), `settings.json` and `accounts/<id>/history.sqlite3`, th
   sending to many at once.
 - **People:** friends, requests, suggestions, finding by phone number, profile cards, my profile and QR.
 - **The rest:** zCloud, phone sync, backup to the phone, export and import, storage, settings, notifications, app lock
-  (Ctrl+L), first start and tour. F1 lists the keys.
+  (Ctrl+L), icon in the system tray, first start and tour. F1 lists the keys.
 - **Calls:** 1-1 voice and video, group calls, through `olaz-call` and `olaz-call-devices`, with the system's default
   microphone, loudspeaker and first camera, or the ones chosen with the arrows beside the call's buttons. In a voice
   call the camera button is locked, as in Zalo PC. The ring of an incoming call and the beep at its end are the Mac
