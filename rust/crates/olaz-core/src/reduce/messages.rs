@@ -914,7 +914,6 @@ fn apply_fetched_history_page(
         state,
         &events,
         Pass2Options {
-            update_preview_immediately: true,
             emit_typing: false,
             persist_conversations: true,
             now_ms: None,
@@ -1412,7 +1411,6 @@ fn ingest_parsed_events_with_now(
         state,
         events,
         Pass2Options {
-            update_preview_immediately: false,
             emit_typing: true,
             persist_conversations,
             now_ms,
@@ -1468,7 +1466,6 @@ fn ingest_parsed_events_with_now(
 }
 
 pub(crate) struct Pass2Options {
-    pub(crate) update_preview_immediately: bool,
     pub(crate) emit_typing: bool,
     pub(crate) persist_conversations: bool,
     pub(crate) now_ms: Option<i64>,
@@ -1480,10 +1477,6 @@ pub(crate) fn emit_pass2_events(
     opts: Pass2Options,
     out: &mut ReduceOutput,
 ) {
-    let has_messages = events
-        .iter()
-        .any(|e| matches!(e, ParsedWireEvent::Message(..)));
-    let update_preview = opts.update_preview_immediately || !has_messages;
     for ev in sort_reaction_events_chronologically(events) {
         if let ParsedWireEvent::Reaction {
             conv_id,
@@ -1531,7 +1524,7 @@ pub(crate) fn emit_pass2_events(
                     conv_id: conv_id.clone(),
                     msg_id: msg_id.clone(),
                     cli_msg_id: cli_msg_id.clone(),
-                    update_conversation_preview: update_preview,
+                    update_conversation_preview: true,
                     persist_conversations: opts.persist_conversations,
                     op_id: None,
                     recall_many_id: None,
@@ -1546,7 +1539,7 @@ pub(crate) fn emit_pass2_events(
                     conv_id: conv_id.clone(),
                     msg_id: msg_id.clone(),
                     cli_msg_id: cli_msg_id.clone(),
-                    update_conversation_preview: update_preview,
+                    update_conversation_preview: true,
                     persist_conversations: opts.persist_conversations,
                     cloud_delete_op_id: None,
                 }));

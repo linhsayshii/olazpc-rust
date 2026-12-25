@@ -1082,7 +1082,6 @@ fn handle_backfill_page(
         state,
         &events,
         Pass2Options {
-            update_preview_immediately: false,
             emit_typing: false,
             persist_conversations: false,
             now_ms: None,
