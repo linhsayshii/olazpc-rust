@@ -796,3 +796,98 @@ async fn opening_existing_sync_rows_resolves_global_sender_and_repairs_sqlite() 
     );
     core.stop();
 }
+
+/// After a reconnect the queue brings a message and its recall in one batch.
+#[test]
+fn m09_a_message_recalled_in_its_own_batch_does_not_stay_in_the_list_preview() {
+    let mut state = ready_state();
+    let payload = serde_json::from_value(json!({
+        "data": {
+            "groupMsgs": [
+                {"msgId": "9001", "cliMsgId": "c9001", "uidFrom": "123456", "idTo": "777", "dName": "Peer",
+                 "msgType": "webchat", "content": "secret offer", "ts": 1_700_000_000_000_i64},
+                {"msgId": "9002", "cliMsgId": "c9002", "uidFrom": "123456", "idTo": "777", "dName": "Peer",
+                 "msgType": "chat.undo", "content": {"globalMsgId": "9001", "cliMsgId": "c9001"},
+                 "ts": 1_700_000_060_000_i64}
+            ]
+        }
+    }))
+    .expect("map");
+    let out = reduce(
+        &mut state,
+        Input::OpRequest {
+            op_id: 1,
+            cmd: Command::ApplyBatchDirect {
+                payload,
+                default_cmd: 521,
+                fallback_conv_id: None,
+                is_group_hint: Some(true),
+                increment_unread: true,
+                notify_incoming: false,
+                persist_conversations: true,
+                probe_freshness: false,
+                now_ms: None,
+            },
+        },
+    );
+    let recall = out
+        .effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Host(HostCall::ApplyRemoteRecall {
+                conv_id,
+                msg_id,
+                cli_msg_id,
+                update_conversation_preview,
+                persist_conversations,
+                op_id,
+                recall_many_id,
+            }) => Some(Input::RemoteRecallApproved {
+                conv_id,
+                msg_id,
+                cli_msg_id,
+                update_conversation_preview,
+                persist_conversations,
+                op_id,
+                recall_many_id,
+            }),
+            _ => None,
+        })
+        .expect("recall host call");
+    let out = reduce(&mut state, recall);
+    let stored = out
+        .effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Store(StoreOp::MarkRecalledAndCheckLatest {
+                conv_id,
+                recalled_last,
+                update_conversation_preview,
+                persist_conversations,
+                op_id,
+                recall_many_id,
+                ..
+            }) => Some(Input::RemoteRecallStoreDone {
+                conv_id,
+                recalled_last: recalled_last.or(Some((1_700_000_000_000, false))),
+                update_conversation_preview,
+                persist_conversations,
+                op_id,
+                recall_many_id,
+            }),
+            _ => None,
+        })
+        .expect("store op");
+    let _ = reduce(&mut state, stored);
+
+    let row = state
+        .conversations
+        .conversations
+        .iter()
+        .find(|c| c.id == "g777")
+        .expect("row");
+    assert_eq!(
+        row.preview.as_ref().expect("preview").text,
+        "Tin nhắn đã được thu hồi"
+    );
+}
