@@ -136,6 +136,7 @@ Trên Linux, F1 hiện đủ danh sách phím tắt.
 | Olaz tự đăng xuất | Tài khoản vừa đăng nhập ở Zalo PC hoặc máy khác. Đăng nhập lại ở máy bạn muốn dùng |
 | Thiếu tin nhắn cũ, hoặc tin ghi "Đồng bộ từ điện thoại để xem" | Cài đặt ▸ Tài khoản ▸ Đồng bộ ngay |
 | Người kia không nghe hoặc không thấy bạn | Cho Olaz dùng Microphone và Camera trong System Settings ▸ Privacy & Security, hoặc đổi thiết bị trong cuộc gọi |
+| Linux: không thấy icon ở khay hệ thống | GNOME ngoài Ubuntu cần tiện ích "AppIndicator and KStatusNotifierItem Support"; Hyprland và sway cần thanh có khay, như Waybar |
 | Không có thông báo | Xem Cài đặt ▸ Thông báo, và quyền thông báo của Olaz trong cài đặt hệ thống |
 | Ảnh ghi "Không tải được ảnh" | Bấm **Thử lại**. Ảnh quá cũ có thể đã bị xóa trên máy chủ Zalo |
 

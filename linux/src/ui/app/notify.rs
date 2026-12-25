@@ -1,4 +1,4 @@
-//! Desktop notifications of new messages, and the number of unread chats in the title and on the dock.
+//! Desktop notifications of new messages, and the number of unread chats in the title, on the dock and in the tray.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -73,9 +73,14 @@ impl Ui {
         });
     }
 
+    /// Under X11 a window that was closed while in front still calls itself active.
+    pub(super) fn window_in_front(&self) -> bool {
+        self.window.is_visible() && self.window.is_active()
+    }
+
     /// Not behind another window, nor behind a page of the sidebar (friends, zCloud).
     fn chats_in_front(&self) -> bool {
-        self.window.is_active() && !matches!(self.places.now(), Place::Page(_))
+        self.window_in_front() && !matches!(self.places.now(), Place::Page(_))
     }
 
     /// The core neither counts nor announces the messages of an open chat, so none is open while the user cannot see it.
@@ -211,6 +216,7 @@ impl Ui {
         if self.app.notes.unread.replace(unread) != unread {
             self.window.set_title(Some(&if unread > 0 { format!("({unread}) Olaz") } else { "Olaz".to_owned() }));
             self.show_badge(unread);
+            self.app.indicator.count(unread);
         }
     }
 
