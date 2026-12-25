@@ -54,9 +54,9 @@ import Testing
         defer { window.close() }
         await settle(view)
 
-        let field = try #require(field(in: view))
-        window.makeFirstResponder(field)
-        let editor = try #require(field.currentEditor() as? NSTextView)
+        let input = try #require(field(in: view))
+        window.makeFirstResponder(input)
+        let editor = try #require(input.currentEditor() as? NSTextView)
         editor.insertText("thu", replacementRange: NSRange(location: 0, length: 0))
         await settle(view)
         for key in keys { try await press(key, in: window) }
