@@ -69,7 +69,7 @@ Tin có hình ổ khóa được mã hóa đầu cuối. Trong Olaz, chỉ trò 
 
 ## Tìm kiếm và sắp xếp
 
-- **⌘K** mở nhanh một người, một nhóm hoặc một lệnh.
+- **⌘T** mở nhanh một người, một nhóm hoặc một lệnh.
 - **Ô tìm kiếm** ở đầu danh sách tìm cả tin nhắn trong mọi cuộc trò chuyện. **⌘F** tìm trong cuộc trò chuyện đang mở. Gõ không dấu cũng được, nhưng phải từ đầu của chữ.
 - **Thanh bên** chia trò chuyện thành Tin nhắn, Khác, Chưa đọc, Người lạ và Nhắc bạn. Thẻ phân loại dùng chung với Zalo.
 - **Bấm chuột phải vào một cuộc trò chuyện** để ghim, tắt thông báo, đánh dấu chưa đọc, chuyển sang Khác, ẩn hoặc xóa.
@@ -115,7 +115,7 @@ Claude, Codex, Antigravity, Hermes Agent và các agent dùng MCP có thể đ�
 
 | Việc | macOS | Linux |
 |---|---|---|
-| Tìm nhanh người, nhóm | ⌘K | Ctrl+K |
+| Tìm nhanh người, nhóm | ⌘T | Ctrl+T |
 | Tìm trong cuộc trò chuyện | ⌘F | Ctrl+F |
 | Tìm trong mọi cuộc trò chuyện | ⌥⌘F | Ctrl+Shift+F |
 | Tạo nhóm | ⇧⌘N | Ctrl+Shift+N |

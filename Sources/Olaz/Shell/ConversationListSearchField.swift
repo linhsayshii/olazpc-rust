@@ -19,7 +19,7 @@ struct ConversationListSearchField: View {
                     if shell.search.isEmpty { focused = false } else { shell.search = "" }
                 }
             if shell.search.isEmpty {
-                Text("⌘K")
+                Text("⌘T")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)

@@ -10,8 +10,13 @@ Mỗi bản phát hành có một mục ở đây, và trang [Releases](https://
 - Icon có chấm đỏ khi còn cuộc trò chuyện chưa đọc. Cuộc trò chuyện ẩn hoặc đã tắt thông báo thì không tính.
 - Môi trường không có khay thì Olaz chạy như trước. GNOME trên Arch Linux cần tiện ích **AppIndicator and KStatusNotifierItem Support**; Hyprland cần thanh có khay, như Waybar.
 
+### Phím tắt
+
+- **Đi tới cuộc trò chuyện** nay mở bằng `⌘T` (Linux: `Ctrl+T`), giống mở tab mới trong trình duyệt. Phím cũ `⌘K` / `Ctrl+K` không còn dùng.
+
 ### Sửa lỗi
 
+- Mac: trong bảng **Đi tới cuộc trò chuyện**, chọn bằng phím mũi tên rồi nhấn Enter nay mở đúng dòng đang chọn. Trước đây có lúc Olaz mở dòng đầu, và vài dòng trên cùng không đổi màu khi được chọn.
 - Linux chạy X11 (Xfce, phiên X11 của KDE…): khi đóng cửa sổ lúc đang mở một cuộc trò chuyện, tin mới của cuộc trò chuyện đó nay có thông báo và không bị đánh dấu là đã đọc.
 
 ## 0.1.0-beta.13

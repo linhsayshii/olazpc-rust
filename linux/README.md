@@ -49,7 +49,7 @@ file only you can read), `settings.json` and `accounts/<id>/history.sqlite3`, th
 ## What works
 
 - **Chats:** QR login, the folders of the list, labels, pinned and hidden chats (PIN), drafts, search over all chats and
-  inside one, quick switcher (Ctrl+K), "Nhắc bạn", strangers, read receipts, typing notices, 1-1 end-to-end encryption.
+  inside one, quick switcher (Ctrl+T), "Nhắc bạn", strangers, read receipts, typing notices, 1-1 end-to-end encryption.
 - **Messages:** text with formats, mentions, link cards, emoji, stickers (moving ones too) and GIF, photos, videos, voice
   messages, files, folders, contact and bank cards, calls, reminders, polls, notes. Reactions, reply, forward, copy,
   recall, delete with undo, mark, pin, choosing several.

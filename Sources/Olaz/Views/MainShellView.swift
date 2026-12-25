@@ -420,7 +420,7 @@ struct ConversationDetail: View {
             }
         case .none:
             ContentUnavailableView("Chọn một cuộc trò chuyện", systemImage: "bubble.left.and.bubble.right",
-                                   description: Text("Chọn ở danh sách bên cạnh, hoặc nhấn ⌘K để đi tới một cuộc trò chuyện."))
+                                   description: Text("Chọn ở danh sách bên cạnh, hoặc nhấn ⌘T để đi tới một cuộc trò chuyện."))
         }
     }
 }
