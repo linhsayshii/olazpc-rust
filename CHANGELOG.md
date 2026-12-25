@@ -2,6 +2,12 @@
 
 Mỗi bản phát hành có một mục ở đây, và trang [Releases](https://github.com/linhsayshii/olazpc-rust/releases) hiện đúng mục đó. Các bản trước beta 13 chỉ có ở trang Releases.
 
+## 0.1.0-beta.14
+
+### Phím tắt
+
+- **Đi tới cuộc trò chuyện** nay mở bằng `⌘T` (Linux: `Ctrl+T`), giống mở tab mới trong trình duyệt. Phím cũ `⌘K` / `Ctrl+K` không còn dùng.
+
 ## 0.1.0-beta.13
 
 Olaz nay có bản cho Linux, gọi điện ngay trong ứng dụng, tìm được tin nhắn trên mọi cuộc trò chuyện và cho agent AI nhắn tin giúp bạn. Mục không ghi hệ máy là có trên cả Mac và Linux.

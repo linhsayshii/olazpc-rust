@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// ⌘K palette over the main window (shown while `ShellModel.showQuickSwitcher`): jump to a conversation, a contact or a
+/// ⌘T palette over the main window (shown while `ShellModel.showQuickSwitcher`): jump to a conversation, a contact or a
 /// command. It only searches what the engine lists as visible, so hidden chats never appear.
 struct QuickSwitcher: View {
     @Environment(ShellModel.self) private var shell
