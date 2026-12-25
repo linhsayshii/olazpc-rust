@@ -66,7 +66,7 @@ The Mac app downloads the official Zalo PC from VNG in the background and checks
 
 ## AI agents
 
-An agent starts Olaz with `--mcp`, which only joins it to the running app over a Unix socket that answers the same user. `olaz-agent` holds the eight tools and the limit of messages per minute. The app tells it which chats are allowed; hidden chats and a locked app give nothing (ADR-042). For users: [agent-mcp.md](agent-mcp.md).
+An agent starts Olaz with `--mcp`, which only joins it to the running app over a Unix socket that answers the same user. `olaz-agent` holds the tools and the limit of messages per minute. The app tells it which chats are allowed; hidden chats and a locked app give nothing (ADR-042). For users: [agent-mcp.md](agent-mcp.md).
 
 ## Adding a feature
 

@@ -56,6 +56,20 @@ import Testing
         }
     }
 
+    @Test func aPhotoAgentsDownloadIsOneTheyCanOpen() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "agent-keep-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // The sample of jxl-oxide's documentation.
+        let photo = try #require(Data(base64Encoded: "/wowVBAJCAYBAHgASzhBPLY6Uf4ARx6ghbgnGkhFhBtxT6g+jjADkoQB"))
+        let file = dir.appending(path: "a.jxl")
+        try photo.write(to: file)
+        let kept = try #require(AgentAccess.keep(file, name: "Zalo_1", photo: true, in: dir))
+        #expect(kept.lastPathComponent == "Zalo_1.jpg" && CloudContainer(fileAt: kept) == .jpeg)
+        let sent = try #require(AgentAccess.keep(file, name: "b.jxl", photo: false, in: dir))
+        #expect(try Data(contentsOf: sent) == photo, "a file stays as it was sent")
+    }
+
     @Test func theChoicesSurviveARelaunch() {
         defer { done() }
         let first = AgentAccess(defaults: defaults)

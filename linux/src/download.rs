@@ -25,6 +25,14 @@ pub fn save(from: &Path, name: &str, dir: &Path) -> io::Result<PathBuf> {
     save_from(&mut File::open(from)?, from.extension().and_then(|e| e.to_str()), name, dir)
 }
 
+/// [`save`] for a message's file. A photo in JPEG XL becomes a JPEG: other programs rarely open the original.
+pub fn keep(from: &Path, name: &str, photo: bool, dir: &Path) -> io::Result<PathBuf> {
+    match photo.then(|| crate::picture::converted(from, "jpeg")).flatten() {
+        Some(jpeg) => save_from(&mut &jpeg[..], Some("jpg"), name, dir),
+        None => save(from, name, dir),
+    }
+}
+
 /// [`save`] for bytes that are not in a file yet.
 pub fn save_from(source: &mut impl io::Read, own_ext: Option<&str>, name: &str, dir: &Path) -> io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;

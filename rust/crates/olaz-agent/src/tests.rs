@@ -64,8 +64,20 @@ impl Host for App {
     fn next_client_id(&self) -> i64 {
         self.0.next_client_id()
     }
-    async fn photo(&self, url: String) -> Option<Vec<u8>> {
-        (url == "demo:lotus").then(|| b"jpeg".to_vec())
+    async fn photo(&self, url: String, side: Option<u32>) -> Option<Vec<u8>> {
+        let original = match url.as_str() {
+            "demo:lotus" => b"\x89PNG".to_vec(),
+            "demo:jxl" => b"\xff\x0a".to_vec(),
+            "demo:heavy" => [b"\xff\xd8\xff".as_slice(), &[0; ORIGINAL_BYTES]].concat(),
+            _ => return None,
+        };
+        Some(side.map_or(original, |_| b"\xff\xd8\xffsmall".to_vec()))
+    }
+    async fn keep(&self, path: String, name: String, photo: bool) -> Option<String> {
+        assert_eq!(photo, path.ends_with("anh"));
+        let to = Path::new(&path).with_file_name(format!("kept-{name}"));
+        std::fs::copy(path, &to).ok()?;
+        to.into_os_string().into_string().ok()
     }
     async fn send_file(&self, chat: String, path: String) -> ComposerOutcome {
         if path.ends_with("hong.pdf") {
@@ -170,7 +182,7 @@ async fn reads_sends_reacts_and_recalls() {
         .await;
     assert_eq!(
         photo.content[0].as_image().unwrap().data,
-        BASE64_STANDARD.encode("jpeg")
+        BASE64_STANDARD.encode(b"\xff\xd8\xffsmall")
     );
     assert!(
         s.world.requests().is_empty(),
@@ -511,6 +523,214 @@ fn the_limit_moves_with_the_clock() {
     assert!(meter.take(1, at(120)).is_ok());
 }
 
+impl Scene {
+    fn save(&self, rows: &[StoredMessage]) {
+        let mut store = olaz_store::Store::open(self.dir.path().join(STORE)).unwrap();
+        store.save_messages(rows).unwrap();
+    }
+
+    /// What came after `cursor`, by id, and the next one.
+    async fn news_after(&self, cursor: &Value) -> (Vec<String>, Value) {
+        let heard = self
+            .ok("wait_for_messages", json!({"cursor": cursor, "seconds": 0}))
+            .await;
+        let ids = heard["messages"].as_array().unwrap().iter();
+        let ids = ids.map(|m| m["id"].as_str().unwrap().to_owned()).collect();
+        (ids, heard["cursor"].clone())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shows_the_original_photo_when_an_agent_can_take_it() {
+    let s = start().await;
+    let photo = |url: &str, height| Kind::Photo {
+        url: Some(url.to_owned()),
+        width: 100,
+        height,
+    };
+    s.save(&[
+        world::attached("1", photo("demo:jxl", 100)),
+        world::attached("2", photo("demo:heavy", 100)),
+        world::attached("3", photo("demo:lotus", 9000)),
+    ]);
+    let ask = |id: &str| json!({"chat_id": "2000", "message_id": id, "original": true});
+    let shown = s.call("view_photo", ask("5002")).await;
+    let image = shown.content[0].as_image().unwrap();
+    assert_eq!(
+        (image.mime_type.as_str(), &image.data),
+        ("image/png", &BASE64_STANDARD.encode(b"\x89PNG"))
+    );
+    for id in ["1", "2", "3"] {
+        assert_eq!(s.refused("view_photo", ask(id)).await, USE_DOWNLOAD);
+        // The smaller copy is still there.
+        let small = json!({"chat_id": "2000", "message_id": id});
+        assert_ne!(s.call("view_photo", small).await.is_error, Some(true));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn downloads_what_a_message_carries_once() {
+    let s = start().await;
+    let at = |name: &str| s.dir.path().join(name).to_str().unwrap().to_owned();
+    for name in ["tep", "anh", "phim"] {
+        std::fs::write(at(name), name).unwrap();
+    }
+    let file = |url: String| Kind::File {
+        name: "Báo cáo.pdf".to_owned(),
+        size: 3,
+        url: Some(url),
+    };
+    let (width, height) = (1, 1);
+    let url = Some(format!("demo:{}", at("anh")));
+    s.save(&[
+        world::attached("1", file(format!("demo:{}", at("tep")))),
+        world::attached("2", Kind::Photo { url, width, height }),
+        world::attached("3", file(format!("demo:slow:{}", at("phim")))),
+        world::attached("4", file(format!("demo:{}", at("het-han")))),
+    ]);
+    let ask = |id: &str| json!({"chat_id": "2000", "message_id": id});
+    let read = s.ok("read_messages", json!({"chat_id": "2000"})).await;
+    let shown = read.as_array().unwrap().iter().find(|m| m["id"] == "1");
+    assert_eq!(shown.unwrap()["file"], "Báo cáo.pdf");
+    assert_eq!(shown.unwrap()["file_size"], 3);
+    assert_eq!(read[0]["file"], json!(null));
+
+    // Reading is enough: nothing is sent.
+    s.agents.allow(Some(Access {
+        per_minute: 0,
+        ..access(&s.world, s.dir.path()).await
+    }));
+    let got = s.ok("download_file", ask("1")).await;
+    assert_eq!(got["path"], at("kept-Báo cáo.pdf"));
+    // Moved away by the user: fetched again. Still there: the same one, not a second copy.
+    std::fs::write(at("kept-Báo cáo.pdf"), "cũ").unwrap();
+    s.ok("download_file", ask("1")).await;
+    assert_eq!(
+        std::fs::read_to_string(at("kept-Báo cáo.pdf")).unwrap(),
+        "cũ"
+    );
+    std::fs::remove_file(at("kept-Báo cáo.pdf")).unwrap();
+    s.ok("download_file", ask("1")).await;
+    assert_eq!(
+        std::fs::read_to_string(at("kept-Báo cáo.pdf")).unwrap(),
+        "tep"
+    );
+
+    let photo = s.ok("download_file", ask("2")).await;
+    let path = photo["path"].as_str().unwrap();
+    assert!(path.contains("kept-Zalo_20"), "{path}");
+
+    let slow = s.ok("download_file", ask("3")).await;
+    assert_eq!(
+        (&slow["path"], &slow["downloading"]),
+        (&json!(null), &json!(true))
+    );
+    s.ok("download_file", ask("3")).await;
+    let done = s.ok("download_file", ask("3")).await;
+    assert_eq!(done["path"], at("kept-Báo cáo.pdf"));
+
+    let why = s.refused("download_file", ask("4")).await;
+    assert!(why.contains("quá hạn"), "{why}");
+    s.refused("download_file", ask("5001")).await;
+    s.refused(
+        "download_file",
+        json!({"chat_id": "g3000", "message_id": "5004"}),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hears_what_a_lost_connection_held_back() {
+    let s = start().await;
+    let now = now_ms();
+    let from = s.ok("wait_for_messages", json!({"seconds": 0})).await["cursor"].clone();
+    // After three hours away the live message comes first, those in between only later.
+    s.save(&[world::received("6000", "2000", now + 10_800_000)]);
+    let (live, cursor) = s.news_after(&from).await;
+    assert_eq!(live, ["6000"]);
+    s.save(&[
+        world::received("6001", "2000", now + 3_600_000),
+        world::received("4000", "2000", now - 86_400_000),
+        world::sent("6002", "2000", now + 3_600_001),
+    ]);
+    let (late, next) = s.news_after(&cursor).await;
+    assert_eq!(late, ["6001"], "neither history nor the user's own");
+    assert!(s.news_after(&next).await.0.is_empty());
+    // An answer that got lost is given again.
+    assert_eq!(s.news_after(&cursor).await, (late, next));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hears_a_message_that_takes_the_place_of_a_deleted_one() {
+    let s = start().await;
+    let from = s.ok("wait_for_messages", json!({"seconds": 0})).await["cursor"].clone();
+    let path = s.dir.path().join(STORE);
+    let row = || {
+        ReadOnlyStore::open(&path)
+            .unwrap()
+            .arrivals_now(0)
+            .unwrap()
+            .row
+    };
+    let before = row();
+    let mut store = olaz_store::Store::open(&path).unwrap();
+    store.delete_message("2002", "5005").unwrap();
+    s.save(&[world::received("6000", "2000", now_ms())]);
+    assert_eq!(row(), before, "SQLite gave the number away again");
+    let (heard, next) = s.news_after(&from).await;
+    assert_eq!(heard, ["6000"]);
+    assert!(s.news_after(&next).await.0.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_synced_history_does_not_hold_up_the_news() {
+    let s = start().await;
+    let from = s.ok("wait_for_messages", json!({"seconds": 0})).await["cursor"].clone();
+    let day = now_ms() - 86_400_000;
+    let mut rows: Vec<_> = (0..3000)
+        .map(|n| world::received(&format!("h{n}"), "2000", day - n))
+        .collect();
+    let now = now_ms();
+    rows.extend((0..150).map(|n| world::received(&format!("n{n}"), "2000", now + n)));
+    s.save(&rows);
+    let (first, next) = s.news_after(&from).await;
+    let (second, next) = s.news_after(&next).await;
+    assert_eq!((first.len(), first[0].as_str()), (100, "n0"));
+    assert_eq!((second.len(), second[0].as_str()), (50, "n100"));
+    assert!(s.news_after(&next).await.0.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cursor_of_another_store_keeps_only_its_date() {
+    let s = start().await;
+    let from = s.ok("wait_for_messages", json!({"seconds": 0})).await;
+    let from = from["cursor"].as_str().unwrap();
+    let (numbers, _) = from.rsplit_once('.').unwrap();
+    s.save(&[world::received("6000", "2000", now_ms())]);
+    let (heard, next) = s.news_after(&json!(format!("{numbers}.1"))).await;
+    assert_eq!(heard, ["6000"], "not the messages it already held");
+    assert!(s.news_after(&next).await.0.is_empty());
+    for bad in ["", "5", "a.b.c.d", "1.2.3", "1.2.3.4.5"] {
+        let why = json!({"cursor": bad, "seconds": 0});
+        assert_eq!(s.refused("wait_for_messages", why).await, BAD_CURSOR);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_on_past_messages_of_one_moment() {
+    let s = start().await;
+    let day = now_ms() - 86_400_000;
+    s.save(&["1", "2", "3"].map(|id| world::received(id, "2000", day)));
+    let mut seen = Vec::new();
+    let mut before = json!({"chat_id": "2000", "limit": 1});
+    for _ in 0..6 {
+        let page = s.ok("read_messages", before).await;
+        seen.push(page[0]["id"].as_str().unwrap().to_owned());
+        before = json!({"chat_id": "2000", "limit": 1, "before_ms": page[0]["time_ms"], "before_id": page[0]["id"]});
+    }
+    assert_eq!(seen, ["5003", "5002", "5001", "3", "2", "1"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn hears_a_new_message() {
     let s = start().await;
@@ -560,11 +780,6 @@ async fn history_saved_late_is_no_news() {
         )
         .await;
     assert_eq!(new["messages"][0]["id"], "5006");
-    // A cursor of a store that held more.
-    let past = s
-        .ok("wait_for_messages", json!({"cursor": 1_000, "seconds": 0}))
-        .await;
-    assert_eq!(past["cursor"], new["cursor"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
