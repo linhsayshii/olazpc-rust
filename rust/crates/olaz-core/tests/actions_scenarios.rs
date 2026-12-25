@@ -782,3 +782,91 @@ async fn logout_and_session_expired_cancel_inflight_react_recall_and_delete_undo
     );
     h2.core.stop();
 }
+
+fn list_preview(snap: &olaz_core::state::CoreSnapshot) -> Option<&str> {
+    let row = &snap.conversations.conversations[0];
+    row.preview.as_ref().map(|p| p.text.as_str())
+}
+
+#[tokio::test(start_paused = true)]
+async fn deleting_the_newest_message_for_me_moves_the_list_preview_back() {
+    let conv_id = "peer_del";
+    let m1 = make_message(conv_id, "m1", "c1", "Older", 1_700_000_001_000);
+    let m2 = make_message(conv_id, "m2", "c2", "Newest", 1_700_000_002_000);
+    let h = build_harness(conv_id, vec![m1, m2], vec![(false, ok_json_response())]);
+
+    h.core
+        .request_unit(Command::DeleteForMe {
+            conv_id: conv_id.to_owned(),
+            msg_id: "m2".to_owned(),
+            confirmed: true,
+            now_ms: 1_700_000_010_000,
+        })
+        .await;
+    tokio::time::advance(Duration::from_millis(5_100)).await;
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
+    h.core.wait_idle().await;
+
+    let after = h.core.full_snapshot().await.expect("after");
+    assert_eq!(list_preview(&after), Some("Older"));
+    h.core.stop();
+}
+
+#[tokio::test]
+async fn an_expired_message_leaves_the_list_preview() {
+    let conv_id = "peer_ttl";
+    let m1 = make_message(conv_id, "m1", "c1", "Older", 1_700_000_001_000);
+    let mut m2 = make_message(conv_id, "m2", "c2", "Expires", 1_700_000_002_000);
+    m2.ttl_ms = 1_000;
+    let h = build_harness(conv_id, vec![m1, m2], vec![]);
+
+    h.core
+        .request_unit(Command::PruneExpiredMessages {
+            conv_id: conv_id.to_owned(),
+            now_ms: 1_700_000_004_000,
+        })
+        .await;
+    h.core.wait_idle().await;
+
+    let after = h.core.full_snapshot().await.expect("after");
+    assert_eq!(list_preview(&after), Some("Older"));
+    h.core.stop();
+}
+
+/// A group admin deletes the newest message. The next launch fetches the history again, with the message and its
+/// delete record in one batch: the message must not come back as the list preview.
+#[tokio::test]
+async fn a_deleted_message_fetched_again_with_its_delete_record_leaves_the_list_preview() {
+    let conv_id = "g777";
+    let mut m1 = make_message(conv_id, "8001", "c8001", "Older", 1_700_000_001_000);
+    m1.is_mine = false;
+    let h = build_harness(conv_id, vec![m1], vec![]);
+    let payload = json!({"data": {"groupMsgs": [
+        {"msgId": "9001", "cliMsgId": "c9001", "uidFrom": "123456", "idTo": "777", "dName": "Peer",
+         "msgType": "webchat", "content": "spam", "ts": 1_700_000_002_000_i64},
+        {"msgId": "9002", "cliMsgId": "c9002", "uidFrom": "123456", "idTo": "777", "dName": "Admin",
+         "msgType": "chat.delete", "content": {"globalDelMsgId": "9001", "clientDelMsgId": "c9001"},
+         "ts": 1_700_000_003_000_i64}
+    ]}});
+    h.core
+        .request_unit(Command::ApplyBatchDirect {
+            payload: payload.as_object().cloned().expect("map"),
+            default_cmd: 521,
+            fallback_conv_id: None,
+            is_group_hint: Some(true),
+            increment_unread: false,
+            notify_incoming: false,
+            persist_conversations: true,
+            probe_freshness: false,
+            now_ms: None,
+        })
+        .await;
+    h.core.wait_idle().await;
+
+    let after = h.core.full_snapshot().await.expect("after");
+    assert_eq!(after.messages.windows[conv_id].len(), 1);
+    assert_eq!(list_preview(&after), Some("Older"));
+    h.core.stop();
+}
