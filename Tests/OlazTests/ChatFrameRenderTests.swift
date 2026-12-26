@@ -30,7 +30,7 @@ import Testing
         let root = ConversationDetail(conversationId: "3000201")
             .environment(engine)
             .environment(shell)
-            // The test process is not the active app; reading a chat requires an active scene.
+            // What macOS reports even while the user is in another app: it must not count as reading.
             .environment(\.scenePhase, .active)
             .frame(width: 700, height: 600)
         let view = NSHostingView(rootView: root)
@@ -103,5 +103,52 @@ import Testing
         engine.conversations[0] = summary("3000201", unread: 2, preview: "Tin nữa")
         await settle(view)
         #expect(marked == ["3000201", "3000201"], "\(marked)")
+    }
+
+    /// The user is in another app or on another Space, the chat still open: nothing is read until they come back.
+    @Test func theOpenChatIsNotReadWhileNobodyWatchesIt() async throws {
+        let (engine, dir) = try makeEngine()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var marked: [String] = []
+        engine.markReadObserver = { marked.append($0) }
+        let (window, view) = host(engine: engine)
+        defer { window.close() }
+        await settle(view)
+
+        engine.isWatchingOpenChat = false
+        engine.conversations[0] = summary("3000201", unread: 1, preview: "Tin mới")
+        await settle(view)
+        engine.conversations[0] = summary("3000201", unread: 2, preview: "Tin nữa")
+        await settle(view)
+        #expect(marked.isEmpty, "\(marked)")
+
+        engine.isWatchingOpenChat = true
+        await settle(view)
+        #expect(marked == ["3000201"], "\(marked)")
+    }
+
+    @Test func theWindowIsInUseOnlyWhileItsReaderSaysSo() async throws {
+        var inUse = false
+        var reports: [Bool] = []
+        let reader = WindowInUseReader.Reader(isInUse: { _ in inUse })
+        reader.onChange = { reports.append($0) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = reader
+        await settle(reader)
+        #expect(reports == [false])
+
+        for now in [true, true, false] {
+            inUse = now
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        #expect(reports == [false, true, false])
+
+        inUse = true
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        window.contentView = nil
+        await settle(reader)
+        #expect(reports == [false, true, false, true, false])
     }
 }

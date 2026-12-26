@@ -656,7 +656,6 @@ private struct ChatHeaderTitle: View {
 private struct ChatReadTracker: View {
     let conversation: ZaloEngine.ConversationSummary
     @Environment(ZaloEngine.self) private var engine
-    @Environment(\.scenePhase) private var scenePhase
     @State private var lastMarkedId: String?
 
     private var id: String { conversation.id }
@@ -671,8 +670,9 @@ private struct ChatReadTracker: View {
             .onAppear { markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: false) }
             .onChange(of: engine.messages(in: id)?.last?.id) { _, _ in markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: true) }
             .onChange(of: unread) { _, _ in markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: false) }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: false) }
+            // What arrived while the user was in another app, on another Space or on another page is read now.
+            .onChange(of: engine.isWatchingOpenChat) { _, watching in
+                if watching { markReadIfNeeded(last: engine.messages(in: id)?.last, newIncomingOnly: false) }
             }
             // What arrived while the app was locked is read now.
             .onChange(of: engine.appLock.isLocked) { _, locked in
@@ -683,7 +683,7 @@ private struct ChatReadTracker: View {
     /// Marks read only when there is something unread: `unread > 0`, or an incoming
     /// last message whose id has not been marked yet. Avoids redundant server round trips.
     private func markReadIfNeeded(last: ChatMessage?, newIncomingOnly: Bool) {
-        guard scenePhase == .active, engine.openConversationId == id else { return }
+        guard engine.isWatchingOpenChat, engine.openConversationId == id else { return }
         if let last, !last.isMine, last.id != lastMarkedId, newIncomingOnly || unread > 0 {
             lastMarkedId = last.id
             engine.markRead(id)
