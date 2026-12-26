@@ -166,12 +166,13 @@ private struct ShellSelectionWatcher: View {
     let onCallEnded: () -> Void
     @Environment(ZaloEngine.self) private var engine
     @Environment(ShellModel.self) private var shell
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var windowInUse = false
 
     var body: some View {
         Color.clear
             .accessibilityHidden(true)
-            .onChange(of: scenePhase == .active && shell.destination.showsChat, initial: true) { _, inFront in
+            .background { WindowInUseReader { windowInUse = $0 } }
+            .onChange(of: windowInUse && shell.destination.showsChat, initial: true) { _, inFront in
                 engine.isWatchingOpenChat = inFront
             }
             .onDisappear { engine.isWatchingOpenChat = false }

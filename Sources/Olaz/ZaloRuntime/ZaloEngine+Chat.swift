@@ -37,6 +37,8 @@ extension ZaloEngine {
             if let v = try? await core.openConversationAndWait(id: id, preloaded: preloadedRecords) {
                 await self.waitForMirrorVersion(v)
             }
+            // The user left while it opened: opening told the core that this chat is being read.
+            if !self.isWatchingOpenChat, self.openConversationId == id { core.setOpenConversation(id: nil) }
             await self.syncCachedIdentityPreferencesFromStore()
             // Shapes only: which kind of chat opened and what it holds.
             let more = self.hasMoreHistory[id].map { "\($0)" } ?? "-"
