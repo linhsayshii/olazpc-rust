@@ -41,11 +41,12 @@ Zalo allows one PC session per account: signing in here signs out Olaz on the Ma
 Data is in `~/.local/share/olaz`: the saved login (sealed with a key in the desktop's keyring when one runs, otherwise a
 file only you can read), `settings.json` and `accounts/<id>/history.sqlite3`, the same format as on the Mac.
 
-The log goes to stderr. For a call that went wrong, close Olaz, start it in a terminal and send the file afterwards; it
-holds the names of call events and counters, no messages, names or addresses:
+The log goes to stderr. For a call that went wrong, start Olaz in a terminal and send the file afterwards; it holds the
+names of call events and counters, no messages, names or addresses. `pkill` comes first because closing the window leaves
+Olaz running, and a second `olaz` only shows that window again and logs nothing:
 
 ```sh
-olaz 2>&1 | grep --line-buffered -E 'olaz_call|panicked' | tee ~/olaz-call.log
+pkill -x olaz; sleep 2; olaz 2>&1 | grep --line-buffered -E 'olaz_call|panicked' | tee -a ~/olaz-call.log
 ```
 
 ## What works
