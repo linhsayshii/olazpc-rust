@@ -375,6 +375,13 @@ impl GroupMedia {
         members.map(|(id, _)| *id).collect()
     }
 
+    /// Whether sound or pictures of anybody came in the last `time`.
+    pub fn hears(&self, time: Duration) -> bool {
+        let r = lock(&self.receiving);
+        let mut tracks = r.members.values().flat_map(|m| [&m.audio, &m.video]);
+        tracks.any(|t| t.numbers.has_any() && t.last.elapsed() < time)
+    }
+
     pub fn send_status(&self) {
         let pictures = self.pictures.swap(0, Ordering::Relaxed);
         let audio = self.audio_packets.swap(0, Ordering::Relaxed);

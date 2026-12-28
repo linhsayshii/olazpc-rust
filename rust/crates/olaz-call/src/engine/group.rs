@@ -39,6 +39,12 @@ mod command {
 const TICK: Duration = Duration::from_millis(200);
 /// Pings in a row that fail before the call counts as lost.
 const PINGS_LOST: u32 = 5;
+/// The call is over once nobody was heard or seen for this long after somebody said so.
+const QUIET: Duration = Duration::from_secs(2);
+/// If they are still there after this long, the call goes on.
+const OVER_WITHIN: Duration = Duration::from_secs(5);
+/// Without pings, sound or pictures of the others this fresh keep the call.
+const HEARD_LATELY: Duration = Duration::from_secs(12);
 /// Somebody new hears about our microphone and camera twice: now and this much later.
 const GREET_AGAIN: Duration = Duration::from_secs(2);
 /// A late request about a call we just left does not ring; one after this invites us anew.
@@ -90,6 +96,7 @@ impl CallEngine {
 }
 
 /// How a group call ends for us.
+#[derive(Clone, Copy)]
 enum End {
     /// It is over for everybody; the server knows.
     Theirs,
@@ -313,6 +320,7 @@ impl Call {
             speakers: Vec::new(),
             replies: JoinSet::new(),
             pings_lost: 0,
+            over: None,
         };
         let end = match sound {
             Ok(Ok(())) => meeting.run(inbox, invite_on, camera).await,
@@ -384,6 +392,8 @@ struct Meeting {
     speakers: Vec<u32>,
     replies: JoinSet<Reply>,
     pings_lost: u32,
+    /// When and how somebody said that the call is over. See [`Meeting::said_over`].
+    over: Option<(Instant, End)>,
 }
 
 impl Meeting {
@@ -426,6 +436,9 @@ impl Meeting {
             tokio::select! {
                 _ = tick.tick() => {
                     let now = Instant::now();
+                    if let Some(end) = self.ended() {
+                        return end;
+                    }
                     if self.connected.is_none() && now >= started + RING_OUT {
                         return End::Ours(EndReason::NoAnswer);
                     }
@@ -450,7 +463,9 @@ impl Meeting {
                 }
                 input = inbox.next() => match input {
                     Input::HangUp => return End::Ours(EndReason::HungUp),
-                    Input::Peer(PeerNews::Ended) => return End::Ours(EndReason::PeerHungUp),
+                    Input::Peer(PeerNews::Ended) => {
+                        self.said_over("media server", End::Ours(EndReason::PeerHungUp));
+                    }
                     Input::Peer(PeerNews::Camera(_)) | Input::Answer { .. } => {}
                     Input::Mute(muted) => {
                         self.talk.audio.set_muted(muted);
@@ -463,7 +478,7 @@ impl Meeting {
                     },
                     Input::Add(people) => self.add(people),
                     Input::Event(event) => match self.room.apply(&event) {
-                        Change::Over => return End::Theirs,
+                        Change::Over => self.said_over(&event.act, End::Theirs),
                         Change::Answered(id) if id != self.room.own => {
                             self.connect();
                             self.show();
@@ -493,6 +508,33 @@ impl Meeting {
                     }
                 }
             }
+        }
+    }
+
+    /// The server, or whoever began the call, says that it is over. That may be about one member
+    /// or one connection only, so the call ends when the others really are gone: [`Self::ended`].
+    fn said_over(&mut self, by: &str, end: End) {
+        if self.over.is_some_and(|(at, _)| at.elapsed() < OVER_WITHIN) {
+            return;
+        }
+        let heard = self.talk.media.hears(QUIET);
+        tracing::info!(
+            call_id = self.call.id,
+            by,
+            heard,
+            "group call said to be over"
+        );
+        self.over = Some((Instant::now(), end));
+        // It tells who is left.
+        self.ping();
+    }
+
+    fn ended(&self) -> Option<End> {
+        let (at, end) = self.over?;
+        if at.elapsed() < OVER_WITHIN {
+            (!self.talk.media.hears(QUIET)).then_some(end)
+        } else {
+            (!self.room.anybody_joined()).then_some(End::Ours(EndReason::PeerHungUp))
         }
     }
 
@@ -578,13 +620,21 @@ impl Meeting {
     fn take_reply(&mut self, reply: Reply) -> bool {
         match reply {
             Reply::Ping(reply) => {
-                let ok = reply.is_ok_and(|r| self.room.apply_ping(&Value::Object(r)));
+                let reply = reply.map(Value::Object);
+                let ok = reply.as_ref().is_ok_and(|r| self.room.apply_ping(r));
                 self.pings_lost = if ok { 0 } else { self.pings_lost + 1 };
+                let heard = self.talk.media.hears(HEARD_LATELY);
                 if !ok {
-                    tracing::warn!(lost = self.pings_lost, "group call ping failed");
+                    let refused = reply.as_ref().map(refusal);
+                    tracing::warn!(
+                        lost = self.pings_lost,
+                        ?refused,
+                        heard,
+                        "group call ping failed"
+                    );
                 }
                 // Until somebody answers the server may say that it knows no such call.
-                if self.pings_lost >= PINGS_LOST && self.connected.is_some() {
+                if self.pings_lost >= PINGS_LOST && self.connected.is_some() && !heard {
                     return false;
                 }
                 if self.room.anybody_joined() {
