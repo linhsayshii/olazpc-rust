@@ -89,6 +89,19 @@ impl Ui {
             ui.window.clipboard().set_text(text);
             ui.show_toast("Đã sao chép");
         });
+        // Before the composer, which has the focus and takes Ctrl+C even with nothing selected.
+        let keys = gtk::ShortcutController::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        let copy = gtk::CallbackAction::new(move |_, _| match weak.upgrade() {
+            Some(ui) if ui.window.visible_dialog().is_none() && text::copy_selected(ui.message_view.upcast_ref()) => {
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        });
+        let trigger = gtk::ShortcutTrigger::parse_string("<Control>c|<Control>Insert");
+        keys.add_shortcut(gtk::Shortcut::new(trigger, Some(copy)));
+        self.window.add_controller(keys);
         self.connect_selection();
         self.connect_pins();
         self.connect_hover();
