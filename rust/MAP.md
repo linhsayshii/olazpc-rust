@@ -47,6 +47,7 @@ Live check 2026-11-23 (release build 9c47e82, merged 5a+5b): clean engine.log, n
 | 6b | E2EE compatibility spike: `olaz-signal` = libsignal-protocol v0.73.0 (vendored + 5-line Zalo patch) over the JS-persisted `zaloE2EEPCStoreV1` records; fixtures from the real bundled JS library; NOT wired, no FFI | done 2026-11-23 (verdict: compatible both ways, see ADR-015; olaz-signal 20 tests: 3 unit, 3 JS->Rust, 3 round-trip, 3 Rust->JS via node, 8 store; workspace 291) |
 | 6c | `CoreSignal` FFI (`olaz-ffi/src/signal.rs`) wired into `ZaloE2EEManager`: shadow decrypt by default (JS authoritative, Rust compares a copy, counters + `e2ee-shadow:` log lines), `OLAZ_E2EE_RUST=1` / `olaz.e2eeRust` makes Rust authoritative for decrypt+encrypt and persist, JS restore from the Rust-written JSON tested; JS runtime kept | done 2026-11-23 (not yet live-checked; ffi 3 new tests, Swift 6 new in `RustE2EEModeTests`; workspace 354; see ADR-015) |
 | U0b-1 | Persistent shadow evidence: per-account `e2ee-shadow-lifetime.json` (buckets peer/own x prekey/whisper, mismatch reason classes, since/last), `e2ee-shadow: lifetime` line at launch, every 20 verdicts and on logout; coverage gaps listed with the authoritative-mode live check for each | done 2026-11-30 (`RustE2EEModeTests` 3 new tests incl. an own-device copy; see ADR-015 "U0b phase 1") |
+| U0b-2 | Rust is the default for 1-1 E2EE; JS stays as the fallback (`olaz.e2eeRust` = false, `OLAZ_E2EE_RUST=0`, or a Rust store that cannot load); one key load at a time | done 2026-12-31 (see ADR-015 "U0b phase 2") |
 
 ## Core engine migration (U1+)
 
@@ -86,7 +87,7 @@ SwiftUI views (`App/`, `Shell/`, `Views/`), `ShellModel`, Keychain glue, QR PNG 
 
 - Olaz macOS runs the Rust phone sync (ADR-040) but still makes the backup to the phone in Swift with Zalo's WASM; `pc_backup.rs` has no FFI.
 - Olaz macOS does not use `olaz-e2ee` yet; it can after U0b.
-- U0b is open: Rust-authoritative E2EE by default and deleting `libsignal-protocol.js`, `zalo-e2ee.js` and `ZaloE2EEShadow` wait for the shadow counters (ADR-015). Out of beta.9.
+- U0b is open: Rust is the default for E2EE; deleting `libsignal-protocol.js`, `zalo-e2ee.js` and `ZaloE2EEShadow` waits for two releases without a fault (ADR-015).
 - ADR-033 follow-ups: the Swift `StoredMessage` codec (`encodeChatMessage` / `decodeStoredMessage`) still duplicates `olaz-wire` `codec` (`+Composer`, many tests); `ZaloWebSocket` test-only frame parsers and the `ZaloCrypto` test-only helpers (golden source for `olaz-crypto`) remain; the `ZaloWireParser` namespace keeps its name.
 - Request JSON that Swift serialises must reach the wire exactly: olaz-ffi reads it with serde_json (`arbitrary_precision`), not `olaz_json::parse_object_str`, which quotes every 15+ digit number (an E2EE quote reply sent `"qmsgId":"…"` until PR #52's review). Still on the lossless reader: the WebSocket request inner data (`CoreEngine.wsSendRequest`, `CoreSession.sendRequest*`). No current caller puts a 15+ digit number in it (E2EE bundle / session / key requests); switch it to the exact reader before one does.
 

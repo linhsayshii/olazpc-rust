@@ -34,6 +34,10 @@ actor ZaloE2EEManager {
     /// JSON of the JS store as of now (`nil` = stale), the snapshot shadow decrypts run against.
     private var jsSnapshotCache: String?
     nonisolated let shadowStats = E2EEShadowStats()
+    /// The store load in progress: concurrent `prepare` calls wait for it instead of loading again.
+    private var loadInFlight: Task<Void, Never>?
+    /// Bumped by `reset()`, so a load that finishes after logout is dropped.
+    private var resetEpoch = 0
     private let logSink: @Sendable (String) -> Void
     private struct ThreadCache: Sendable {
         var loadedUid: String = ""
@@ -95,6 +99,8 @@ actor ZaloE2EEManager {
             if let lifetime = shadowStats.lifetimeSnapshot { logSink(lifetime.summaryLine) }
         }
         shadowStats.detachLifetime()
+        resetEpoch += 1
+        loadInFlight = nil
         let oldRuntime = runtime
         runtime = nil
         await oldRuntime?.close()
@@ -409,13 +415,30 @@ actor ZaloE2EEManager {
         guard !Task.isCancelled else { return }
         attachShadowLifetime(store: store)
         if loadedUid == uid, registrationId > 0, runtime != nil || rust != nil { return }
-        if effectiveMode == .authoritative, await prepareRust(uid: uid, store: store) { return }
-        guard !Task.isCancelled else { return }
+        // No account store yet: wait for it, or a new identity would later overwrite the saved one.
+        guard let store else { return }
+        // An envelope and the launch call race here: a second load would put the saved keys back over
+        // sessions that have already moved on.
+        if let pending = loadInFlight {
+            await pending.value
+            return
+        }
+        let epoch = resetEpoch
+        let load = Task { await self.loadKeys(uid: uid, store: store, epoch: epoch) }
+        loadInFlight = load
+        await load.value
+        if resetEpoch == epoch { loadInFlight = nil }
+    }
+
+    private func loadKeys(uid: String, store: ZaloSQLiteStore, epoch: Int) async {
+        if effectiveMode == .authoritative, await prepareRust(uid: uid, store: store, epoch: epoch) { return }
+        guard resetEpoch == epoch else { return }
         do {
             let rt = try await ensureRuntime()
             // A failed read must not look like "no keys yet": new keys would overwrite the saved ones.
-            let savedJSON = try await store?.getPreferenceString(key: Self.storePrefKey) ?? ""
+            let savedJSON = try await store.getPreferenceString(key: Self.storePrefKey) ?? ""
             let res = try await rt.callAsync("ZaloE2EE.pc.initOrRestore", [.string(uid), .string(savedJSON)])
+            guard resetEpoch == epoch else { return }
             loadedUid = uid
             jsSnapshotCache = res["storeJSON"]?.stringValue
             e2eeThreads.remove(uid)
@@ -425,12 +448,10 @@ actor ZaloE2EEManager {
                 bundlePayload = bundleDict
             }
             if let exported = res["storeJSON"]?.stringValue, !exported.isEmpty {
-                try? await store?.setPreferenceString(key: Self.storePrefKey, value: exported)
+                try? await store.setPreferenceString(key: Self.storePrefKey, value: exported)
             }
-        } catch is CancellationError {
-            return
         } catch {
-            guard !Task.isCancelled else { return }
+            guard resetEpoch == epoch else { return }
             let msg = error.localizedDescription
             Task { @MainActor in
                 EngineLog.shared.write("e2ee: init error \(msg)")
@@ -450,12 +471,18 @@ actor ZaloE2EEManager {
     /// Rust-authoritative init: restores (or generates) the Rust store from the same preference key
     /// the JS path uses and persists its export. Returns false (and drops to the JS path for this
     /// launch) when the Rust store cannot load; JS then reads whatever was last persisted.
-    private func prepareRust(uid: String, store: ZaloSQLiteStore?) async -> Bool {
+    private func prepareRust(uid: String, store: ZaloSQLiteStore, epoch: Int) async -> Bool {
         do {
-            let saved = try await store?.getPreferenceString(key: Self.storePrefKey) ?? ""
+            let saved = try await store.getPreferenceString(key: Self.storePrefKey) ?? ""
             let sig = try await signalInitOrRestore(savedJson: saved)
             let exported = try await sig.exportStoreJson()
             let bundleJSON = try await sig.bundlePayloadJson()
+            guard resetEpoch == epoch else { return false }
+            // Saved before anyone can use the keys, so this copy never lands on top of a newer one.
+            if !exported.isEmpty {
+                try? await store.setPreferenceString(key: Self.storePrefKey, value: exported)
+            }
+            guard resetEpoch == epoch else { return false }
             rust = sig
             loadedUid = uid
             e2eeThreads.remove(uid)
@@ -464,13 +491,11 @@ actor ZaloE2EEManager {
                let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 bundlePayload = dict
             }
-            if !exported.isEmpty {
-                try? await store?.setPreferenceString(key: Self.storePrefKey, value: exported)
-            }
             let restored = sig.restored()
             logSink("e2ee: rust authoritative restored=\(restored)")
             return true
         } catch {
+            guard resetEpoch == epoch else { return false }
             let kind = E2EEShadow.errorKind(error)
             logSink("e2ee: rust init failed kind=\(kind), using JS for this launch")
             effectiveMode = .off
