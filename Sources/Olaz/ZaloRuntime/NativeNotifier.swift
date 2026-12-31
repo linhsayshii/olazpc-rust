@@ -384,7 +384,7 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
     private func isReading(_ request: NativeNotificationRequest) -> Bool {
         let reading = NotificationPolicy.shouldSuppress(
             appIsActive: NSApp?.isActive ?? false, mainWindowVisible: mainWindow()?.isVisible == true && mainWindow()?.isMiniaturized == false,
-            openConversation: engine?.openConversationId, tag: request.tag, userIdleSeconds: Self.userIdleSeconds())
+            openConversation: engine?.watchedConversationId, tag: request.tag, userIdleSeconds: Self.userIdleSeconds())
         if reading { notifierLog.info("notification suppressed: conversation is open and the app is in use") }
         return reading
     }
@@ -543,11 +543,11 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
     private func observeOpenConversation() {
         guard let engine else { return }
         withObservationTracking {
-            _ = engine.openConversationId
+            _ = engine.watchedConversationId
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                if let id = self.engine?.openConversationId { self.clearDelivered(conversation: id) }
+                if let id = self.engine?.watchedConversationId { self.clearDelivered(conversation: id) }
                 self.observeOpenConversation()
             }
         }

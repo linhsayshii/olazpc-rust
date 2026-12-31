@@ -18,6 +18,9 @@ Mỗi bản phát hành có một mục ở đây, và trang [Releases](https://
 
 - Mac: trong bảng **Đi tới cuộc trò chuyện**, chọn bằng phím mũi tên rồi nhấn Enter nay mở đúng dòng đang chọn. Trước đây có lúc Olaz mở dòng đầu, và vài dòng trên cùng không đổi màu khi được chọn.
 - Linux chạy X11 (Xfce, phiên X11 của KDE…): khi đóng cửa sổ lúc đang mở một cuộc trò chuyện, tin mới của cuộc trò chuyện đó nay có thông báo và không bị đánh dấu là đã đọc.
+### Sửa lỗi
+
+- Mac: khi bạn đang ở ứng dụng khác, ở Space khác hoặc đã khóa màn hình, tin mới của cuộc trò chuyện đang mở nay có thông báo và không bị đánh dấu là đã xem. Tin chỉ được tính là đã xem khi bạn quay lại Olaz.
 
 ## 0.1.0-beta.13
 
