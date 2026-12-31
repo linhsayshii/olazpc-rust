@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng Olaz
 
-Dành cho Olaz 0.1.0-beta.13 trên macOS và Linux. Olaz là ứng dụng Zalo không chính thức, bạn dùng với tài khoản của mình và tự chịu rủi ro. Phím tắt trong bài là của Mac, bảng [Phím tắt](#phím-tắt) có phím của Linux.
+Dành cho Olaz 0.1.0-beta.14 trên macOS và Linux. Olaz là ứng dụng Zalo không chính thức, bạn dùng với tài khoản của mình và tự chịu rủi ro. Phím tắt trong bài là của Mac, bảng [Phím tắt](#phím-tắt) có phím của Linux.
 
 - [Cài đặt](#cài-đặt)
 - [Đăng nhập và lấy tin nhắn cũ](#đăng-nhập-và-lấy-tin-nhắn-cũ)
@@ -20,7 +20,7 @@ Tải ở trang [Releases](https://github.com/linhsayshii/olazpc-rust/releases).
 
 **macOS 26 trở lên** (Apple Silicon và Intel)
 
-1. Mở `Olaz-0.1.0-beta.13.dmg`, kéo Olaz vào Applications.
+1. Mở `Olaz-0.1.0-beta.14.dmg`, kéo Olaz vào Applications.
 2. Bản này chưa được Apple xác nhận (notarize) nên macOS chặn lần mở đầu. Chạy lệnh sau trong Terminal, hoặc mở Olaz một lần rồi vào System Settings ▸ Privacy & Security ▸ Open Anyway. Mỗi bản tải mới cần làm lại bước này.
 
    ```bash

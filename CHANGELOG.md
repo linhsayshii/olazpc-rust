@@ -4,26 +4,50 @@ Mỗi bản phát hành có một mục ở đây, và trang [Releases](https://
 
 ## 0.1.0-beta.14
 
+Bản này chủ yếu làm Olaz chạy gọn hơn và sửa các lỗi gặp ở beta 13. Trên Linux, Olaz dùng ít RAM hơn nhiều và có icon ở khay hệ thống. Mục không ghi hệ máy là có trên cả Mac và Linux.
+
+### Ít tốn RAM hơn (Linux)
+
+- Cuộc trò chuyện nhiều ảnh không còn làm Olaz phình to. Trên máy ảo Ubuntu dùng để đo, mở một cuộc trò chuyện 60 ảnh tốn khoảng 200 MB, trước đây hơn 700 MB. Xem một ảnh cỡ đầy đủ cũng giảm từ hơn 900 MB xuống khoảng 200 MB.
+- Đóng cửa sổ thì Olaz trả lại phần lớn bộ nhớ cho máy, và vẫn chạy nền để báo tin mới.
+- Cuộn cuộc trò chuyện nhiều ảnh mượt hơn. Ảnh vẫn nét như cũ.
+
+Con số trên máy bạn có thể khác, tùy card đồ họa.
+
 ### Icon ở khay hệ thống (Linux)
 
 - Olaz có icon ở khay hệ thống. Bấm vào icon để mở hoặc đóng cửa sổ, bấm chuột phải để chọn **Mở Olaz** hoặc **Thoát**. Trên Ubuntu, bấm vào icon thì menu hiện ra.
 - Icon có chấm đỏ khi còn cuộc trò chuyện chưa đọc. Cuộc trò chuyện ẩn hoặc đã tắt thông báo thì không tính.
 - Môi trường không có khay thì Olaz chạy như trước. GNOME trên Arch Linux cần tiện ích **AppIndicator and KStatusNotifierItem Support**; Hyprland cần thanh có khay, như Waybar.
 
+### Agent AI làm được nhiều hơn
+
+- Nhờ agent tải tệp, ảnh, video hoặc tin thoại trong một tin nhắn về thư mục Tải về, rồi mở ra đọc giúp bạn. Tệp có sẵn không bị ghi đè. Agent để **Chỉ đọc** cũng tải được, vì tải về không gửi gì đi.
+- Agent xem được ảnh gốc, để đọc chữ nhỏ trong ảnh chụp màn hình hay hóa đơn.
+- Agent đang chờ tin mới không còn sót tin khi rớt mạng, khi Olaz mở lại hoặc khi vừa đồng bộ từ điện thoại.
+
+Xem thêm trong [hướng dẫn cho agent](https://github.com/linhsayshii/olazpc-rust/blob/main/docs/agent-mcp.md).
+
 ### Phím tắt
 
 - **Đi tới cuộc trò chuyện** nay mở bằng `⌘T` (Linux: `Ctrl+T`), giống mở tab mới trong trình duyệt. Phím cũ `⌘K` / `Ctrl+K` không còn dùng.
+- Linux: bôi đen một đoạn trong tin nhắn rồi bấm `Ctrl+C` để sao chép đúng đoạn đó.
 
-### Sửa lỗi
+### Đã sửa
 
-- Mac: trong bảng **Đi tới cuộc trò chuyện**, chọn bằng phím mũi tên rồi nhấn Enter nay mở đúng dòng đang chọn. Trước đây có lúc Olaz mở dòng đầu, và vài dòng trên cùng không đổi màu khi được chọn.
-- Linux chạy X11 (Xfce, phiên X11 của KDE…): khi đóng cửa sổ lúc đang mở một cuộc trò chuyện, tin mới của cuộc trò chuyện đó nay có thông báo và không bị đánh dấu là đã đọc.
-### Sửa lỗi
+- Tin đã thu hồi hoặc đã xóa vẫn hiện nội dung ở danh sách trò chuyện. Dòng nào đang bị kẹt sẽ đúng lại khi cuộc trò chuyện đó có tin mới.
+- Cuộc gọi nhóm có thể tự ngắt dù những người khác vẫn đang nói chuyện. Lỗi này được báo trên Linux; bản sửa có trên cả Mac nhưng chưa được thử lại bằng cuộc gọi thật.
+- Mac: tin mới của cuộc trò chuyện đang mở bị đánh dấu đã xem và không có thông báo, dù bạn đang ở ứng dụng khác, ở Space khác hoặc đã khóa màn hình. Nay tin chỉ được tính là đã xem khi bạn quay lại Olaz.
+- Mac: trong bảng **Đi tới cuộc trò chuyện**, chọn bằng phím mũi tên rồi nhấn Enter có lúc lại mở dòng đầu, và vài dòng trên cùng không đổi màu khi được chọn.
+- Mac: nền màu của cuộc trò chuyện đang mở co lại thành một mẩu nhỏ khi vuốt ngang để ghim hoặc đánh dấu đã đọc.
+- Linux chạy X11 (Xfce, phiên X11 của KDE…): đóng cửa sổ khi đang mở một cuộc trò chuyện thì tin mới của cuộc trò chuyện đó không có thông báo và bị đánh dấu đã đọc.
+- Linux (Ubuntu 26.04, Arch): không đổi được ảnh đại diện bằng ảnh có nền trong suốt; gửi ảnh đó trong trò chuyện mã hóa thì thiếu ảnh thu nhỏ, và agent không xem được.
 
-- Mac: khi bạn đang ở ứng dụng khác, ở Space khác hoặc đã khóa màn hình, tin mới của cuộc trò chuyện đang mở nay có thông báo và không bị đánh dấu là đã xem. Tin chỉ được tính là đã xem khi bạn quay lại Olaz.
-### Sửa lỗi
+### Cần biết khi cập nhật
 
-- Mac: khi vuốt ngang cuộc trò chuyện đang mở để ghim hoặc đánh dấu đã đọc, nền màu của dòng nay trượt theo nguyên vẹn. Trước đây nền co lại, chỉ còn một mẩu nhỏ.
+- Trên Mac, tin nhắn mã hóa đầu cuối nay chạy bằng phần lõi mới của Olaz thay cho thư viện của Zalo. Đã dùng thử nhiều ngày với tài khoản thật, tin gửi và nhận đều đọc được. Bạn không cần làm gì, tin cũ và đăng nhập được giữ nguyên.
+- Agent đang chờ tin từ trước khi cập nhật có thể báo "Cursor không đúng…". Cho nó chờ lại từ đầu là được.
+- Đây là bản beta. Phần tiết kiệm RAM, icon ở khay và các tính năng mới của agent chưa được thử với tài khoản thật.
 
 ## 0.1.0-beta.13
 
