@@ -21,6 +21,9 @@ Mỗi bản phát hành có một mục ở đây, và trang [Releases](https://
 ### Sửa lỗi
 
 - Mac: khi bạn đang ở ứng dụng khác, ở Space khác hoặc đã khóa màn hình, tin mới của cuộc trò chuyện đang mở nay có thông báo và không bị đánh dấu là đã xem. Tin chỉ được tính là đã xem khi bạn quay lại Olaz.
+### Sửa lỗi
+
+- Mac: khi vuốt ngang cuộc trò chuyện đang mở để ghim hoặc đánh dấu đã đọc, nền màu của dòng nay trượt theo nguyên vẹn. Trước đây nền co lại, chỉ còn một mẩu nhỏ.
 
 ## 0.1.0-beta.13
 

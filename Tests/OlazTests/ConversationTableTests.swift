@@ -52,6 +52,22 @@ import Testing
         #expect(c.tableView.selectedRow == -1)
     }
 
+    @Test func selectionFillSlidesWithASwipedRow() throws {
+        let c = controller([row("a"), row("b")], selection: "a")
+        let rowView = try #require(c.tableView.rowView(atRow: 0, makeIfNecessary: true) as? ConversationRowView)
+        let cell = try #require(rowView.view(atColumn: 0) as? NSView)
+        let rest = rowView.selectionRect
+        // At rest: inside the row, the same margin on both sides.
+        #expect(rest.minX >= 4)
+        #expect(abs(rest.minX - (rowView.bounds.maxX - rest.maxX)) <= 1)
+        // "Ghim" on the left and "Đã đọc" on the right: AppKit moves the cell inside the row.
+        for shift in [120.0, -120.0] {
+            cell.frame.origin.x += shift
+            #expect(rowView.selectionRect == rest.offsetBy(dx: shift, dy: 0))
+            cell.frame.origin.x -= shift
+        }
+    }
+
     private func hit(_ id: String, isMine: Bool = false, snippet: [SearchSnippetPart] = []) -> MessageSearchRowModel {
         .init(message: ChatMessage(id: id, conversationId: "g1", senderId: "u1", senderName: "Lan", senderAvatar: nil, isMine: isMine, kind: .text,
                                    text: "Họp nhóm lúc 9h", date: Date(timeIntervalSince1970: 1_000), status: .sent, quote: nil, reactions: [], isE2EE: false),

@@ -166,7 +166,7 @@ private final class ConversationCell: NSView {
 /// Draws the separator under conversation lines (inset like the list's, where the text starts) and the selection: a light fill
 /// of the Olaz accent (Cài đặt › Màu nhấn), like the official list. The stock selection used the macOS accent while the list had
 /// focus and turned grey the moment the chat took it; this one looks the same either way.
-private final class ConversationRowView: NSTableRowView {
+final class ConversationRowView: NSTableRowView {
     static let identifier = NSUserInterfaceItemIdentifier("conversation-row")
     var drawsSeparatorLine = false
     static let separatorLeading: CGFloat = 64
@@ -174,22 +174,29 @@ private final class ConversationRowView: NSTableRowView {
         didSet { if isSelected, selectionTint != oldValue { needsDisplay = true } }
     }
 
+    /// Where the row's content is now: a swipe moves the cell, not the row, so everything drawn here is placed from it.
+    private var content: NSRect {
+        subviews.first { $0 is ConversationCell }?.frame ?? bounds.insetBy(dx: 10, dy: 0)
+    }
+
+    /// The cell starts where the avatar does: the fill keeps a margin around it, the same on both sides of the row.
+    var selectionRect: NSRect {
+        NSRect(x: content.minX, y: bounds.minY, width: content.width, height: bounds.height).insetBy(dx: -8, dy: 1)
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
         let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        // The cell starts where the avatar does: the fill keeps a margin around it, the same on both sides of the row.
-        let cellX = subviews.first { $0 is ConversationCell }?.frame.minX ?? 10
-        let rect = bounds.insetBy(dx: max(4, cellX - 8), dy: 1)
         selectionTint.withAlphaComponent(isDark ? 0.30 : 0.16).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+        NSBezierPath(roundedRect: selectionRect, xRadius: 8, yRadius: 8).fill()
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
         guard drawsSeparatorLine, !isSelected, !isNextRowSelected else { return }
-        let cellX = subviews.first { $0 is ConversationCell }?.frame.minX ?? 10
+        let content = content
         let scale = window?.backingScaleFactor ?? 2
-        let line = NSRect(x: cellX + Self.separatorLeading, y: bounds.maxY - 1 / scale,
-                          width: max(0, bounds.maxX - cellX - Self.separatorLeading - 10), height: 1 / scale)
+        let line = NSRect(x: content.minX + Self.separatorLeading, y: bounds.maxY - 1 / scale,
+                          width: max(0, content.width - Self.separatorLeading + 6), height: 1 / scale)
         NSColor.separatorColor.setFill()
         line.fill()
     }
