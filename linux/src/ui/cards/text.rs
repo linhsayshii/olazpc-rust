@@ -73,6 +73,7 @@ pub(super) fn empty(paint: &Paint) -> Paragraph {
         .selectable(true)
         .build();
     // A label that can be selected takes the keyboard focus on click and would steal it from the composer's Tab order.
+    // Without the focus it gets no keys either: `copy_selected` is its Ctrl+C.
     view.set_focusable(false);
     let ui = paint.ui.clone();
     view.connect_activate_link(move |_, url| {
@@ -82,6 +83,17 @@ pub(super) fn empty(paint: &Paint) -> Paragraph {
         glib::Propagation::Stop
     });
     Paragraph::new(&view)
+}
+
+/// Copies the letters selected in a message under `root`; false when there are none. Two texts are never selected at
+/// once, the composer included: each selection takes the primary clipboard, and GTK clears the one that loses it.
+pub(super) fn copy_selected(root: &gtk::Widget) -> bool {
+    if let Some(label) = root.downcast_ref::<gtk::Label>().filter(|l| l.selection_bounds().is_some()) {
+        label.emit_copy_clipboard();
+        return true;
+    }
+    let children = std::iter::successors(root.first_child(), gtk::Widget::next_sibling);
+    children.filter(gtk::Widget::is_mapped).any(|child| copy_selected(&child))
 }
 
 /// `me` is my own id: a mention of me stands out.
