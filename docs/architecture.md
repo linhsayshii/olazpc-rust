@@ -54,7 +54,7 @@ The protocol itself is in [REVERSE-ENGINEERING-NOTES.md](../REVERSE-ENGINEERING-
 
 ## End-to-end encryption
 
-Only 1-1 chats, with Zalo's variant of Signal. On the Mac, Zalo's `libsignal-protocol.js` in JavaScriptCore decides, and `olaz-signal` decrypts beside it for comparison (`OLAZ_E2EE_RUST=1` makes it decide). On Linux, `olaz-e2ee` does all of it in Rust. A key store that cannot be read turns encryption off; it never makes a new identity (ADR-015, ADR-041).
+Only 1-1 chats, with Zalo's variant of Signal. On the Mac, `olaz-signal` does it; Zalo's `libsignal-protocol.js` in JavaScriptCore stays as a fallback, used when the Rust store cannot load or with `defaults write app.olaz.mac olaz.e2eeRust -bool false`. On Linux, `olaz-e2ee` does all of it in Rust. A key store that cannot be read turns encryption off; it never makes a new identity (ADR-015, ADR-041).
 
 ## Media, calls and phone sync
 
