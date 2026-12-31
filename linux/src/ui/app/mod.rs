@@ -4,6 +4,7 @@
 mod agents;
 mod code;
 mod data;
+mod indicator;
 mod lock;
 mod login;
 mod notify;
@@ -30,6 +31,7 @@ pub(super) use settings::TYPING;
 pub(super) struct App {
     lock: lock::Lock,
     notes: notify::Notes,
+    indicator: indicator::Indicator,
     settings: settings::Settings,
     transfer: transfer::Transfer,
     setup: setup::Setup,
@@ -54,6 +56,7 @@ impl Ui {
         self.connect_shortcuts();
         self.connect_notes();
         self.connect_background();
+        self.connect_indicator();
         self.connect_setup();
         if let Some(engine) = &self.engine {
             engine.core.send(Command::SetSendTypingEnabled { enabled: self.prefs.bool(settings::TYPING, true) });
@@ -129,6 +132,11 @@ impl Ui {
         let weak = Rc::downgrade(self);
         self.window.connect_visible_notify(move |window| {
             let Some(ui) = weak.upgrade() else { return };
+            if !window.is_visible() {
+                // The shaders and textures in the graphics driver go with the surface. A window that opens gets a new one.
+                WidgetExt::unrealize(window);
+                ui.images.forget();
+            }
             let open = ui.selected.borrow().clone();
             match (open, &ui.engine) {
                 (Some(id), Some(engine)) if window.is_visible() => {
@@ -137,6 +145,7 @@ impl Ui {
                 (Some(_), _) => ui.core_leaves_chat(),
                 _ => {}
             }
+            ui.follow_front();
         });
     }
 

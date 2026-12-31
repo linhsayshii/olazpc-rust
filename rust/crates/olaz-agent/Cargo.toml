@@ -13,6 +13,7 @@ async-trait = "0.1"
 base64 = "0.22"
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 olaz-core = { path = "../olaz-core" }
+olaz-media = { path = "../olaz-media" }
 olaz-store = { path = "../olaz-store" }
 olaz-wire = { path = "../olaz-wire" }
 rmcp = { version = "3", default-features = false, features = ["macros", "server", "transport-async-rw"] }

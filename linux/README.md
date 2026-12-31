@@ -36,15 +36,28 @@ fades those too, so exempt Olaz after it:
 hl.window_rule({ match = { class = "app.olaz.linux" }, opacity = "1.0 override 1.0 override 1.0 override" })
 ```
 
+Closing the window leaves Olaz running for new messages; Ctrl+Q ends it. Desktops with a system tray (KDE, Ubuntu's
+GNOME, Waybar on Hyprland and sway) show Olaz there, with a red dot while a chat is unread. GNOME elsewhere needs the
+extension "AppIndicator and KStatusNotifierItem Support". The icon comes from the installed package: started with
+`cargo run`, the tray shows a placeholder.
+
 Zalo allows one PC session per account: signing in here signs out Olaz on the Mac and Zalo PC.
 
 Data is in `~/.local/share/olaz`: the saved login (sealed with a key in the desktop's keyring when one runs, otherwise a
 file only you can read), `settings.json` and `accounts/<id>/history.sqlite3`, the same format as on the Mac.
 
+The log goes to stderr. For a call that went wrong, start Olaz in a terminal and send the file afterwards; it holds the
+names of call events and counters, no messages, names or addresses. `pkill` comes first because closing the window leaves
+Olaz running, and a second `olaz` only shows that window again and logs nothing:
+
+```sh
+pkill -x olaz; sleep 2; olaz 2>&1 | grep --line-buffered -E 'olaz_call|panicked' | tee -a ~/olaz-call.log
+```
+
 ## What works
 
 - **Chats:** QR login, the folders of the list, labels, pinned and hidden chats (PIN), drafts, search over all chats and
-  inside one, quick switcher (Ctrl+K), "Nhắc bạn", strangers, read receipts, typing notices, 1-1 end-to-end encryption.
+  inside one, quick switcher (Ctrl+T), "Nhắc bạn", strangers, read receipts, typing notices, 1-1 end-to-end encryption.
 - **Messages:** text with formats, mentions, link cards, emoji, stickers (moving ones too) and GIF, photos, videos, voice
   messages, files, folders, contact and bank cards, calls, reminders, polls, notes. Reactions, reply, forward, copy,
   recall, delete with undo, mark, pin, choosing several.
@@ -53,7 +66,7 @@ file only you can read), `settings.json` and `accounts/<id>/history.sqlite3`, th
   sending to many at once.
 - **People:** friends, requests, suggestions, finding by phone number, profile cards, my profile and QR.
 - **The rest:** zCloud, phone sync, backup to the phone, export and import, storage, settings, notifications, app lock
-  (Ctrl+L), first start and tour. F1 lists the keys.
+  (Ctrl+L), icon in the system tray, first start and tour. F1 lists the keys.
 - **Calls:** 1-1 voice and video, group calls, through `olaz-call` and `olaz-call-devices`, with the system's default
   microphone, loudspeaker and first camera, or the ones chosen with the arrows beside the call's buttons. In a voice
   call the camera button is locked, as in Zalo PC. The ring of an incoming call and the beep at its end are the Mac
@@ -115,6 +128,22 @@ Run it before and after a change to the rows of the chat or of the list of chats
 - A path is drawn on the processor; the bubble is a clipped colour.
 - `ui/wheel.rs` spreads the step of a mouse wheel over the next frames; GTK itself jumps. A virtual machine sends the
   trackpad of its host as a wheel too. A new window needs its own `wheel::smooth`; popovers still jump.
+
+## Memory
+
+`--bench-memory` goes through chats full of photos and GIFs of the sizes phones send, the viewer among them, and prints
+after every step how much is in use (what the columns mean: `ui/bench_memory.rs`). It needs no account and takes about
+two minutes. `systemd-run --user --scope olaz --bench-memory` also counts the memory of the graphics card's driver.
+Run it before and after a change to how pictures are loaded or kept:
+
+- A photo has four bytes for every pixel, whatever the size of its file: 12 MB for one that a phone sent. So
+  `Images::load` wants the room the picture gets, and keeps it in that size only. `WHOLE` is for the viewer and the
+  clipboard.
+- What is kept for the next time has a limit in bytes (`KEEP` and the others in `ui/images.rs`), never a number of
+  pictures, and photos that are on no page go after a few minutes. When the window is closed nearly all of it goes.
+- Only a row on the screen holds the frames of its GIF: GTK keeps the other 200 alive too.
+- Freed is not yet given back: `main.rs` tells the allocator to return large blocks at once, and the small ones go back
+  every 30 seconds (`images::trim`).
 
 Typing Vietnamese with fcitx5 and ibus is easy to break: after a change to the composer, type a word and press Enter at
 once with both.

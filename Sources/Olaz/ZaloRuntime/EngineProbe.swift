@@ -563,7 +563,7 @@ enum EngineProbe {
         try? await Task.sleep(for: .milliseconds(1800))
         captureWindow("07_zcloud.png")
 
-        // 8. Back to Inbox + Quick Switcher (⌘K)
+        // 8. Back to Inbox + Quick Switcher (⌘T)
         shell.destination = .inbox
         shell.selection = engine.selfConversationId
         shell.showQuickSwitcher = true

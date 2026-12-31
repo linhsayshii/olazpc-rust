@@ -3937,9 +3937,15 @@ impl<T: Transport + 'static> EffectRunner for SessionEffectRunner<T> {
                             }
                             let store_guard = sink_inner.track();
                             let _ = store_tx.send(StoreJob::Op {
-                                op: StoreOp::DeleteMessage {
+                                op: StoreOp::DeleteMessageAndCheckLatest {
                                     conv_id: item.conv_id,
-                                    id: item.msg_id,
+                                    msg_id: item.msg_id,
+                                    cli_msg_id: String::new(),
+                                    deleted_ts_ms: item.message.as_ref().map(|m| m.date_ms),
+                                    mem_latest: None,
+                                    update_conversation_preview: true,
+                                    persist_conversations: true,
+                                    cloud_delete_op_id: None,
                                 },
                                 sink: sink_inner.clone(),
                                 _guard: store_guard,
@@ -5919,9 +5925,6 @@ async fn run_store_worker_with(
                                             );
                                         }
                                         // U6
-                                        StoreOp::DeleteMessage { conv_id, id } => {
-                                            let _ = store.delete_message(&conv_id, &id);
-                                        }
                                         StoreOp::ApplyRemoteReactionInStore {
                                             conv_candidates,
                                             msg_id,

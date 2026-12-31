@@ -327,7 +327,7 @@ impl CoreStore {
         let rows = reader
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .messages_now(&conv_id, before_ts_ms, limit)?;
+            .messages_now(&conv_id, before_ts_ms.map(|ms| (ms, "")), limit)?;
         Some(decode_rows(rows))
     }
 

@@ -127,6 +127,62 @@ async fn three_people_talk() {
     assert!(!server.sent(2).contains(&12438), "it was over already");
 }
 
+/// A friend's video call in a group ended by itself (2026-12-28). Whoever says that a call is over
+/// may mean one member only; the others' sound tells.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_goes_on_while_the_others_talk() {
+    let (server, mut phones) = phones::<3>();
+    connect(&mut phones, false).await;
+    let [a, b, c] = &mut phones;
+    c.hears(true).await;
+    let host_left = json!({"id": c.id(), "fromId": ID[0]});
+    server.deliver(2, "group_end_call", &host_left);
+    server.says_over.store(true, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    for phone in [&mut *a, b, c] {
+        while let Ok(phase) = phone.updates.try_recv() {
+            assert!(!matches!(phase, CallPhase::Ended(_)), "{phase:?}");
+        }
+        phone.hears(true).await;
+    }
+
+    // The one who began it goes, the other two stay until one of them goes too.
+    a.engine.hang_up(a.id());
+    b.sees(0, |m| m.state == MemberState::Left).await;
+    b.hears(true).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    b.hears(true).await;
+    c.engine.hang_up(c.id());
+    b.until(CallPhase::Ended(EndReason::PeerHungUp)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn refused_pings_do_not_end_a_call_that_is_heard() {
+    let (server, mut phones) = phones::<2>();
+    connect(&mut phones, false).await;
+    let [_a, b] = &mut phones;
+    // The media threads run on the real clock.
+    let real =
+        |ms| tokio::task::spawn_blocking(move || std::thread::sleep(Duration::from_millis(ms)));
+    real(300).await.unwrap();
+    server.pings_refused.store(true, Ordering::Relaxed);
+    let before = server.sent(1).len();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let pings = server.sent(1)[before..]
+        .iter()
+        .filter(|c| **c == 12097)
+        .count();
+    assert!(pings >= 10, "{pings}");
+    while let Ok(phase) = b.updates.try_recv() {
+        assert!(!matches!(phase, CallPhase::Ended(_)), "{phase:?}");
+    }
+
+    // A dead line still ends it.
+    server.stop.store(true, Ordering::Relaxed);
+    real(12_500).await.unwrap();
+    b.until(CallPhase::Ended(EndReason::ConnectionLost)).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_without_a_microphone_still_hears() {
     let (_server, mut phones) = phones::<2>();

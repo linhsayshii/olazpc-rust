@@ -5,7 +5,7 @@ extension TourStep {
     var title: String {
         switch self {
         case .mailboxes: "Hộp thư ở thanh bên"
-        case .search: "Tìm mọi thứ với ⌘K"
+        case .search: "Tìm mọi thứ với ⌘T"
         case .message: "Rê chuột lên tin nhắn"
         case .composer: "Nhắn tin, sticker và bình chọn"
         case .toolbar: "Gọi điện và xem thông tin"
@@ -15,7 +15,7 @@ extension TourStep {
     var message: String {
         switch self {
         case .mailboxes: "Tin nhắn, Khác, Chưa đọc và Người lạ là các hộp thư. Cloud của tôi và Danh bạ cũng nằm ở đây. Lọc theo thẻ phân loại bằng nút thẻ cạnh ô tìm kiếm."
-        case .search: "Gõ tên một người hoặc nhóm để mở ngay. Nhấn ⌘K ở bất kỳ đâu để mở bảng tìm nhanh."
+        case .search: "Gõ tên một người hoặc nhóm để mở ngay. Nhấn ⌘T ở bất kỳ đâu để mở bảng tìm nhanh."
         case .message: "Rê chuột lên tin nhắn để thả cảm xúc hoặc trả lời. Chuột phải để chuyển tiếp, ghim, thu hồi và hơn thế nữa."
         case .composer: "Nhấn + để chọn sticker, emoji hoặc tạo bình chọn trong nhóm. Return để gửi, ⇧Return để xuống dòng, gõ @ để nhắc tên thành viên."
         case .toolbar: "Gọi thoại, gọi video và mở bảng thông tin (⌥⌘I) với thành viên, ảnh, tệp và liên kết trong cuộc trò chuyện."

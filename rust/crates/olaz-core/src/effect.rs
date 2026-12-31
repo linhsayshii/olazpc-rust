@@ -256,10 +256,6 @@ pub enum StoreOp {
         limit: i64,
     },
     // U6
-    DeleteMessage {
-        conv_id: String,
-        id: String,
-    },
     ApplyRemoteReactionInStore {
         conv_candidates: Vec<String>,
         msg_id: String,
@@ -455,7 +451,6 @@ impl fmt::Debug for StoreOp {
                 .field("limit", limit)
                 .finish(),
             // U6
-            Self::DeleteMessage { .. } => f.write_str("DeleteMessage"),
             Self::ApplyRemoteReactionInStore { r_type, .. } => f
                 .debug_struct("ApplyRemoteReactionInStore")
                 .field("r_type", r_type)

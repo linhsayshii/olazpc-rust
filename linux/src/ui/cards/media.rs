@@ -1,5 +1,6 @@
 //! Photos, moving pictures, videos and voice messages inside the chat.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -12,7 +13,7 @@ use olaz_wire::{ChatMessage, Kind};
 use super::{icon, icon_button};
 use crate::download::Received;
 use crate::model::MessageRow;
-use crate::ui::images::Frame;
+use crate::ui::images::{Frame, Room, WHOLE, on_screen};
 use crate::ui::rows::{Paint, duration, label, opens};
 use crate::ui::{Ui, kept, received};
 
@@ -35,13 +36,18 @@ pub(super) fn frame(width: i32, height: i32) -> gtk::Overlay {
     gtk::Overlay::builder().child(&floor).overflow(gtk::Overflow::Hidden).css_classes(["media"]).build()
 }
 
+/// The size of a `frame`.
+fn room(frame: &gtk::Overlay) -> Room {
+    frame.child().map_or(WHOLE, |floor| floor.size_request())
+}
+
 /// A picture that fills a `frame`.
 pub(super) fn cover(url: Option<&str>, width: i32, height: i32, paint: &Paint) -> gtk::Overlay {
     let out = frame(width, height);
     let view = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
     if let Some(url) = url {
         let weak = view.downgrade();
-        paint.images.load(url, move |texture| {
+        paint.images.load(url, (width, height), move |texture| {
             if let Some(view) = weak.upgrade() {
                 view.set_paintable(Some(texture));
             }
@@ -49,6 +55,16 @@ pub(super) fn cover(url: Option<&str>, width: i32, height: i32, paint: &Paint) -
     }
     out.add_overlay(&view);
     out
+}
+
+/// The smallest picture there is of a photo or video.
+pub(in crate::ui) fn thumbnail(m: &ChatMessage) -> Option<&str> {
+    match &m.kind {
+        Kind::Video { thumbnail, .. } => thumbnail.as_deref(),
+        // The candidates go from the largest to the thumbnail.
+        Kind::Photo { url, .. } => m.fallback_urls.last().or(url.as_ref()).map(String::as_str),
+        _ => None,
+    }
 }
 
 /// `size` in pixels as the message gives it, 0 when unknown.
@@ -73,7 +89,7 @@ fn fill(
     }
     let url = urls.remove(0);
     let (m, weak, view, paint2) = (m.clone(), frame.downgrade(), view.downgrade(), paint.clone());
-    paint.images.try_load(&url, move |texture| {
+    paint.images.try_load(&url, room(frame), move |texture| {
         let (Some(frame), Some(view)) = (weak.upgrade(), view.upgrade()) else { return };
         match texture {
             Some(texture) => view.set_paintable(Some(texture)),
@@ -89,6 +105,7 @@ fn ask_why(m: &ChatMessage, frame: &gtk::Overlay, view: &gtk::Picture, what: Sub
         let expired = own_url(m).is_some_and(|u| u == "demo:expired");
         return failed(m, frame, view, what, expired, paint);
     }
+    let room = on_screen(room(frame));
     let (m, frame, view, paint) = (m.clone(), frame.downgrade(), view.downgrade(), paint.clone());
     glib::spawn_future_local(async move {
         let Some(ui) = paint.ui.upgrade() else { return };
@@ -97,7 +114,8 @@ fn ask_why(m: &ChatMessage, frame: &gtk::Overlay, view: &gtk::Picture, what: Sub
         let expired = matches!(found, FileResolution::Expired);
         let texture = match found {
             FileResolution::Ready(path) => {
-                gio::spawn_blocking(move || crate::picture::texture_of(Path::new(&path))).await.ok().flatten()
+                let read = move || crate::picture::texture_for(&std::fs::read(path).ok()?, room);
+                gio::spawn_blocking(read).await.ok().flatten().map(|(texture, _)| texture)
             }
             _ => None,
         };
@@ -199,26 +217,34 @@ pub(super) fn gif(m: &ChatMessage, paint: &Paint) -> gtk::Widget {
     if out.settings().is_gtk_enable_animations()
         && let Some(url) = own_url(m)
     {
-        let weak = view.downgrade();
-        paint.images.moving(&url, move |frames| {
-            if let Some(view) = weak.upgrade() {
-                play(&view, frames, 0);
+        let (images, playing) = (Rc::clone(&paint.images), Rc::new(Cell::new(false)));
+        // Not before the row is on the screen: the frames of all rows would be a lot of memory.
+        view.connect_map(move |view| {
+            if playing.replace(true) {
+                return;
             }
+            let (weak, playing) = (view.downgrade(), Rc::clone(&playing));
+            images.moving(&url, GIF, move |frames| {
+                if let Some(view) = weak.upgrade() {
+                    play(&view, frames, 0, playing);
+                }
+            });
         });
     }
     out.upcast()
 }
 
 /// Until the row leaves the screen.
-fn play(view: &gtk::Picture, frames: Rc<[Frame]>, at: usize) {
-    let (texture, time) = &frames[at % frames.len()];
-    if view.is_mapped() {
-        view.set_paintable(Some(texture));
+fn play(view: &gtk::Picture, frames: Rc<[Frame]>, at: usize, playing: Rc<Cell<bool>>) {
+    if !view.is_mapped() {
+        return playing.set(false);
     }
+    let (texture, time) = &frames[at % frames.len()];
+    view.set_paintable(Some(texture));
     let weak = view.downgrade();
     glib::timeout_add_local_once(*time, move || {
         if let Some(view) = weak.upgrade() {
-            play(&view, frames, at + 1);
+            play(&view, frames, at + 1, playing);
         }
     });
 }

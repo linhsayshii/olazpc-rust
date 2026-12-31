@@ -259,7 +259,7 @@ impl Face {
             return;
         }
         let (view, now, wanted) = (self.view.downgrade(), Rc::clone(&self.url), url.to_owned());
-        images.load(url, move |picture| {
+        images.load(url, (self.view.size(), self.view.size()), move |picture| {
             // By now it can be someone else's.
             if let Some(view) = view.upgrade().filter(|_| *now.borrow() == wanted) {
                 view.set_custom_image(Some(picture));

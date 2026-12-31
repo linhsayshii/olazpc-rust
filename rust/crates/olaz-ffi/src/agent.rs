@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use olaz_agent::{Access, Agents, Host, News, PHOTO_SIDE};
+use olaz_agent::{Access, Agents, Host, News};
 use olaz_core::composer::ComposerOutcome;
 use olaz_net::{ReqwestTransport, SessionClient};
 
@@ -86,8 +86,12 @@ impl From<News> for AgentNewsRecord {
 pub trait AgentScreenHost: Send + Sync {
     /// Must return quickly.
     fn agent_news(&self, news: AgentNewsRecord);
-    /// The photo behind the address in a message, as a JPEG with at most `side` pixels on a side.
-    async fn agent_photo(&self, url: String, side: u32) -> Option<Vec<u8>>;
+    /// The photo behind the address in a message: as a JPEG with at most `side` pixels on a side, or without one the
+    /// bytes as they were sent.
+    async fn agent_photo(&self, url: String, side: Option<u32>) -> Option<Vec<u8>>;
+    /// Copies a received file into the Downloads folder under `name`, or the next free one, and says where. A `photo` in
+    /// JPEG XL becomes a JPEG.
+    async fn agent_keep(&self, path: String, name: String, photo: bool) -> Option<String>;
     /// Sends the file as the window would: a photo or a video as one, anything else as a file.
     async fn agent_file(&self, chat: String, path: String) -> ComposerOutcomeRecord;
 }
@@ -107,8 +111,12 @@ impl Host for Bridge {
         self.client.next_client_id()
     }
 
-    async fn photo(&self, url: String) -> Option<Vec<u8>> {
-        self.screen.agent_photo(url, PHOTO_SIDE).await
+    async fn photo(&self, url: String, side: Option<u32>) -> Option<Vec<u8>> {
+        self.screen.agent_photo(url, side).await
+    }
+
+    async fn keep(&self, path: String, name: String, photo: bool) -> Option<String> {
+        self.screen.agent_keep(path, name, photo).await
     }
 
     async fn send_file(&self, chat: String, path: String) -> ComposerOutcome {

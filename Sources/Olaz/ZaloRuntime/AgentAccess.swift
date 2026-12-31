@@ -51,6 +51,15 @@ final class AgentAccess {
         return kept + ["OlazNotifications", "olaz-drops"].map { FileManager.default.temporaryDirectory.appending(path: $0).path }
     }
 
+    /// Copies a received file into the Downloads folder. A photo in JPEG XL becomes a JPEG: agents cannot open it.
+    nonisolated static func keep(_ file: URL, name: String, photo: Bool, in folder: URL? = nil) -> URL? {
+        let jpeg = FileManager.default.temporaryDirectory.appending(path: "olaz-agent-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: jpeg) }
+        let converted = photo && CloudContainer(fileAt: file) == .jxl
+            && CloudFiles.convertImage(at: file, to: .jpeg, destination: jpeg)
+        return try? ChatFileResolver.saveToDownloads(staged: converted ? jpeg : file, displayName: name, downloadsDirectory: folder)
+    }
+
     func picked(by account: String) -> Set<String> {
         picks[account] ?? Set(defaults.stringArray(forKey: OlazPrefs.agentChats + account) ?? [])
     }
@@ -111,11 +120,16 @@ private final class AgentScreen: AgentScreenHost, @unchecked Sendable {
         }
     }
 
-    func agentPhoto(url: String, side: UInt32) async -> Data? {
-        guard let url = URL(string: url),
-              let photo = await MediaLoader.shared.image(for: url, maxPixelSize: CGFloat(side), cache: false),
+    func agentPhoto(url: String, side: UInt32?) async -> Data? {
+        guard let url = URL(string: url) else { return nil }
+        guard let side else { return try? await MediaLoader.shared.data(for: url) }
+        guard let photo = await MediaLoader.shared.image(for: url, maxPixelSize: CGFloat(side), cache: false),
               let image = photo.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         return GroupAvatarImage.jpeg(image, quality: 0.75)
+    }
+
+    func agentKeep(path: String, name: String, photo: Bool) async -> String? {
+        AgentAccess.keep(URL(fileURLWithPath: path), name: name, photo: photo)?.path
     }
 
     func agentFile(chat: String, path: String) async -> ComposerOutcomeRecord {

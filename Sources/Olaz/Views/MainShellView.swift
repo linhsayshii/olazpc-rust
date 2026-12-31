@@ -166,12 +166,13 @@ private struct ShellSelectionWatcher: View {
     let onCallEnded: () -> Void
     @Environment(ZaloEngine.self) private var engine
     @Environment(ShellModel.self) private var shell
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var windowInUse = false
 
     var body: some View {
         Color.clear
             .accessibilityHidden(true)
-            .onChange(of: scenePhase == .active && shell.destination.showsChat, initial: true) { _, inFront in
+            .background { WindowInUseReader { windowInUse = $0 } }
+            .onChange(of: windowInUse && shell.destination.showsChat, initial: true) { _, inFront in
                 engine.isWatchingOpenChat = inFront
             }
             .onDisappear { engine.isWatchingOpenChat = false }
@@ -420,7 +421,7 @@ struct ConversationDetail: View {
             }
         case .none:
             ContentUnavailableView("Chọn một cuộc trò chuyện", systemImage: "bubble.left.and.bubble.right",
-                                   description: Text("Chọn ở danh sách bên cạnh, hoặc nhấn ⌘K để đi tới một cuộc trò chuyện."))
+                                   description: Text("Chọn ở danh sách bên cạnh, hoặc nhấn ⌘T để đi tới một cuộc trò chuyện."))
         }
     }
 }

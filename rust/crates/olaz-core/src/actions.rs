@@ -2960,10 +2960,17 @@ fn handle_prune_expired(
             out.dirty.insert(DirtyKey::Messages);
         }
         for id in expired_ids {
-            out.effects.push(Effect::Store(StoreOp::DeleteMessage {
-                conv_id: conv_id.to_owned(),
-                id,
-            }));
+            out.effects
+                .push(Effect::Store(StoreOp::DeleteMessageAndCheckLatest {
+                    conv_id: conv_id.to_owned(),
+                    msg_id: id,
+                    cli_msg_id: String::new(),
+                    deleted_ts_ms: None,
+                    mem_latest: None,
+                    update_conversation_preview: true,
+                    persist_conversations: true,
+                    cloud_delete_op_id: None,
+                }));
         }
     }
     let next_expiry = state.messages.windows.get(conv_id).and_then(|remaining| {

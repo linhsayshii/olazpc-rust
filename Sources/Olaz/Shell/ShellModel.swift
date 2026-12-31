@@ -118,7 +118,7 @@ final class ShellModel {
     @ObservationIgnored private var inspectorGrowth: InspectorRoom.Growth?
     /// Cancels a deferred `holdsInspectorRoom` update if the inspector closes or re-toggles before the next runloop turn.
     @ObservationIgnored private var inspectorGeneration: UInt64 = 0
-    /// ⌘K palette.
+    /// ⌘T palette.
     var showQuickSwitcher = false
     /// Search text of the conversation list column.
     var search = ""

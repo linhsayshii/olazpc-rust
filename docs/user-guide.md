@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng Olaz
 
-Dành cho Olaz 0.1.0-beta.13 trên macOS và Linux. Olaz là ứng dụng Zalo không chính thức, bạn dùng với tài khoản của mình và tự chịu rủi ro. Phím tắt trong bài là của Mac, bảng [Phím tắt](#phím-tắt) có phím của Linux.
+Dành cho Olaz 0.1.0-beta.14 trên macOS và Linux. Olaz là ứng dụng Zalo không chính thức, bạn dùng với tài khoản của mình và tự chịu rủi ro. Phím tắt trong bài là của Mac, bảng [Phím tắt](#phím-tắt) có phím của Linux.
 
 - [Cài đặt](#cài-đặt)
 - [Đăng nhập và lấy tin nhắn cũ](#đăng-nhập-và-lấy-tin-nhắn-cũ)
@@ -20,7 +20,7 @@ Tải ở trang [Releases](https://github.com/linhsayshii/olazpc-rust/releases).
 
 **macOS 26 trở lên** (Apple Silicon và Intel)
 
-1. Mở `Olaz-0.1.0-beta.13.dmg`, kéo Olaz vào Applications.
+1. Mở `Olaz-0.1.0-beta.14.dmg`, kéo Olaz vào Applications.
 2. Bản này chưa được Apple xác nhận (notarize) nên macOS chặn lần mở đầu. Chạy lệnh sau trong Terminal, hoặc mở Olaz một lần rồi vào System Settings ▸ Privacy & Security ▸ Open Anyway. Mỗi bản tải mới cần làm lại bước này.
 
    ```bash
@@ -69,7 +69,7 @@ Tin có hình ổ khóa được mã hóa đầu cuối. Trong Olaz, chỉ trò 
 
 ## Tìm kiếm và sắp xếp
 
-- **⌘K** mở nhanh một người, một nhóm hoặc một lệnh.
+- **⌘T** mở nhanh một người, một nhóm hoặc một lệnh.
 - **Ô tìm kiếm** ở đầu danh sách tìm cả tin nhắn trong mọi cuộc trò chuyện. **⌘F** tìm trong cuộc trò chuyện đang mở. Gõ không dấu cũng được, nhưng phải từ đầu của chữ.
 - **Thanh bên** chia trò chuyện thành Tin nhắn, Khác, Chưa đọc, Người lạ và Nhắc bạn. Thẻ phân loại dùng chung với Zalo.
 - **Bấm chuột phải vào một cuộc trò chuyện** để ghim, tắt thông báo, đánh dấu chưa đọc, chuyển sang Khác, ẩn hoặc xóa.
@@ -115,7 +115,7 @@ Claude, Codex, Antigravity, Hermes Agent và các agent dùng MCP có thể đ�
 
 | Việc | macOS | Linux |
 |---|---|---|
-| Tìm nhanh người, nhóm | ⌘K | Ctrl+K |
+| Tìm nhanh người, nhóm | ⌘T | Ctrl+T |
 | Tìm trong cuộc trò chuyện | ⌘F | Ctrl+F |
 | Tìm trong mọi cuộc trò chuyện | ⌥⌘F | Ctrl+Shift+F |
 | Tạo nhóm | ⇧⌘N | Ctrl+Shift+N |
@@ -136,6 +136,7 @@ Trên Linux, F1 hiện đủ danh sách phím tắt.
 | Olaz tự đăng xuất | Tài khoản vừa đăng nhập ở Zalo PC hoặc máy khác. Đăng nhập lại ở máy bạn muốn dùng |
 | Thiếu tin nhắn cũ, hoặc tin ghi "Đồng bộ từ điện thoại để xem" | Cài đặt ▸ Tài khoản ▸ Đồng bộ ngay |
 | Người kia không nghe hoặc không thấy bạn | Cho Olaz dùng Microphone và Camera trong System Settings ▸ Privacy & Security, hoặc đổi thiết bị trong cuộc gọi |
+| Linux: không thấy icon ở khay hệ thống | GNOME ngoài Ubuntu cần tiện ích "AppIndicator and KStatusNotifierItem Support"; Hyprland và sway cần thanh có khay, như Waybar |
 | Không có thông báo | Xem Cài đặt ▸ Thông báo, và quyền thông báo của Olaz trong cài đặt hệ thống |
 | Ảnh ghi "Không tải được ảnh" | Bấm **Thử lại**. Ảnh quá cũ có thể đã bị xóa trên máy chủ Zalo |
 

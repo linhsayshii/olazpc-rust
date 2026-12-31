@@ -343,10 +343,16 @@ pub mod tests {
       </interface>
     </node>"#;
 
-    struct Fake {
+    pub struct Fake {
         bus: Child,
         address: String,
         locked: Arc<AtomicBool>,
+    }
+
+    impl Fake {
+        pub fn connect(&self) -> gio::DBusConnection {
+            Keyring { address: Some(self.address.clone()) }.bus().expect("a bus")
+        }
     }
 
     impl Drop for Fake {
@@ -357,7 +363,7 @@ pub mod tests {
     }
 
     /// A bus of our own with a keyring on it. The prompt opens the keyring, as a user who types the password does.
-    fn fake(service: bool) -> Fake {
+    pub fn fake(service: bool) -> Fake {
         let mut bus = Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--print-address=1"])
             .stdout(Stdio::piped())

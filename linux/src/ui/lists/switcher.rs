@@ -1,4 +1,4 @@
-//! Ctrl+K: jump to a chat, someone in the contacts, or a command. Hidden chats never appear.
+//! Ctrl+T: jump to a chat, someone in the contacts, or a command. Hidden chats never appear.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -101,7 +101,7 @@ impl Ui {
         });
         self.window.add_action(&action);
         if let Some(app) = self.window.application() {
-            app.set_accels_for_action("win.quick-switch", &["<Control>k"]);
+            app.set_accels_for_action("win.quick-switch", &["<Control>t"]);
         }
     }
 

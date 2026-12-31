@@ -698,9 +698,16 @@ public protocol AgentScreenHost: AnyObject, Sendable {
     func agentNews(news: AgentNewsRecord) 
     
     /**
-     * The photo behind the address in a message, as a JPEG with at most `side` pixels on a side.
+     * The photo behind the address in a message: as a JPEG with at most `side` pixels on a side, or without one the
+     * bytes as they were sent.
      */
-    func agentPhoto(url: String, side: UInt32) async  -> Data?
+    func agentPhoto(url: String, side: UInt32?) async  -> Data?
+    
+    /**
+     * Copies a received file into the Downloads folder under `name`, or the next free one, and says where. A `photo` in
+     * JPEG XL becomes a JPEG.
+     */
+    func agentKeep(path: String, name: String, photo: Bool) async  -> String?
     
     /**
      * Sends the file as the window would: a photo or a video as one, anything else as a file.
@@ -777,20 +784,42 @@ open func agentNews(news: AgentNewsRecord)  {try! rustCall() {
 }
     
     /**
-     * The photo behind the address in a message, as a JPEG with at most `side` pixels on a side.
+     * The photo behind the address in a message: as a JPEG with at most `side` pixels on a side, or without one the
+     * bytes as they were sent.
      */
-open func agentPhoto(url: String, side: UInt32)async  -> Data?  {
+open func agentPhoto(url: String, side: UInt32?)async  -> Data?  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_olaz_ffi_fn_method_agentscreenhost_agent_photo(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(url),FfiConverterUInt32.lower(side)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(url),FfiConverterOptionUInt32.lower(side)
                 )
             },
             pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
             completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterOptionData.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Copies a received file into the Downloads folder under `name`, or the next free one, and says where. A `photo` in
+     * JPEG XL becomes a JPEG.
+     */
+open func agentKeep(path: String, name: String, photo: Bool)async  -> String?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_olaz_ffi_fn_method_agentscreenhost_agent_keep(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(path),FfiConverterString.lower(name),FfiConverterBool.lower(photo)
+                )
+            },
+            pollFunc: ffi_olaz_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_olaz_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_olaz_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
             errorHandler: nil
             
         )
@@ -871,7 +900,7 @@ fileprivate struct UniffiCallbackInterfaceAgentScreenHost {
         agentPhoto: { (
             uniffiHandle: UInt64,
             url: RustBuffer,
-            side: UInt32,
+            side: RustBuffer,
             uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
@@ -883,7 +912,7 @@ fileprivate struct UniffiCallbackInterfaceAgentScreenHost {
                 }
                 return await uniffiObj.agentPhoto(
                      url: try FfiConverterString.lift(url),
-                     side: try FfiConverterUInt32.lift(side)
+                     side: try FfiConverterOptionUInt32.lift(side)
                 )
             }
 
@@ -892,6 +921,52 @@ fileprivate struct UniffiCallbackInterfaceAgentScreenHost {
                     uniffiCallbackData,
                     UniffiForeignFutureResultRustBuffer(
                         returnValue: FfiConverterOptionData.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        agentKeep: { (
+            uniffiHandle: UInt64,
+            path: RustBuffer,
+            name: RustBuffer,
+            photo: Int8,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypeAgentScreenHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.agentKeep(
+                     path: try FfiConverterString.lift(path),
+                     name: try FfiConverterString.lift(name),
+                     photo: try FfiConverterBool.lift(photo)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: String?) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterOptionString.lower(returnValue),
                         callStatus: RustCallStatus()
                     )
                 )
@@ -46402,10 +46477,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_olaz_ffi_checksum_method_agentscreenhost_agent_news() != 37043) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_agentscreenhost_agent_photo() != 64238) {
+    if (uniffi_olaz_ffi_checksum_method_agentscreenhost_agent_photo() != 4651) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_olaz_ffi_checksum_method_agentscreenhost_agent_file() != 50975) {
+    if (uniffi_olaz_ffi_checksum_method_agentscreenhost_agent_keep() != 14539) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_olaz_ffi_checksum_method_agentscreenhost_agent_file() != 38910) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_olaz_ffi_checksum_method_coreagents_allow() != 12526) {

@@ -70,14 +70,11 @@ impl Ui {
         let saved = match self.fetch(m, url).await {
             Ok(path) => {
                 let photo = matches!(m.kind, olaz_wire::Kind::Photo { .. });
-                gio::spawn_blocking(move || match photo.then(|| crate::picture::converted(&path, "jpeg")).flatten() {
-                    Some(jpeg) => download::save_from(&mut &jpeg[..], Some("jpg"), &name, &download::folder()),
-                    None => download::save(&path, &name, &download::folder()),
-                })
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .ok_or_else(|| "Không lưu được vào Downloads".to_owned())
+                gio::spawn_blocking(move || download::keep(&path, &name, photo, &download::folder()))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .ok_or_else(|| "Không lưu được vào Downloads".to_owned())
             }
             Err(why) => Err(why),
         };

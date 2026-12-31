@@ -23,7 +23,7 @@ use crate::demo;
 const PAGE: usize = 60;
 /// Pixels of a small picture, and how many of them are kept.
 const THUMB: i32 = 300;
-const KEEP: usize = 300;
+const KEEP: usize = 120;
 
 const KINDS: [Option<CloudItemKind>; 5] = [
     None,
@@ -606,8 +606,12 @@ impl Browser {
             let texture = match path {
                 Ok(path) => gio::spawn_blocking(move || {
                     let small = gdk_pixbuf::Pixbuf::from_file_at_scale(&path, THUMB, THUMB, true);
-                    let small = small.map(|p| p.apply_embedded_orientation().unwrap_or(p));
-                    Some(gdk::Texture::for_pixbuf(&small.ok().or_else(|| crate::picture::read(Path::new(&path)))?))
+                    let small = small.map(|p| p.apply_embedded_orientation().unwrap_or(p)).ok();
+                    let other = || {
+                        let whole = crate::picture::read(Path::new(&path))?;
+                        Some(crate::picture::shrunk_for(&whole, (THUMB, THUMB)).unwrap_or(whole))
+                    };
+                    Some(gdk::Texture::for_pixbuf(&small.or_else(other)?))
                 })
                 .await
                 .ok()

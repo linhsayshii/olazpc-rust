@@ -22,9 +22,9 @@ pub(super) const STEPS: [TourStep; 5] = [
                thẻ phân loại bằng nút thẻ cạnh ô tìm kiếm.",
     },
     TourStep {
-        title: "Tìm mọi thứ với Ctrl+K",
+        title: "Tìm mọi thứ với Ctrl+T",
         icon: "edit-find-symbolic",
-        text: "Gõ tên một người hoặc nhóm để mở ngay. Nhấn Ctrl+K ở bất kỳ đâu để mở bảng tìm nhanh.",
+        text: "Gõ tên một người hoặc nhóm để mở ngay. Nhấn Ctrl+T ở bất kỳ đâu để mở bảng tìm nhanh.",
     },
     TourStep {
         title: "Rê chuột lên tin nhắn",

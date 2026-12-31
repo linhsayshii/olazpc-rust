@@ -17,7 +17,7 @@ struct OlazCommands: Commands {
         // No "New Window"; the File menu carries the quick switcher instead.
         CommandGroup(replacing: .newItem) {
             Button("Đi tới cuộc trò chuyện…") { shell.showQuickSwitcher.toggle() }
-                .keyboardShortcut("k", modifiers: .command)
+                .keyboardShortcut("t", modifiers: .command)
                 .disabled(!isReady)
             Button("Tạo nhóm…") { shell.composeGroup() }
                 .keyboardShortcut("n", modifiers: [.shift, .command])

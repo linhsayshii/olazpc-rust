@@ -2196,6 +2196,7 @@ dependencies = [
  "jiff",
  "olaz-api",
  "olaz-core",
+ "olaz-media",
  "olaz-net",
  "olaz-store",
  "olaz-wire",

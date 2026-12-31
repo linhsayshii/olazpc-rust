@@ -16,7 +16,7 @@ use olaz_wire::{ChatMessage, Kind};
 use super::parts::{
     Choice, Item, Pick, clear, column, item, line, link_button, list, nothing, row, scrolled, section, waiting,
 };
-use super::{Ui, icon_button, rows};
+use super::{Ui, cards::thumbnail, icon_button, rows};
 use crate::download::Received;
 use crate::model::shared;
 
@@ -727,16 +727,11 @@ impl Ui {
     }
 
     fn photo_tile(self: &Rc<Self>, m: &ChatMessage) -> gtk::Button {
-        let (url, video) = match &m.kind {
-            Kind::Video { thumbnail, .. } => (thumbnail.as_deref(), true),
-            // The candidates go from the largest to the thumbnail.
-            Kind::Photo { url, .. } => (m.fallback_urls.last().map(String::as_str).or(url.as_deref()), false),
-            _ => (None, false),
-        };
+        let video = matches!(m.kind, Kind::Video { .. });
         let picture = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
-        if let Some(url) = url {
+        if let Some(url) = thumbnail(m) {
             let weak = picture.downgrade();
-            self.images.load(url, move |texture: &gdk::Texture| {
+            self.images.load(url, (TILE, TILE), move |texture: &gdk::Texture| {
                 if let Some(picture) = weak.upgrade() {
                     picture.set_paintable(Some(texture));
                 }

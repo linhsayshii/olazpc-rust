@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use olaz_core::actor::CoreHandle;
 use olaz_core::conversations::{BatchApplyDelta, ConversationSummary};
 use olaz_core::input::{Command, LegacyCookie};
+use olaz_core::media::{FileFetchOutcome, FileLoadError};
 use olaz_core::reduce::classify::MobileSyncEvent;
 use olaz_core::runner::{EffectRunner, Host, SessionEffectRunner};
 use olaz_core::state::{CoreState, Phase, Profile};
@@ -84,6 +85,24 @@ impl Host for Quiet {
     }
     async fn group_notice(&self, _: String, _: Map<String, Value>, _: i64) {}
     async fn mute(&self, _: String, _: bool, _: i64, _: bool, _: i64) {}
+    /// `demo:<path>` is a file on this computer; `demo:slow:<path>` takes two seconds.
+    async fn media_loader_fetch_file(&self, url: String, _: bool, _: u64) -> FileFetchOutcome {
+        let path = url.strip_prefix("demo:").unwrap();
+        let cached_path = path.strip_prefix("slow:").unwrap_or(path).to_owned();
+        if cached_path != path {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        if cached_path.ends_with("het-han") {
+            return FileFetchOutcome::Error(FileLoadError::Http(404));
+        }
+        FileFetchOutcome::Fetched {
+            cached_path,
+            container_ext: None,
+        }
+    }
+    async fn media_stage_file(&self, path: String, _: String, _: Option<String>) -> Option<String> {
+        Some(path)
+    }
 }
 
 fn message(
@@ -118,6 +137,12 @@ fn message(
         ttl_ms: 0,
         urgency: 0,
     }
+}
+
+/// A stored attachment of Mai Anh.
+pub fn attached(id: &str, kind: Kind) -> olaz_store::StoredMessage {
+    let m = message(id, "2000", ("2000", "Mai Anh"), super::now_ms(), "", kind);
+    encode_chat_message(&m, "").unwrap().into_db()
 }
 
 /// A stored text of Mai Anh.

@@ -98,6 +98,8 @@ fn stack_of(thread: libc::pthread_t) -> Vec<String> {
             names.push(place(address));
         }
     }
+    // The tables read for the names take tens of MB.
+    backtrace::clear_symbol_cache();
     names
 }
 

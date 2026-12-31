@@ -36,11 +36,13 @@ olaz [--demo] [--dark|--light]
   --demo-call     demo with a video call coming in
   --mcp           joins an AI agent (Claude Code, Codex) to the running Olaz; the agent starts it itself
   --bench-scroll  demo with 5,000 messages: scrolls both lists and prints frame times
+  --bench-memory  demo with chats full of pictures: goes through them and prints how much memory is in use
 ";
 
 pub struct Options {
     pub demo: bool,
     pub bench: bool,
+    pub bench_memory: bool,
     pub login_preview: bool,
     pub call_preview: bool,
     pub scheme: adw::ColorScheme,
@@ -48,13 +50,15 @@ pub struct Options {
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
     let scheme = adw::ColorScheme::Default;
-    let mut out = Options { demo: false, bench: false, login_preview: false, call_preview: false, scheme };
+    let mut out =
+        Options { demo: false, bench: false, bench_memory: false, login_preview: false, call_preview: false, scheme };
     for arg in args {
         match arg.as_str() {
             "--demo" => out.demo = true,
             "--demo-login" => (out.demo, out.login_preview) = (true, true),
             "--demo-call" => (out.demo, out.call_preview) = (true, true),
             "--bench-scroll" => (out.demo, out.bench) = (true, true),
+            "--bench-memory" => (out.demo, out.bench_memory) = (true, true),
             "--dark" => out.scheme = adw::ColorScheme::ForceDark,
             "--light" => out.scheme = adw::ColorScheme::ForceLight,
             _ => return Err(HELP.to_owned()),
@@ -76,6 +80,11 @@ fn without_background_effect(disabled: Option<String>) -> String {
     disabled.filter(|d| !d.is_empty()).map_or(own.clone(), |d| format!("{own},{d}"))
 }
 
+/// Blocks of this size and more go back to the system as soon as they are free. glibc starts with this size too, but
+/// raises it to that of the largest block freed so far: after the first photo, all others would come from the heap,
+/// which holds on to what is free.
+const OWN_BLOCK: i32 = 128 << 10;
+
 fn main() -> gtk::glib::ExitCode {
     // Before anything of GTK: an agent may start this without a display.
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
@@ -86,6 +95,18 @@ fn main() -> gtk::glib::ExitCode {
                 gtk::glib::ExitCode::FAILURE
             }
         };
+    }
+    if let (Some("--bench-pictures"), Some(dir)) = (std::env::args().nth(1).as_deref(), std::env::args().nth(2)) {
+        return demo::pictures::write(dir.as_ref())
+            .map_or(gtk::glib::ExitCode::FAILURE, |()| gtk::glib::ExitCode::SUCCESS);
+    }
+    // SAFETY: both only set how this program gets its memory from here on.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, OWN_BLOCK);
+        // On ARM glibc 2.43 asks for pages of 2 MB. An area that is nearly empty then takes 2 MB, and the program 40 MB
+        // more.
+        #[cfg(target_arch = "aarch64")]
+        libc::prctl(libc::PR_SET_THP_DISABLE, 1_u64, 0_u64, 0_u64, 0_u64);
     }
     const DISABLED: &str = "GDK_WAYLAND_DISABLE";
     let disabled = without_background_effect(std::env::var(DISABLED).ok());

@@ -2323,7 +2323,7 @@ fn an_archive_holds_the_history_and_no_preferences() {
     let bytes = std::fs::read(&archive).unwrap();
     assert!(!bytes.windows(6).any(|w| w == b"secret"));
     let read = ReadOnlyStore::open(&archive).unwrap();
-    assert_eq!(read.newest_rowid().unwrap(), 5);
+    assert_eq!(read.arrivals_now(0).unwrap().row, 5);
     assert_eq!(read.message("c", "3").unwrap().unwrap().id, "3");
     assert!(read.message("khác", "3").unwrap().is_none());
     assert_eq!(read.conversations().unwrap()[0].name, "Tên");

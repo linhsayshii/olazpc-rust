@@ -223,12 +223,16 @@ fn group_short(side: usize) -> u32 {
 /// The media server passes a member's packets on to those who asked for them.
 pub struct FakeGroup {
     server: SocketAddr,
-    stop: Arc<AtomicBool>,
+    pub stop: Arc<AtomicBool>,
     engines: Vec<OnceLock<CallEngine>>,
     call: Mutex<FakeRoom>,
     log: Mutex<Vec<(usize, i64, JsonObject)>>,
     /// Nobody is told their own id: the invitation leaves it out and the server never answers.
     pub ids_unknown: AtomicBool,
+    /// Pings get an error.
+    pub pings_refused: AtomicBool,
+    /// The media server tells everybody once that the call is over, and goes on.
+    pub says_over: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -266,6 +270,7 @@ impl FakeGroup {
             .set_read_timeout(Some(Duration::from_millis(20)))
             .unwrap();
         let stop = Arc::default();
+        let says_over = Arc::default();
         let group = Arc::new(Self {
             server: socket.local_addr().unwrap(),
             stop: Arc::clone(&stop),
@@ -273,8 +278,10 @@ impl FakeGroup {
             call: Mutex::default(),
             log: Mutex::default(),
             ids_unknown: AtomicBool::default(),
+            pings_refused: AtomicBool::default(),
+            says_over: Arc::clone(&says_over),
         });
-        std::thread::spawn(move || pass_on(&socket, &stop));
+        std::thread::spawn(move || pass_on(&socket, &stop, &says_over));
         group
     }
 
@@ -339,7 +346,7 @@ impl Drop for FakeGroup {
 }
 
 /// The media server.
-fn pass_on(socket: &UdpSocket, stop: &AtomicBool) {
+fn pass_on(socket: &UdpSocket, stop: &AtomicBool, says_over: &AtomicBool) {
     // By stream: the member's address and whom it wants to hear.
     let mut members: HashMap<u32, (SocketAddr, Vec<u32>)> = HashMap::new();
     let id = |p: &[u8], at: usize| u32::from_le_bytes(p[at..at + 4].try_into().unwrap());
@@ -349,6 +356,13 @@ fn pass_on(socket: &UdpSocket, stop: &AtomicBool) {
             continue;
         };
         let p = &buf[..len];
+        if says_over.swap(false, Ordering::Relaxed) {
+            let mut end = crate::packet::end_call(0, [0; 4], 0);
+            end[0] = 2;
+            for (addr, _) in members.values() {
+                socket.send_to(&end, addr).unwrap();
+            }
+        }
         if p[0] == 1 && p.len() > 31 && p[18] == GROUP_HELLO {
             let text = session();
             assert_eq!(&p[31..31 + text.len()], text.as_bytes());
@@ -454,6 +468,9 @@ impl Signals for Member {
             12436 => {
                 lock(&server.call).members.insert(side, [2, 0, 1]);
                 server.deliver_to_others(side, "group_answer", &own);
+            }
+            12097 if server.pings_refused.load(Ordering::Relaxed) => {
+                reply.insert("error_code".to_owned(), json!(-106));
             }
             12097 | 12098 => {
                 let state = ["callState", "audioState", "videoState"];

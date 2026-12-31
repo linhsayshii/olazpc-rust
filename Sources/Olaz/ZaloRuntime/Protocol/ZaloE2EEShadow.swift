@@ -4,12 +4,11 @@ import OlazCore
 /// How the Rust Signal engine (`olaz-signal`, ADR-015) takes part in 1-1 E2EE.
 ///
 /// * `.off`: JavaScriptCore only (the Rust store failed to load, or explicit test mode).
-/// * `.shadow` (default): JS stays authoritative and the only writer of
-///   `zaloE2EEPCStoreV1`; Rust decrypts a throw-away copy of every incoming cipher and only
-///   compares plaintext.
-/// * `.authoritative`: `OLAZ_E2EE_RUST=1` or the `olaz.e2eeRust` UserDefaults bool. Rust decrypts,
-///   encrypts and persists the same key; JS is not loaded. Flip back off and JS restores from the
-///   Rust-written JSON.
+/// * `.shadow`: `OLAZ_E2EE_RUST=0`, or the `olaz.e2eeRust` UserDefaults bool set to false. JS stays
+///   authoritative and the only writer of `zaloE2EEPCStoreV1`; Rust decrypts a throw-away copy of
+///   every incoming cipher and only compares plaintext.
+/// * `.authoritative` (default): Rust decrypts, encrypts and persists the same key; JS is not loaded.
+///   Switch to shadow and JS restores from the Rust-written JSON.
 enum E2EERustMode: Sendable, Equatable {
     case off, shadow, authoritative
 
@@ -21,8 +20,7 @@ enum E2EERustMode: Sendable, Equatable {
         defaults: UserDefaults = .standard
     ) -> E2EERustMode {
         if let flag = env["OLAZ_E2EE_RUST"] { return flag == "1" ? .authoritative : .shadow }
-        if defaults.object(forKey: defaultsKey) as? Bool == true { return .authoritative }
-        return .shadow
+        return defaults.object(forKey: defaultsKey) as? Bool == false ? .shadow : .authoritative
     }
 }
 

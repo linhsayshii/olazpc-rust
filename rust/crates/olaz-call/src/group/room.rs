@@ -58,7 +58,7 @@ pub struct GroupMember {
     pub state: MemberState,
     pub muted: bool,
     pub camera: bool,
-    /// Started the call. When this one leaves, it is over.
+    /// Started the call.
     pub host: bool,
     /// This account.
     pub own: bool,

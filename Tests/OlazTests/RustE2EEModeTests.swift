@@ -220,11 +220,34 @@ private func converse(_ mgr: ZaloE2EEManager, store: ZaloSQLiteStore, idBase: In
         let suite = "olaz.test.e2eeRust.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        #expect(E2EERustMode.resolve(env: [:], defaults: defaults) == .shadow)
+        #expect(E2EERustMode.resolve(env: [:], defaults: defaults) == .authoritative)
         #expect(E2EERustMode.resolve(env: ["OLAZ_E2EE_RUST": "1"], defaults: defaults) == .authoritative)
         #expect(E2EERustMode.resolve(env: ["OLAZ_E2EE_RUST": "0"], defaults: defaults) == .shadow)
         defaults.set(true, forKey: E2EERustMode.defaultsKey)
         #expect(E2EERustMode.resolve(env: [:], defaults: defaults) == .authoritative)
+        defaults.set(false, forKey: E2EERustMode.defaultsKey)
+        #expect(E2EERustMode.resolve(env: [:], defaults: defaults) == .shadow)
+    }
+
+    /// The launch call and the first envelopes prepare at once: one load, and the identity in memory
+    /// is the one saved.
+    @Test(arguments: [E2EERustMode.off, .authoritative])
+    func concurrentFirstPreparesLoadOnce(mode: E2EERustMode) async throws {
+        let (dir, store) = try Self.makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = LogBox()
+        let mgr = ZaloE2EEManager(mode: mode, logSink: { log.append($0) })
+        await mgr.prepare(uid: aliceUid, store: nil)
+        #expect(await mgr.localRegistrationId() == 0)  // no store yet, no identity
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 { group.addTask { await mgr.prepare(uid: aliceUid, store: store) } }
+        }
+        let saved = try #require(try await store.getPreferenceString(key: ZaloE2EEManager.storePrefKey))
+        let savedId = JSONLossless.int64(JSONLossless.parseObject(Data(saved.utf8))?["registrationId"])
+        let loadedId = await mgr.localRegistrationId()
+        #expect(loadedId > 0)
+        #expect(savedId == Int64(loadedId))
+        #expect(log.lines.filter { $0.hasPrefix("e2ee: rust authoritative restored=") }.count == (mode == .authoritative ? 1 : 0))
     }
 
     @Test func shadowComparatorClassifiesWithoutLeakingValues() {
